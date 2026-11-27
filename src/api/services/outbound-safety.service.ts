@@ -19,7 +19,8 @@ export const DEFAULT_AUTOMATION_SAFETY: Required<AutomationSafetySettings> = {
     recipientPerMinute: 10,
     recipientPerDay: 250,
     minimumIntervalMs: 750,
-    maxConcurrentSends: 4,
+    instanceMinimumIntervalMs: 1500,
+    maxConcurrentSends: 1,
   },
   outreach: { enabled: true, newOrDormantRecipientsPerDay: 50, dormantAfterDays: 180 },
   quietHours: { enabled: false, start: '22:00', end: '08:00', timeZone: 'UTC' },
@@ -45,7 +46,7 @@ export function normalizeAutomationSafety(value?: AutomationSafetySettings | nul
   return {
     enabled: value?.enabled ?? DEFAULT_AUTOMATION_SAFETY.enabled,
     typing,
-    rateLimit: { ...DEFAULT_AUTOMATION_SAFETY.rateLimit, ...(value?.rateLimit ?? {}) },
+    rateLimit: { ...DEFAULT_AUTOMATION_SAFETY.rateLimit, ...(value?.rateLimit ?? {}), maxConcurrentSends: 1 },
     outreach: { ...DEFAULT_AUTOMATION_SAFETY.outreach, ...(value?.outreach ?? {}) },
     quietHours: { ...DEFAULT_AUTOMATION_SAFETY.quietHours, ...(value?.quietHours ?? {}) },
     duplicate: { ...DEFAULT_AUTOMATION_SAFETY.duplicate, ...(value?.duplicate ?? {}) },
@@ -261,21 +262,24 @@ export class OutboundSafetyService {
     const messageFingerprint = text ? createSimilarityFingerprint(text) : null;
     const messageType = messageHasMedia(message) ? 'media' : text ? 'text' : 'other';
 
-    if (!policy.enabled) {
-      return { allowed: true, auditId: '', delayMs: 0, presence: policy.typing.presence };
-    }
-
-    await this.cleanup(instanceId, policy);
-
+    // The reservation covers the full send, including typing and transport. It is
+    // independent of the optional policy and cannot be changed by templates.
     const preflightBlockCode = this.preflightBlockCode(normalizedRecipient, policy);
     if (preflightBlockCode) {
       return this.block(instanceId, normalizedRecipient, messageHash, messageType, preflightBlockCode);
     }
-
     const active = inFlightByInstance.get(instanceId) ?? 0;
-    if (active >= policy.rateLimit.maxConcurrentSends) {
-      return this.block(instanceId, normalizedRecipient, messageHash, messageType, 'concurrency_limit', 1);
+    if (active >= 1) {
+      return policy.enabled
+        ? this.block(instanceId, normalizedRecipient, messageHash, messageType, 'concurrency_limit', 1)
+        : { allowed: false, code: 'concurrency_limit', retryAfterSeconds: 1 };
     }
+    if (!policy.enabled) {
+      inFlightByInstance.set(instanceId, 1);
+      return { allowed: true, auditId: '', delayMs: 0, presence: policy.typing.presence };
+    }
+
+    await this.cleanup(instanceId, policy);
 
     const now = new Date();
     const minuteAgo = new Date(now.getTime() - 60_000);
@@ -295,7 +299,7 @@ export class OutboundSafetyService {
           ? 'DORMANT'
           : 'NEW';
 
-    const [instanceMinute, instanceDay, recipientMinute, recipientDay, lastSent, duplicateCandidates, recentFailures] =
+    const [instanceMinute, instanceDay, recipientMinute, recipientDay, lastSent, lastInstanceSent, duplicateCandidates, recentFailures] =
       await Promise.all([
         this.repository.outboundMessageAudit.count({
           where: { instanceId, requestedAt: { gte: minuteAgo }, status: countable },
@@ -313,6 +317,13 @@ export class OutboundSafetyService {
           where: { instanceId, recipient: normalizedRecipient, status: 'SENT' },
           orderBy: { sentAt: 'desc' },
         }),
+        policy.rateLimit.instanceMinimumIntervalMs > 0
+          ? this.repository.outboundMessageAudit.findFirst({
+              where: { instanceId, status: 'SENT' },
+              orderBy: { sentAt: 'desc' },
+              select: { sentAt: true },
+            })
+          : Promise.resolve(null),
         messageHash && policy.duplicate.enabled
           ? this.repository.outboundMessageAudit.findMany({
               where: {
@@ -424,6 +435,20 @@ export class OutboundSafetyService {
         recipientCategory,
       );
     }
+    if (lastInstanceSent?.sentAt) {
+      const remaining = policy.rateLimit.instanceMinimumIntervalMs - (now.getTime() - lastInstanceSent.sentAt.getTime());
+      if (remaining > 0) {
+        return this.block(
+          instanceId,
+          normalizedRecipient,
+          messageHash,
+          messageType,
+          'minimum_interval',
+          Math.ceil(remaining / 1000),
+          recipientCategory,
+        );
+      }
+    }
     if (lastSent?.sentAt) {
       const remaining = policy.rateLimit.minimumIntervalMs - (now.getTime() - lastSent.sentAt.getTime());
       if (remaining > 0) {
@@ -518,7 +543,7 @@ export class OutboundSafetyService {
         });
       }
     } finally {
-      if (auditId) this.release(instanceId);
+      this.release(instanceId);
     }
   }
 
@@ -532,7 +557,7 @@ export class OutboundSafetyService {
         });
       }
     } finally {
-      if (auditId) this.release(instanceId);
+      this.release(instanceId);
     }
   }
 
