@@ -231,7 +231,7 @@ export class OutboundMessageQueueService {
 
     const requestedSchedule = now.getTime() + Math.max(1, retryAfterSeconds) * 1000;
     const afterExistingQueue = lastQueued
-      ? lastQueued.scheduledAt.getTime() + Math.max(1, policy.rateLimit.minimumIntervalMs)
+      ? lastQueued.scheduledAt.getTime() + Math.max(1, policy.rateLimit.instanceMinimumIntervalMs, policy.rateLimit.minimumIntervalMs)
       : requestedSchedule;
     const scheduledAt = new Date(Math.max(requestedSchedule, afterExistingQueue));
 
