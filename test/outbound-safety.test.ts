@@ -75,6 +75,16 @@ async function main() {
   const disabled = await service.begin('instance-1', '15550000000@s.whatsapp.net', message, { enabled: false });
   assert.equal(disabled.allowed, true);
   assert.equal(rows.length, 2);
+  const overlapping = await service.begin('instance-1', '15550000001@s.whatsapp.net', message, { enabled: false });
+  assert.deepEqual(overlapping, { allowed: false, code: 'concurrency_limit', retryAfterSeconds: 1 });
+  const independent = await service.begin('instance-2', '15550000001@s.whatsapp.net', message, { enabled: false });
+  assert.equal(independent.allowed, true);
+  if (independent.allowed) await service.sent('instance-2', independent.auditId);
+  if (disabled.allowed) await service.failed('instance-1', disabled.auditId);
+  const next = await service.begin('instance-1', '15550000001@s.whatsapp.net', message, { enabled: false });
+  assert.equal(next.allowed, true);
+  if (next.allowed) await service.sent('instance-1', next.auditId);
+  assert.equal(normalizeAutomationSafety({ rateLimit: { maxConcurrentSends: 100 } }).rateLimit.maxConcurrentSends, 1);
 
   console.log('outbound-safety-tests-pass');
 }
