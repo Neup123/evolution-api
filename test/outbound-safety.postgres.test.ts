@@ -14,7 +14,7 @@ async function main() {
     const policy = {
       enabled: true,
       typing: { enabled: false },
-      rateLimit: { minimumIntervalMs: 0 },
+      rateLimit: { minimumIntervalMs: 0, instanceMinimumIntervalMs: 0 },
       duplicate: { enabled: true, windowSeconds: 60 },
       outreach: { enabled: false },
     };
@@ -28,7 +28,7 @@ async function main() {
       instance.id,
       '15557654321@s.whatsapp.net',
       { conversation: 'A different message for the daily limit' },
-      { ...policy, rateLimit: { minimumIntervalMs: 0, instancePerDay: 1 } },
+      { ...policy, rateLimit: { minimumIntervalMs: 0, instanceMinimumIntervalMs: 0, instancePerDay: 1 } },
     );
     assert.deepEqual(instanceDailyLimit, {
       allowed: false,
@@ -59,10 +59,24 @@ async function main() {
     assert.equal(rows.length, 5);
     assert.deepEqual(rows.map((row) => row.status).sort(), ['BLOCKED', 'BLOCKED', 'BLOCKED', 'SENT', 'SENT']);
 
+    // Different recipients share the same instance-wide gap and single reservation.
+    const pacedPolicy = { ...policy, rateLimit: { minimumIntervalMs: 0, instanceMinimumIntervalMs: 60_000, maxConcurrentSends: 100 } };
+    const paced = await service.begin(instance.id, '15551234569@s.whatsapp.net', { conversation: 'Different recipient' }, pacedPolicy);
+    assert.equal(paced.allowed, false);
+    if (!paced.allowed) assert.equal(paced.code, 'minimum_interval');
+    const pending = await service.begin(instance.id, '15551234569@s.whatsapp.net', { conversation: 'Pending send' }, policy);
+    assert.equal(pending.allowed, true);
+    const overlapping = await service.begin(instance.id, '15551234570@s.whatsapp.net', { conversation: 'Another recipient' }, { ...policy, rateLimit: { ...policy.rateLimit, maxConcurrentSends: 100 } });
+    assert.deepEqual(overlapping, { allowed: false, code: 'concurrency_limit', retryAfterSeconds: 1 });
+    if (pending.allowed) await service.failed(instance.id, pending.auditId);
+    const afterFailure = await service.begin(instance.id, '15551234570@s.whatsapp.net', { conversation: 'After release' }, policy);
+    assert.equal(afterFailure.allowed, true);
+    if (afterFailure.allowed) await service.sent(instance.id, afterFailure.auditId);
+
     const outreachPolicy = {
       enabled: true,
       typing: { enabled: false },
-      rateLimit: { minimumIntervalMs: 0, instancePerDay: 1000 },
+      rateLimit: { minimumIntervalMs: 0, instanceMinimumIntervalMs: 0, instancePerDay: 1000 },
       duplicate: { enabled: false },
       outreach: { enabled: true, newOrDormantRecipientsPerDay: 1, dormantAfterDays: 180 },
     };
