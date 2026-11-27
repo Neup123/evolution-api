@@ -34,6 +34,9 @@ export type AutomationSafetySettings = {
     recipientPerMinute?: number;
     recipientPerDay?: number;
     minimumIntervalMs?: number;
+    /** Minimum gap after a successful send to any recipient in this instance. */
+    instanceMinimumIntervalMs?: number;
+    /** @deprecated Accepted for compatibility only; sends are always serial. */
     maxConcurrentSends?: number;
   };
   /** Limits unique first-contact or dormant direct recipients, without limiting replies to active contacts. */
