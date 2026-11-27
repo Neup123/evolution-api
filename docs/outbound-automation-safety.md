@@ -8,7 +8,7 @@ This feature is for traffic safety, recipient protection, and predictable user e
 
 1. Normalize the submitted recipient and reject a suppressed or non-allowlisted target before any WhatsApp number lookup.
 2. Resolve eligible recipients to their canonical WhatsApp JID, then re-check recipient policy and quiet hours.
-3. Check the in-process concurrency ceiling.
+3. Reserve the single in-flight send slot for this instance. The fixed slot also applies when optional safety settings are disabled.
 4. Classify direct recipients as `NEW`, `DORMANT`, or `ENGAGED` from persisted inbound history. Groups and broadcasts are `NON_DIRECT`.
 5. Check the unique new/dormant-recipient quota, persistent failure circuit, instance and recipient limits, minimum interval, and configured duplicate-similarity threshold.
 6. Reserve a new/dormant recipient in the rolling outreach window and create a `PENDING` audit row.
@@ -150,7 +150,7 @@ Use `GET /settings/outbound-audit/{instanceName}?limit=100&status=BLOCKED&recipi
       "recipientPerMinute": 10,
       "recipientPerDay": 250,
       "minimumIntervalMs": 750,
-      "maxConcurrentSends": 4
+      "instanceMinimumIntervalMs": 1500
     },
     "outreach": {
       "enabled": true,
@@ -195,7 +195,7 @@ All nested objects and fields are optional when using the HTTP API; omitted fiel
 | `rateLimit.recipientPerMinute` | 1–1,000 | Rolling one-minute ceiling for one canonical recipient. |
 | `rateLimit.recipientPerDay` | 1–100,000 | Rolling 24-hour ceiling for one recipient. |
 | `rateLimit.minimumIntervalMs` | 0–600,000 | Required interval after the last successful send to the recipient. |
-| `rateLimit.maxConcurrentSends` | 1–100 | Per-process in-flight ceiling. Persistent rolling limits still apply across restarts. |
+| `rateLimit.instanceMinimumIntervalMs` | 0–600,000 | Minimum interval after a successful send to any recipient in the same instance. |
 | `outreach.enabled` | boolean | Limit unique direct recipients that are new or dormant. This sub-policy defaults to enabled whenever the master policy is enabled. |
 | `outreach.newOrDormantRecipientsPerDay` | 1–100,000 | Unique new/dormant direct recipients accepted in a rolling 24-hour window. Repeated messages to the same person count once. |
 | `outreach.dormantAfterDays` | 1–3,650 | A contact is engaged when their latest inbound message is newer than this boundary; otherwise they are dormant. |
@@ -242,7 +242,7 @@ Policy block codes are `recipient_suppressed`, `recipient_not_allowed`, `quiet_h
 
 ## Operational notes
 
-- Rolling limits and duplicate/failure checks use PostgreSQL or MySQL audit rows and therefore survive restarts. The concurrency count is process-local; use conservative rolling limits when running multiple API replicas.
+- Rolling limits and duplicate/failure checks use PostgreSQL or MySQL audit rows and therefore survive restarts. The single in-flight reservation is process-local; run only one connection-owning process per instance. Legacy `maxConcurrentSends` input is accepted but ignored. The instance-wide gap uses persisted successful audit rows when safety is enabled.
 - Similarity comparison normalizes Unicode compatibility forms, letter case, and repeated whitespace, then compares a 64-bit character-trigram SimHash. The displayed percentage is an approximate fingerprint similarity, not an edit-distance guarantee. Exact SHA-256 equality is always blocked regardless of the configured percentage.
 - Audit rows created before the similarity migration have no similarity fingerprint. They still participate in exact matching, but near-duplicate matching starts with sends recorded after the upgrade.
 - The internal queue retries only messages rejected before WhatsApp delivery by a queueable safety decision. It does not automatically retry an uncertain transport send, because doing so without a confirmed idempotency key can duplicate a message.
