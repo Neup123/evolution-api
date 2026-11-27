@@ -3201,7 +3201,6 @@ export class BaileysStartupService extends ChannelStartupService {
         message: 'Outbound message blocked by the instance automation safety policy.',
       });
     }
-    message = applyMistakesToMessage(message, effectiveMistakes);
     const pacingDelay = Math.max(options?.delay ?? 0, safety.delayMs);
     const pacingPresence = options?.presence ?? safety.presence;
     let deliveryRecorded = false;
@@ -3209,6 +3208,7 @@ export class BaileysStartupService extends ChannelStartupService {
     this.logger.verbose(`Sending message to ${sender}`);
 
     try {
+      message = applyMistakesToMessage(message, effectiveMistakes);
       await this.applyOutboundPresence(sender, pacingDelay, pacingPresence as WAPresence);
 
       const linkPreview = options?.linkPreview != false ? undefined : false;
