@@ -74,6 +74,8 @@ export const settingsSchema: JSONSchema7 = {
             recipientPerMinute: { type: 'integer', minimum: 1, maximum: 1000 },
             recipientPerDay: { type: 'integer', minimum: 1, maximum: 100000 },
             minimumIntervalMs: { type: 'integer', minimum: 0, maximum: 600000 },
+            instanceMinimumIntervalMs: { type: 'integer', minimum: 0, maximum: 600000 },
+            // Legacy clients may send this field, but it never changes the fixed concurrency limit.
             maxConcurrentSends: { type: 'integer', minimum: 1, maximum: 100 },
           },
         },
