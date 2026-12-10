@@ -69,12 +69,12 @@ import {
 } from '@api/services/message-archive.service';
 import {
   buildDeleteMessageKey,
+  hydrateArchivedMessageSecret,
+  MessageKeyLike,
   preserveMessageKey,
   resolveDeleteMessageOwnership,
   resolveMaximumDeleteScope,
-  hydrateArchivedMessageSecret,
   selectArchivedMessage,
-  MessageKeyLike,
 } from '@api/services/message-key.service';
 import { applyMistakesToMessage } from '@api/services/mistakes-generator.service';
 import {
@@ -1086,7 +1086,7 @@ export class BaileysStartupService extends ChannelStartupService {
       });
       const stored = selectArchivedMessage(rows, this.instanceId, key, requireCompleteIdentity);
       if (!stored) return undefined;
-      if (full) return stored;
+      if (full) return stored as unknown as proto.IWebMessageInfo;
       return hydrateArchivedMessageSecret(stored.message as unknown as proto.IMessage);
     } catch {
       return undefined;
