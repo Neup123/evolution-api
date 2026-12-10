@@ -45,7 +45,10 @@ export class RedisCache implements ICache {
     do {
       const result = await this.client.hScan(this.buildKey(key), cursor, { MATCH: prefix + '*', COUNT: 100 });
       cursor = result.cursor;
-      for (const { field } of result.tuples) if (field.startsWith(prefix)) yield field;
+      for (const { field } of result.tuples) {
+        const name = typeof field === 'string' ? field : field.toString('utf8');
+        if (name.startsWith(prefix)) yield name;
+      }
     } while (cursor !== 0);
   }
 
