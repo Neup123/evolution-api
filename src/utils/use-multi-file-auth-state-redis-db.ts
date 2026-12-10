@@ -1,5 +1,6 @@
 import { CacheService } from '@api/services/cache.service';
 import { Logger } from '@config/logger.config';
+import { createMessageSecretStore, MESSAGE_SECRET_CATEGORY } from '@utils/auth-message-secret-store';
 import { AuthenticationCreds, AuthenticationState, initAuthCreds, proto, SignalDataTypeMap } from 'baileys';
 
 export async function useMultiFileAuthStateRedisDb(
@@ -11,6 +12,12 @@ export async function useMultiFileAuthStateRedisDb(
   removeCreds: () => Promise<void>;
 }> {
   const logger = new Logger('useMultiFileAuthStateRedisDb');
+  const messageSecrets = createMessageSecretStore({
+    read: field => cache.hGetStrict(instanceName, field),
+    write: (field, value) => cache.hSetStrict(instanceName, field, value),
+    remove: field => cache.hDeleteStrict(instanceName, field),
+    fields: prefix => cache.hFields(instanceName, prefix),
+  });
 
   const writeData = async (data: any, key: string): Promise<any> => {
     try {
@@ -53,13 +60,16 @@ export async function useMultiFileAuthStateRedisDb(
     state: {
       creds,
       keys: {
+        ...{ listIds: (type: string) => messageSecrets.listIds(type) },
         get: async (type, ids: string[]) => {
           // eslint-disable-next-line @typescript-eslint/ban-ts-comment
           // @ts-ignore
           const data: { [_: string]: SignalDataTypeMap[type] } = {};
           await Promise.all(
             ids.map(async (id) => {
-              let value = await readData(`${type}-${id}`);
+              let value = String(type) === MESSAGE_SECRET_CATEGORY
+                ? await messageSecrets.get(id)
+                : await readData(`${type}-${id}`);
               if (type === 'app-state-sync-key' && value) {
                 value = proto.Message.AppStateSyncKeyData.create(value);
               }
@@ -76,7 +86,8 @@ export async function useMultiFileAuthStateRedisDb(
             for (const id in data[category]) {
               const value = data[category][id];
               const key = `${category}-${id}`;
-              tasks.push(value ? await writeData(value, key) : await removeData(key));
+              if (category === MESSAGE_SECRET_CATEGORY) await messageSecrets.set(id, value);
+              else tasks.push(value ? await writeData(value, key) : await removeData(key));
             }
           }
 
