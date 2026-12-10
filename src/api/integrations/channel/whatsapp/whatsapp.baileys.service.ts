@@ -110,6 +110,7 @@ import { createId as cuid } from '@paralleldrive/cuid2';
 import { Instance, Prisma } from '@prisma/client';
 import { createJid } from '@utils/createJid';
 import { makeProxyAgent, makeProxyAgentUndici } from '@utils/makeProxyAgent';
+import { normalizeVideoGifOptions } from '@utils/media-gif-options';
 import { getOnWhatsappCache, saveOnWhatsappCache } from '@utils/onWhatsappCache';
 import { status } from '@utils/renderStatus';
 import { sendTelemetry } from '@utils/sendTelemetry';
@@ -3819,6 +3820,12 @@ export class BaileysStartupService extends ChannelStartupService {
   }
 
   private async prepareMediaMessage(mediaMessage: MediaMessage) {
+    let gifOptions: ReturnType<typeof normalizeVideoGifOptions>;
+    try {
+      gifOptions = normalizeVideoGifOptions(mediaMessage);
+    } catch (error) {
+      throw new BadRequestException(error.message);
+    }
     try {
       const type = mediaMessage.mediatype === 'ptv' ? 'video' : mediaMessage.mediatype;
 
@@ -3953,9 +3960,7 @@ export class BaileysStartupService extends ChannelStartupService {
       prepareMedia[mediaType].mimetype = mimetype;
       prepareMedia[mediaType].fileName = mediaMessage.fileName;
 
-      if (mediaMessage.mediatype === 'video') {
-        prepareMedia[mediaType].gifPlayback = false;
-      }
+      if (gifOptions) Object.assign(prepareMedia[mediaType], gifOptions);
 
       return generateWAMessageFromContent(
         '',
