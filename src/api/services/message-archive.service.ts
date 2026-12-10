@@ -79,7 +79,7 @@ export function directReceiptEvidence(
   current: { archiveState?: string | null; status?: string | null; deliveredAt?: Date | null; readAt?: Date | null; playedAt?: Date | null },
   messageTimestamp: number,
 ) {
-  if (typeof key.fromMe !== 'boolean' || !/^[^@]+@(s\\.whatsapp\\.net|lid)$/.test(key.remoteJid ?? '')) return undefined;
+  if (typeof key.fromMe !== 'boolean' || !/^[^@]+@(s\.whatsapp\.net|lid)$/.test(key.remoteJid ?? '')) return undefined;
   const parse = (value: unknown): Date | undefined => {
     if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0 || value < messageTimestamp) return undefined;
     const date = new Date(value * 1000);
