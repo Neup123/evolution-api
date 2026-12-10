@@ -16,14 +16,14 @@ const replacements = [[mapBefore, mapAfter], [ignoreBefore, ignoreAfter], [liste
 const occurrences = (source, needle) => source.split(needle).length - 1;
 
 export function patchStatusAck(source) {
+  if (!source.includes('buildAckStanza(node, errorCode, authState.creds.me?.id)')) {
+    throw new Error('Baileys rc14 status ACK requires the existing pre-pair ACK safety patch');
+  }
   const already = replacements.every(([, after]) => occurrences(source, after) === 1);
   if (already) return source;
   // Reject partial or unexpected versions before making any changes.
   if (replacements.some(([before, after]) => occurrences(source, before) !== 1 || occurrences(source, after) !== 0)) {
     throw new Error('Baileys rc14 status ACK: unexpected or partially patched messages-recv.js');
-  }
-  if (!source.includes('buildAckStanza(node, errorCode, authState.creds.me?.id)')) {
-    throw new Error('Baileys rc14 status ACK requires the existing pre-pair ACK safety patch');
   }
   return replacements.reduce((result, [before, after]) => result.replace(before, after), source);
 }
