@@ -72,6 +72,9 @@ import {
   preserveMessageKey,
   resolveDeleteMessageOwnership,
   resolveMaximumDeleteScope,
+  hydrateArchivedMessageSecret,
+  selectArchivedMessage,
+  MessageKeyLike,
 } from '@api/services/message-key.service';
 import { applyMistakesToMessage } from '@api/services/mistakes-generator.service';
 import {
@@ -1069,36 +1072,24 @@ export class BaileysStartupService extends ChannelStartupService {
     }
   }
 
-  private async getMessage(key: proto.IMessageKey, full = false) {
+  private async getMessage(key: MessageKeyLike, full = false, requireCompleteIdentity = false) {
+    if (!key?.id || (requireCompleteIdentity && (!key.remoteJid || typeof key.fromMe !== 'boolean'))) {
+      return undefined;
+    }
     try {
-      // Use raw SQL to avoid JSON path issues
-      const webMessageInfo = (await this.prismaRepository.$queryRaw`
-        SELECT * FROM "Message"
-        WHERE "instanceId" = ${this.instanceId}
-        AND "key"->>'id' = ${key.id}
-      `) as proto.IWebMessageInfo[];
-
-      if (full) {
-        return webMessageInfo[0];
-      }
-      if (webMessageInfo[0].message?.pollCreationMessage) {
-        const messageSecretBase64 = webMessageInfo[0].message?.messageContextInfo?.messageSecret;
-
-        if (typeof messageSecretBase64 === 'string') {
-          const messageSecret = Buffer.from(messageSecretBase64, 'base64');
-
-          const msg = {
-            messageContextInfo: { messageSecret },
-            pollCreationMessage: webMessageInfo[0].message?.pollCreationMessage,
-          };
-
-          return msg;
-        }
-      }
-
-      return webMessageInfo[0].message;
+      const jsonPath = this.configService.get<Database>('DATABASE').PROVIDER === 'mysql' ? '$.id' : ['id'];
+      const rows = await this.prismaRepository.message.findMany({
+        where: {
+          instanceId: this.instanceId,
+          OR: [{ waMessageId: key.id }, { key: { path: jsonPath, equals: key.id } as any }],
+        },
+      });
+      const stored = selectArchivedMessage(rows, this.instanceId, key, requireCompleteIdentity);
+      if (!stored) return undefined;
+      if (full) return stored;
+      return hydrateArchivedMessageSecret(stored.message as unknown as proto.IMessage);
     } catch {
-      return { conversation: '' };
+      return undefined;
     }
   }
 
@@ -1202,7 +1193,7 @@ export class BaileysStartupService extends ChannelStartupService {
       },
       msgRetryCounterCache: this.msgRetryCounterCache,
       generateHighQualityLinkPreview: true,
-      getMessage: async (key) => (await this.getMessage(key)) as Promise<proto.IMessage>,
+      getMessage: async (key) => (await this.getMessage(key, false, true)) as proto.IMessage | undefined,
       ...browserOptions,
       markOnlineOnConnect: this.localSettings.alwaysOnline,
       retryRequestDelayMs: 350,
