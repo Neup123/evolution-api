@@ -2303,21 +2303,7 @@ export class BaileysStartupService extends ChannelStartupService {
 
             const searchId = originalMessageId || key.id;
 
-            findMessage = await this.prismaRepository.message.findUnique({
-              where: {
-                instanceId_waMessageId: { instanceId: this.instanceId, waMessageId: searchId },
-              },
-            });
-
-            if (!findMessage) {
-              const jsonPath = this.configService.get<Database>('DATABASE').PROVIDER === 'mysql' ? '$.id' : ['id'];
-              findMessage = await this.prismaRepository.message.findFirst({
-                where: {
-                  instanceId: this.instanceId,
-                  key: { path: jsonPath, equals: searchId } as any,
-                },
-              });
-            }
+            findMessage = await this.getMessage({ ...key, id: searchId }, true, true);
 
             if (!findMessage?.id) {
               this.logger.warn(`Original message not found for update. Skipping. Key: ${JSON.stringify(key)}`);
