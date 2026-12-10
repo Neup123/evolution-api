@@ -116,6 +116,7 @@ import { sendTelemetry } from '@utils/sendTelemetry';
 import useMultiFileAuthStatePrisma from '@utils/use-multi-file-auth-state-prisma';
 import { AuthStateProvider } from '@utils/use-multi-file-auth-state-provider-files';
 import { useMultiFileAuthStateRedisDb } from '@utils/use-multi-file-auth-state-redis-db';
+import { resolveWaWebVersion } from '@utils/wa-web-version';
 import {
   AuthoritativeLidRegistry,
   normalizeGroupJoinRequestIdentity,
@@ -160,7 +161,7 @@ import makeWASocket, {
   prepareWAMessageMedia,
   Product,
   proto,
-  resolveWaWebVersion,
+  fetchLatestWaWebVersion,
   UserFacingSocketConfig,
   WABrowserDescription,
   WAMediaUpload,
@@ -1146,12 +1147,15 @@ export class BaileysStartupService extends ChannelStartupService {
     // /evolution/instances Docker volume, not in a disposable process cache.
     const baileysVersion = await resolveWaWebVersion({
       cachePath: process.env.EVOLUTION_WA_VERSION_CACHE_PATH || join(process.cwd(), 'instances', 'wa-web-version.json'),
+      fetchVersion: ({ signal }) => fetchLatestWaWebVersion({ signal }),
     });
     if (buildRevision !== this.socketBuildRevision) throw new Error('Superseded WhatsApp socket build');
     const version = baileysVersion.version;
     const log = `Baileys version: ${version.join('.')}`;
 
-    this.logger.info(log);
+    this.logger.info(`${log} (source=${baileysVersion.source})`);
+    if (baileysVersion.error) this.logger.warn(`WA version resolution: ${baileysVersion.error}`);
+    if (baileysVersion.cacheWriteFailed) this.logger.warn('WA version cache could not be persisted');
 
     this.logger.info(`Group Ignore: ${this.localSettings.groupsIgnore}`);
 
