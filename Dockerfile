@@ -9,6 +9,7 @@ COPY ./package*.json ./
 COPY ./tsconfig.json ./
 COPY ./tsup.config.ts ./
 COPY ./scripts/patch-libsignal-logging.mjs ./scripts/patch-libsignal-logging.mjs
+COPY ./scripts/patch-baileys-versioned.mjs ./scripts/patch-baileys-versioned.mjs
 COPY ./patches ./patches
 
 RUN npm ci
