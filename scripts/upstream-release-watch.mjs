@@ -123,6 +123,7 @@ export async function main({ dryRun = false } = {}) {
       for (const release of candidates) {
         try {
           const tag = release.tag_name;
+          if (reviewed(issues, upstream.key, tag)) continue;
           const npm = upstream.npm ? inspectRegistry(await registry(upstream.npm, stableVersion(tag).join('.')), upstream.npm, tag, upstream.repo) : undefined;
           const predecessor = releases.filter(r => !r.draft && !r.prerelease && stableVersion(r.tag_name) && compareVersions(r.tag_name, tag) < 0)
             .sort((a,b) => compareVersions(b.tag_name,a.tag_name))[0];
