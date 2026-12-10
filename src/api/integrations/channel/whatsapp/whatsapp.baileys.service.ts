@@ -63,6 +63,7 @@ import { ChannelStartupService } from '@api/services/channel.service';
 import {
   acknowledgementTimestamps,
   alternateJid,
+  directReceiptEvidence,
   mergeMessageArchiveState,
   messageArchiveStateFromStatus,
   messageUpdateIdentity,
@@ -1525,10 +1526,11 @@ export class BaileysStartupService extends ChannelStartupService {
       readAt: existing?.readAt ?? incomingTimestamps.readAt,
     };
 
+    const { messageTimestamp: originalSendTimestamp, ...updateData } = commonData;
     return this.prismaRepository.message.upsert({
       where: { instanceId_waMessageId: { instanceId: this.instanceId, waMessageId } },
-      create: { ...commonData, archiveOrigin },
-      update: commonData,
+      create: { ...updateData, messageTimestamp: originalSendTimestamp, archiveOrigin },
+      update: updateData,
     });
   }
 
@@ -1778,15 +1780,10 @@ export class BaileysStartupService extends ChannelStartupService {
 
             const oldMessage = await this.getMessage(editedMessage.key, true);
             if ((oldMessage as any)?.id) {
-              const editedMessageTimestamp = Long.isLong(received?.messageTimestamp)
-                ? Math.floor(received?.messageTimestamp.toNumber())
-                : Math.floor(received?.messageTimestamp as number);
-
               await this.prismaRepository.message.update({
                 where: { id: (oldMessage as any).id },
                 data: {
                   message: editedMessage.editedMessage as any,
-                  messageTimestamp: editedMessageTimestamp,
                   status: 'EDITED',
                 },
               });
@@ -2701,19 +2698,9 @@ export class BaileysStartupService extends ChannelStartupService {
               if (events['message-receipt.update']) {
                 const payload = events['message-receipt.update'] as MessageUserReceiptUpdate[];
                 this.sendDataWebhook(Events.MESSAGE_RECEIPT_UPDATE, payload);
-                const remotesJidMap: Record<string, number> = {};
-
                 for (const event of payload) {
-                  if (typeof event.key.remoteJid === 'string' && typeof event.receipt.readTimestamp === 'number') {
-                    remotesJidMap[event.key.remoteJid] = event.receipt.readTimestamp;
-                  }
+                  await this.persistDirectReceipt(event);
                 }
-
-                await Promise.all(
-                  Object.keys(remotesJidMap).map(async (remoteJid) =>
-                    this.updateMessagesReadedByTimestamp(remoteJid, remotesJidMap[remoteJid]),
-                  ),
-                );
               }
 
               if (events['presence.update']) {
@@ -6017,6 +6004,32 @@ export class BaileysStartupService extends ChannelStartupService {
       });
       task.start();
     }
+  }
+
+  private async persistDirectReceipt(event: MessageUserReceiptUpdate): Promise<void> {
+    // Group/status receipts describe a recipient, not aggregate message evidence.
+    if (!/^[^@]+@(s\\.whatsapp\\.net|lid)$/.test(event.key.remoteJid ?? '') || typeof event.key.fromMe !== 'boolean') return;
+    if (!this.configService.get<Database>('DATABASE').SAVE_DATA.MESSAGE_UPDATE) return;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const row = (await this.getMessage(event.key, true, true)) as any;
+      if (!row?.id) return;
+      const evidence = directReceiptEvidence(event.key, event.receipt, row, Number(row.messageTimestamp));
+      if (!evidence) return;
+      const result = await this.prismaRepository.message.updateMany({
+        where: {
+          id: row.id,
+          instanceId: this.instanceId,
+          archiveState: row.archiveState,
+          status: row.status,
+          deliveredAt: row.deliveredAt ?? null,
+          readAt: row.readAt ?? null,
+          playedAt: row.playedAt ?? null,
+        },
+        data: evidence,
+      });
+      if (result.count > 0) return;
+    }
+    this.logger.warn('Direct receipt could not be persisted after concurrent archive updates');
   }
 
   private async updateMessagesReadedByTimestamp(remoteJid: string, timestamp?: number): Promise<number> {
