@@ -6008,7 +6008,7 @@ export class BaileysStartupService extends ChannelStartupService {
 
   private async persistDirectReceipt(event: MessageUserReceiptUpdate): Promise<void> {
     // Group/status receipts describe a recipient, not aggregate message evidence.
-    if (!/^[^@]+@(s\\.whatsapp\\.net|lid)$/.test(event.key.remoteJid ?? '') || typeof event.key.fromMe !== 'boolean') return;
+    if (!/^[^@]+@(s\.whatsapp\.net|lid)$/.test(event.key.remoteJid ?? '') || typeof event.key.fromMe !== 'boolean') return;
     if (!this.configService.get<Database>('DATABASE').SAVE_DATA.MESSAGE_UPDATE) return;
     for (let attempt = 0; attempt < 3; attempt++) {
       const row = (await this.getMessage(event.key, true, true)) as any;
