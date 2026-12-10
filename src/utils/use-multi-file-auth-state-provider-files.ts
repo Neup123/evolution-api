@@ -36,6 +36,7 @@
 
 import { ProviderFiles } from '@api/provider/sessions';
 import { Logger } from '@config/logger.config';
+import { createIndexedProviderMessageSecretStore, MESSAGE_SECRET_CATEGORY } from '@utils/auth-message-secret-store';
 import { AuthenticationCreds, AuthenticationState, BufferJSON, initAuthCreds, proto, SignalDataTypeMap } from 'baileys';
 import { isNotEmpty } from 'class-validator';
 
@@ -56,6 +57,34 @@ export class AuthStateProvider {
       this.logger.error(['Failed to create folder on file server', error?.message, error?.stack]);
       return;
     }
+
+    const messageSecrets = createIndexedProviderMessageSecretStore({
+      read: async key => {
+        const [response, error] = await this.providerFiles.read(instance, key);
+        if (error) {
+          if (response?.status === 404) return null;
+          throw new Error('Remote auth read failed');
+        }
+        if (!response || response.data === undefined || response.data === null) return null;
+        const json = typeof response.data === 'string' ? response.data : JSON.stringify(response.data);
+        return JSON.parse(json, BufferJSON.reviver);
+      },
+      write: async (key, value) => {
+        const [response, error] = await this.providerFiles.write(instance, key, {
+          data: JSON.stringify(value, BufferJSON.replacer),
+        });
+        if (error || !response || response.status < 200 || response.status >= 300) {
+          throw new Error('Remote auth write failed');
+        }
+      },
+      remove: async key => {
+        const [response, error] = await this.providerFiles.delete(instance, key);
+        if (response?.status === 404) return;
+        if (error || !response || response.status < 200 || response.status >= 300) {
+          throw new Error('Remote auth delete failed');
+        }
+      },
+    });
 
     const writeData = async (data: any, key: string): Promise<any> => {
       const json = JSON.stringify(data, BufferJSON.replacer);
@@ -108,13 +137,16 @@ export class AuthStateProvider {
       state: {
         creds,
         keys: {
+          ...{ listIds: (type: string) => messageSecrets.listIds(type) },
           get: async (type, ids: string[]) => {
             // eslint-disable-next-line @typescript-eslint/ban-ts-comment
             // @ts-ignore
             const data: { [_: string]: SignalDataTypeMap[type] } = {};
             await Promise.all(
               ids.map(async (id) => {
-                let value = await readData(`${type}-${id}`);
+                let value = String(type) === MESSAGE_SECRET_CATEGORY
+                  ? await messageSecrets.get(id)
+                  : await readData(`${type}-${id}`);
                 if (type === 'app-state-sync-key' && value) {
                   value = proto.Message.AppStateSyncKeyData.create(value);
                 }
@@ -131,7 +163,8 @@ export class AuthStateProvider {
               for (const id in data[category]) {
                 const value = data[category][id];
                 const key = `${category}-${id}`;
-                tasks.push(value ? await writeData(value, key) : await removeData(key));
+                if (category === MESSAGE_SECRET_CATEGORY) await messageSecrets.set(id, value);
+                else tasks.push(value ? await writeData(value, key) : await removeData(key));
               }
             }
 
