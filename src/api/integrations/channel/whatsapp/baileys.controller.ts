@@ -18,6 +18,10 @@ export class BaileysController {
     private readonly localReadService: LocalReadService,
   ) {}
 
+  public async shareSelectedGroupHistory({ instanceName }: InstanceDto, data: unknown) {
+    return this.waMonitor.waInstances[instanceName].shareSelectedGroupHistory(data);
+  }
+
   public async onWhatsapp({ instanceName }: InstanceDto, body: any, live = false) {
     const read = await this.localReadService.execute({
       instanceName,
