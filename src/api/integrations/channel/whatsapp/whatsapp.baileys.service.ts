@@ -125,6 +125,7 @@ import { normalizeVideoGifOptions } from '@utils/media-gif-options';
 import { DELIVERY_UNKNOWN, DeliveryUnknownError, NativeSendGate, nativeMediaIdleTimeout, queryFailureCode, SendBusyError } from '@utils/native-send-gate';
 import { statusKind, statusReadEnabled, validateStatusOptions } from '@utils/baileys-status';
 import { nativeButtons, nativeList } from '@utils/native-interactive';
+import { validateHistorySelection, selectGroupHistoryRows } from '@utils/group-history-selection';
 import { isLinkedMedia, validateLinkedMedia, canonicalMediaParent } from '@utils/linked-media';
 import { newsletterMutationKey, canonicalNewsletterKey, validateNewsletterPublication } from '@utils/newsletter-send';
 import { getOnWhatsappCache, saveOnWhatsappCache } from '@utils/onWhatsappCache';
@@ -5832,6 +5833,62 @@ export class BaileysStartupService extends ChannelStartupService {
       );
     }
     return value;
+  }
+
+  public async shareSelectedGroupHistory(data: unknown) {
+    if (process.env.EVOLUTION_NATIVE_GROUP_HISTORY !== 'true' || BAILEYS_VERSION !== '7.2.0')
+      throw new BadRequestException('Experimental group history disabled');
+    const selection = validateHistorySelection(data);
+    const socket = this.client;
+    const method = (socket as any).sendGroupHistory;
+    if (typeof method !== 'function') throw new BadRequestException('Group history unavailable');
+    const group = await socket.groupMetadata(selection.groupJid);
+    const participants = group.participants ?? [];
+    const self = [socket.user?.id, (socket.user as any)?.lid].filter(Boolean).map(jidNormalizedUser);
+    if (!participants.some((p) => self.includes(jidNormalizedUser(p.id)) && ['admin', 'superadmin'].includes(p.admin)))
+      throw new BadRequestException('Group administrator required');
+    if (!participants.some((p) => p.id === selection.recipient) || self.includes(selection.recipient))
+      throw new BadRequestException('Recipient must be another current group member');
+    const rows = await this.prismaRepository.message.findMany({
+      where: { instanceId: this.instanceId, id: { in: selection.messageIds } },
+    });
+    const messages = selectGroupHistoryRows(rows, selection, this.instanceId);
+    const settings = await this.settingsTemplates.resolve(this.instanceId, selection.recipient);
+    const safety = await this.outboundSafety.begin(
+      this.instanceId,
+      selection.recipient,
+      { groupHistory: selection.messageIds },
+      settings?.automationSafety ?? this.localSettings.automationSafety,
+    );
+    if (safety.allowed === false)
+      throw new TooManyRequestsException({
+        code: safety.code,
+        retryAfterSeconds: safety.retryAfterSeconds,
+        message: 'History sharing blocked by safety policy',
+      });
+    try {
+      if (socket !== this.client) throw new Error('Socket changed before history share');
+      await this.applyOutboundPresence(selection.recipient, safety.delayMs, safety.presence);
+      const result = await this.nativeSendGate.run(async () => {
+        if (socket !== this.client || this.endSession) throw new Error('Socket changed before history share');
+        // Reconfirm membership immediately before native transmission.
+        const current = await socket.groupMetadata(selection.groupJid);
+        if (!current.participants.some(p => self.includes(jidNormalizedUser(p.id)) && ['admin', 'superadmin'].includes(p.admin)) ||
+            !current.participants.some(p => p.id === selection.recipient))
+          throw new Error('Group membership changed');
+        return method.call(socket, selection.groupJid, [selection.recipient], messages, {
+          sendNotice: false, limit: messages.length,
+        });
+      }, this.sendDeadlineMs(), this.instanceMinimumGapMs());
+      await this.outboundSafety.sent(this.instanceId, safety.auditId);
+      return this.serializeBaileysApiValue(result);
+    } catch {
+      // No automatic resend: an accepted bundle might have been sent.
+      await this.outboundSafety
+        .uncertain(this.instanceId, safety.auditId)
+        .catch(() => this.logger.warn('History share audit reconciliation failed'));
+      throw new BadRequestException('History share failed or has unknown delivery; reconcile before retry');
+    }
   }
 
   public async baileysInvoke(method: BaileysApiMethod, args: unknown[] = []) {
