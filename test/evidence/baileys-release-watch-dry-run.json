@@ -1,0 +1,10 @@
+{
+  "sha": "026f5bb6440ccf2f0d326c205781bb62330c9a47",
+  "application": "q8w9jnfh9todnlnysdg0bqju",
+  "deployment": "xkaokowqzzeozdqhjrultjms",
+  "logs": "fatal: detected dubious ownership in repository at '/work'\nTo add an exception for this directory, call:\n\n\tgit config --global --add safe.directory /work\n✔ stable selection excludes RCs even when GitHub marks them stable, old releases and drafts (5.930859ms)\n✔ deduplication is exact, upstream-specific, and includes closed reviews (0.322728ms)\n✔ registry metadata must match exact version, integrity and upstream repository (0.598895ms)\n✔ review reports license and activation signals and never asserts a clean scan from absent evidence (0.605172ms)\n✔ public dry-run API paginates without auth and fails closed on upstream errors (40.304464ms)\n✔ dry-run handles simultaneous release candidates, no change, and closed duplicate (12.562435ms)\n✔ dry-run rejects registry failure and incomplete issue or release scans (12.905135ms)\nℹ tests 7\nℹ suites 0\nℹ pass 7\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 148.834805\nWATCH_FIXTURE_EXIT=0\nDRY RUN: Upstream stable protococktail 3.1058029178.0 - review for adoption\nUpstream release review complete\nWATCH_DRY_RUN_EXIT=0",
+  "limitations": [
+    "Git rev-parse failed due to root-owned clone; Dockerfile checked out pinned SHA at build",
+    "Read-only public dry run; actual GitHub Actions dispatch not run"
+  ]
+}
