@@ -25,7 +25,9 @@ export class NativeSendGate {
     const cooldown = remaining > 0 ? new Promise<void>((resolve) => setTimeout(resolve, remaining)) : Promise.resolve();
     let timer: ReturnType<typeof setTimeout>;
     let rejectDeadline!: (error: Error) => void;
-    const deadline = new Promise<never>((_, reject) => { rejectDeadline = reject; });
+    const deadline = new Promise<never>((_, reject) => {
+      rejectDeadline = reject;
+    });
     const pending = cooldown.then(() => {
       timer = setTimeout(() => rejectDeadline(new DeliveryUnknownError()), timeoutMs);
       return operation();

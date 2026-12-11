@@ -114,26 +114,33 @@ import { createId as cuid } from '@paralleldrive/cuid2';
 import { Instance } from '@prisma/client';
 import { contactDelta, scopedGroupCacheKey } from '@utils/app-state-cache-delta';
 import { boundedMediaRead, hydrateMediaBytes } from '@utils/archive-media-recovery';
+import { retryCacheOptions } from '@utils/baileys-retry-cache';
+import { statusKind, statusReadEnabled, validateStatusOptions } from '@utils/baileys-status';
 import { CallOfferDeduplicator, callReplyRecipient } from '@utils/call-event-context';
 import { createJid } from '@utils/createJid';
-import { inboundReplayKey, RecentInboundReplayGuard } from '@utils/inbound-replay-guard';
 import { fetchLatestWaWebVersion } from '@utils/fetchLatestWaWebVersion';
-import { retryCacheOptions } from '@utils/baileys-retry-cache';
-import { resolveWaWebVersion } from '@utils/wa-web-version';
+import { selectGroupHistoryRows, validateHistorySelection } from '@utils/group-history-selection';
+import { inboundReplayKey, RecentInboundReplayGuard } from '@utils/inbound-replay-guard';
+import { canonicalMediaParent, isLinkedMedia, validateLinkedMedia } from '@utils/linked-media';
 import { makeProxyAgent, makeProxyAgentUndici } from '@utils/makeProxyAgent';
 import { normalizeVideoGifOptions } from '@utils/media-gif-options';
-import { DELIVERY_UNKNOWN, DeliveryUnknownError, NativeSendGate, nativeMediaIdleTimeout, queryFailureCode, SendBusyError } from '@utils/native-send-gate';
-import { statusKind, statusReadEnabled, validateStatusOptions } from '@utils/baileys-status';
 import { nativeButtons, nativeList } from '@utils/native-interactive';
-import { validateHistorySelection, selectGroupHistoryRows } from '@utils/group-history-selection';
-import { isLinkedMedia, validateLinkedMedia, canonicalMediaParent } from '@utils/linked-media';
-import { newsletterMutationKey, canonicalNewsletterKey, validateNewsletterPublication } from '@utils/newsletter-send';
+import {
+  DELIVERY_UNKNOWN,
+  DeliveryUnknownError,
+  nativeMediaIdleTimeout,
+  NativeSendGate,
+  queryFailureCode,
+  SendBusyError,
+} from '@utils/native-send-gate';
+import { canonicalNewsletterKey, newsletterMutationKey, validateNewsletterPublication } from '@utils/newsletter-send';
 import { getOnWhatsappCache, saveOnWhatsappCache } from '@utils/onWhatsappCache';
 import { status } from '@utils/renderStatus';
 import { sendTelemetry } from '@utils/sendTelemetry';
 import useMultiFileAuthStatePrisma from '@utils/use-multi-file-auth-state-prisma';
 import { AuthStateProvider } from '@utils/use-multi-file-auth-state-provider-files';
 import { useMultiFileAuthStateRedisDb } from '@utils/use-multi-file-auth-state-redis-db';
+import { resolveWaWebVersion } from '@utils/wa-web-version';
 import {
   AuthoritativeLidRegistry,
   normalizeGroupJoinRequestIdentity,
@@ -653,12 +660,14 @@ export class BaileysStartupService extends ChannelStartupService {
     }
 
     // Retain the rollback baseline default until live pairing/reconnect acceptance.
-    const baileysVersion = process.env.EVOLUTION_WA_VERSION_MONOTONIC === 'true'
-      ? await resolveWaWebVersion({
-          cachePath: process.env.EVOLUTION_WA_VERSION_CACHE_PATH || join(process.cwd(), 'instances', 'wa-web-version.json'),
-          fetchVersion: ({ signal }) => fetchNativeWaWebVersion({ signal }),
-        })
-      : await fetchLatestWaWebVersion({ timeout: 6000 });
+    const baileysVersion =
+      process.env.EVOLUTION_WA_VERSION_MONOTONIC === 'true'
+        ? await resolveWaWebVersion({
+            cachePath:
+              process.env.EVOLUTION_WA_VERSION_CACHE_PATH || join(process.cwd(), 'instances', 'wa-web-version.json'),
+            fetchVersion: ({ signal }) => fetchNativeWaWebVersion({ signal }),
+          })
+        : await fetchLatestWaWebVersion({ timeout: 6000 });
     const version = baileysVersion.version;
     const log = `Baileys version: ${version.join('.')}`;
 
@@ -927,11 +936,14 @@ export class BaileysStartupService extends ChannelStartupService {
     },
 
     'contacts.update': async (contacts: Partial<Contact>[]) => {
-      const deltas = contacts.map(contact => contactDelta(contact, this.instanceId)).filter(Boolean);
-      this.sendDataWebhook(Events.CONTACTS_UPDATE, deltas.map(delta => ({
-        ...delta.data,
-        ...(delta.pictureChanged ? { profilePictureChanged: true } : {}),
-      })));
+      const deltas = contacts.map((contact) => contactDelta(contact, this.instanceId)).filter(Boolean);
+      this.sendDataWebhook(
+        Events.CONTACTS_UPDATE,
+        deltas.map((delta) => ({
+          ...delta.data,
+          ...(delta.pictureChanged ? { profilePictureChanged: true } : {}),
+        })),
+      );
 
       // An absent imgUrl is not a deletion. 'changed' invalidates cached reads;
       // only an explicit null clears the persisted photo URL.
@@ -1217,366 +1229,356 @@ export class BaileysStartupService extends ChannelStartupService {
             if (!received?.key?.id || !received.key.remoteJid) continue;
             const replayKey = inboundReplayKey(received);
             if (replayKey && this.inboundReplay.has(replayKey)) continue;
-          if (
-            received?.messageStubParameters?.some?.((param) =>
-              [
-                'No matching sessions found for message',
-                'Bad MAC',
-                'failed to decrypt message',
-                'SessionError',
-                'Invalid PreKey ID',
-                'No session record',
-                'No session found to decrypt message',
-                'Message absent from node',
-              ].some((err) => param?.includes?.(err)),
-            )
-          ) {
-            this.logger.warn('Message ignored due to decryption or session failure');
-            continue;
-          }
-          const editedMessage =
-            received?.message?.protocolMessage || received?.message?.editedMessage?.message?.protocolMessage;
-
-          if (editedMessage) {
-            if (this.configService.get<Chatwoot>('CHATWOOT').ENABLED && this.localChatwoot?.enabled)
-              this.chatwootService.eventWhatsapp(
-                'messages.edit',
-                { instanceName: this.instance.name, instanceId: this.instance.id },
-                editedMessage,
-              );
-
-            await this.sendDataWebhook(Events.MESSAGES_EDITED, editedMessage);
-
-            if (received.key?.id && editedMessage.key?.id) {
-              await this.baileysCache.set(`protocol_${received.key.id}`, editedMessage.key.id, 60 * 60 * 24);
+            if (
+              received?.messageStubParameters?.some?.((param) =>
+                [
+                  'No matching sessions found for message',
+                  'Bad MAC',
+                  'failed to decrypt message',
+                  'SessionError',
+                  'Invalid PreKey ID',
+                  'No session record',
+                  'No session found to decrypt message',
+                  'Message absent from node',
+                ].some((err) => param?.includes?.(err)),
+              )
+            ) {
+              this.logger.warn('Message ignored due to decryption or session failure');
+              continue;
             }
+            const editedMessage =
+              received?.message?.protocolMessage || received?.message?.editedMessage?.message?.protocolMessage;
 
-            const oldMessage = await this.getMessage(editedMessage.key, true);
-            if ((oldMessage as any)?.id) {
-              await this.prismaRepository.message.update({
-                where: { id: (oldMessage as any).id },
-                data: {
-                  message: editedMessage.editedMessage as any,
-                  status: 'EDITED',
-                },
-              });
-              await this.prismaRepository.messageUpdate.create({
-                data: {
-                  fromMe: editedMessage.key.fromMe,
-                  keyId: editedMessage.key.id,
-                  remoteJid: editedMessage.key.remoteJid,
-                  status: 'EDITED',
-                  instanceId: this.instanceId,
-                  messageId: (oldMessage as any).id,
-                },
-              });
-            }
-          }
+            if (editedMessage) {
+              if (this.configService.get<Chatwoot>('CHATWOOT').ENABLED && this.localChatwoot?.enabled)
+                this.chatwootService.eventWhatsapp(
+                  'messages.edit',
+                  { instanceName: this.instance.name, instanceId: this.instance.id },
+                  editedMessage,
+                );
 
-          if (editedMessage && replayKey) this.inboundReplay.remember(replayKey);
-          if ((type !== 'notify' && type !== 'append') || editedMessage || !received?.message) {
-            continue;
-          }
+              await this.sendDataWebhook(Events.MESSAGES_EDITED, editedMessage);
 
-          if (Long.isLong(received.messageTimestamp)) {
-            received.messageTimestamp = received.messageTimestamp?.toNumber();
-          }
+              if (received.key?.id && editedMessage.key?.id) {
+                await this.baileysCache.set(`protocol_${received.key.id}`, editedMessage.key.id, 60 * 60 * 24);
+              }
 
-          const activityTimestamp = Number(received.messageTimestamp);
-          let engagementRecipient = received.key.remoteJid;
-          if (engagementRecipient?.endsWith('@lid')) {
-            engagementRecipient =
-              (await this.client.signalRepository.lidMapping.getPNForLID(engagementRecipient).catch(() => null)) ??
-              engagementRecipient;
-          }
-          await this.outboundSafety.recordActivity(
-            this.instanceId,
-            engagementRecipient ?? '',
-            Boolean(received.key.fromMe),
-            Number.isFinite(activityTimestamp) ? new Date(activityTimestamp * 1000) : new Date(),
-          );
-
-          if (settings?.groupsIgnore && received.key.remoteJid.includes('@g.us')) {
-            continue;
-          }
-
-          const existingChat = await this.prismaRepository.chat.findFirst({
-            where: { instanceId: this.instanceId, remoteJid: received.key.remoteJid },
-            select: { id: true, name: true },
-          });
-
-          if (
-            existingChat &&
-            received.pushName &&
-            existingChat.name !== received.pushName &&
-            received.pushName.trim().length > 0 &&
-            !received.key.fromMe &&
-            !received.key.remoteJid.includes('@g.us')
-          ) {
-            this.sendDataWebhook(Events.CHATS_UPSERT, [{ ...existingChat, name: received.pushName }]);
-            if (this.configService.get<Database>('DATABASE').SAVE_DATA.CHATS) {
-              try {
-                await this.prismaRepository.chat.update({
-                  where: { id: existingChat.id },
-                  data: { name: received.pushName },
+              const oldMessage = await this.getMessage(editedMessage.key, true);
+              if ((oldMessage as any)?.id) {
+                await this.prismaRepository.message.update({
+                  where: { id: (oldMessage as any).id },
+                  data: {
+                    message: editedMessage.editedMessage as any,
+                    status: 'EDITED',
+                  },
                 });
-              } catch {
-                console.log(`Chat insert record ignored: ${received.key.remoteJid} - ${this.instanceId}`);
+                await this.prismaRepository.messageUpdate.create({
+                  data: {
+                    fromMe: editedMessage.key.fromMe,
+                    keyId: editedMessage.key.id,
+                    remoteJid: editedMessage.key.remoteJid,
+                    status: 'EDITED',
+                    instanceId: this.instanceId,
+                    messageId: (oldMessage as any).id,
+                  },
+                });
               }
             }
-          }
 
-          const messageRaw = this.prepareMessage(received);
-
-          if (messageRaw.messageType === 'pollUpdateMessage') {
-            const pollCreationKey = messageRaw.message.pollUpdateMessage.pollCreationMessageKey;
-            const pollMessage = (await this.getMessage(pollCreationKey, true)) as proto.IWebMessageInfo;
-            const pollMessageSecret = (await this.getMessage(pollCreationKey)) as any;
-
-            if (pollMessage) {
-              const pollOptions =
-                (pollMessage.message as any).pollCreationMessage?.options ||
-                (pollMessage.message as any).pollCreationMessageV3?.options ||
-                [];
-              const pollVote = messageRaw.message.pollUpdateMessage.vote;
-
-              const voterJid = received.key.fromMe
-                ? this.instance.wuid
-                : received.key.participant || received.key.remoteJid;
-
-              let pollEncKey = pollMessageSecret?.messageContextInfo?.messageSecret;
-
-              let successfulVoterJid = voterJid;
-
-              if (typeof pollEncKey === 'string') {
-                pollEncKey = Buffer.from(pollEncKey, 'base64');
-              } else if (pollEncKey?.type === 'Buffer' && Array.isArray(pollEncKey.data)) {
-                pollEncKey = Buffer.from(pollEncKey.data);
-              }
-
-              if (Buffer.isBuffer(pollEncKey) && pollEncKey.length === 44) {
-                pollEncKey = Buffer.from(pollEncKey.toString('utf8'), 'base64');
-              }
-
-              if (pollVote.encPayload && pollEncKey) {
-                const creatorCandidates = [
-                  this.instance.wuid,
-                  this.client.user?.lid,
-                  pollMessage.key.participant,
-                  (pollMessage.key as any).participantAlt,
-                  pollMessage.key.remoteJid,
-                ];
-
-                const key = received.key as any;
-                const voterCandidates = [
-                  this.instance.wuid,
-                  this.client.user?.lid,
-                  key.participant,
-                  key.participantAlt,
-                  key.remoteJidAlt,
-                  key.remoteJid,
-                ];
-
-                const uniqueCreators = [
-                  ...new Set(creatorCandidates.filter(Boolean).map((id) => jidNormalizedUser(id))),
-                ];
-                const uniqueVoters = [...new Set(voterCandidates.filter(Boolean).map((id) => jidNormalizedUser(id)))];
-
-                let decryptedVote;
-
-                for (const creator of uniqueCreators) {
-                  for (const voter of uniqueVoters) {
-                    try {
-                      decryptedVote = decryptPollVote(pollVote, {
-                        pollCreatorJid: creator,
-                        pollMsgId: pollMessage.key.id,
-                        pollEncKey,
-                        voterJid: voter,
-                      } as any);
-                      if (decryptedVote) {
-                        successfulVoterJid = voter;
-                        break;
-                      }
-                    } catch {
-                      // Continue trying
-                    }
-                  }
-                  if (decryptedVote) break;
-                }
-
-                if (decryptedVote) {
-                  Object.assign(pollVote, decryptedVote);
-                }
-              }
-
-              const selectedOptions = pollVote?.selectedOptions || [];
-
-              const selectedOptionNames = pollOptions
-                .filter((option) => {
-                  const hash = createHash('sha256').update(option.optionName).digest();
-                  return selectedOptions.some((selected) => Buffer.compare(selected, hash) === 0);
-                })
-                .map((option) => option.optionName);
-
-              messageRaw.message.pollUpdateMessage.vote.selectedOptions = selectedOptionNames;
-
-              const pollUpdates = pollOptions.map((option) => ({
-                name: option.optionName,
-                voters: selectedOptionNames.includes(option.optionName) ? [successfulVoterJid] : [],
-              }));
-
-              messageRaw.pollUpdates = pollUpdates;
+            if (editedMessage && replayKey) this.inboundReplay.remember(replayKey);
+            if ((type !== 'notify' && type !== 'append') || editedMessage || !received?.message) {
+              continue;
             }
-          }
 
-          const isMedia =
-            received?.message?.imageMessage ||
-            received?.message?.videoMessage ||
-            received?.message?.stickerMessage ||
-            received?.message?.documentMessage ||
-            received?.message?.documentWithCaptionMessage ||
-            received?.message?.ptvMessage ||
-            received?.message?.audioMessage;
+            if (Long.isLong(received.messageTimestamp)) {
+              received.messageTimestamp = received.messageTimestamp?.toNumber();
+            }
 
-          const isVideo = received?.message?.videoMessage;
-
-          const publicationKind = statusKind(received);
-          if (statusReadEnabled(received, this.localSettings)) {
-            await this.client.readMessages([received.key]);
-          }
-
-          if (
-            this.configService.get<Chatwoot>('CHATWOOT').ENABLED &&
-            this.localChatwoot?.enabled &&
-            !publicationKind && !received.key.remoteJid?.includes('@broadcast')
-          ) {
-            const chatwootSentMessage = await this.chatwootService.eventWhatsapp(
-              Events.MESSAGES_UPSERT,
-              { instanceName: this.instance.name, instanceId: this.instanceId },
-              messageRaw,
+            const activityTimestamp = Number(received.messageTimestamp);
+            let engagementRecipient = received.key.remoteJid;
+            if (engagementRecipient?.endsWith('@lid')) {
+              engagementRecipient =
+                (await this.client.signalRepository.lidMapping.getPNForLID(engagementRecipient).catch(() => null)) ??
+                engagementRecipient;
+            }
+            await this.outboundSafety.recordActivity(
+              this.instanceId,
+              engagementRecipient ?? '',
+              Boolean(received.key.fromMe),
+              Number.isFinite(activityTimestamp) ? new Date(activityTimestamp * 1000) : new Date(),
             );
 
-            if (chatwootSentMessage?.id) {
-              messageRaw.chatwootMessageId = chatwootSentMessage.id;
-              messageRaw.chatwootInboxId = chatwootSentMessage.inbox_id;
-              messageRaw.chatwootConversationId = chatwootSentMessage.conversation_id;
+            if (settings?.groupsIgnore && received.key.remoteJid.includes('@g.us')) {
+              continue;
             }
-          }
 
-          if (this.configService.get<Openai>('OPENAI').ENABLED && received?.message?.audioMessage) {
-            const openAiDefaultSettings = await this.prismaRepository.openaiSetting.findFirst({
-              where: { instanceId: this.instanceId },
-              include: { OpenaiCreds: true },
+            const existingChat = await this.prismaRepository.chat.findFirst({
+              where: { instanceId: this.instanceId, remoteJid: received.key.remoteJid },
+              select: { id: true, name: true },
             });
 
-            if (openAiDefaultSettings && openAiDefaultSettings.openaiCredsId && openAiDefaultSettings.speechToText) {
-              messageRaw.message.speechToText = `[audio] ${await this.openaiService.speechToText(received, this)}`;
+            if (
+              existingChat &&
+              received.pushName &&
+              existingChat.name !== received.pushName &&
+              received.pushName.trim().length > 0 &&
+              !received.key.fromMe &&
+              !received.key.remoteJid.includes('@g.us')
+            ) {
+              this.sendDataWebhook(Events.CHATS_UPSERT, [{ ...existingChat, name: received.pushName }]);
+              if (this.configService.get<Database>('DATABASE').SAVE_DATA.CHATS) {
+                try {
+                  await this.prismaRepository.chat.update({
+                    where: { id: existingChat.id },
+                    data: { name: received.pushName },
+                  });
+                } catch {
+                  console.log(`Chat insert record ignored: ${received.key.remoteJid} - ${this.instanceId}`);
+                }
+              }
             }
-          }
 
-          if (this.configService.get<Database>('DATABASE').SAVE_DATA.NEW_MESSAGE) {
-            // eslint-disable-next-line @typescript-eslint/no-unused-vars
-            const { pollUpdates, ...messageData } = messageRaw;
-            const msg = await this.persistArchivedMessage(messageData, 'WHATSAPP_EVENT');
+            const messageRaw = this.prepareMessage(received);
 
-            const { remoteJid } = received.key;
-            const timestamp = msg.messageTimestamp;
-            const fromMe = received.key.fromMe.toString();
-            const messageKey = `${remoteJid}_${timestamp}_${fromMe}`;
+            if (messageRaw.messageType === 'pollUpdateMessage') {
+              const pollCreationKey = messageRaw.message.pollUpdateMessage.pollCreationMessageKey;
+              const pollMessage = (await this.getMessage(pollCreationKey, true)) as proto.IWebMessageInfo;
+              const pollMessageSecret = (await this.getMessage(pollCreationKey)) as any;
 
-            const cachedTimestamp = await this.baileysCache.get(messageKey);
+              if (pollMessage) {
+                const pollOptions =
+                  (pollMessage.message as any).pollCreationMessage?.options ||
+                  (pollMessage.message as any).pollCreationMessageV3?.options ||
+                  [];
+                const pollVote = messageRaw.message.pollUpdateMessage.vote;
 
-            if (!cachedTimestamp) {
-              if (!received.key.fromMe) {
-                if (msg.status === status[3]) {
-                  this.logger.log(`Update not read messages ${remoteJid}`);
-                  await this.updateChatUnreadMessages(remoteJid);
-                } else if (msg.status === status[4]) {
+                const voterJid = received.key.fromMe
+                  ? this.instance.wuid
+                  : received.key.participant || received.key.remoteJid;
+
+                let pollEncKey = pollMessageSecret?.messageContextInfo?.messageSecret;
+
+                let successfulVoterJid = voterJid;
+
+                if (typeof pollEncKey === 'string') {
+                  pollEncKey = Buffer.from(pollEncKey, 'base64');
+                } else if (pollEncKey?.type === 'Buffer' && Array.isArray(pollEncKey.data)) {
+                  pollEncKey = Buffer.from(pollEncKey.data);
+                }
+
+                if (Buffer.isBuffer(pollEncKey) && pollEncKey.length === 44) {
+                  pollEncKey = Buffer.from(pollEncKey.toString('utf8'), 'base64');
+                }
+
+                if (pollVote.encPayload && pollEncKey) {
+                  const creatorCandidates = [
+                    this.instance.wuid,
+                    this.client.user?.lid,
+                    pollMessage.key.participant,
+                    (pollMessage.key as any).participantAlt,
+                    pollMessage.key.remoteJid,
+                  ];
+
+                  const key = received.key as any;
+                  const voterCandidates = [
+                    this.instance.wuid,
+                    this.client.user?.lid,
+                    key.participant,
+                    key.participantAlt,
+                    key.remoteJidAlt,
+                    key.remoteJid,
+                  ];
+
+                  const uniqueCreators = [
+                    ...new Set(creatorCandidates.filter(Boolean).map((id) => jidNormalizedUser(id))),
+                  ];
+                  const uniqueVoters = [...new Set(voterCandidates.filter(Boolean).map((id) => jidNormalizedUser(id)))];
+
+                  let decryptedVote;
+
+                  for (const creator of uniqueCreators) {
+                    for (const voter of uniqueVoters) {
+                      try {
+                        decryptedVote = decryptPollVote(pollVote, {
+                          pollCreatorJid: creator,
+                          pollMsgId: pollMessage.key.id,
+                          pollEncKey,
+                          voterJid: voter,
+                        } as any);
+                        if (decryptedVote) {
+                          successfulVoterJid = voter;
+                          break;
+                        }
+                      } catch {
+                        // Continue trying
+                      }
+                    }
+                    if (decryptedVote) break;
+                  }
+
+                  if (decryptedVote) {
+                    Object.assign(pollVote, decryptedVote);
+                  }
+                }
+
+                const selectedOptions = pollVote?.selectedOptions || [];
+
+                const selectedOptionNames = pollOptions
+                  .filter((option) => {
+                    const hash = createHash('sha256').update(option.optionName).digest();
+                    return selectedOptions.some((selected) => Buffer.compare(selected, hash) === 0);
+                  })
+                  .map((option) => option.optionName);
+
+                messageRaw.message.pollUpdateMessage.vote.selectedOptions = selectedOptionNames;
+
+                const pollUpdates = pollOptions.map((option) => ({
+                  name: option.optionName,
+                  voters: selectedOptionNames.includes(option.optionName) ? [successfulVoterJid] : [],
+                }));
+
+                messageRaw.pollUpdates = pollUpdates;
+              }
+            }
+
+            const isMedia =
+              received?.message?.imageMessage ||
+              received?.message?.videoMessage ||
+              received?.message?.stickerMessage ||
+              received?.message?.documentMessage ||
+              received?.message?.documentWithCaptionMessage ||
+              received?.message?.ptvMessage ||
+              received?.message?.audioMessage;
+
+            const isVideo = received?.message?.videoMessage;
+
+            const publicationKind = statusKind(received);
+            if (statusReadEnabled(received, this.localSettings)) {
+              await this.client.readMessages([received.key]);
+            }
+
+            if (
+              this.configService.get<Chatwoot>('CHATWOOT').ENABLED &&
+              this.localChatwoot?.enabled &&
+              !publicationKind &&
+              !received.key.remoteJid?.includes('@broadcast')
+            ) {
+              const chatwootSentMessage = await this.chatwootService.eventWhatsapp(
+                Events.MESSAGES_UPSERT,
+                { instanceName: this.instance.name, instanceId: this.instanceId },
+                messageRaw,
+              );
+
+              if (chatwootSentMessage?.id) {
+                messageRaw.chatwootMessageId = chatwootSentMessage.id;
+                messageRaw.chatwootInboxId = chatwootSentMessage.inbox_id;
+                messageRaw.chatwootConversationId = chatwootSentMessage.conversation_id;
+              }
+            }
+
+            if (this.configService.get<Openai>('OPENAI').ENABLED && received?.message?.audioMessage) {
+              const openAiDefaultSettings = await this.prismaRepository.openaiSetting.findFirst({
+                where: { instanceId: this.instanceId },
+                include: { OpenaiCreds: true },
+              });
+
+              if (openAiDefaultSettings && openAiDefaultSettings.openaiCredsId && openAiDefaultSettings.speechToText) {
+                messageRaw.message.speechToText = `[audio] ${await this.openaiService.speechToText(received, this)}`;
+              }
+            }
+
+            if (this.configService.get<Database>('DATABASE').SAVE_DATA.NEW_MESSAGE) {
+              // eslint-disable-next-line @typescript-eslint/no-unused-vars
+              const { pollUpdates, ...messageData } = messageRaw;
+              const msg = await this.persistArchivedMessage(messageData, 'WHATSAPP_EVENT');
+
+              const { remoteJid } = received.key;
+              const timestamp = msg.messageTimestamp;
+              const fromMe = received.key.fromMe.toString();
+              const messageKey = `${remoteJid}_${timestamp}_${fromMe}`;
+
+              const cachedTimestamp = await this.baileysCache.get(messageKey);
+
+              if (!cachedTimestamp) {
+                if (!received.key.fromMe) {
+                  if (msg.status === status[3]) {
+                    this.logger.log(`Update not read messages ${remoteJid}`);
+                    await this.updateChatUnreadMessages(remoteJid);
+                  } else if (msg.status === status[4]) {
+                    this.logger.log(`Update readed messages ${remoteJid} - ${timestamp}`);
+                    await this.updateMessagesReadedByTimestamp(remoteJid, timestamp);
+                  }
+                } else {
+                  // is send message by me
                   this.logger.log(`Update readed messages ${remoteJid} - ${timestamp}`);
                   await this.updateMessagesReadedByTimestamp(remoteJid, timestamp);
                 }
+
+                await this.baileysCache.set(messageKey, true, this.MESSAGE_CACHE_TTL_SECONDS);
               } else {
-                // is send message by me
-                this.logger.log(`Update readed messages ${remoteJid} - ${timestamp}`);
-                await this.updateMessagesReadedByTimestamp(remoteJid, timestamp);
+                this.logger.info(`Update readed messages duplicated ignored [avoid deadlock]: ${messageKey}`);
               }
 
-              await this.baileysCache.set(messageKey, true, this.MESSAGE_CACHE_TTL_SECONDS);
-            } else {
-              this.logger.info(`Update readed messages duplicated ignored [avoid deadlock]: ${messageKey}`);
-            }
-
-            if (isMedia) {
-              if (this.configService.get<S3>('S3').ENABLE) {
-                try {
-                  if (isVideo && !this.configService.get<S3>('S3').SAVE_VIDEO) {
-                    this.logger.warn('Video upload is disabled. Skipping video upload.');
-                    // Skip video upload by returning early from this block
-                    return;
-                  }
-
-                  const message: any = received;
-
-                  // Confirm that the message contains actual media content.
-                  const hasRealMedia = this.hasValidMediaContent(message);
-
-                  if (!hasRealMedia) {
-                    this.logger.warn('Message detected as media but contains no valid media content');
-                  } else {
-                    const media = await this.getBase64FromMediaMessage({ message }, true);
-
-                    if (!media) {
-                      this.logger.verbose('No valid media to upload (messageContextInfo only), skipping MinIO');
+              if (isMedia) {
+                if (this.configService.get<S3>('S3').ENABLE) {
+                  try {
+                    if (isVideo && !this.configService.get<S3>('S3').SAVE_VIDEO) {
+                      this.logger.warn('Video upload is disabled. Skipping video upload.');
+                      // Skip video upload by returning early from this block
                       return;
                     }
 
-                    const { buffer, mediaType, fileName, size } = media;
-                    const mimetype = mimeTypes.lookup(fileName).toString();
-                    const fullName = join(
-                      `${this.instance.id}`,
-                      received.key.remoteJid,
-                      mediaType,
-                      `${Date.now()}_${fileName}`,
-                    );
-                    await s3Service.uploadFile(fullName, buffer, size.fileLength?.low, { 'Content-Type': mimetype });
+                    const message: any = received;
 
-                    await this.prismaRepository.media.create({
-                      data: {
-                        messageId: msg.id,
-                        instanceId: this.instanceId,
-                        type: mediaType,
-                        fileName: fullName,
-                        mimetype,
-                      },
-                    });
+                    // Confirm that the message contains actual media content.
+                    const hasRealMedia = this.hasValidMediaContent(message);
 
-                    const mediaUrl = await s3Service.getObjectUrl(fullName);
+                    if (!hasRealMedia) {
+                      this.logger.warn('Message detected as media but contains no valid media content');
+                    } else {
+                      const media = await this.getBase64FromMediaMessage({ message }, true);
 
-                    messageRaw.message.mediaUrl = mediaUrl;
+                      if (!media) {
+                        this.logger.verbose('No valid media to upload (messageContextInfo only), skipping MinIO');
+                        return;
+                      }
 
-                    await this.prismaRepository.message.update({ where: { id: msg.id }, data: messageRaw });
+                      const { buffer, mediaType, fileName, size } = media;
+                      const mimetype = mimeTypes.lookup(fileName).toString();
+                      const fullName = join(
+                        `${this.instance.id}`,
+                        received.key.remoteJid,
+                        mediaType,
+                        `${Date.now()}_${fileName}`,
+                      );
+                      await s3Service.uploadFile(fullName, buffer, size.fileLength?.low, { 'Content-Type': mimetype });
+
+                      await this.prismaRepository.media.create({
+                        data: {
+                          messageId: msg.id,
+                          instanceId: this.instanceId,
+                          type: mediaType,
+                          fileName: fullName,
+                          mimetype,
+                        },
+                      });
+
+                      const mediaUrl = await s3Service.getObjectUrl(fullName);
+
+                      messageRaw.message.mediaUrl = mediaUrl;
+
+                      await this.prismaRepository.message.update({ where: { id: msg.id }, data: messageRaw });
+                    }
+                  } catch (error) {
+                    this.logger.error(['Error on upload file to minio', error?.message, error?.stack]);
                   }
-                } catch (error) {
-                  this.logger.error(['Error on upload file to minio', error?.message, error?.stack]);
                 }
               }
             }
-          }
 
-          if (this.localWebhook.enabled) {
-            if (isMedia && this.localWebhook.webhookBase64) {
-              try {
-                const buffer = await downloadMediaMessage(
-                  { key: received.key, message: received?.message },
-                  'buffer',
-                  {},
-                  { logger: P({ level: 'error' }) as any, reuploadRequest: this.client.updateMediaMessage },
-                );
-
-                if (buffer) {
-                  messageRaw.message.base64 = buffer.toString('base64');
-                } else {
-                  // retry to download media
+            if (this.localWebhook.enabled) {
+              if (isMedia && this.localWebhook.webhookBase64) {
+                try {
                   const buffer = await downloadMediaMessage(
                     { key: received.key, message: received?.message },
                     'buffer',
@@ -1586,104 +1588,117 @@ export class BaileysStartupService extends ChannelStartupService {
 
                   if (buffer) {
                     messageRaw.message.base64 = buffer.toString('base64');
+                  } else {
+                    // retry to download media
+                    const buffer = await downloadMediaMessage(
+                      { key: received.key, message: received?.message },
+                      'buffer',
+                      {},
+                      { logger: P({ level: 'error' }) as any, reuploadRequest: this.client.updateMediaMessage },
+                    );
+
+                    if (buffer) {
+                      messageRaw.message.base64 = buffer.toString('base64');
+                    }
                   }
+                } catch (error) {
+                  this.logger.error(['Error converting media to base64', error?.message]);
                 }
-              } catch (error) {
-                this.logger.error(['Error converting media to base64', error?.message]);
               }
             }
-          }
 
-          this.logger.verbose(`Received message type=${messageRaw.messageType ?? 'unknown'}`);
+            this.logger.verbose(`Received message type=${messageRaw.messageType ?? 'unknown'}`);
 
-          sendTelemetry(`received.message.${messageRaw.messageType ?? 'unknown'}`);
-          if (messageRaw.key.remoteJid?.includes('@lid') && messageRaw.key.remoteJidAlt) {
-            messageRaw.key.remoteJid = messageRaw.key.remoteJidAlt;
-          }
+            sendTelemetry(`received.message.${messageRaw.messageType ?? 'unknown'}`);
+            if (messageRaw.key.remoteJid?.includes('@lid') && messageRaw.key.remoteJidAlt) {
+              messageRaw.key.remoteJid = messageRaw.key.remoteJidAlt;
+            }
 
-          const interactiveResponse = getInteractiveResponse(received);
-          await this.sendDataWebhook(Events.MESSAGES_UPSERT, {
-            ...messageRaw,
-            ...(publicationKind ? { statusKind: publicationKind, isGroupStatus: publicationKind === 'group' } : {}),
-            ...(interactiveResponse ? { interactiveResponse } : {}),
-          });
-          if (replayKey) this.inboundReplay.remember(replayKey);
-          if (publicationKind) continue;
+            const interactiveResponse = getInteractiveResponse(received);
+            await this.sendDataWebhook(Events.MESSAGES_UPSERT, {
+              ...messageRaw,
+              ...(publicationKind ? { statusKind: publicationKind, isGroupStatus: publicationKind === 'group' } : {}),
+              ...(interactiveResponse ? { interactiveResponse } : {}),
+            });
+            if (replayKey) this.inboundReplay.remember(replayKey);
+            if (publicationKind) continue;
 
-          await chatbotController.emit({
-            instance: { instanceName: this.instance.name, instanceId: this.instanceId },
-            remoteJid: messageRaw.key.remoteJid,
-            msg: messageRaw,
-            pushName: messageRaw.pushName,
-          });
+            await chatbotController.emit({
+              instance: { instanceName: this.instance.name, instanceId: this.instanceId },
+              remoteJid: messageRaw.key.remoteJid,
+              msg: messageRaw,
+              pushName: messageRaw.pushName,
+            });
 
-          const contact = await this.prismaRepository.contact.findFirst({
-            where: { remoteJid: received.key.remoteJid, instanceId: this.instanceId },
-          });
+            const contact = await this.prismaRepository.contact.findFirst({
+              where: { remoteJid: received.key.remoteJid, instanceId: this.instanceId },
+            });
 
-          const contactRaw: {
-            remoteJid: string;
-            pushName: string;
-            profilePicUrl?: string;
-            instanceId: string;
-          } = {
-            remoteJid: received.key.remoteJid,
-            pushName: received.key.fromMe ? '' : received.key.fromMe == null ? '' : received.pushName,
-            instanceId: this.instanceId,
-          };
+            const contactRaw: {
+              remoteJid: string;
+              pushName: string;
+              profilePicUrl?: string;
+              instanceId: string;
+            } = {
+              remoteJid: received.key.remoteJid,
+              pushName: received.key.fromMe ? '' : received.key.fromMe == null ? '' : received.pushName,
+              instanceId: this.instanceId,
+            };
 
-          if (contactRaw.remoteJid === 'status@broadcast') {
-            continue;
-          }
+            if (contactRaw.remoteJid === 'status@broadcast') {
+              continue;
+            }
 
-          if (contactRaw.remoteJid.includes('@s.whatsapp') || contactRaw.remoteJid.includes('@lid')) {
-            await saveOnWhatsappCache(
-              [
-                {
-                  remoteJid:
-                    messageRaw.key.addressingMode === 'lid' ? messageRaw.key.remoteJidAlt : messageRaw.key.remoteJid,
-                  remoteJidAlt: messageRaw.key.remoteJidAlt,
-                  lid:
-                    messageRaw.key.addressingMode === 'lid'
-                      ? messageRaw.key.remoteJid
-                      : messageRaw.key.remoteJidAlt?.endsWith('@lid')
-                        ? messageRaw.key.remoteJidAlt
-                        : null,
-                },
-              ],
-              this.instanceId,
-            );
-          }
-
-          if (contact) {
-            this.sendDataWebhook(Events.CONTACTS_UPDATE, contactRaw);
-
-            if (this.configService.get<Chatwoot>('CHATWOOT').ENABLED && this.localChatwoot?.enabled) {
-              await this.chatwootService.eventWhatsapp(
-                Events.CONTACTS_UPDATE,
-                { instanceName: this.instance.name, instanceId: this.instanceId },
-                contactRaw,
+            if (contactRaw.remoteJid.includes('@s.whatsapp') || contactRaw.remoteJid.includes('@lid')) {
+              await saveOnWhatsappCache(
+                [
+                  {
+                    remoteJid:
+                      messageRaw.key.addressingMode === 'lid' ? messageRaw.key.remoteJidAlt : messageRaw.key.remoteJid,
+                    remoteJidAlt: messageRaw.key.remoteJidAlt,
+                    lid:
+                      messageRaw.key.addressingMode === 'lid'
+                        ? messageRaw.key.remoteJid
+                        : messageRaw.key.remoteJidAlt?.endsWith('@lid')
+                          ? messageRaw.key.remoteJidAlt
+                          : null,
+                  },
+                ],
+                this.instanceId,
               );
             }
+
+            if (contact) {
+              this.sendDataWebhook(Events.CONTACTS_UPDATE, contactRaw);
+
+              if (this.configService.get<Chatwoot>('CHATWOOT').ENABLED && this.localChatwoot?.enabled) {
+                await this.chatwootService.eventWhatsapp(
+                  Events.CONTACTS_UPDATE,
+                  { instanceName: this.instance.name, instanceId: this.instanceId },
+                  contactRaw,
+                );
+              }
+
+              if (this.configService.get<Database>('DATABASE').SAVE_DATA.CONTACTS)
+                await this.prismaRepository.contact.upsert({
+                  where: {
+                    remoteJid_instanceId: { remoteJid: contactRaw.remoteJid, instanceId: contactRaw.instanceId },
+                  },
+                  create: contactRaw,
+                  update: contactRaw,
+                });
+
+              continue;
+            }
+
+            this.sendDataWebhook(Events.CONTACTS_UPSERT, contactRaw);
 
             if (this.configService.get<Database>('DATABASE').SAVE_DATA.CONTACTS)
               await this.prismaRepository.contact.upsert({
                 where: { remoteJid_instanceId: { remoteJid: contactRaw.remoteJid, instanceId: contactRaw.instanceId } },
-                create: contactRaw,
                 update: contactRaw,
+                create: contactRaw,
               });
-
-            continue;
-          }
-
-          this.sendDataWebhook(Events.CONTACTS_UPSERT, contactRaw);
-
-          if (this.configService.get<Database>('DATABASE').SAVE_DATA.CONTACTS)
-            await this.prismaRepository.contact.upsert({
-              where: { remoteJid_instanceId: { remoteJid: contactRaw.remoteJid, instanceId: contactRaw.instanceId } },
-              update: contactRaw,
-              create: contactRaw,
-            });
           } catch {
             // A malformed/failed item must not suppress the rest of an offline batch.
             this.logger.warn('WhatsApp inbound item failed; continuing remaining batch');
@@ -2218,7 +2233,15 @@ export class BaileysStartupService extends ChannelStartupService {
                 // An empty label explicitly removes the tag. Invalidate instead of retaining old metadata.
                 if (tag.groupId && isJidGroup(tag.groupId)) {
                   await groupMetadataCache.delete(scopedGroupCacheKey(this.instanceId, tag.groupId));
-                  await localReadService.invalidate(this.instanceId, ['groupMetadata', 'communityMetadata', 'groupFetchAllParticipating', 'communityFetchAllParticipating', 'group.findGroupInfos', 'group.fetchAllGroups', 'group.participants']);
+                  await localReadService.invalidate(this.instanceId, [
+                    'groupMetadata',
+                    'communityMetadata',
+                    'groupFetchAllParticipating',
+                    'communityFetchAllParticipating',
+                    'group.findGroupInfos',
+                    'group.fetchAllGroups',
+                    'group.participants',
+                  ]);
                 }
               }
             }
@@ -2451,18 +2474,26 @@ export class BaileysStartupService extends ChannelStartupService {
 
   private sendBaileysMessage(...args: Parameters<WASocket['sendMessage']>) {
     const socket = this.client;
-    return this.nativeSendGate.run(() => {
-      if (socket !== this.client || this.endSession) throw new Error('Socket changed before send');
-      return socket.sendMessage(...args);
-    }, this.sendDeadlineMs(), this.instanceMinimumGapMs());
+    return this.nativeSendGate.run(
+      () => {
+        if (socket !== this.client || this.endSession) throw new Error('Socket changed before send');
+        return socket.sendMessage(...args);
+      },
+      this.sendDeadlineMs(),
+      this.instanceMinimumGapMs(),
+    );
   }
 
   private relayBaileysMessage(...args: Parameters<WASocket['relayMessage']>) {
     const socket = this.client;
-    return this.nativeSendGate.run(() => {
-      if (socket !== this.client || this.endSession) throw new Error('Socket changed before relay');
-      return socket.relayMessage(...args);
-    }, this.sendDeadlineMs(), this.instanceMinimumGapMs());
+    return this.nativeSendGate.run(
+      () => {
+        if (socket !== this.client || this.endSession) throw new Error('Socket changed before relay');
+        return socket.relayMessage(...args);
+      },
+      this.sendDeadlineMs(),
+      this.instanceMinimumGapMs(),
+    );
   }
 
   private async sendMessage(
@@ -2617,7 +2648,6 @@ export class BaileysStartupService extends ChannelStartupService {
               messageId: msgId,
             } as unknown as MiscMessageGenerationOptions,
           );
-
         } catch {
           throw new DeliveryUnknownError();
         }
@@ -2921,14 +2951,17 @@ export class BaileysStartupService extends ChannelStartupService {
     } catch (error) {
       if (!deliveryRecorded) {
         try {
-          if (error instanceof DeliveryUnknownError) await this.outboundSafety.uncertain(this.instanceId, safety.auditId);
+          if (error instanceof DeliveryUnknownError)
+            await this.outboundSafety.uncertain(this.instanceId, safety.auditId);
           else await this.outboundSafety.failed(this.instanceId, safety.auditId, error?.message ?? error?.toString());
         } catch (auditError) {
           this.logger.warn(['Could not update failed outbound delivery audit', auditError?.message]);
         }
       }
-      if (error instanceof DeliveryUnknownError) throw new BadRequestException({ code: DELIVERY_UNKNOWN, message: error.message, retryable: false });
-      if (error instanceof SendBusyError) throw new TooManyRequestsException({ code: error.code, retryAfterSeconds: 1, message: error.message });
+      if (error instanceof DeliveryUnknownError)
+        throw new BadRequestException({ code: DELIVERY_UNKNOWN, message: error.message, retryable: false });
+      if (error instanceof SendBusyError)
+        throw new TooManyRequestsException({ code: error.code, retryAfterSeconds: 1, message: error.message });
       this.logger.error(error);
       throw new BadRequestException(error.toString());
     }
@@ -2951,7 +2984,12 @@ export class BaileysStartupService extends ChannelStartupService {
   private async sendRawBaileysMessageWithSafety(sender: string, message: AnyMessageContent, options?: any) {
     if (typeof sender !== 'string' || sender.length === 0) throw new BadRequestException('A recipient JID is required');
     const recipient = sender.toLowerCase();
-    validateStatusOptions(recipient, message, options, process.env.EVOLUTION_NATIVE_STATUS === 'true' && BAILEYS_VERSION === '7.2.0');
+    validateStatusOptions(
+      recipient,
+      message,
+      options,
+      process.env.EVOLUTION_NATIVE_STATUS === 'true' && BAILEYS_VERSION === '7.2.0',
+    );
     const linked = isLinkedMedia(message);
     const newsletter = isJidNewsletter(recipient);
     let channelMutation = false;
@@ -2962,8 +3000,13 @@ export class BaileysStartupService extends ChannelStartupService {
         throw new BadRequestException('Local message archive required for linked media');
       const association = validateLinkedMedia(recipient, message);
       if (association) {
-        const row = await this.prismaRepository.message.findUnique({ where: { instanceId_waMessageId: { instanceId: this.instanceId, waMessageId: association.id } } });
-        message = { ...message, association: canonicalMediaParent(row, this.instanceId, recipient, association) } as AnyMessageContent;
+        const row = await this.prismaRepository.message.findUnique({
+          where: { instanceId_waMessageId: { instanceId: this.instanceId, waMessageId: association.id } },
+        });
+        message = {
+          ...message,
+          association: canonicalMediaParent(row, this.instanceId, recipient, association),
+        } as AnyMessageContent;
       }
     }
     if (newsletter) {
@@ -2973,11 +3016,16 @@ export class BaileysStartupService extends ChannelStartupService {
       const metadata: any = await this.client.newsletterMetadata('jid', recipient);
       const role = metadata?.viewer_metadata?.role;
       const self = [this.client.user?.id, (this.client.user as any)?.lid].filter(Boolean).map(jidNormalizedUser);
-      if (metadata?.id !== recipient || (!['OWNER', 'ADMIN'].includes(role) && !(metadata.owner && self.includes(jidNormalizedUser(metadata.owner)))))
+      if (
+        metadata?.id !== recipient ||
+        (!['OWNER', 'ADMIN'].includes(role) && !(metadata.owner && self.includes(jidNormalizedUser(metadata.owner))))
+      )
         throw new BadRequestException('Channel publishing authority could not be verified');
       const mutation = newsletterMutationKey(recipient, message);
       if (mutation) {
-        const row = await this.prismaRepository.message.findUnique({ where: { instanceId_waMessageId: { instanceId: this.instanceId, waMessageId: mutation.id } } });
+        const row = await this.prismaRepository.message.findUnique({
+          where: { instanceId_waMessageId: { instanceId: this.instanceId, waMessageId: mutation.id } },
+        });
         const key = canonicalNewsletterKey(row, this.instanceId, recipient, mutation.id);
         message = { ...message, ...((message as any).delete ? { delete: key } : { edit: key }) } as AnyMessageContent;
         channelMutation = true;
@@ -2999,8 +3047,9 @@ export class BaileysStartupService extends ChannelStartupService {
 
     let delivered = false;
     try {
-      if (newsletter) { if (safety.delayMs > 0) await delay(safety.delayMs); }
-      else await this.applyOutboundPresence(recipient, safety.delayMs, safety.presence);
+      if (newsletter) {
+        if (safety.delayMs > 0) await delay(safety.delayMs);
+      } else await this.applyOutboundPresence(recipient, safety.delayMs, safety.presence);
       const result = await this.sendBaileysMessage(recipient, message, options);
       delivered = true;
       try {
@@ -3011,8 +3060,11 @@ export class BaileysStartupService extends ChannelStartupService {
       if ((linked || (newsletter && !channelMutation)) && result?.key?.id) {
         const raw = this.prepareMessage(result);
         if (this.configService.get<Database>('DATABASE').SAVE_DATA.NEW_MESSAGE) {
-          try { await this.persistArchivedMessage(raw, 'LOCAL_OUTBOUND'); }
-          catch { this.logger.warn('Native publication sent but archive write failed; do not retry automatically'); }
+          try {
+            await this.persistArchivedMessage(raw, 'LOCAL_OUTBOUND');
+          } catch {
+            this.logger.warn('Native publication sent but archive write failed; do not retry automatically');
+          }
         }
         await this.sendDataWebhook(Events.SEND_MESSAGE, raw);
       }
@@ -3020,7 +3072,8 @@ export class BaileysStartupService extends ChannelStartupService {
     } catch (error) {
       if (!delivered) {
         try {
-          if (error instanceof DeliveryUnknownError) await this.outboundSafety.uncertain(this.instanceId, safety.auditId);
+          if (error instanceof DeliveryUnknownError)
+            await this.outboundSafety.uncertain(this.instanceId, safety.auditId);
           else await this.outboundSafety.failed(this.instanceId, safety.auditId, error?.message ?? error?.toString());
         } catch (auditError) {
           this.logger.warn(['Could not update failed raw Baileys delivery audit', auditError?.message]);
@@ -3232,7 +3285,9 @@ export class BaileysStartupService extends ChannelStartupService {
           await this.outboundMessageQueue.fail(
             queued.id,
             error?.message ?? error?.toString() ?? 'Queue send failed',
-            (Array.isArray(error?.message) && error.message[0]?.code === DELIVERY_UNKNOWN) ? DELIVERY_UNKNOWN : safetyError?.code ?? 'delivery_failed',
+            Array.isArray(error?.message) && error.message[0]?.code === DELIVERY_UNKNOWN
+              ? DELIVERY_UNKNOWN
+              : (safetyError?.code ?? 'delivery_failed'),
           );
           this.logger.error([`Outbound queue item ${queued.id} failed`, error?.message ?? error]);
         }
@@ -3394,7 +3449,10 @@ export class BaileysStartupService extends ChannelStartupService {
         {
           [type]: mediaInput,
         } as any,
-        { upload: this.client.waUploadToServer, mediaUploadTimeoutMs: nativeMediaIdleTimeout(this.sendDeadlineMs()) } as any,
+        {
+          upload: this.client.waUploadToServer,
+          mediaUploadTimeoutMs: nativeMediaIdleTimeout(this.sendDeadlineMs()),
+        } as any,
       );
 
       const mediaType = mediaMessage.mediatype + 'Message';
@@ -3927,8 +3985,12 @@ export class BaileysStartupService extends ChannelStartupService {
   public async buttonMessage(data: SendButtonsDto) {
     if (process.env.EVOLUTION_NATIVE_INTERACTIVE === 'true') {
       return this.sendMessageWithTyping(data.number, nativeButtons(data) as any, {
-        delay: data.delay, presence: 'composing', quoted: data.quoted,
-        mentioned: data.mentioned, mentionsEveryOne: data.mentionsEveryOne, settingsTemplateId: data.settingsTemplateId,
+        delay: data.delay,
+        presence: 'composing',
+        quoted: data.quoted,
+        mentioned: data.mentioned,
+        mentionsEveryOne: data.mentionsEveryOne,
+        settingsTemplateId: data.settingsTemplateId,
       });
     }
     if (data.buttons.length === 0) {
@@ -4059,8 +4121,12 @@ export class BaileysStartupService extends ChannelStartupService {
   public async listMessage(data: SendListDto) {
     if (process.env.EVOLUTION_NATIVE_INTERACTIVE === 'true') {
       return this.sendMessageWithTyping(data.number, nativeList(data) as any, {
-        delay: data.delay, presence: 'composing', quoted: data.quoted,
-        mentioned: data.mentioned, mentionsEveryOne: data.mentionsEveryOne, settingsTemplateId: data.settingsTemplateId,
+        delay: data.delay,
+        presence: 'composing',
+        quoted: data.quoted,
+        mentioned: data.mentioned,
+        mentionsEveryOne: data.mentionsEveryOne,
+        settingsTemplateId: data.settingsTemplateId,
       });
     }
     return await this.sendMessageWithTyping(
@@ -4692,7 +4758,7 @@ export class BaileysStartupService extends ChannelStartupService {
       const convertToMp4 = data?.convertToMp4 ?? false;
 
       if (!m?.key?.id) throw new BadRequestException('Message key is required');
-      const archived = getBuffer ? undefined : await this.getMessage(m.key, true, true) as proto.IWebMessageInfo;
+      const archived = getBuffer ? undefined : ((await this.getMessage(m.key, true, true)) as proto.IWebMessageInfo);
       const trusted = Boolean(getBuffer && m.message) || Boolean(archived);
       // Raw client payloads may still be downloaded but cannot request a peer reupload.
       const source = archived ?? (m.message ? m : undefined);
@@ -4750,21 +4816,25 @@ export class BaileysStartupService extends ChannelStartupService {
       if (selectedMedia?.mediaKey != null) selectedMedia.mediaKey = hydrateMediaBytes(selectedMedia.mediaKey);
       const socket = this.client;
       let requestedReupload = false;
-      const buffer = await boundedMediaRead(() => downloadMediaMessage(
-        { key: msg.key, message: msg.message },
-        'buffer',
-        {},
-        trusted ? {
-          logger: P({ level: 'silent' }) as any,
-          reuploadRequest: async (message) => {
-            if (requestedReupload || socket !== this.client || this.endSession) {
-              throw new Error('Media reupload unavailable');
-            }
-            requestedReupload = true;
-            return socket.updateMediaMessage(message);
-          },
-        } : undefined,
-      ));
+      const buffer = await boundedMediaRead(() =>
+        downloadMediaMessage(
+          { key: msg.key, message: msg.message },
+          'buffer',
+          {},
+          trusted
+            ? {
+                logger: P({ level: 'silent' }) as any,
+                reuploadRequest: async (message) => {
+                  if (requestedReupload || socket !== this.client || this.endSession) {
+                    throw new Error('Media reupload unavailable');
+                  }
+                  requestedReupload = true;
+                  return socket.updateMediaMessage(message);
+                },
+              }
+            : undefined,
+        ),
+      );
       const typeMessage = getContentType(msg.message);
 
       const ext = mimeTypes.extension(mediaMessage?.['mimetype']);
@@ -5127,7 +5197,10 @@ export class BaileysStartupService extends ChannelStartupService {
 
       if ((cacheConf?.REDIS?.ENABLED && cacheConf?.REDIS?.URI !== '') || cacheConf?.LOCAL?.ENABLED) {
         this.logger.verbose(`Updating cache for group: ${groupJid}`);
-        await groupMetadataCache.set(scopedGroupCacheKey(this.instanceId, groupJid), { timestamp: Date.now(), data: meta });
+        await groupMetadataCache.set(scopedGroupCacheKey(this.instanceId, groupJid), {
+          timestamp: Date.now(),
+          data: meta,
+        });
       }
 
       return meta;
@@ -5568,7 +5641,8 @@ export class BaileysStartupService extends ChannelStartupService {
 
   private async persistDirectReceipt(event: MessageUserReceiptUpdate): Promise<void> {
     // Group/status receipts describe a recipient, not aggregate message evidence.
-    if (!/^[^@]+@(s\.whatsapp\.net|lid)$/.test(event.key.remoteJid ?? '') || typeof event.key.fromMe !== 'boolean') return;
+    if (!/^[^@]+@(s\.whatsapp\.net|lid)$/.test(event.key.remoteJid ?? '') || typeof event.key.fromMe !== 'boolean')
+      return;
     if (!this.configService.get<Database>('DATABASE').SAVE_DATA.MESSAGE_UPDATE) return;
     for (let attempt = 0; attempt < 3; attempt++) {
       const row = (await this.getMessage(event.key, true, true)) as any;
@@ -5869,17 +5943,26 @@ export class BaileysStartupService extends ChannelStartupService {
     try {
       if (socket !== this.client) throw new Error('Socket changed before history share');
       await this.applyOutboundPresence(selection.recipient, safety.delayMs, safety.presence);
-      const result = await this.nativeSendGate.run(async () => {
-        if (socket !== this.client || this.endSession) throw new Error('Socket changed before history share');
-        // Reconfirm membership immediately before native transmission.
-        const current = await socket.groupMetadata(selection.groupJid);
-        if (!current.participants.some(p => self.includes(jidNormalizedUser(p.id)) && ['admin', 'superadmin'].includes(p.admin)) ||
-            !current.participants.some(p => p.id === selection.recipient))
-          throw new Error('Group membership changed');
-        return method.call(socket, selection.groupJid, [selection.recipient], messages, {
-          sendNotice: false, limit: messages.length,
-        });
-      }, this.sendDeadlineMs(), this.instanceMinimumGapMs());
+      const result = await this.nativeSendGate.run(
+        async () => {
+          if (socket !== this.client || this.endSession) throw new Error('Socket changed before history share');
+          // Reconfirm membership immediately before native transmission.
+          const current = await socket.groupMetadata(selection.groupJid);
+          if (
+            !current.participants.some(
+              (p) => self.includes(jidNormalizedUser(p.id)) && ['admin', 'superadmin'].includes(p.admin),
+            ) ||
+            !current.participants.some((p) => p.id === selection.recipient)
+          )
+            throw new Error('Group membership changed');
+          return method.call(socket, selection.groupJid, [selection.recipient], messages, {
+            sendNotice: false,
+            limit: messages.length,
+          });
+        },
+        this.sendDeadlineMs(),
+        this.instanceMinimumGapMs(),
+      );
       await this.outboundSafety.sent(this.instanceId, safety.auditId);
       return this.serializeBaileysApiValue(result);
     } catch {
@@ -6026,10 +6109,18 @@ export class BaileysStartupService extends ChannelStartupService {
       return response;
     } catch (error) {
       if (error && typeof error === 'object' && (error as any).status === 429) throw error;
-      if (error instanceof DeliveryUnknownError) throw new BadRequestException({ code: DELIVERY_UNKNOWN, message: error.message, retryable: false });
-      if (error instanceof SendBusyError) throw new TooManyRequestsException({ code: error.code, retryAfterSeconds: 1, message: error.message });
+      if (error instanceof DeliveryUnknownError)
+        throw new BadRequestException({ code: DELIVERY_UNKNOWN, message: error.message, retryable: false });
+      if (error instanceof SendBusyError)
+        throw new TooManyRequestsException({ code: error.code, retryAfterSeconds: 1, message: error.message });
       const queryCode = queryFailureCode(error);
-      if (queryCode) throw new BadRequestException({ code: queryCode, method, retryable: false, message: 'WhatsApp query did not complete successfully; verify before retrying.' });
+      if (queryCode)
+        throw new BadRequestException({
+          code: queryCode,
+          method,
+          retryable: false,
+          message: 'WhatsApp query did not complete successfully; verify before retrying.',
+        });
       const message = error instanceof Error ? error.message : String(error);
       const isConnectionFailure = /connection closed|timed? ?out|socket|disconnected/i.test(message);
       const methodMetadata = BAILEYS_METHOD_METADATA[method] as unknown as { parameters?: { name: string }[] };

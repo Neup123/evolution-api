@@ -117,6 +117,11 @@ export const BAILEYS_METHOD_METADATA = {
           type: 'boolean',
           description: 'boolean',
         },
+        memberShareGroupHistoryMode: {
+          type: 'string',
+          enum: ['admin_share', 'all_member_share', 'all_member_share_toggle_on'],
+          description: 'GroupMemberShareHistoryMode',
+        },
         isCommunity: {
           type: 'boolean',
           description: 'Whether the metadata represents a parent community.',
@@ -285,6 +290,11 @@ export const BAILEYS_METHOD_METADATA = {
         joinApprovalMode: {
           type: 'boolean',
           description: 'boolean',
+        },
+        memberShareGroupHistoryMode: {
+          type: 'string',
+          enum: ['admin_share', 'all_member_share', 'all_member_share_toggle_on'],
+          description: 'GroupMemberShareHistoryMode',
         },
         isCommunity: {
           type: 'boolean',
@@ -468,6 +478,11 @@ export const BAILEYS_METHOD_METADATA = {
         joinApprovalMode: {
           type: 'boolean',
           description: 'boolean',
+        },
+        memberShareGroupHistoryMode: {
+          type: 'string',
+          enum: ['admin_share', 'all_member_share', 'all_member_share_toggle_on'],
+          description: 'GroupMemberShareHistoryMode',
         },
         isCommunity: {
           type: 'boolean',
@@ -1075,695 +1090,7 @@ export const BAILEYS_METHOD_METADATA = {
             },
             contextInfo: {
               type: 'object',
-              properties: {
-                stanzaId: {
-                  type: 'string',
-                  description: 'string',
-                },
-                participant: {
-                  type: 'string',
-                  description: 'string',
-                },
-                quotedMessage: {
-                  type: 'object',
-                  additionalProperties: true,
-                  description: 'IMessage',
-                },
-                remoteJid: {
-                  type: 'string',
-                  description: 'string',
-                },
-                mentionedJid: {
-                  type: 'array',
-                  items: {
-                    type: 'string',
-                    description: 'string',
-                  },
-                  description: 'string[]',
-                },
-                conversionSource: {
-                  type: 'string',
-                  description: 'string',
-                },
-                conversionData: {
-                  oneOf: [
-                    {
-                      type: 'string',
-                    },
-                    {
-                      type: 'object',
-                      properties: {
-                        $base64: {
-                          type: 'string',
-                          format: 'byte',
-                        },
-                      },
-                      required: ['$base64'],
-                      additionalProperties: false,
-                    },
-                  ],
-                  description: 'Uint8Array<ArrayBufferLike>',
-                },
-                conversionDelaySeconds: {
-                  type: 'number',
-                  description: 'number',
-                },
-                forwardingScore: {
-                  type: 'number',
-                  description: 'number',
-                },
-                isForwarded: {
-                  type: 'boolean',
-                  description: 'boolean',
-                },
-                quotedAd: {
-                  type: 'object',
-                  properties: {
-                    advertiserName: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    mediaType: {
-                      type: 'number',
-                      enum: [0, 1, 2],
-                      description: 'MediaType',
-                    },
-                    jpegThumbnail: {
-                      oneOf: [
-                        {
-                          type: 'string',
-                        },
-                        {
-                          type: 'object',
-                          properties: {
-                            $base64: {
-                              type: 'string',
-                              format: 'byte',
-                            },
-                          },
-                          required: ['$base64'],
-                          additionalProperties: false,
-                        },
-                      ],
-                      description: 'Uint8Array<ArrayBufferLike>',
-                    },
-                    caption: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                  },
-                  additionalProperties: false,
-                  description: 'IAdReplyInfo',
-                },
-                placeholderKey: {
-                  type: 'object',
-                  properties: {
-                    remoteJid: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    fromMe: {
-                      type: 'boolean',
-                      description: 'boolean',
-                    },
-                    id: {
-                      type: 'string',
-                      description: 'Stable identifier in the namespace implied by its surrounding object.',
-                    },
-                    participant: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                  },
-                  additionalProperties: false,
-                  description: 'IMessageKey',
-                },
-                expiration: {
-                  type: 'number',
-                  description: 'number',
-                },
-                ephemeralSettingTimestamp: {
-                  anyOf: [
-                    {
-                      type: 'number',
-                      description: 'number',
-                    },
-                    {
-                      type: 'object',
-                      additionalProperties: true,
-                      description: 'Long',
-                    },
-                  ],
-                  description: 'number | Long',
-                },
-                ephemeralSharedSecret: {
-                  oneOf: [
-                    {
-                      type: 'string',
-                    },
-                    {
-                      type: 'object',
-                      properties: {
-                        $base64: {
-                          type: 'string',
-                          format: 'byte',
-                        },
-                      },
-                      required: ['$base64'],
-                      additionalProperties: false,
-                    },
-                  ],
-                  description: 'Uint8Array<ArrayBufferLike>',
-                },
-                externalAdReply: {
-                  type: 'object',
-                  properties: {
-                    title: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    body: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    mediaType: {
-                      type: 'number',
-                      enum: [0, 1, 2],
-                      description: 'MediaType',
-                    },
-                    thumbnailUrl: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    mediaUrl: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    thumbnail: {
-                      oneOf: [
-                        {
-                          type: 'string',
-                        },
-                        {
-                          type: 'object',
-                          properties: {
-                            $base64: {
-                              type: 'string',
-                              format: 'byte',
-                            },
-                          },
-                          required: ['$base64'],
-                          additionalProperties: false,
-                        },
-                      ],
-                      description: 'Uint8Array<ArrayBufferLike>',
-                    },
-                    sourceType: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    sourceId: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    sourceUrl: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    containsAutoReply: {
-                      type: 'boolean',
-                      description: 'boolean',
-                    },
-                    renderLargerThumbnail: {
-                      type: 'boolean',
-                      description: 'boolean',
-                    },
-                    showAdAttribution: {
-                      type: 'boolean',
-                      description: 'boolean',
-                    },
-                    ctwaClid: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    ref: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    clickToWhatsappCall: {
-                      type: 'boolean',
-                      description: 'boolean',
-                    },
-                    adContextPreviewDismissed: {
-                      type: 'boolean',
-                      description: 'boolean',
-                    },
-                    sourceApp: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    automatedGreetingMessageShown: {
-                      type: 'boolean',
-                      description: 'boolean',
-                    },
-                    greetingMessageBody: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    ctaPayload: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    disableNudge: {
-                      type: 'boolean',
-                      description: 'boolean',
-                    },
-                    originalImageUrl: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    automatedGreetingMessageCtaType: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    wtwaAdFormat: {
-                      type: 'boolean',
-                      description: 'boolean',
-                    },
-                    adType: {
-                      type: 'number',
-                      enum: [0, 1],
-                      description: 'AdType',
-                    },
-                    wtwaWebsiteUrl: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    adPreviewUrl: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                  },
-                  additionalProperties: false,
-                  description: 'IExternalAdReplyInfo',
-                },
-                entryPointConversionSource: {
-                  type: 'string',
-                  description: 'string',
-                },
-                entryPointConversionApp: {
-                  type: 'string',
-                  description: 'string',
-                },
-                entryPointConversionDelaySeconds: {
-                  type: 'number',
-                  description: 'number',
-                },
-                disappearingMode: {
-                  type: 'object',
-                  properties: {
-                    initiator: {
-                      type: 'number',
-                      enum: [0, 1, 2, 3],
-                      description: 'Initiator',
-                    },
-                    trigger: {
-                      type: 'number',
-                      enum: [0, 1, 2, 3, 4, 5],
-                      description: 'Trigger',
-                    },
-                    initiatorDeviceJid: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    initiatedByMe: {
-                      type: 'boolean',
-                      description: 'boolean',
-                    },
-                  },
-                  additionalProperties: false,
-                  description: 'IDisappearingMode',
-                },
-                actionLink: {
-                  type: 'object',
-                  properties: {
-                    url: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    buttonTitle: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                  },
-                  additionalProperties: false,
-                  description: 'IActionLink',
-                },
-                groupSubject: {
-                  type: 'string',
-                  description: 'string',
-                },
-                parentGroupJid: {
-                  type: 'string',
-                  description: 'string',
-                },
-                trustBannerType: {
-                  type: 'string',
-                  description: 'string',
-                },
-                trustBannerAction: {
-                  type: 'number',
-                  description: 'number',
-                },
-                isSampled: {
-                  type: 'boolean',
-                  description: 'boolean',
-                },
-                groupMentions: {
-                  type: 'array',
-                  items: {
-                    type: 'object',
-                    additionalProperties: true,
-                    description: 'IGroupMention',
-                  },
-                  description: 'IGroupMention[]',
-                },
-                utm: {
-                  type: 'object',
-                  properties: {
-                    utmSource: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    utmCampaign: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                  },
-                  additionalProperties: false,
-                  description: 'IUTMInfo',
-                },
-                forwardedNewsletterMessageInfo: {
-                  type: 'object',
-                  properties: {
-                    newsletterJid: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    serverMessageId: {
-                      type: 'number',
-                      description: 'number',
-                    },
-                    newsletterName: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    contentType: {
-                      type: 'number',
-                      enum: [1, 2, 3],
-                      description: 'ContentType',
-                    },
-                    accessibilityText: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                  },
-                  additionalProperties: false,
-                  description: 'IForwardedNewsletterMessageInfo',
-                },
-                businessMessageForwardInfo: {
-                  type: 'object',
-                  properties: {
-                    businessOwnerJid: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                  },
-                  additionalProperties: false,
-                  description: 'IBusinessMessageForwardInfo',
-                },
-                smbClientCampaignId: {
-                  type: 'string',
-                  description: 'string',
-                },
-                smbServerCampaignId: {
-                  type: 'string',
-                  description: 'string',
-                },
-                dataSharingContext: {
-                  type: 'object',
-                  properties: {
-                    showMmDisclosure: {
-                      type: 'boolean',
-                      description: 'boolean',
-                    },
-                    encryptedSignalTokenConsented: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    parameters: {
-                      type: 'array',
-                      items: {
-                        type: 'object',
-                        additionalProperties: true,
-                        description: 'IParameters',
-                      },
-                      description: 'IParameters[]',
-                    },
-                    dataSharingFlags: {
-                      type: 'number',
-                      description: 'number',
-                    },
-                  },
-                  additionalProperties: false,
-                  description: 'IDataSharingContext',
-                },
-                alwaysShowAdAttribution: {
-                  type: 'boolean',
-                  description: 'boolean',
-                },
-                featureEligibilities: {
-                  type: 'object',
-                  properties: {
-                    cannotBeReactedTo: {
-                      type: 'boolean',
-                      description: 'boolean',
-                    },
-                    cannotBeRanked: {
-                      type: 'boolean',
-                      description: 'boolean',
-                    },
-                    canRequestFeedback: {
-                      type: 'boolean',
-                      description: 'boolean',
-                    },
-                    canBeReshared: {
-                      type: 'boolean',
-                      description: 'boolean',
-                    },
-                    canReceiveMultiReact: {
-                      type: 'boolean',
-                      description: 'boolean',
-                    },
-                  },
-                  additionalProperties: false,
-                  description: 'IFeatureEligibilities',
-                },
-                entryPointConversionExternalSource: {
-                  type: 'string',
-                  description: 'string',
-                },
-                entryPointConversionExternalMedium: {
-                  type: 'string',
-                  description: 'string',
-                },
-                ctwaSignals: {
-                  type: 'string',
-                  description: 'string',
-                },
-                ctwaPayload: {
-                  oneOf: [
-                    {
-                      type: 'string',
-                    },
-                    {
-                      type: 'object',
-                      properties: {
-                        $base64: {
-                          type: 'string',
-                          format: 'byte',
-                        },
-                      },
-                      required: ['$base64'],
-                      additionalProperties: false,
-                    },
-                  ],
-                  description: 'Uint8Array<ArrayBufferLike>',
-                },
-                forwardedAiBotMessageInfo: {
-                  type: 'object',
-                  properties: {
-                    botName: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    botJid: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    creatorName: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                  },
-                  additionalProperties: false,
-                  description: 'IForwardedAIBotMessageInfo',
-                },
-                statusAttributionType: {
-                  type: 'number',
-                  enum: [0, 1, 2, 3, 4],
-                  description: 'StatusAttributionType',
-                },
-                urlTrackingMap: {
-                  type: 'object',
-                  properties: {
-                    urlTrackingMapElements: {
-                      type: 'array',
-                      items: {
-                        type: 'object',
-                        additionalProperties: true,
-                        description: 'IUrlTrackingMapElement',
-                      },
-                      description: 'IUrlTrackingMapElement[]',
-                    },
-                  },
-                  additionalProperties: false,
-                  description: 'IUrlTrackingMap',
-                },
-                pairedMediaType: {
-                  type: 'number',
-                  enum: [0, 1, 2, 3, 4, 5, 6, 7, 8],
-                  description: 'PairedMediaType',
-                },
-                rankingVersion: {
-                  type: 'number',
-                  description: 'number',
-                },
-                memberLabel: {
-                  type: 'object',
-                  properties: {
-                    label: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    labelTimestamp: {
-                      anyOf: [
-                        {
-                          type: 'number',
-                          description: 'number',
-                        },
-                        {
-                          type: 'object',
-                          additionalProperties: true,
-                          description: 'Long',
-                        },
-                      ],
-                      description: 'number | Long',
-                    },
-                  },
-                  additionalProperties: false,
-                  description: 'IMemberLabel',
-                },
-                isQuestion: {
-                  type: 'boolean',
-                  description: 'boolean',
-                },
-                statusSourceType: {
-                  type: 'number',
-                  enum: [0, 1, 2, 3, 4, 5],
-                  description: 'StatusSourceType',
-                },
-                statusAttributions: {
-                  type: 'array',
-                  items: {
-                    type: 'object',
-                    additionalProperties: true,
-                    description: 'IStatusAttribution',
-                  },
-                  description: 'IStatusAttribution[]',
-                },
-                isGroupStatus: {
-                  type: 'boolean',
-                  description: 'boolean',
-                },
-                forwardOrigin: {
-                  type: 'number',
-                  enum: [0, 1, 2, 3, 4, 5],
-                  description: 'ForwardOrigin',
-                },
-                questionReplyQuotedMessage: {
-                  type: 'object',
-                  properties: {
-                    serverQuestionId: {
-                      type: 'number',
-                      description: 'number',
-                    },
-                    quotedQuestion: {
-                      type: 'object',
-                      additionalProperties: true,
-                      description: 'IMessage',
-                    },
-                    quotedResponse: {
-                      type: 'object',
-                      additionalProperties: true,
-                      description: 'IMessage',
-                    },
-                  },
-                  additionalProperties: false,
-                  description: 'IQuestionReplyQuotedMessage',
-                },
-                statusAudienceMetadata: {
-                  type: 'object',
-                  properties: {
-                    audienceType: {
-                      type: 'number',
-                      enum: [0, 1],
-                      description: 'AudienceType',
-                    },
-                  },
-                  additionalProperties: false,
-                  description: 'IStatusAudienceMetadata',
-                },
-                nonJidMentions: {
-                  type: 'number',
-                  description: 'number',
-                },
-                quotedType: {
-                  type: 'number',
-                  enum: [0, 1],
-                  description: 'QuotedType',
-                },
-                botMessageSharingInfo: {
-                  type: 'object',
-                  properties: {
-                    botEntryPointOrigin: {
-                      type: 'number',
-                      enum: [
-                        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
-                        26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38,
-                      ],
-                      description: 'BotMetricsEntryPoint',
-                    },
-                    forwardScore: {
-                      type: 'number',
-                      description: 'number',
-                    },
-                  },
-                  additionalProperties: false,
-                  description: 'IBotMessageSharingInfo',
-                },
-              },
-              additionalProperties: false,
+              additionalProperties: true,
               description: 'IContextInfo',
             },
             groupType: {
@@ -1895,6 +1222,11 @@ export const BAILEYS_METHOD_METADATA = {
         joinApprovalMode: {
           type: 'boolean',
           description: 'boolean',
+        },
+        memberShareGroupHistoryMode: {
+          type: 'string',
+          enum: ['admin_share', 'all_member_share', 'all_member_share_toggle_on'],
+          description: 'GroupMemberShareHistoryMode',
         },
         isCommunity: {
           type: 'boolean',
@@ -2643,6 +1975,26 @@ export const BAILEYS_METHOD_METADATA = {
           description: 'boolean',
         },
       },
+      {
+        name: 'statusSessionMode',
+        required: false,
+        rest: false,
+        schema: {
+          type: 'number',
+          enum: [0, 2, 1, 3],
+          description: '0 | 2 | 1 | 3',
+        },
+      },
+      {
+        name: 'decodedStatusKind',
+        required: false,
+        rest: false,
+        schema: {
+          type: 'string',
+          enum: ['personal', 'group', 'channel'],
+          description: '"personal" | "group" | "channel"',
+        },
+      },
     ],
     response: {
       description: 'void',
@@ -2856,6 +2208,15 @@ export const BAILEYS_METHOD_METADATA = {
           type: 'string',
           enum: ['read', 'read-self', 'hist_sync', 'peer_msg', 'sender', 'inactive', 'played'],
           description: 'MessageReceiptType',
+        },
+      },
+      {
+        name: 'receiptClass',
+        required: false,
+        rest: false,
+        schema: {
+          type: 'string',
+          description: '"status"',
         },
       },
     ],
@@ -3292,7 +2653,7 @@ export const BAILEYS_METHOD_METADATA = {
           properties: {
             peerDataOperationRequestType: {
               type: 'number',
-              enum: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+              enum: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
               description: 'PeerDataOperationRequestType',
             },
             requestStickerReupload: {
@@ -3366,6 +2727,15 @@ export const BAILEYS_METHOD_METADATA = {
                   type: 'string',
                   description: 'string',
                 },
+                supportInlineResponse: {
+                  type: 'boolean',
+                  description: 'boolean',
+                },
+                mode: {
+                  type: 'number',
+                  enum: [0, 1],
+                  description: 'Mode',
+                },
               },
               additionalProperties: false,
               description: 'IHistorySyncOnDemandRequest',
@@ -3395,6 +2765,34 @@ export const BAILEYS_METHOD_METADATA = {
                     requestId: {
                       type: 'string',
                       description: 'string',
+                    },
+                    businessProduct: {
+                      type: 'string',
+                      description: 'string',
+                    },
+                    opaqueClientData: {
+                      oneOf: [
+                        {
+                          type: 'string',
+                        },
+                        {
+                          type: 'object',
+                          properties: {
+                            $base64: {
+                              type: 'string',
+                              format: 'byte',
+                            },
+                          },
+                          required: ['$base64'],
+                          additionalProperties: false,
+                        },
+                      ],
+                      description: 'Uint8Array<ArrayBufferLike>',
+                    },
+                    connection: {
+                      type: 'object',
+                      additionalProperties: true,
+                      description: 'ICoexConnectionDescriptor',
                     },
                   },
                   additionalProperties: false,
@@ -3479,9 +2877,74 @@ export const BAILEYS_METHOD_METADATA = {
                       type: 'number',
                       description: 'number',
                     },
+                    initialSyncMaxMessagesPerChat: {
+                      type: 'number',
+                      description: 'number',
+                    },
+                    supportManusHistory: {
+                      type: 'boolean',
+                      description: 'boolean',
+                    },
+                    supportHatchHistory: {
+                      type: 'boolean',
+                      description: 'boolean',
+                    },
+                    supportedBotChannelFbids: {
+                      type: 'array',
+                      items: {
+                        type: 'string',
+                        description: 'string',
+                      },
+                      description: 'string[]',
+                    },
+                    supportInlineContacts: {
+                      type: 'boolean',
+                      description: 'boolean',
+                    },
+                    supportNewsletter: {
+                      type: 'boolean',
+                      description: 'boolean',
+                    },
+                    supportUniversalReachChat: {
+                      type: 'boolean',
+                      description: 'boolean',
+                    },
+                    supportOmittedConversationMetadata: {
+                      type: 'boolean',
+                      description: 'boolean',
+                    },
+                    supportDraftSync: {
+                      type: 'boolean',
+                      description: 'boolean',
+                    },
                   },
                   additionalProperties: false,
                   description: 'IHistorySyncConfig',
+                },
+                fullHistorySyncOnDemandConfig: {
+                  type: 'object',
+                  properties: {
+                    historyFromTimestamp: {
+                      anyOf: [
+                        {
+                          type: 'number',
+                          description: 'number',
+                        },
+                        {
+                          type: 'object',
+                          additionalProperties: true,
+                          description: 'Long',
+                        },
+                      ],
+                      description: 'number | Long',
+                    },
+                    historyDurationDays: {
+                      type: 'number',
+                      description: 'number',
+                    },
+                  },
+                  additionalProperties: false,
+                  description: 'IFullHistorySyncOnDemandConfig',
                 },
               },
               additionalProperties: false,
@@ -3517,7 +2980,7 @@ export const BAILEYS_METHOD_METADATA = {
               properties: {
                 syncType: {
                   type: 'number',
-                  enum: [0, 1, 2, 3, 4, 5, 6, 7, 8],
+                  enum: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
                   description: 'HistorySyncType',
                 },
                 chunkOrder: {
@@ -3541,6 +3004,7 @@ export const BAILEYS_METHOD_METADATA = {
               properties: {
                 type: {
                   type: 'number',
+                  enum: [1, 2],
                   description: 'GalaxyFlowActionType',
                 },
                 flowId: {
@@ -3551,9 +3015,65 @@ export const BAILEYS_METHOD_METADATA = {
                   type: 'string',
                   description: 'string',
                 },
+                galaxyFlowDownloadRequestId: {
+                  type: 'string',
+                  description: 'string',
+                },
+                agmId: {
+                  type: 'string',
+                  description: 'string',
+                },
               },
               additionalProperties: false,
               description: 'IGalaxyFlowAction',
+            },
+            companionCanonicalUserNonceFetchRequest: {
+              type: 'object',
+              properties: {
+                registrationTraceId: {
+                  type: 'string',
+                  description: 'string',
+                },
+              },
+              additionalProperties: false,
+              description: 'ICompanionCanonicalUserNonceFetchRequest',
+            },
+            bizBroadcastInsightsContactListRequest: {
+              type: 'object',
+              properties: {
+                campaignId: {
+                  type: 'string',
+                  description: 'string',
+                },
+              },
+              additionalProperties: false,
+              description: 'IBizBroadcastInsightsContactListRequest',
+            },
+            bizBroadcastInsightsRefreshRequest: {
+              type: 'object',
+              properties: {
+                campaignId: {
+                  type: 'string',
+                  description: 'string',
+                },
+              },
+              additionalProperties: false,
+              description: 'IBizBroadcastInsightsRefreshRequest',
+            },
+            recentConversationsOnDemandRequest: {
+              type: 'object',
+              properties: {
+                conversationCount: {
+                  type: 'number',
+                  description: 'number',
+                },
+                messagesPerConversation: {
+                  type: 'number',
+                  description: 'number',
+                },
+              },
+              additionalProperties: false,
+              description: 'IRecentConversationsOnDemandRequest',
             },
           },
           additionalProperties: false,
@@ -3636,7 +3156,7 @@ export const BAILEYS_METHOD_METADATA = {
           anyOf: [
             {
               description:
-                '{ text: string; linkPreview?: WAUrlInfo; } & Mentionable & Contextable & Editable & ViewOnce',
+                '{ text: string; linkPreview?: WAUrlInfo; } & Mentionable & Contextable & Editable & ViewOnce & AssociableMessage',
             },
             {
               anyOf: [
@@ -3660,7 +3180,7 @@ export const BAILEYS_METHOD_METADATA = {
                 },
               ],
               description:
-                '{ image: WAMediaUpload; caption?: string; jpegThumbnail?: string; } & Mentionable & Contextable & WithDimensions & { mimetype?: string; } & Editable & { albumParentKey?: WAMessageKey; } & ViewOnce',
+                '{ image: WAMediaUpload; caption?: string; jpegThumbnail?: string; } & Mentionable & Contextable & WithDimensions & { mimetype?: string; } & Editable & AssociableMessage & { albumParentKey?: WAMessageKey; } & ViewOnce',
             },
             {
               anyOf: [
@@ -3684,7 +3204,7 @@ export const BAILEYS_METHOD_METADATA = {
                 },
               ],
               description:
-                '{ video: WAMediaUpload; caption?: string; gifPlayback?: boolean; jpegThumbnail?: string; ptv?: boolean; } & Mentionable & Contextable & WithDimensions & { mimetype?: string; } & Editable & { albumParentKey?: WAMessageKey; } & ViewOnce',
+                '{ video: WAMediaUpload; caption?: string; gifPlayback?: boolean; jpegThumbnail?: string; ptv?: boolean; } & Mentionable & Contextable & WithDimensions & { mimetype?: string; } & Editable & AssociableMessage & { albumParentKey?: WAMessageKey; } & ViewOnce',
             },
             {
               anyOf: [
@@ -3708,7 +3228,7 @@ export const BAILEYS_METHOD_METADATA = {
                 },
               ],
               description:
-                '{ audio: WAMediaUpload; ptt?: boolean; seconds?: number; } & { mimetype?: string; } & Editable & { albumParentKey?: WAMessageKey; } & ViewOnce',
+                '{ audio: WAMediaUpload; ptt?: boolean; seconds?: number; } & { mimetype?: string; } & Editable & AssociableMessage & { albumParentKey?: WAMessageKey; } & ViewOnce',
             },
             {
               anyOf: [
@@ -3732,7 +3252,7 @@ export const BAILEYS_METHOD_METADATA = {
                 },
               ],
               description:
-                '{ sticker: WAMediaUpload; isAnimated?: boolean; } & WithDimensions & { mimetype?: string; } & Editable & { albumParentKey?: WAMessageKey; } & ViewOnce',
+                '{ sticker: WAMediaUpload; isAnimated?: boolean; } & WithDimensions & { mimetype?: string; } & Editable & AssociableMessage & { albumParentKey?: WAMessageKey; } & ViewOnce',
             },
             {
               anyOf: [
@@ -3756,62 +3276,72 @@ export const BAILEYS_METHOD_METADATA = {
                 },
               ],
               description:
-                '{ document: WAMediaUpload; mimetype: string; fileName?: string; caption?: string; } & Contextable & { mimetype?: string; } & Editable & { albumParentKey?: WAMessageKey; } & ViewOnce',
+                '{ document: WAMediaUpload; mimetype: string; fileName?: string; caption?: string; } & Contextable & { mimetype?: string; } & Editable & AssociableMessage & { albumParentKey?: WAMessageKey; } & ViewOnce',
             },
             {
-              description: '{ event: EventMessageOptions; } & ViewOnce',
-            },
-            {
-              description: '{ poll: PollMessageOptions; } & Mentionable & Contextable & Editable & ViewOnce',
-            },
-            {
-              description: '{ album: AlbumMessageOptions; } & Contextable & Mentionable & ViewOnce',
-            },
-            {
-              description: '{ contacts: { displayName?: string; contacts: IContactMessage[]; }; } & ViewOnce',
-            },
-            {
-              description: '{ location: ILocationMessage; } & ViewOnce',
-            },
-            {
-              description: '{ react: IReactionMessage; } & ViewOnce',
-            },
-            {
-              description: '{ buttonReply: ButtonReplyInfo; type: "template" | "plain"; } & ViewOnce',
-            },
-            {
-              description: '{ groupInvite: GroupInviteInfo; } & ViewOnce',
-            },
-            {
-              description: '{ listReply: Omit<IListResponseMessage, "contextInfo">; } & ViewOnce',
-            },
-            {
-              description: '{ pin: WAMessageKey; type: Type; time?: 86400 | 604800 | 2592000; } & ViewOnce',
+              description: '{ event: EventMessageOptions; } & ViewOnce & AssociableMessage',
             },
             {
               description:
-                '{ product: WASendableProduct; businessOwnerJid?: string; body?: string; footer?: string; } & ViewOnce',
+                '{ poll: PollMessageOptions; } & Mentionable & Contextable & Editable & ViewOnce & AssociableMessage',
             },
             {
-              description: 'SharePhoneNumber & ViewOnce',
+              description: '{ album: AlbumMessageOptions; } & Contextable & Mentionable & ViewOnce & AssociableMessage',
             },
             {
-              description: 'RequestPhoneNumber & ViewOnce',
+              description:
+                '{ contacts: { displayName?: string; contacts: IContactMessage[]; }; } & ViewOnce & AssociableMessage',
             },
             {
-              type: 'object',
-              properties: {
-                forward: {
-                  description: 'WAMessage',
-                },
-                force: {
-                  type: 'boolean',
-                  description: 'boolean',
-                },
-              },
-              required: ['forward'],
-              additionalProperties: false,
-              description: '{ forward: WAMessage; force?: boolean; }',
+              description: '{ location: ILocationMessage; } & ViewOnce & AssociableMessage',
+            },
+            {
+              description: '{ react: IReactionMessage; } & ViewOnce & AssociableMessage',
+            },
+            {
+              description:
+                '{ buttonReply: ButtonReplyInfo; type: "template" | "plain"; } & ViewOnce & AssociableMessage',
+            },
+            {
+              description: '{ groupInvite: GroupInviteInfo; } & ViewOnce & AssociableMessage',
+            },
+            {
+              description:
+                '{ replyButtons: ReplyButtonsOptions; } & Mentionable & Contextable & ViewOnce & AssociableMessage',
+            },
+            {
+              description: '{ template: TemplateOptions; } & Mentionable & Contextable & ViewOnce & AssociableMessage',
+            },
+            {
+              description: '{ list: ListOptions; } & Mentionable & Contextable & ViewOnce & AssociableMessage',
+            },
+            {
+              description:
+                '{ interactive: InteractiveMessageOptions; } & Mentionable & Contextable & ViewOnce & AssociableMessage',
+            },
+            {
+              description:
+                '{ nativeFlowResponse: NativeFlowResponseOptions; } & Contextable & ViewOnce & AssociableMessage',
+            },
+            {
+              description: '{ listReply: Omit<IListResponseMessage, "contextInfo">; } & ViewOnce & AssociableMessage',
+            },
+            {
+              description:
+                '{ pin: WAMessageKey; type: Type; time?: 86400 | 604800 | 2592000; } & ViewOnce & AssociableMessage',
+            },
+            {
+              description:
+                '{ product: WASendableProduct; businessOwnerJid?: string; body?: string; footer?: string; } & ViewOnce & AssociableMessage',
+            },
+            {
+              description: 'SharePhoneNumber & ViewOnce & AssociableMessage',
+            },
+            {
+              description: 'RequestPhoneNumber & ViewOnce & AssociableMessage',
+            },
+            {
+              description: '{ forward: WAMessage; force?: boolean; } & AssociableMessage',
             },
             {
               type: 'object',
@@ -4735,6 +4265,11 @@ export const BAILEYS_METHOD_METADATA = {
           type: 'boolean',
           description: 'boolean',
         },
+        memberShareGroupHistoryMode: {
+          type: 'string',
+          enum: ['admin_share', 'all_member_share', 'all_member_share_toggle_on'],
+          description: 'GroupMemberShareHistoryMode',
+        },
         isCommunity: {
           type: 'boolean',
           description: 'Whether the metadata represents a parent community.',
@@ -4805,6 +4340,23 @@ export const BAILEYS_METHOD_METADATA = {
             description: 'string',
           },
           description: 'Participant WhatsApp JIDs, each including the @s.whatsapp.net suffix.',
+        },
+      },
+      {
+        name: 'options',
+        required: false,
+        rest: false,
+        schema: {
+          type: 'object',
+          properties: {
+            memberShareGroupHistoryMode: {
+              type: 'string',
+              enum: ['admin_share', 'all_member_share'],
+              description: '"admin_share" | "all_member_share"',
+            },
+          },
+          additionalProperties: false,
+          description: 'GroupCreateOptions',
         },
       },
     ],
@@ -4907,6 +4459,11 @@ export const BAILEYS_METHOD_METADATA = {
         joinApprovalMode: {
           type: 'boolean',
           description: 'boolean',
+        },
+        memberShareGroupHistoryMode: {
+          type: 'string',
+          enum: ['admin_share', 'all_member_share', 'all_member_share_toggle_on'],
+          description: 'GroupMemberShareHistoryMode',
         },
         isCommunity: {
           type: 'boolean',
@@ -5378,695 +4935,7 @@ export const BAILEYS_METHOD_METADATA = {
             },
             contextInfo: {
               type: 'object',
-              properties: {
-                stanzaId: {
-                  type: 'string',
-                  description: 'string',
-                },
-                participant: {
-                  type: 'string',
-                  description: 'string',
-                },
-                quotedMessage: {
-                  type: 'object',
-                  additionalProperties: true,
-                  description: 'IMessage',
-                },
-                remoteJid: {
-                  type: 'string',
-                  description: 'string',
-                },
-                mentionedJid: {
-                  type: 'array',
-                  items: {
-                    type: 'string',
-                    description: 'string',
-                  },
-                  description: 'string[]',
-                },
-                conversionSource: {
-                  type: 'string',
-                  description: 'string',
-                },
-                conversionData: {
-                  oneOf: [
-                    {
-                      type: 'string',
-                    },
-                    {
-                      type: 'object',
-                      properties: {
-                        $base64: {
-                          type: 'string',
-                          format: 'byte',
-                        },
-                      },
-                      required: ['$base64'],
-                      additionalProperties: false,
-                    },
-                  ],
-                  description: 'Uint8Array<ArrayBufferLike>',
-                },
-                conversionDelaySeconds: {
-                  type: 'number',
-                  description: 'number',
-                },
-                forwardingScore: {
-                  type: 'number',
-                  description: 'number',
-                },
-                isForwarded: {
-                  type: 'boolean',
-                  description: 'boolean',
-                },
-                quotedAd: {
-                  type: 'object',
-                  properties: {
-                    advertiserName: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    mediaType: {
-                      type: 'number',
-                      enum: [0, 1, 2],
-                      description: 'MediaType',
-                    },
-                    jpegThumbnail: {
-                      oneOf: [
-                        {
-                          type: 'string',
-                        },
-                        {
-                          type: 'object',
-                          properties: {
-                            $base64: {
-                              type: 'string',
-                              format: 'byte',
-                            },
-                          },
-                          required: ['$base64'],
-                          additionalProperties: false,
-                        },
-                      ],
-                      description: 'Uint8Array<ArrayBufferLike>',
-                    },
-                    caption: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                  },
-                  additionalProperties: false,
-                  description: 'IAdReplyInfo',
-                },
-                placeholderKey: {
-                  type: 'object',
-                  properties: {
-                    remoteJid: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    fromMe: {
-                      type: 'boolean',
-                      description: 'boolean',
-                    },
-                    id: {
-                      type: 'string',
-                      description: 'Stable identifier in the namespace implied by its surrounding object.',
-                    },
-                    participant: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                  },
-                  additionalProperties: false,
-                  description: 'IMessageKey',
-                },
-                expiration: {
-                  type: 'number',
-                  description: 'number',
-                },
-                ephemeralSettingTimestamp: {
-                  anyOf: [
-                    {
-                      type: 'number',
-                      description: 'number',
-                    },
-                    {
-                      type: 'object',
-                      additionalProperties: true,
-                      description: 'Long',
-                    },
-                  ],
-                  description: 'number | Long',
-                },
-                ephemeralSharedSecret: {
-                  oneOf: [
-                    {
-                      type: 'string',
-                    },
-                    {
-                      type: 'object',
-                      properties: {
-                        $base64: {
-                          type: 'string',
-                          format: 'byte',
-                        },
-                      },
-                      required: ['$base64'],
-                      additionalProperties: false,
-                    },
-                  ],
-                  description: 'Uint8Array<ArrayBufferLike>',
-                },
-                externalAdReply: {
-                  type: 'object',
-                  properties: {
-                    title: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    body: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    mediaType: {
-                      type: 'number',
-                      enum: [0, 1, 2],
-                      description: 'MediaType',
-                    },
-                    thumbnailUrl: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    mediaUrl: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    thumbnail: {
-                      oneOf: [
-                        {
-                          type: 'string',
-                        },
-                        {
-                          type: 'object',
-                          properties: {
-                            $base64: {
-                              type: 'string',
-                              format: 'byte',
-                            },
-                          },
-                          required: ['$base64'],
-                          additionalProperties: false,
-                        },
-                      ],
-                      description: 'Uint8Array<ArrayBufferLike>',
-                    },
-                    sourceType: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    sourceId: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    sourceUrl: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    containsAutoReply: {
-                      type: 'boolean',
-                      description: 'boolean',
-                    },
-                    renderLargerThumbnail: {
-                      type: 'boolean',
-                      description: 'boolean',
-                    },
-                    showAdAttribution: {
-                      type: 'boolean',
-                      description: 'boolean',
-                    },
-                    ctwaClid: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    ref: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    clickToWhatsappCall: {
-                      type: 'boolean',
-                      description: 'boolean',
-                    },
-                    adContextPreviewDismissed: {
-                      type: 'boolean',
-                      description: 'boolean',
-                    },
-                    sourceApp: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    automatedGreetingMessageShown: {
-                      type: 'boolean',
-                      description: 'boolean',
-                    },
-                    greetingMessageBody: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    ctaPayload: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    disableNudge: {
-                      type: 'boolean',
-                      description: 'boolean',
-                    },
-                    originalImageUrl: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    automatedGreetingMessageCtaType: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    wtwaAdFormat: {
-                      type: 'boolean',
-                      description: 'boolean',
-                    },
-                    adType: {
-                      type: 'number',
-                      enum: [0, 1],
-                      description: 'AdType',
-                    },
-                    wtwaWebsiteUrl: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    adPreviewUrl: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                  },
-                  additionalProperties: false,
-                  description: 'IExternalAdReplyInfo',
-                },
-                entryPointConversionSource: {
-                  type: 'string',
-                  description: 'string',
-                },
-                entryPointConversionApp: {
-                  type: 'string',
-                  description: 'string',
-                },
-                entryPointConversionDelaySeconds: {
-                  type: 'number',
-                  description: 'number',
-                },
-                disappearingMode: {
-                  type: 'object',
-                  properties: {
-                    initiator: {
-                      type: 'number',
-                      enum: [0, 1, 2, 3],
-                      description: 'Initiator',
-                    },
-                    trigger: {
-                      type: 'number',
-                      enum: [0, 1, 2, 3, 4, 5],
-                      description: 'Trigger',
-                    },
-                    initiatorDeviceJid: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    initiatedByMe: {
-                      type: 'boolean',
-                      description: 'boolean',
-                    },
-                  },
-                  additionalProperties: false,
-                  description: 'IDisappearingMode',
-                },
-                actionLink: {
-                  type: 'object',
-                  properties: {
-                    url: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    buttonTitle: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                  },
-                  additionalProperties: false,
-                  description: 'IActionLink',
-                },
-                groupSubject: {
-                  type: 'string',
-                  description: 'string',
-                },
-                parentGroupJid: {
-                  type: 'string',
-                  description: 'string',
-                },
-                trustBannerType: {
-                  type: 'string',
-                  description: 'string',
-                },
-                trustBannerAction: {
-                  type: 'number',
-                  description: 'number',
-                },
-                isSampled: {
-                  type: 'boolean',
-                  description: 'boolean',
-                },
-                groupMentions: {
-                  type: 'array',
-                  items: {
-                    type: 'object',
-                    additionalProperties: true,
-                    description: 'IGroupMention',
-                  },
-                  description: 'IGroupMention[]',
-                },
-                utm: {
-                  type: 'object',
-                  properties: {
-                    utmSource: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    utmCampaign: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                  },
-                  additionalProperties: false,
-                  description: 'IUTMInfo',
-                },
-                forwardedNewsletterMessageInfo: {
-                  type: 'object',
-                  properties: {
-                    newsletterJid: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    serverMessageId: {
-                      type: 'number',
-                      description: 'number',
-                    },
-                    newsletterName: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    contentType: {
-                      type: 'number',
-                      enum: [1, 2, 3],
-                      description: 'ContentType',
-                    },
-                    accessibilityText: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                  },
-                  additionalProperties: false,
-                  description: 'IForwardedNewsletterMessageInfo',
-                },
-                businessMessageForwardInfo: {
-                  type: 'object',
-                  properties: {
-                    businessOwnerJid: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                  },
-                  additionalProperties: false,
-                  description: 'IBusinessMessageForwardInfo',
-                },
-                smbClientCampaignId: {
-                  type: 'string',
-                  description: 'string',
-                },
-                smbServerCampaignId: {
-                  type: 'string',
-                  description: 'string',
-                },
-                dataSharingContext: {
-                  type: 'object',
-                  properties: {
-                    showMmDisclosure: {
-                      type: 'boolean',
-                      description: 'boolean',
-                    },
-                    encryptedSignalTokenConsented: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    parameters: {
-                      type: 'array',
-                      items: {
-                        type: 'object',
-                        additionalProperties: true,
-                        description: 'IParameters',
-                      },
-                      description: 'IParameters[]',
-                    },
-                    dataSharingFlags: {
-                      type: 'number',
-                      description: 'number',
-                    },
-                  },
-                  additionalProperties: false,
-                  description: 'IDataSharingContext',
-                },
-                alwaysShowAdAttribution: {
-                  type: 'boolean',
-                  description: 'boolean',
-                },
-                featureEligibilities: {
-                  type: 'object',
-                  properties: {
-                    cannotBeReactedTo: {
-                      type: 'boolean',
-                      description: 'boolean',
-                    },
-                    cannotBeRanked: {
-                      type: 'boolean',
-                      description: 'boolean',
-                    },
-                    canRequestFeedback: {
-                      type: 'boolean',
-                      description: 'boolean',
-                    },
-                    canBeReshared: {
-                      type: 'boolean',
-                      description: 'boolean',
-                    },
-                    canReceiveMultiReact: {
-                      type: 'boolean',
-                      description: 'boolean',
-                    },
-                  },
-                  additionalProperties: false,
-                  description: 'IFeatureEligibilities',
-                },
-                entryPointConversionExternalSource: {
-                  type: 'string',
-                  description: 'string',
-                },
-                entryPointConversionExternalMedium: {
-                  type: 'string',
-                  description: 'string',
-                },
-                ctwaSignals: {
-                  type: 'string',
-                  description: 'string',
-                },
-                ctwaPayload: {
-                  oneOf: [
-                    {
-                      type: 'string',
-                    },
-                    {
-                      type: 'object',
-                      properties: {
-                        $base64: {
-                          type: 'string',
-                          format: 'byte',
-                        },
-                      },
-                      required: ['$base64'],
-                      additionalProperties: false,
-                    },
-                  ],
-                  description: 'Uint8Array<ArrayBufferLike>',
-                },
-                forwardedAiBotMessageInfo: {
-                  type: 'object',
-                  properties: {
-                    botName: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    botJid: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    creatorName: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                  },
-                  additionalProperties: false,
-                  description: 'IForwardedAIBotMessageInfo',
-                },
-                statusAttributionType: {
-                  type: 'number',
-                  enum: [0, 1, 2, 3, 4],
-                  description: 'StatusAttributionType',
-                },
-                urlTrackingMap: {
-                  type: 'object',
-                  properties: {
-                    urlTrackingMapElements: {
-                      type: 'array',
-                      items: {
-                        type: 'object',
-                        additionalProperties: true,
-                        description: 'IUrlTrackingMapElement',
-                      },
-                      description: 'IUrlTrackingMapElement[]',
-                    },
-                  },
-                  additionalProperties: false,
-                  description: 'IUrlTrackingMap',
-                },
-                pairedMediaType: {
-                  type: 'number',
-                  enum: [0, 1, 2, 3, 4, 5, 6, 7, 8],
-                  description: 'PairedMediaType',
-                },
-                rankingVersion: {
-                  type: 'number',
-                  description: 'number',
-                },
-                memberLabel: {
-                  type: 'object',
-                  properties: {
-                    label: {
-                      type: 'string',
-                      description: 'string',
-                    },
-                    labelTimestamp: {
-                      anyOf: [
-                        {
-                          type: 'number',
-                          description: 'number',
-                        },
-                        {
-                          type: 'object',
-                          additionalProperties: true,
-                          description: 'Long',
-                        },
-                      ],
-                      description: 'number | Long',
-                    },
-                  },
-                  additionalProperties: false,
-                  description: 'IMemberLabel',
-                },
-                isQuestion: {
-                  type: 'boolean',
-                  description: 'boolean',
-                },
-                statusSourceType: {
-                  type: 'number',
-                  enum: [0, 1, 2, 3, 4, 5],
-                  description: 'StatusSourceType',
-                },
-                statusAttributions: {
-                  type: 'array',
-                  items: {
-                    type: 'object',
-                    additionalProperties: true,
-                    description: 'IStatusAttribution',
-                  },
-                  description: 'IStatusAttribution[]',
-                },
-                isGroupStatus: {
-                  type: 'boolean',
-                  description: 'boolean',
-                },
-                forwardOrigin: {
-                  type: 'number',
-                  enum: [0, 1, 2, 3, 4, 5],
-                  description: 'ForwardOrigin',
-                },
-                questionReplyQuotedMessage: {
-                  type: 'object',
-                  properties: {
-                    serverQuestionId: {
-                      type: 'number',
-                      description: 'number',
-                    },
-                    quotedQuestion: {
-                      type: 'object',
-                      additionalProperties: true,
-                      description: 'IMessage',
-                    },
-                    quotedResponse: {
-                      type: 'object',
-                      additionalProperties: true,
-                      description: 'IMessage',
-                    },
-                  },
-                  additionalProperties: false,
-                  description: 'IQuestionReplyQuotedMessage',
-                },
-                statusAudienceMetadata: {
-                  type: 'object',
-                  properties: {
-                    audienceType: {
-                      type: 'number',
-                      enum: [0, 1],
-                      description: 'AudienceType',
-                    },
-                  },
-                  additionalProperties: false,
-                  description: 'IStatusAudienceMetadata',
-                },
-                nonJidMentions: {
-                  type: 'number',
-                  description: 'number',
-                },
-                quotedType: {
-                  type: 'number',
-                  enum: [0, 1],
-                  description: 'QuotedType',
-                },
-                botMessageSharingInfo: {
-                  type: 'object',
-                  properties: {
-                    botEntryPointOrigin: {
-                      type: 'number',
-                      enum: [
-                        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
-                        26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38,
-                      ],
-                      description: 'BotMetricsEntryPoint',
-                    },
-                    forwardScore: {
-                      type: 'number',
-                      description: 'number',
-                    },
-                  },
-                  additionalProperties: false,
-                  description: 'IBotMessageSharingInfo',
-                },
-              },
-              additionalProperties: false,
+              additionalProperties: true,
               description: 'IContextInfo',
             },
             groupType: {
@@ -6198,6 +5067,11 @@ export const BAILEYS_METHOD_METADATA = {
         joinApprovalMode: {
           type: 'boolean',
           description: 'boolean',
+        },
+        memberShareGroupHistoryMode: {
+          type: 'string',
+          enum: ['admin_share', 'all_member_share', 'all_member_share_toggle_on'],
+          description: 'GroupMemberShareHistoryMode',
         },
         isCommunity: {
           type: 'boolean',
@@ -7046,11 +5920,11 @@ export const BAILEYS_METHOD_METADATA = {
           type: 'array',
           items: {
             type: 'string',
-            enum: ['critical_block', 'critical_unblock_low', 'regular_high', 'regular_low', 'regular'],
-            description: '"critical_block" | "critical_unblock_low" | "regular_high" | "regular_low" | "regular"',
+            enum: ['critical_unblock_low', 'regular_high', 'regular_low', 'critical_block', 'regular'],
+            description: '"critical_unblock_low" | "regular_high" | "regular_low" | "critical_block" | "regular"',
           },
           description:
-            'readonly ("critical_block" | "critical_unblock_low" | "regular_high" | "regular_low" | "regular")[]',
+            'readonly ("critical_unblock_low" | "regular_high" | "regular_low" | "critical_block" | "regular")[]',
         },
       },
       {
@@ -7177,6 +6051,14 @@ export const BAILEYS_METHOD_METADATA = {
             username: {
               type: 'string',
               description: 'Optional WhatsApp username identifier; absent when WhatsApp supplies no username.',
+            },
+            birthday: {
+              type: 'string',
+              description: 'string',
+            },
+            nonE2EeType: {
+              type: 'number',
+              description: 'number',
             },
           },
           additionalProperties: false,
@@ -7873,8 +6755,8 @@ export const BAILEYS_METHOD_METADATA = {
             },
             type: {
               type: 'string',
-              enum: ['critical_block', 'critical_unblock_low', 'regular_high', 'regular_low', 'regular'],
-              description: '"critical_block" | "critical_unblock_low" | "regular_high" | "regular_low" | "regular"',
+              enum: ['critical_unblock_low', 'regular_high', 'regular_low', 'critical_block', 'regular'],
+              description: '"critical_unblock_low" | "regular_high" | "regular_low" | "critical_block" | "regular"',
             },
             apiVersion: {
               type: 'number',

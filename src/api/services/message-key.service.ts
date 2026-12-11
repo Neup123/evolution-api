@@ -133,7 +133,6 @@ export function buildDeleteMessageKey(
   };
 }
 
-
 export type ArchivedKeyRow = {
   instanceId: string;
   waMessageId?: string | null;
@@ -157,7 +156,7 @@ export function selectArchivedMessage<T extends ArchivedKeyRow>(
 ): T | undefined {
   if (!requested?.id || !instanceId) return undefined;
   if (requireCompleteIdentity && (!requested.remoteJid || typeof requested.fromMe !== 'boolean')) return undefined;
-  const matches = rows.filter(row => {
+  const matches = rows.filter((row) => {
     if (row.instanceId !== instanceId || !row.key || typeof row.key !== 'object') return false;
     const stored = row.key as MessageKeyLike;
     if (stored.id !== requested.id || (row.waMessageId && row.waMessageId !== requested.id)) return false;
@@ -172,7 +171,9 @@ export function selectArchivedMessage<T extends ArchivedKeyRow>(
 }
 
 /** Older archive records may store a message secret as base64 JSON. */
-export function hydrateArchivedMessageSecret<T extends { messageContextInfo?: { messageSecret?: unknown } | null }>(message: T): T {
+export function hydrateArchivedMessageSecret<T extends { messageContextInfo?: { messageSecret?: unknown } | null }>(
+  message: T,
+): T {
   const secret = message?.messageContextInfo?.messageSecret;
   if (typeof secret !== 'string') return message;
   // Reject arbitrary or malformed data rather than manufacturing a key.

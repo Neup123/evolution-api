@@ -538,8 +538,14 @@ export class OutboundSafetyService {
 
   public async uncertain(instanceId: string, auditId: string): Promise<void> {
     try {
-      if (auditId) await this.repository.outboundMessageAudit.update({ where: { id: auditId }, data: { status: 'FAILED', reason: 'delivery_unknown' } });
-    } finally { if (auditId) this.release(instanceId); }
+      if (auditId)
+        await this.repository.outboundMessageAudit.update({
+          where: { id: auditId },
+          data: { status: 'FAILED', reason: 'delivery_unknown' },
+        });
+    } finally {
+      if (auditId) this.release(instanceId);
+    }
   }
 
   private release(instanceId: string) {
