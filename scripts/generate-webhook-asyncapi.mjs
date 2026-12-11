@@ -145,6 +145,9 @@ const schemas = {
         description:
           'Evolution-derived principal message type, for example conversation, imageMessage, or reactionMessage.',
       },
+      statusKind: { type: 'string', enum: ['personal', 'group', 'channel'], description: 'Present for recognized status publications.' },
+      isGroupStatus: { type: 'boolean', description: 'True for group status publications.' },
+      interactiveResponse: { type: 'object', additionalProperties: true, description: 'Normalized native interactive response when recognized.' },
       messageTimestamp: {
         oneOf: [{ type: 'integer' }, { type: 'string' }],
         description: 'Unix time in seconds; large protobuf Long values may serialize as strings.',
