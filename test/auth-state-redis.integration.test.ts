@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { isDeepStrictEqual } from 'node:util';
 import { performance } from 'node:perf_hooks';
 import { randomUUID } from 'node:crypto';
 import { BufferJSON, initAuthCreds } from 'baileys';
@@ -32,19 +33,20 @@ async function run() {
     await client.ping();
     const legacy = initAuthCreds();
     legacy.registered = true;
+    const expectedLegacy = JSON.parse(JSON.stringify(legacy, BufferJSON.replacer), BufferJSON.reviver);
     // Exact two-layer encoding used by old CacheService + RedisCache.
     await client.hSet(rawA, 'creds', JSON.stringify(JSON.stringify(legacy, BufferJSON.replacer)));
     const legacyPreKey = { private: Buffer.alloc(32, 7), public: Buffer.alloc(32, 8) };
     await client.hSet(rawA, 'pre-key-1', JSON.stringify(JSON.stringify(legacyPreKey, BufferJSON.replacer)));
     const auth = await useMultiFileAuthStateRedisDb(a, cache);
-    assert.deepEqual(auth.state.creds, legacy);
-    assert.deepEqual((await auth.state.keys.get('pre-key', ['1']))['1'], legacyPreKey);
+    assert.ok(isDeepStrictEqual(auth.state.creds, expectedLegacy), 'legacy credential round-trip mismatch');
+    assert.ok(isDeepStrictEqual((await auth.state.keys.get('pre-key', ['1']))['1'], legacyPreKey), 'legacy prekey mismatch');
     const prekeys = Object.fromEntries(Array.from({ length: 812 }, (_, i) => [String(i + 2), {
       private: Buffer.alloc(32, i % 256), public: Buffer.alloc(32, (i + 1) % 256),
     }]));
     await measure('prekeysWriteMs', () => auth.state.keys.set({ 'pre-key': prekeys }));
     const found = await measure('prekeysReadMs', () => auth.state.keys.get('pre-key', Object.keys(prekeys)));
-    assert.deepEqual(found, prekeys);
+    assert.ok(isDeepStrictEqual(found, prekeys), '812 prekey round-trip mismatch');
     const secret = { secret: Buffer.alloc(32, 9), timestampS: 100, expiresAtS: 200 };
     await auth.state.keys.set({ 'message-secret': { [id]: secret } } as any);
     const other = await useMultiFileAuthStateRedisDb(b, cache);
@@ -52,8 +54,8 @@ async function run() {
     await other.saveCreds();
     await Promise.all([auth.saveCreds(), auth.saveCreds()]);
     const restarted = await useMultiFileAuthStateRedisDb(a, cache);
-    assert.deepEqual(restarted.state.creds, legacy);
-    assert.deepEqual(await restarted.state.keys.get('message-secret' as any, [id]), { [id]: secret });
+    assert.ok(isDeepStrictEqual(restarted.state.creds, expectedLegacy), 'restarted credentials mismatch');
+    assert.ok(isDeepStrictEqual(await restarted.state.keys.get('message-secret' as any, [id]), { [id]: secret }), 'message-secret round-trip mismatch');
     const ids = [];
     for await (const value of (restarted.state.keys as any).listIds('message-secret')) ids.push(value);
     assert.deepEqual(ids, [id]);
@@ -76,6 +78,6 @@ async function run() {
 }
 run().catch(error => {
   // Fixture values are synthetic; never serialize credentials or Redis payloads.
-  console.error('REDIS_AUTH_FIXTURE_FAILED', error?.message ?? 'unknown failure');
+  console.error('REDIS_AUTH_FIXTURE_FAILED', error?.code ?? error?.name ?? 'unknown failure', String(error?.message ?? '').split('\n')[0]);
   process.exitCode = 1;
 });
