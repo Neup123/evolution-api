@@ -295,6 +295,7 @@ export class BaileysStartupService extends ChannelStartupService {
   private logBaileys = this.configService.get<Log>('LOG').BAILEYS;
   private eventProcessingQueue: Promise<void> = Promise.resolve();
   private nativeLifecycleActive = false;
+  private socketDisposal?: Promise<void>;
   private outboundQueueTimer?: NodeJS.Timeout;
   private outboundQueueProcessing = false;
 
@@ -1126,7 +1127,36 @@ export class BaileysStartupService extends ChannelStartupService {
     }
   }
 
+  private async disposeClientForRebuild(): Promise<void> {
+    if (this.socketDisposal) return this.socketDisposal;
+    const previous = this.client;
+    if (!previous) return;
+    this.activeSocketBuildRevision = undefined;
+    this.client = undefined;
+    const native = this.nativeLifecycleActive && asNativeLifecycle(previous);
+    const disposal = (async () => {
+      try {
+        if (native) await native.destroy(new Error('Superseded WhatsApp socket'));
+        else {
+          (previous.ev as any)?.removeAllListeners?.();
+          await previous.end(new Error('Superseded WhatsApp socket'));
+          previous.ws?.close();
+        }
+      } catch {
+        this.client = previous;
+        throw new Error('Could not dispose superseded WhatsApp socket');
+      }
+    })();
+    this.socketDisposal = disposal;
+    try { await disposal; }
+    finally { if (this.socketDisposal === disposal) this.socketDisposal = undefined; }
+  }
+
   private async createClient(number?: string, buildRevision = this.socketBuildRevision): Promise<WASocket> {
+    const lifecycle = nativeLifecycleConfig(process.env.EVOLUTION_BAILEYS_NATIVE_LIFECYCLE, process.env.EVOLUTION_BAILEYS_NATIVE_LIFECYCLE === 'true' ? require('baileys/package.json').version : '');
+    if (buildRevision !== this.socketBuildRevision) throw new Error('Superseded WhatsApp socket build');
+    await this.disposeClientForRebuild();
+    if (buildRevision !== this.socketBuildRevision) throw new Error('Superseded WhatsApp socket build');
     const authState = await this.defineAuthState();
     if (buildRevision !== this.socketBuildRevision) throw new Error('Superseded WhatsApp socket build');
     this.instance.authState = authState;
@@ -1195,7 +1225,6 @@ export class BaileysStartupService extends ChannelStartupService {
       }
     }
 
-    const lifecycle = nativeLifecycleConfig(process.env.EVOLUTION_BAILEYS_NATIVE_LIFECYCLE, process.env.EVOLUTION_BAILEYS_NATIVE_LIFECYCLE === 'true' ? require('baileys/package.json').version : '');
     const socketConfig: UserFacingSocketConfig = {
       ...options,
       ...lifecycle,
@@ -1261,27 +1290,6 @@ export class BaileysStartupService extends ChannelStartupService {
 
     // Never allow two sockets to use the same credential state. Do not call
     // logout(): this is a reconnect, and logout would revoke paired creds.
-    const previousSocket = this.client;
-    if (previousSocket) {
-      // Fence old callbacks before awaiting teardown. Do not remove native
-      // transport listeners before destroy(), which owns their cleanup.
-      this.activeSocketBuildRevision = undefined;
-      this.client = undefined;
-      const native = this.nativeLifecycleActive && asNativeLifecycle(previousSocket);
-      try {
-        if (native) await native.destroy(new Error('Superseded WhatsApp socket'));
-        else {
-          (previousSocket.ev as any)?.removeAllListeners?.();
-          await previousSocket.end(new Error('Superseded WhatsApp socket'));
-          previousSocket.ws?.close();
-        }
-      } catch {
-        // Do not open a second socket while teardown is unconfirmed.
-        this.client = previousSocket;
-        throw new Error('Could not dispose superseded WhatsApp socket');
-      }
-    }
-    if (buildRevision !== this.socketBuildRevision) throw new Error('Superseded WhatsApp socket build');
     this.client = makeWASocket(socketConfig);
     this.nativeLifecycleActive = Boolean(lifecycle);
     if (lifecycle && !asNativeLifecycle(this.client)) {
