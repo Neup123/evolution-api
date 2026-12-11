@@ -1,0 +1,7 @@
+{
+  "sha": "d185000c99cb191b8fa78da3b339b2bc8124cd9a",
+  "application": "zo4ebqctivmybswhaldafbww",
+  "deployment": "16yzf64je6zxomafeliqn66l",
+  "logs": "d185000c99cb191b8fa78da3b339b2bc8124cd9a\nREDIS_AUTH_FIXTURE_PASS {\"legacyDoubleEncoding\":true,\"prekeys\":812,\"restart\":true,\"separateInstances\":true,\"retention\":true,\"corruptCredsRejected\":true,\"elapsed\":{\"prekeysWriteMs\":16.93,\"prekeysReadMs\":14.2}}\nREDIS_FIXTURE_EXIT=0\n✔ patched proxy trust preserves correct IPv4 CIDR and rejects unrelated addresses (2.258327ms)\n✔ both scoped parser releases preserve ordinary XML and escaped entity round trips (53.909317ms)\nℹ tests 2\nℹ suites 0\nℹ pass 2\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 159.26593\nCRITICAL_REGRESSION_EXIT=0\nlog redaction tests passed\nREDACTION_EXIT=0\n✔ Generated Prisma Client (v6.19.0) to ./node_modules/@prisma/client in 218ms\n> tsc --noEmit && tsup\nCLI Building entry: source files (tsc completed)\nFATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory\nBUILD_EXIT=134\nTARGETED_DONE",
+  "limitations": "Synthetic Redis data only; no real WhatsApp. Build tsc succeeded but tsup exceeded 2GB container's default Node heap; rerun with adequate memory required."
+}
