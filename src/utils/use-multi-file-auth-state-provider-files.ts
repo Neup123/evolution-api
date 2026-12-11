@@ -38,7 +38,7 @@ import { ProviderFiles } from '@api/provider/sessions';
 import { Logger } from '@config/logger.config';
 import { createIndexedProviderMessageSecretStore, MESSAGE_SECRET_CATEGORY } from '@utils/auth-message-secret-store';
 import { AuthenticationCreds, AuthenticationState, BufferJSON, initAuthCreds, proto, SignalDataTypeMap } from 'baileys';
-import { boundedAuthOperations, serializeAuthWrites } from '@utils/auth-state-durability';
+import { boundedAuthOperations, requireValidCredentials, serializeAuthWrites } from '@utils/auth-state-durability';
 
 export type AuthState = {
   state: AuthenticationState;
@@ -94,7 +94,8 @@ export class AuthStateProvider {
       return;
     };
 
-    const creds: AuthenticationCreds = (await readData('creds')) || initAuthCreds();
+    const storedCreds = await readData('creds');
+    const creds: AuthenticationCreds = storedCreds === null ? initAuthCreds() : requireValidCredentials(storedCreds);
 
     return {
       state: {
