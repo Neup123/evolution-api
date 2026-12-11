@@ -3,6 +3,10 @@ import path from 'node:path';
 
 import YAML from 'yaml';
 
+const manifest = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+const installed = JSON.parse(fs.readFileSync('node_modules/baileys/package.json', 'utf8'));
+if (manifest.dependencies.baileys !== installed.version) throw new Error('Installed Baileys does not match exact pin');
+
 const jid = (description) => ({
   type: 'string',
   description,
@@ -1235,7 +1239,7 @@ const document = {
   id: 'https://github.com/Neup123/evolution-api/docs/asyncapi.yaml',
   info: {
     title: 'Evolution API Webhook Events',
-    version: '3.0.0-baileys-7.0.0-rc14',
+    version: `3.0.0-baileys-${installed.version}`,
     description: [
       'Consumer-facing contract for webhook HTTP POST requests emitted by this Evolution API fork.',
       '',

@@ -7,7 +7,12 @@ import prettier from 'prettier';
 
 const root = process.cwd();
 const methodsPath = path.join(root, 'src/api/integrations/channel/whatsapp/baileys.methods.ts');
-const socketPath = path.join(root, 'node_modules/baileys/lib/Socket/index.d.ts');
+const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+const packageRoot = path.join(root, 'node_modules/baileys');
+const installed = JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
+if (installed.version !== manifest.dependencies.baileys) throw new Error('Installed Baileys does not match exact package pin');
+const socketPath = path.resolve(packageRoot, installed.types ?? installed.typings ?? 'lib/index.d.ts');
+if (!socketPath.startsWith(packageRoot + path.sep)) throw new Error('Invalid declaration path');
 const generatedPath = path.join(root, 'src/api/integrations/channel/whatsapp/baileys.generated.ts');
 const openApiPath = path.join(root, 'docs/openapi.yaml');
 const archiveOpenApiPath = path.join(root, 'docs/archive.openapi.yaml');
@@ -332,10 +337,7 @@ function parameterName(symbol, declaration, index) {
 }
 
 const signatures = {};
-function visit(node) {
-  if (ts.isPropertySignature(node) && node.name && methodSet.has(node.name.getText(sourceFile))) {
-    const method = node.name.getText(sourceFile);
-    const callableType = checker.getTypeAtLocation(node.type);
+function registerSignature(method, callableType, node) {
     const signature = callableType.getCallSignatures()[0];
     if (!signature) throw new Error(`No call signature found for ${method}`);
     const parameters = signature.getParameters().map((symbol, index) => {
@@ -358,10 +360,25 @@ function visit(node) {
       parameters,
       response: schemaForType(resolvedReturn),
     };
-  }
-  ts.forEachChild(node, visit);
 }
-visit(sourceFile);
+
+const moduleSymbol = checker.getSymbolAtLocation(sourceFile);
+if (!moduleSymbol) throw new Error('Baileys package declarations have no exports');
+let factory = checker.getExportsOfModule(moduleSymbol).find(symbol => symbol.getName() === 'makeWASocket')
+  ?? checker.getExportsOfModule(moduleSymbol).find(symbol => symbol.getName() === 'default');
+if (!factory) throw new Error('Missing makeWASocket declaration');
+if (factory.flags & ts.SymbolFlags.Alias) factory = checker.getAliasedSymbol(factory);
+const factoryType = checker.getTypeOfSymbolAtLocation(factory, factory.valueDeclaration ?? factory.declarations?.[0] ?? sourceFile);
+const factorySignature = factoryType.getCallSignatures()[0];
+if (!factorySignature) throw new Error('Missing socket factory signature');
+const socketType = checker.getReturnTypeOfSignature(factorySignature);
+for (const method of methods) {
+  const member = checker.getPropertyOfType(socketType, method);
+  if (!member) throw new Error(`Allowlisted method unavailable: ${method}`);
+  const declaration = member.valueDeclaration ?? member.declarations?.[0] ?? sourceFile;
+  registerSignature(method, checker.getTypeOfSymbolAtLocation(member, declaration), declaration);
+}
+
 
 // API-only presentation option handled before invoking the upstream socket.
 signatures.groupFetchAllParticipating.parameters.push({
@@ -883,7 +900,7 @@ const document = {
   openapi: '3.1.0',
   info: {
     title: 'Evolution API – Baileys 7',
-    version: '5.1.0-baileys-7.0.0-rc14',
+    version: `${manifest.version}-baileys-${installed.version}`,
     description:
       'Typed, grouped HTTP routes for the Baileys WASocket API. Named request fields are generated from the installed Baileys TypeScript declarations. Before using Try it out, click Authorize and enter the Evolution API global API key; Swagger sends it in the apikey header.',
   },
@@ -970,4 +987,5 @@ for (const [group, groupMethods] of Object.entries(groups)) {
   }
   fs.writeFileSync(path.join(docsDirectory, `${group}.md`), lines.join('\n'));
 }
-console.log(`Generated ${methods.length} typed Baileys operations.`);
+fs.writeFileSync(path.join(root,'docs/baileys/contract-version.json'), JSON.stringify({evolution:manifest.version,baileys:installed.version,methods:[...methods].sort(),unsupportedMethods:[...unsupportedMethods].sort()},null,2)+'\n');
+console.log(`Generated ${methods.length} typed Baileys operations from ${installed.version}.`);
