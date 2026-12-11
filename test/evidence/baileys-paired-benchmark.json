@@ -1,0 +1,81 @@
+{
+  "result": {
+    "base": "75ab4f3487d2339dbd3d22ead92a1c87ca083d81",
+    "candidate": "73487818cd096c0bae6c29ee4581b56cd1be70e4",
+    "results": [
+      {
+        "label": "/tmp/baseline-init",
+        "exit": 0,
+        "signal": null
+      },
+      {
+        "label": "/tmp/baseline-fetch",
+        "exit": 0,
+        "signal": null
+      },
+      {
+        "label": "/tmp/baseline-checkout",
+        "exit": 0,
+        "signal": null
+      },
+      {
+        "label": "/tmp/candidate-init",
+        "exit": 0,
+        "signal": null
+      },
+      {
+        "label": "/tmp/candidate-fetch",
+        "exit": 0,
+        "signal": null
+      },
+      {
+        "label": "/tmp/candidate-checkout",
+        "exit": 0,
+        "signal": null
+      },
+      {
+        "label": "rc14-npm-ci",
+        "exit": 0,
+        "signal": null
+      },
+      {
+        "label": "stable-npm-ci",
+        "exit": 0,
+        "signal": null
+      },
+      {
+        "label": "rc14-installed-status-ack",
+        "exit": 0,
+        "signal": null
+      },
+      {
+        "label": "rc14-audit",
+        "exit": 1,
+        "signal": null
+      },
+      {
+        "label": "stable-audit",
+        "exit": 1,
+        "signal": null
+      },
+      {
+        "label": "baseline-benchmark",
+        "exit": 0,
+        "signal": null
+      },
+      {
+        "label": "candidate-benchmark",
+        "exit": 0,
+        "signal": null
+      },
+      {
+        "label": "benchmark-comparison",
+        "exit": 0,
+        "signal": null
+      }
+    ],
+    "node": "v24.24.0"
+  },
+  "comparison": "=== benchmark-comparison exit=0 ===\n{\n  \"baseline\": \"7.0.0-rc14\",\n  \"candidate\": \"7.2.0\",\n  \"baselineCommit\": \"75ab4f3487d2339dbd3d22ead92a1c87ca083d81\",\n  \"candidateCommit\": \"73487818cd096c0bae6c29ee4581b56cd1be70e4\",\n  \"results\": {\n    \"keypair_agreement\": {\n      \"baselineMedianMs\": 184.85348500000003,\n      \"candidateMedianMs\": 105.87915300000003,\n      \"changePercent\": -42.72266330277733,\n      \"baselinePeakRss\": 111206400,\n      \"candidatePeakRss\": 114929664\n    },\n    \"sign_verify\": {\n      \"baselineMedianMs\": 18262.433586,\n      \"candidateMedianMs\": 194.368336,\n      \"changePercent\": -98.93569312608477,\n      \"baselinePeakRss\": 159186944,\n      \"candidatePeakRss\": 115621888\n    },\n    \"aes_roundtrip\": {\n      \"baselineMedianMs\": 25.584140999999363,\n      \"candidateMedianMs\": 22.094624999999724,\n      \"changePercent\": -13.639371358998243,\n      \"baselinePeakRss\": 155111424,\n      \"candidatePeakRss\": 135442432\n    },\n    \"synthetic_file_prekeys\": {\n      \"baselineMedianMs\": 129.07542999999714,\n      \"candidateMedianMs\": 126.63914599999998,\n      \"changePercent\": -1.8874885793502383,\n      \"baselinePeakRss\": 136560640,\n      \"candidatePeakRss\": 120696832\n    }\n  }\n}\n\n",
+  "limitations": "Synthetic crypto and filesystem pre-key workloads, no actual WhatsApp traffic, socket, Redis/Prisma throughput or reconnect churn."
+}
