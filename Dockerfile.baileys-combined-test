@@ -1,7 +1,7 @@
 FROM node:24-alpine
-RUN apk add --no-cache git bash
+RUN apk add --no-cache git bash openssl python3 make g++ ffmpeg
 WORKDIR /test
 RUN git clone --depth=1 --branch test/baileys-combined-20261211 https://github.com/Neup123/evolution-api.git .
 RUN node scripts/test-baileys-combined.mjs > /tmp/baileys-test.log 2>&1 || { cat /tmp/baileys-test.log; exit 1; }
-RUN tail -n 10 /tmp/baileys-test.log
+RUN tail -n 3 /tmp/baileys-test.log
 CMD ["sh","-c","cat /tmp/baileys-test.log; sleep 3600"]
