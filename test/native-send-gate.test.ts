@@ -22,3 +22,23 @@ test('settled rejection releases gate and query failures are distinct', async ()
   assert.equal(nativeMediaIdleTimeout(60_000), 20_000);
   assert.equal(nativeMediaIdleTimeout(3000), 1000);
 });
+
+test('instance cooldown is independent of recipient, and failures release the same lease', async () => {
+  const gate = new NativeSendGate();
+  await gate.run(async () => 'recipient-a', 100);
+  const started = performance.now();
+  const next = gate.run(async () => 'recipient-b', 100, 25);
+  await assert.rejects(gate.run(async () => 'overlap', 100), SendBusyError);
+  assert.equal(await next, 'recipient-b');
+  assert.ok(performance.now() - started >= 15);
+  await assert.rejects(gate.run(async () => { throw Error('failed'); }, 100), /failed/);
+  assert.equal(await gate.run(async () => 'after-failure', 100), 'after-failure');
+});
+test('different instance gates do not block one another', async () => {
+  const a = new NativeSendGate(), b = new NativeSendGate();
+  let resolve!: () => void;
+  const pending = a.run(() => new Promise<void>(r => { resolve = r; }), 100);
+  assert.equal(await b.run(async () => 42, 100), 42);
+  resolve();
+  await pending;
+});

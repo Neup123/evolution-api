@@ -15,22 +15,31 @@ export class SendBusyError extends Error {
 /** Idle -> in flight -> settled; timeout reports uncertainty but does not release the native operation. */
 export class NativeSendGate {
   private active?: Promise<unknown>;
-  async run<T>(operation: () => Promise<T>, timeoutMs: number): Promise<T> {
+  private lastSettledAt = 0;
+  async run<T>(operation: () => Promise<T>, timeoutMs: number, minimumGapMs = 0): Promise<T> {
     if (this.active) throw new SendBusyError();
-    const pending = Promise.resolve().then(operation);
+    const gap = Math.min(300_000, Math.max(0, Number.isFinite(minimumGapMs) ? minimumGapMs : 0));
+    const remaining = this.lastSettledAt ? Math.max(0, gap - (performance.now() - this.lastSettledAt)) : 0;
+    // The lease covers the cooldown as well as native work. Start the deadline
+    // only when the operation begins, so a cooldown cannot trigger a late send.
+    const cooldown = remaining > 0 ? new Promise<void>((resolve) => setTimeout(resolve, remaining)) : Promise.resolve();
+    let timer: ReturnType<typeof setTimeout>;
+    let rejectDeadline!: (error: Error) => void;
+    const deadline = new Promise<never>((_, reject) => { rejectDeadline = reject; });
+    const pending = cooldown.then(() => {
+      timer = setTimeout(() => rejectDeadline(new DeliveryUnknownError()), timeoutMs);
+      return operation();
+    });
     this.active = pending;
     const release = () => {
-      if (this.active === pending) this.active = undefined;
+      if (this.active === pending) {
+        this.lastSettledAt = performance.now();
+        this.active = undefined;
+      }
     };
     pending.then(release, release);
-    let timer: ReturnType<typeof setTimeout>;
     try {
-      return await Promise.race([
-        pending,
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new DeliveryUnknownError()), timeoutMs);
-        }),
-      ]);
+      return await Promise.race([pending, deadline]);
     } finally {
       clearTimeout(timer!);
     }

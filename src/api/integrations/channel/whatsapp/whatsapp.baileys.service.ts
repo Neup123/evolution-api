@@ -2443,14 +2443,25 @@ export class BaileysStartupService extends ChannelStartupService {
     return Number.isFinite(value) && value > 0 ? Math.min(value, 300_000) : 60_000;
   }
 
+  private instanceMinimumGapMs(): number {
+    const value = Number(process.env.EVOLUTION_INSTANCE_MINIMUM_INTERVAL_MS ?? '750');
+    return Number.isFinite(value) && value >= 0 ? Math.min(value, 300_000) : 750;
+  }
+
   private sendBaileysMessage(...args: Parameters<WASocket['sendMessage']>) {
     const socket = this.client;
-    return this.nativeSendGate.run(() => socket.sendMessage(...args), this.sendDeadlineMs());
+    return this.nativeSendGate.run(() => {
+      if (socket !== this.client || this.endSession) throw new Error('Socket changed before send');
+      return socket.sendMessage(...args);
+    }, this.sendDeadlineMs(), this.instanceMinimumGapMs());
   }
 
   private relayBaileysMessage(...args: Parameters<WASocket['relayMessage']>) {
     const socket = this.client;
-    return this.nativeSendGate.run(() => socket.relayMessage(...args), this.sendDeadlineMs());
+    return this.nativeSendGate.run(() => {
+      if (socket !== this.client || this.endSession) throw new Error('Socket changed before relay');
+      return socket.relayMessage(...args);
+    }, this.sendDeadlineMs(), this.instanceMinimumGapMs());
   }
 
   private async sendMessage(
