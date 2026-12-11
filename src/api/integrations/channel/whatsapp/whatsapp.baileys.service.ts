@@ -118,6 +118,8 @@ import { CallOfferDeduplicator, callReplyRecipient } from '@utils/call-event-con
 import { createJid } from '@utils/createJid';
 import { inboundReplayKey, RecentInboundReplayGuard } from '@utils/inbound-replay-guard';
 import { fetchLatestWaWebVersion } from '@utils/fetchLatestWaWebVersion';
+import { retryCacheOptions } from '@utils/baileys-retry-cache';
+import { resolveWaWebVersion } from '@utils/wa-web-version';
 import { makeProxyAgent, makeProxyAgentUndici } from '@utils/makeProxyAgent';
 import { normalizeVideoGifOptions } from '@utils/media-gif-options';
 import { getOnWhatsappCache, saveOnWhatsappCache } from '@utils/onWhatsappCache';
@@ -149,6 +151,7 @@ import makeWASocket, {
   delay,
   DisconnectReason,
   downloadMediaMessage,
+  fetchLatestWaWebVersion as fetchNativeWaWebVersion,
   generateMessageIDV2,
   generateWAMessageFromContent,
   getAggregateVotesInPollMessage,
@@ -430,7 +433,12 @@ export class BaileysStartupService extends ChannelStartupService {
 
       if (this.phoneNumber) {
         await delay(1000);
-        this.instance.qrcode.pairingCode = await this.client.requestPairingCode(this.phoneNumber);
+        this.instance.qrcode.pairingCode = null;
+        try {
+          this.instance.qrcode.pairingCode = await this.client.requestPairingCode(this.phoneNumber);
+        } catch {
+          this.logger.warn('WhatsApp pairing code request failed; QR pairing remains available');
+        }
       } else {
         this.instance.qrcode.pairingCode = null;
       }
@@ -637,7 +645,13 @@ export class BaileysStartupService extends ChannelStartupService {
       this.logger.info(`Browser: ${browser}`);
     }
 
-    const baileysVersion = await fetchLatestWaWebVersion({});
+    // Retain the rollback baseline default until live pairing/reconnect acceptance.
+    const baileysVersion = process.env.EVOLUTION_WA_VERSION_MONOTONIC === 'true'
+      ? await resolveWaWebVersion({
+          cachePath: process.env.EVOLUTION_WA_VERSION_CACHE_PATH || join(process.cwd(), 'instances', 'wa-web-version.json'),
+          fetchVersion: ({ signal }) => fetchNativeWaWebVersion({ signal }),
+        })
+      : await fetchLatestWaWebVersion({ timeout: 6000 });
     const version = baileysVersion.version;
     const log = `Baileys version: ${version.join('.')}`;
 
@@ -691,6 +705,8 @@ export class BaileysStartupService extends ChannelStartupService {
         keys: makeCacheableSignalKeyStore(this.instance.authState.state.keys, P({ level: 'error' }) as any),
       },
       msgRetryCounterCache: this.msgRetryCounterCache,
+      recentMessageCache: retryCacheOptions(),
+      autoImportGroupHistory: false,
       generateHighQualityLinkPreview: true,
       getMessage: async (key) => (await this.getMessage(key, false, true)) as proto.IMessage | undefined,
       ...browserOptions,

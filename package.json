@@ -30,7 +30,7 @@
     "audit:runtime-openapi": "node scripts/generate-runtime-openapi.mjs --check && node scripts/audit-runtime-openapi.mjs",
     "audit:chat-docs": "node scripts/audit-chat-openapi.mjs",
     "audit:live-reads": "node scripts/audit-live-read-methods.mjs",
-    "postinstall": "node scripts/patch-libsignal-logging.mjs",
+    "postinstall": "node scripts/patch-libsignal-logging.mjs && node scripts/patch-baileys-stable-pairing.mjs",
     "commit": "cz",
     "commitlint": "commitlint --edit",
     "db:generate": "node runWithProvider.js \"npx prisma generate --schema ./prisma/DATABASE_PROVIDER-schema.prisma\"",
