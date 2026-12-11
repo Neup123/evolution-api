@@ -136,6 +136,11 @@ import {
   validateMessageKeyRemoteJid,
   validateOutboundIdentifier,
 } from '@utils/whatsappIdentity';
+import { statusKind, statusReadEnabled, validateStatusOptions } from '@utils/baileys-status';
+import { nativeButtons, nativeList } from '@utils/native-interactive';
+import { validateHistorySelection, selectGroupHistoryRows } from '@utils/group-history-selection';
+import { isLinkedMedia, validateLinkedMedia, canonicalMediaParent } from '@utils/linked-media';
+import { newsletterMutationKey, canonicalNewsletterKey, validateNewsletterPublication } from '@utils/newsletter-send';
 import axios from 'axios';
 import { retryCacheOptions } from '../../../../utils/baileys-retry-cache';
 import makeWASocket, {
@@ -305,6 +310,9 @@ export class BaileysStartupService extends ChannelStartupService {
   private logBaileys = this.configService.get<Log>('LOG').BAILEYS;
   private eventProcessingQueue: Promise<void> = Promise.resolve();
   private readonly callOffers = new CallOfferDeduplicator();
+  private nativeLifecycleActive = false;
+  private socketDisposal?: Promise<void>;
+  private readonly inboundReplay = new RecentInboundReplayGuard();
   private outboundQueueTimer?: NodeJS.Timeout;
   private outboundQueueProcessing = false;
 
@@ -2152,8 +2160,12 @@ export class BaileysStartupService extends ChannelStartupService {
             messageRaw.key.remoteJid = messageRaw.key.remoteJidAlt;
           }
 
-          await this.sendDataWebhook(Events.MESSAGES_UPSERT, messageRaw);
+          const normalizeInteractive = require('baileys').getInteractiveResponse;
+          const interactiveResponse = typeof normalizeInteractive === 'function' ? normalizeInteractive(received) : undefined;
+          const payload = { ...messageRaw, ...(publicationKind ? { statusKind: publicationKind, isGroupStatus: publicationKind === 'group' } : {}), ...(interactiveResponse ? { interactiveResponse } : {}) };
+          await this.sendDataWebhook(Events.MESSAGES_UPSERT, payload);
           if (replayKey) this.inboundReplay.remember(replayKey);
+          if (publicationKind) continue;
 
           await chatbotController.emit({
             instance: { instanceName: this.instance.name, instanceId: this.instanceId },
@@ -3479,6 +3491,33 @@ export class BaileysStartupService extends ChannelStartupService {
     if (typeof sender !== 'string' || sender.length === 0) throw new BadRequestException('A recipient JID is required');
     const recipient = sender.toLowerCase();
     validateStatusOptions(recipient, message, options, process.env.EVOLUTION_NATIVE_STATUS === 'true' && require('baileys/package.json').version === '7.2.0');
+    const linked = isLinkedMedia(message);
+    if (linked) {
+      if(process.env.EVOLUTION_NATIVE_LINKED_MEDIA !== 'true' || require('baileys/package.json').version !== '7.2.0') throw new BadRequestException('Experimental linked media disabled');
+      if(!this.configService.get<Database>('DATABASE').SAVE_DATA.NEW_MESSAGE) throw new BadRequestException('Local message archive required for linked media');
+      const association = validateLinkedMedia(recipient,message);
+      if(association){
+        const row=await this.prismaRepository.message.findUnique({where:{instanceId_waMessageId:{instanceId:this.instanceId,waMessageId:association.id}}});
+        message={...message,association:canonicalMediaParent(row,this.instanceId,recipient,association)} as AnyMessageContent;
+      }
+    }
+    const newsletter = isJidNewsletter(recipient);
+    let channelMutation = false;
+    if(newsletter){
+      if(process.env.EVOLUTION_NATIVE_NEWSLETTER !== 'true' || require('baileys/package.json').version !== '7.2.0') throw new BadRequestException('Experimental native channel sending disabled');
+      validateNewsletterPublication(message,options);
+      const metadata:any=await this.client.newsletterMetadata('jid',recipient);
+      const role=metadata?.viewer_metadata?.role;
+      const self=[this.client.user?.id,(this.client.user as any)?.lid].filter(Boolean).map(jidNormalizedUser);
+      if(metadata?.id!==recipient || (!['OWNER','ADMIN'].includes(role) && !(metadata.owner && self.includes(jidNormalizedUser(metadata.owner)))))throw new BadRequestException('Channel publishing authority could not be verified');
+      const mutation=newsletterMutationKey(recipient,message);
+      if(mutation){
+        const row=await this.prismaRepository.message.findUnique({where:{instanceId_waMessageId:{instanceId:this.instanceId,waMessageId:mutation.id}}});
+        const key=canonicalNewsletterKey(row,this.instanceId,recipient,mutation.id);
+        message={...message,...((message as any).delete?{delete:key}:{edit:key})} as AnyMessageContent;
+        channelMutation=true;
+      }
+    }
     const safety = await this.outboundSafety.begin(
       this.instanceId,
       recipient,
@@ -6357,6 +6396,7 @@ export class BaileysStartupService extends ChannelStartupService {
       return this.serializeBaileysApiValue(result);
     } catch (error) {
       // No automatic resend: an accepted bundle might have been sent.
+      await this.outboundSafety.uncertain(this.instanceId, safety.auditId).catch(() => this.logger.warn('History share audit reconciliation failed'));
       throw new BadRequestException('History share failed or has unknown delivery; reconcile before retry');
     }
   }
