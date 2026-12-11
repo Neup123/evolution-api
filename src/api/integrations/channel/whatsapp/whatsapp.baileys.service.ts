@@ -125,6 +125,7 @@ import {
   validateOutboundIdentifier,
 } from '@utils/whatsappIdentity';
 import axios from 'axios';
+import { isLinkedMedia, validateLinkedMedia, canonicalMediaParent } from '../../../../utils/linked-media';
 import makeWASocket, {
   AnyMessageContent,
   bindWaitForEvent,
@@ -3465,6 +3466,16 @@ export class BaileysStartupService extends ChannelStartupService {
   private async sendRawBaileysMessageWithSafety(sender: string, message: AnyMessageContent, options?: any) {
     if (typeof sender !== 'string' || sender.length === 0) throw new BadRequestException('A recipient JID is required');
     const recipient = sender.toLowerCase();
+    const linked = isLinkedMedia(message);
+    if (linked) {
+      if(process.env.EVOLUTION_NATIVE_LINKED_MEDIA !== 'true' || require('baileys/package.json').version !== '7.2.0') throw new BadRequestException('Experimental linked media disabled');
+      if(!this.configService.get<Database>('DATABASE').SAVE_DATA.NEW_MESSAGE) throw new BadRequestException('Local message archive required for linked media');
+      const association = validateLinkedMedia(recipient,message);
+      if(association){
+        const row=await this.prismaRepository.message.findUnique({where:{instanceId_waMessageId:{instanceId:this.instanceId,waMessageId:association.id}}});
+        message={...message,association:canonicalMediaParent(row,this.instanceId,recipient,association)} as AnyMessageContent;
+      }
+    }
     const safety = await this.outboundSafety.begin(
       this.instanceId,
       recipient,
@@ -3488,6 +3499,12 @@ export class BaileysStartupService extends ChannelStartupService {
         await this.outboundSafety.sent(this.instanceId, safety.auditId);
       } catch (auditError) {
         this.logger.warn(['Could not update raw Baileys delivery audit', auditError?.message]);
+      }
+      if(linked && result?.key?.id){
+        const raw=this.prepareMessage(result);
+        try { await this.persistArchivedMessage(raw,'LOCAL_OUTBOUND'); }
+        catch { this.logger.warn('Linked media sent, but local archive write failed; do not retry automatically'); }
+        this.sendDataWebhook(Events.SEND_MESSAGE,raw);
       }
       return result;
     } catch (error) {
