@@ -63,15 +63,19 @@ import { ChannelStartupService } from '@api/services/channel.service';
 import {
   acknowledgementTimestamps,
   alternateJid,
+  directReceiptEvidence,
   mergeMessageArchiveState,
   messageArchiveStateFromStatus,
   messageUpdateIdentity,
 } from '@api/services/message-archive.service';
 import {
   buildDeleteMessageKey,
+  hydrateArchivedMessageSecret,
+  MessageKeyLike,
   preserveMessageKey,
   resolveDeleteMessageOwnership,
   resolveMaximumDeleteScope,
+  selectArchivedMessage,
 } from '@api/services/message-key.service';
 import { applyMistakesToMessage } from '@api/services/mistakes-generator.service';
 import {
@@ -110,6 +114,7 @@ import { createId as cuid } from '@paralleldrive/cuid2';
 import { Instance, Prisma } from '@prisma/client';
 import { createJid } from '@utils/createJid';
 import { makeProxyAgent, makeProxyAgentUndici } from '@utils/makeProxyAgent';
+import { normalizeVideoGifOptions } from '@utils/media-gif-options';
 import { getOnWhatsappCache, saveOnWhatsappCache } from '@utils/onWhatsappCache';
 import { status } from '@utils/renderStatus';
 import { sendTelemetry } from '@utils/sendTelemetry';
@@ -1078,36 +1083,24 @@ export class BaileysStartupService extends ChannelStartupService {
     }
   }
 
-  private async getMessage(key: proto.IMessageKey, full = false) {
+  private async getMessage(key: MessageKeyLike, full = false, requireCompleteIdentity = false) {
+    if (!key?.id || (requireCompleteIdentity && (!key.remoteJid || typeof key.fromMe !== 'boolean'))) {
+      return undefined;
+    }
     try {
-      // Use raw SQL to avoid JSON path issues
-      const webMessageInfo = (await this.prismaRepository.$queryRaw`
-        SELECT * FROM "Message"
-        WHERE "instanceId" = ${this.instanceId}
-        AND "key"->>'id' = ${key.id}
-      `) as proto.IWebMessageInfo[];
-
-      if (full) {
-        return webMessageInfo[0];
-      }
-      if (webMessageInfo[0].message?.pollCreationMessage) {
-        const messageSecretBase64 = webMessageInfo[0].message?.messageContextInfo?.messageSecret;
-
-        if (typeof messageSecretBase64 === 'string') {
-          const messageSecret = Buffer.from(messageSecretBase64, 'base64');
-
-          const msg = {
-            messageContextInfo: { messageSecret },
-            pollCreationMessage: webMessageInfo[0].message?.pollCreationMessage,
-          };
-
-          return msg;
-        }
-      }
-
-      return webMessageInfo[0].message;
+      const jsonPath = this.configService.get<Database>('DATABASE').PROVIDER === 'mysql' ? '$.id' : ['id'];
+      const rows = await this.prismaRepository.message.findMany({
+        where: {
+          instanceId: this.instanceId,
+          OR: [{ waMessageId: key.id }, { key: { path: jsonPath, equals: key.id } as any }],
+        },
+      });
+      const stored = selectArchivedMessage(rows, this.instanceId, key, requireCompleteIdentity);
+      if (!stored) return undefined;
+      if (full) return stored as unknown as proto.IWebMessageInfo;
+      return hydrateArchivedMessageSecret(stored.message as unknown as proto.IMessage);
     } catch {
-      return { conversation: '' };
+      return undefined;
     }
   }
 
@@ -1214,7 +1207,7 @@ export class BaileysStartupService extends ChannelStartupService {
       },
       msgRetryCounterCache: this.msgRetryCounterCache,
       generateHighQualityLinkPreview: true,
-      getMessage: async (key) => (await this.getMessage(key)) as Promise<proto.IMessage>,
+      getMessage: async (key) => (await this.getMessage(key, false, true)) as proto.IMessage | undefined,
       ...browserOptions,
       markOnlineOnConnect: this.localSettings.alwaysOnline,
       retryRequestDelayMs: 350,
@@ -1546,10 +1539,11 @@ export class BaileysStartupService extends ChannelStartupService {
       readAt: existing?.readAt ?? incomingTimestamps.readAt,
     };
 
+    const { messageTimestamp: originalSendTimestamp, ...updateData } = commonData;
     return this.prismaRepository.message.upsert({
       where: { instanceId_waMessageId: { instanceId: this.instanceId, waMessageId } },
-      create: { ...commonData, archiveOrigin },
-      update: commonData,
+      create: { ...updateData, messageTimestamp: originalSendTimestamp, archiveOrigin },
+      update: updateData,
     });
   }
 
@@ -1799,15 +1793,10 @@ export class BaileysStartupService extends ChannelStartupService {
 
             const oldMessage = await this.getMessage(editedMessage.key, true);
             if ((oldMessage as any)?.id) {
-              const editedMessageTimestamp = Long.isLong(received?.messageTimestamp)
-                ? Math.floor(received?.messageTimestamp.toNumber())
-                : Math.floor(received?.messageTimestamp as number);
-
               await this.prismaRepository.message.update({
                 where: { id: (oldMessage as any).id },
                 data: {
                   message: editedMessage.editedMessage as any,
-                  messageTimestamp: editedMessageTimestamp,
                   status: 'EDITED',
                 },
               });
@@ -2324,21 +2313,7 @@ export class BaileysStartupService extends ChannelStartupService {
 
             const searchId = originalMessageId || key.id;
 
-            findMessage = await this.prismaRepository.message.findUnique({
-              where: {
-                instanceId_waMessageId: { instanceId: this.instanceId, waMessageId: searchId },
-              },
-            });
-
-            if (!findMessage) {
-              const jsonPath = this.configService.get<Database>('DATABASE').PROVIDER === 'mysql' ? '$.id' : ['id'];
-              findMessage = await this.prismaRepository.message.findFirst({
-                where: {
-                  instanceId: this.instanceId,
-                  key: { path: jsonPath, equals: searchId } as any,
-                },
-              });
-            }
+            findMessage = await this.getMessage({ ...key, id: searchId }, true, true);
 
             if (!findMessage?.id) {
               this.logger.warn(`Original message not found for update. Skipping. Key: ${JSON.stringify(key)}`);
@@ -2736,19 +2711,9 @@ export class BaileysStartupService extends ChannelStartupService {
               if (events['message-receipt.update']) {
                 const payload = events['message-receipt.update'] as MessageUserReceiptUpdate[];
                 this.sendDataWebhook(Events.MESSAGE_RECEIPT_UPDATE, payload);
-                const remotesJidMap: Record<string, number> = {};
-
                 for (const event of payload) {
-                  if (typeof event.key.remoteJid === 'string' && typeof event.receipt.readTimestamp === 'number') {
-                    remotesJidMap[event.key.remoteJid] = event.receipt.readTimestamp;
-                  }
+                  await this.persistDirectReceipt(event);
                 }
-
-                await Promise.all(
-                  Object.keys(remotesJidMap).map(async (remoteJid) =>
-                    this.updateMessagesReadedByTimestamp(remoteJid, remotesJidMap[remoteJid]),
-                  ),
-                );
               }
 
               if (events['presence.update']) {
@@ -3831,6 +3796,12 @@ export class BaileysStartupService extends ChannelStartupService {
   }
 
   private async prepareMediaMessage(mediaMessage: MediaMessage) {
+    let gifOptions: ReturnType<typeof normalizeVideoGifOptions>;
+    try {
+      gifOptions = normalizeVideoGifOptions(mediaMessage);
+    } catch (error) {
+      throw new BadRequestException(error.message);
+    }
     try {
       const type = mediaMessage.mediatype === 'ptv' ? 'video' : mediaMessage.mediatype;
 
@@ -3965,9 +3936,7 @@ export class BaileysStartupService extends ChannelStartupService {
       prepareMedia[mediaType].mimetype = mimetype;
       prepareMedia[mediaType].fileName = mediaMessage.fileName;
 
-      if (mediaMessage.mediatype === 'video') {
-        prepareMedia[mediaType].gifPlayback = false;
-      }
+      if (gifOptions) Object.assign(prepareMedia[mediaType], gifOptions);
 
       return generateWAMessageFromContent(
         '',
@@ -6052,6 +6021,32 @@ export class BaileysStartupService extends ChannelStartupService {
       });
       task.start();
     }
+  }
+
+  private async persistDirectReceipt(event: MessageUserReceiptUpdate): Promise<void> {
+    // Group/status receipts describe a recipient, not aggregate message evidence.
+    if (!/^[^@]+@(s\.whatsapp\.net|lid)$/.test(event.key.remoteJid ?? '') || typeof event.key.fromMe !== 'boolean') return;
+    if (!this.configService.get<Database>('DATABASE').SAVE_DATA.MESSAGE_UPDATE) return;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const row = (await this.getMessage(event.key, true, true)) as any;
+      if (!row?.id) return;
+      const evidence = directReceiptEvidence(event.key, event.receipt, row, Number(row.messageTimestamp));
+      if (!evidence) return;
+      const result = await this.prismaRepository.message.updateMany({
+        where: {
+          id: row.id,
+          instanceId: this.instanceId,
+          archiveState: row.archiveState,
+          status: row.status,
+          deliveredAt: row.deliveredAt ?? null,
+          readAt: row.readAt ?? null,
+          playedAt: row.playedAt ?? null,
+        },
+        data: evidence,
+      });
+      if (result.count > 0) return;
+    }
+    this.logger.warn('Direct receipt could not be persisted after concurrent archive updates');
   }
 
   private async updateMessagesReadedByTimestamp(remoteJid: string, timestamp?: number): Promise<number> {

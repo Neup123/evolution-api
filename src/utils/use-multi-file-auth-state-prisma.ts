@@ -3,6 +3,7 @@ import { CacheService } from '@api/services/cache.service';
 import { CacheConf, configService } from '@config/env.config';
 import { Logger } from '@config/logger.config';
 import { INSTANCE_DIR } from '@config/path.config';
+import { createFileMessageSecretStore, createMessageSecretStore, MESSAGE_SECRET_CATEGORY } from '@utils/auth-message-secret-store';
 import { AuthenticationState, BufferJSON, initAuthCreds, WAProto as proto } from 'baileys';
 import fs from 'fs/promises';
 import path from 'path';
@@ -87,6 +88,17 @@ export default async function useMultiFileAuthStatePrisma(
   const localFolder = path.join(INSTANCE_DIR, sessionId);
   const localFile = (key: string) => path.join(localFolder, fixFileName(key) + '.json');
   await fs.mkdir(localFolder, { recursive: true });
+  const messageSecrets = configService.get<CacheConf>('CACHE').REDIS.ENABLED
+    ? createMessageSecretStore({
+        read: field => cache.hGetStrict(sessionId, field),
+        write: (field, value) => cache.hSetStrict(sessionId, field, value),
+        remove: field => cache.hDeleteStrict(sessionId, field),
+        fields: prefix => cache.hFields(sessionId, prefix),
+      })
+    : createFileMessageSecretStore(localFolder, {
+        encode: value => JSON.stringify(value, BufferJSON.replacer),
+        decode: value => JSON.parse(value, BufferJSON.reviver),
+      });
 
   async function writeData(data: any, key: string): Promise<any> {
     const dataString = JSON.stringify(data, BufferJSON.replacer);
@@ -161,6 +173,12 @@ export default async function useMultiFileAuthStatePrisma(
       logger.warn({ action: 'redis.delete', sessionId, err });
     }
 
+    // New message secrets follow the lifetime of the auth instance.
+    if (!cacheConfig.REDIS.ENABLED) {
+      for await (const id of messageSecrets.listIds(MESSAGE_SECRET_CATEGORY)) {
+        await messageSecrets.set(id, null);
+      }
+    }
     logger.info({ action: 'auth.key.delete', sessionId });
 
     await deleteAuthKey(sessionId);
@@ -176,11 +194,14 @@ export default async function useMultiFileAuthStatePrisma(
     state: {
       creds,
       keys: {
+        ...{ listIds: (type: string) => messageSecrets.listIds(type) },
         get: async (type, ids) => {
           const data = {};
           await Promise.all(
             ids.map(async (id) => {
-              let value = await readData(`${type}-${id}`);
+              let value = String(type) === MESSAGE_SECRET_CATEGORY
+                ? await messageSecrets.get(id)
+                : await readData(`${type}-${id}`);
               if (type === 'app-state-sync-key' && value) {
                 value = proto.Message.AppStateSyncKeyData.create(value);
               }
@@ -197,7 +218,9 @@ export default async function useMultiFileAuthStatePrisma(
               const value = data[category][id];
               const key = `${category}-${id}`;
 
-              tasks.push(value ? writeData(value, key) : removeData(key));
+              tasks.push(category === MESSAGE_SECRET_CATEGORY
+                ? messageSecrets.set(id, value)
+                : value ? writeData(value, key) : removeData(key));
             }
           }
           await Promise.all(tasks);

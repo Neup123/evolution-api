@@ -18,6 +18,8 @@ This operational table is separate from the encrypted append-only archive docume
 
 The state is monotonic: a late `PENDING` or `SERVER_ACK` cannot replace `DELIVERED`, `READ`, or `PLAYED`. `serverAcceptedAt`, `deliveredAt`, and `readAt` keep the first observed time for each stage. `Message.status` advances for both incoming and outgoing messages; older releases accidentally skipped the outgoing update.
 
+With Baileys 7.2, direct-chat `message-receipt.update` events carry the actual `receiptTimestamp`, `readTimestamp` and `playedTimestamp` in Unix seconds. The matching canonical row accepts the earliest explicit time per stage (without downgrading its evidence state); `playedAt` is nullable and is populated only from an explicit played receipt. Legacy observation times remain valid fallbacks. `messageTimestamp` remains the original send timestamp, including after edits and duplicate upserts. Group and status receipts remain per-recipient in the unchanged webhook payload; a single recipient's read receipt does not mark the entire group delivered or read.
+
 ## Identity and idempotency
 
 `waMessageId` is the WhatsApp message key ID. New rows are unique by `(instanceId, waMessageId)`, so a local send result, a later WhatsApp event, history sync, and acknowledgements converge on one row.
@@ -91,6 +93,7 @@ Origin is descriptive and is not delivery evidence. In particular, `LOCAL_OUTBOU
       "serverAcceptedAt": "2026-09-16T07:06:18.000Z",
       "deliveredAt": "2026-09-16T07:06:20.000Z",
       "readAt": null,
+      "playedAt": null,
       "MessageUpdate": [
         { "status": "SERVER_ACK" },
         { "status": "DELIVERY_ACK" }

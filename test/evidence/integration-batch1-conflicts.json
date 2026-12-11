@@ -1,0 +1,52 @@
+{
+  "nums": [
+    89,
+    91,
+    92,
+    93,
+    94,
+    95
+  ],
+  "conflicts": [
+    {
+      "n": 89,
+      "file": "Dockerfile",
+      "pre": [
+        "COPY ./tsconfig.json ./",
+        "COPY ./tsup.config.ts ./",
+        "COPY ./scripts/patch-libsignal-logging.mjs ./scripts/patch-libsignal-logging.mjs"
+      ],
+      "old": [],
+      "next": [
+        "COPY ./scripts/patch-baileys-rc14-status-ack.mjs ./scripts/patch-baileys-rc14-status-ack.mjs"
+      ],
+      "post": [
+        "COPY ./patches ./patches",
+        "",
+        "RUN npm ci"
+      ]
+    },
+    {
+      "n": 89,
+      "file": "package.json",
+      "pre": [
+        "    \"audit:runtime-openapi\": \"node scripts/generate-runtime-openapi.mjs --check && node scripts/audit-runtime-openapi.mjs\",",
+        "    \"audit:chat-docs\": \"node scripts/audit-chat-openapi.mjs\",",
+        "    \"audit:live-reads\": \"node scripts/audit-live-read-methods.mjs\","
+      ],
+      "old": [
+        "    \"postinstall\": \"node scripts/patch-libsignal-logging.mjs && patch-package --error-on-fail\","
+      ],
+      "next": [
+        "    \"postinstall\": \"node scripts/patch-libsignal-logging.mjs && patch-package --error-on-fail && node scripts/patch-baileys-rc14-status-ack.mjs\",",
+        "    \"test:baileys-status-ack\": \"node --test test/baileys-status-ack.test.mjs\","
+      ],
+      "post": [
+        "    \"commit\": \"cz\",",
+        "    \"commitlint\": \"commitlint --edit\",",
+        "    \"db:generate\": \"node runWithProvider.js \\\"npx prisma generate --schema ./prisma/DATABASE_PROVIDER-schema.prisma\\\"\","
+      ]
+    }
+  ],
+  "applied": []
+}

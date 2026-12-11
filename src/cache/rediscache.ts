@@ -26,15 +26,35 @@ export class RedisCache implements ICache {
     }
   }
 
+  async hGetStrict(key: string, field: string) {
+    const data = await this.client.hGet(this.buildKey(key), field);
+    return data === undefined || data === null ? null : JSON.parse(data, BufferJSON.reviver);
+  }
+
+  async hSetStrict(key: string, field: string, value: any): Promise<void> {
+    await this.client.hSet(this.buildKey(key), field, JSON.stringify(value, BufferJSON.replacer));
+  }
+
+  async hDeleteStrict(key: string, field: string): Promise<void> {
+    await this.client.hDel(this.buildKey(key), field);
+  }
+
+  async *hFields(key: string, prefix: string): AsyncIterable<string> {
+    if (!/^[a-z-]+$/.test(prefix)) throw new Error('Invalid hash field prefix');
+    let cursor = 0;
+    do {
+      const result = await this.client.hScan(this.buildKey(key), cursor, { MATCH: prefix + '*', COUNT: 100 });
+      cursor = result.cursor;
+      for (const { field } of result.tuples) {
+        const name = typeof field === 'string' ? field : field.toString('utf8');
+        if (name.startsWith(prefix)) yield name;
+      }
+    } while (cursor !== 0);
+  }
+
   async hGet(key: string, field: string) {
     try {
-      const data = await this.client.hGet(this.buildKey(key), field);
-
-      if (data) {
-        return JSON.parse(data, BufferJSON.reviver);
-      }
-
-      return null;
+      return await this.hGetStrict(key, field);
     } catch (error) {
       this.logger.error(error);
     }
@@ -50,9 +70,7 @@ export class RedisCache implements ICache {
 
   async hSet(key: string, field: string, value: any) {
     try {
-      const json = JSON.stringify(value, BufferJSON.replacer);
-
-      await this.client.hSet(this.buildKey(key), field, json);
+      await this.hSetStrict(key, field, value);
     } catch (error) {
       this.logger.error(error);
     }

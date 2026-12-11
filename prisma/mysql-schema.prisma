@@ -189,6 +189,7 @@ model Message {
   serverAcceptedAt             DateTime?       @db.Timestamp
   deliveredAt                  DateTime?       @db.Timestamp
   readAt                       DateTime?       @db.Timestamp
+  playedAt                     DateTime?       @db.Timestamp
 
   sessionId String?
   session   IntegrationSession? @relation(fields: [sessionId], references: [id])

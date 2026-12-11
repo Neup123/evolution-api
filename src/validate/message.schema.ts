@@ -1,3 +1,4 @@
+import { GIF_ATTRIBUTIONS } from '@utils/media-gif-options';
 import { JSONSchema7, JSONSchema7Definition } from 'json-schema';
 import { v4 } from 'uuid';
 
@@ -112,6 +113,17 @@ export const mediaMessageSchema: JSONSchema7 = {
     media: { type: 'string' },
     fileName: { type: 'string' },
     caption: { type: 'string' },
+    gifPlayback: {
+      description: 'Video only. Set true for looping GIF playback of a compatible video.',
+      oneOf: [{ type: 'boolean' }, { type: 'string', enum: ['true', 'false'] }],
+    },
+    gifAttribution: {
+      description: 'Video only. WhatsApp GIF attribution: 0 (none), 1 (GIPHY), 2 (TENOR).',
+      oneOf: [
+        { type: 'integer', enum: [...GIF_ATTRIBUTIONS] },
+        { type: 'string', enum: GIF_ATTRIBUTIONS.map(String) },
+      ],
+    },
     delay: {
       type: 'integer',
       description: 'Enter a value in milliseconds',
