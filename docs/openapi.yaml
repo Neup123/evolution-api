@@ -103,6 +103,86 @@ paths:
           description: Experimental flag disabled, invalid selection, or group authorization failed.
         "429":
           description: Outbound safety limit or cooldown.
+  /baileys/groups/importSelectedHistory/{instanceName}:
+    post:
+      tags:
+        - Baileys groups
+      summary: Import an explicitly selected received group history bundle
+      description: Experimental, disabled by default. Requires current group membership, a stored same-instance and same-group bundle addressed to this account, and a durable unique claim. DISPATCHED does not verify asynchronous persistence.
+      operationId: importSelectedGroupHistory
+      parameters:
+        - *a1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - groupJid
+                - messageId
+                - confirm
+              properties:
+                groupJid:
+                  type: string
+                  pattern: ^\d+(?:-\d+)?@g\.us$
+                messageId:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+                confirm:
+                  type: boolean
+                  enum:
+                    - true
+      responses:
+        "200":
+          description: Native dispatch completed or prior dispatch recorded; persistence is not independently confirmed.
+        "400":
+          description: Experimental flag disabled, invalid bundle, authorization failed, or import outcome unknown.
+  /baileys/groups/setHistoryPolicy/{instanceName}:
+    post:
+      tags:
+        - Baileys groups
+      summary: Explicitly change a group history sharing policy
+      description: Experimental, disabled by default. Requires current group administrator and confirmation. Supply mode for member-share-mode or enabled for default-share. Enabling default sharing changes behavior when adding members.
+      operationId: setGroupHistoryPolicy
+      parameters:
+        - *a1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - groupJid
+                - kind
+                - confirm
+              properties:
+                groupJid:
+                  type: string
+                  pattern: ^\d+(?:-\d+)?@g\.us$
+                kind:
+                  type: string
+                  enum:
+                    - member-share-mode
+                    - default-share
+                mode:
+                  type: string
+                  enum:
+                    - admin_share
+                    - all_member_share
+                enabled:
+                  type: boolean
+                confirm:
+                  type: boolean
+                  enum:
+                    - true
+      responses:
+        "200":
+          description: Native operation acknowledged; remote state is not independently verified.
+        "400":
+          description: Experimental flag disabled, invalid policy, authorization failed, or outcome unknown.
   /webhook/set-many/{instanceName}:
     post:
       tags:

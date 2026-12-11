@@ -69,7 +69,7 @@ for (const [provider, uri] of Object.entries(providers)) {
     for (const name of ['local-read','log-redaction','message-archive','outbound-safety','outbound-queue','delete-message','settings-templates','review-surfaces','mistakes-generator']) {
       step('fixture-' + name, 'npm', ['run', 'test:' + name], e);
     }
-    const tests = ['auth-state-durability','auth-message-secret-store','archive-message-key-resolution','direct-receipt-evidence','archive-media-recovery','app-state-cache-delta','inbound-replay-guard','call-event-context','wa-web-version','baileys-retry-cache','native-send-gate','baileys-status','native-interactive','linked-media','newsletter-send','group-history-selection','optional-voip','native-socket-lifecycle','media-gif-options'];
+    const tests = ['auth-state-durability','auth-message-secret-store','archive-message-key-resolution','direct-receipt-evidence','archive-media-recovery','app-state-cache-delta','inbound-replay-guard','call-event-context','wa-web-version','baileys-retry-cache','native-send-gate','baileys-status','native-interactive','linked-media','newsletter-send','group-history-selection','group-history-control','optional-voip','native-socket-lifecycle','media-gif-options'];
     step('fixture-pure-features', tsx, ['--test', ...tests.map((name) => 'test/' + name + '.test.ts')], e);
     step('fixture-native', process.execPath, ['--experimental-test-module-mocks','--test','test/baileys-native-offline-query-lifecycle.test.mjs','test/baileys-stable-pairing.test.mjs'], e);
     step('fixture-critical-dependencies', process.execPath, ['--test','test/critical-dependency-regression.test.mjs'], e);

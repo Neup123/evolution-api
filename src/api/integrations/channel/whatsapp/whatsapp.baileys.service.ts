@@ -84,6 +84,7 @@ import {
   OutboundQueueWaitTooLongError,
   QUEUEABLE_OUTBOUND_SAFETY_CODES,
 } from '@api/services/outbound-message-queue.service';
+import { groupHistoryImportLedger } from '@api/services/group-history-import-ledger';
 import { OutboundSafetyService } from '@api/services/outbound-safety.service';
 import { SettingsTemplateService } from '@api/services/settings-template.service';
 import { Events, MessageSubtype, TypeMediaMessage, wa } from '@api/types/wa.types';
@@ -119,6 +120,13 @@ import { statusKind, statusReadEnabled, validateStatusOptions } from '@utils/bai
 import { CallOfferDeduplicator, callReplyRecipient } from '@utils/call-event-context';
 import { createJid } from '@utils/createJid';
 import { fetchLatestWaWebVersion } from '@utils/fetchLatestWaWebVersion';
+import {
+  dispatchHistoryOnce,
+  prepareHistoryImport,
+  requireHistoryMembership,
+  validateHistoryImport,
+  validateHistoryPolicy,
+} from '@utils/group-history-control';
 import { selectGroupHistoryRows, validateHistorySelection } from '@utils/group-history-selection';
 import { inboundReplayKey, RecentInboundReplayGuard } from '@utils/inbound-replay-guard';
 import { canonicalMediaParent, isLinkedMedia, validateLinkedMedia } from '@utils/linked-media';
@@ -6030,6 +6038,83 @@ export class BaileysStartupService extends ChannelStartupService {
       );
     }
     return value;
+  }
+
+  private checkHistoryControlEnabled() {
+    if (
+      process.env.EVOLUTION_NATIVE_GROUP_HISTORY !== 'true' ||
+      process.env.EVOLUTION_NATIVE_GROUP_HISTORY_CONTROL !== 'true' ||
+      BAILEYS_VERSION !== '7.2.0'
+    )
+      throw new BadRequestException('Experimental group history control disabled');
+  }
+
+  private async historyMembership(socket: WASocket, groupJid: string, adminRequired: boolean) {
+    if (!socket?.user?.id || socket !== this.client || this.endSession)
+      throw new Error('Current connected account required');
+    const group = await socket.groupMetadata(groupJid);
+    if (socket !== this.client || this.endSession || group.id !== groupJid)
+      throw new Error('Group or connection changed');
+    return requireHistoryMembership(
+      group.participants ?? [],
+      [socket.user.id, (socket.user as { lid?: string }).lid].filter(Boolean),
+      adminRequired,
+    );
+  }
+
+  public async importSelectedGroupHistory(data: unknown) {
+    this.checkHistoryControlEnabled();
+    if (!this.configService.get<Database>('DATABASE').SAVE_DATA.HISTORIC || this.localSettings.groupsIgnore)
+      throw new BadRequestException('Group history storage must be enabled');
+    const socket = this.client;
+    if (typeof socket?.importGroupHistoryBundle !== 'function')
+      throw new BadRequestException('Native history import unavailable');
+    try {
+      const selection = validateHistoryImport(data);
+      const self = await this.historyMembership(socket, selection.groupJid, false);
+      const row = await this.prismaRepository.message.findFirst({
+        where: { instanceId: this.instanceId, id: selection.messageId },
+      });
+      const prepared = prepareHistoryImport(row, selection, this.instanceId, self, hydrateMediaBytes);
+      const key = { instanceId: this.instanceId, groupJid: selection.groupJid, bundleId: prepared.bundleId };
+      return await dispatchHistoryOnce(groupHistoryImportLedger(this.prismaRepository), key, async () => {
+        const current = await this.historyMembership(socket, selection.groupJid, false);
+        const currentBundle = prepareHistoryImport(row, selection, this.instanceId, current, hydrateMediaBytes);
+        // Keep the original received message identity; native Baileys validates its recipient and hashes again.
+        const message = proto.WebMessageInfo.fromObject(currentBundle.message) as WAMessage;
+        const imported = await boundedMediaRead(() => socket.importGroupHistoryBundle(message), this.sendDeadlineMs());
+        return imported.length;
+      });
+    } catch {
+      throw new BadRequestException('History import refused or outcome unknown; reconcile before retry');
+    }
+  }
+
+  public async setGroupHistoryPolicy(data: unknown) {
+    this.checkHistoryControlEnabled();
+    const socket = this.client;
+    try {
+      const policy = validateHistoryPolicy(data);
+      await this.historyMembership(socket, policy.groupJid, true);
+      await this.nativeSendGate.run(
+        async () => {
+          const started = performance.now();
+          await this.historyMembership(socket, policy.groupJid, true);
+          if (performance.now() - started >= this.sendDeadlineMs()) throw new Error('Policy deadline expired');
+          if (policy.kind === 'member-share-mode') {
+            if (typeof socket.groupMemberShareHistoryMode !== 'function') throw new Error('Policy unavailable');
+            await socket.groupMemberShareHistoryMode(policy.groupJid, policy.mode);
+          } else {
+            await socket.chatModify({ groupHistoryToggle: policy.enabled }, policy.groupJid);
+          }
+        },
+        this.sendDeadlineMs(),
+        this.instanceMinimumGapMs(),
+      );
+      return { accepted: true, remoteStateVerified: false };
+    } catch {
+      throw new BadRequestException('History policy change refused or outcome unknown; reconcile before retry');
+    }
   }
 
   public async shareSelectedGroupHistory(data: unknown) {

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 
 import { PrismaRepository } from '../src/api/repository/repository.service';
+import { groupHistoryImportLedger } from '../src/api/services/group-history-import-ledger';
 import { ConfigService } from '../src/config/env.config';
 
 async function main() {
@@ -42,7 +43,19 @@ async function main() {
     await repository.chat.create({ data: { remoteJid, instanceId: a.id } });
     await repository.chat.create({ data: { remoteJid, instanceId: b.id } });
     await assert.rejects(repository.chat.create({ data: { remoteJid, instanceId: a.id } }));
-    console.log('provider-parity: original JSON key type/case, tenant isolation, labels and chat uniqueness passed');
+    const ledger = groupHistoryImportLedger(repository);
+    const importKey = { instanceId: a.id, groupJid: '12@g.us', bundleId: 'bundle' };
+    const claims = await Promise.all([ledger.claim(importKey), ledger.claim(importKey)]);
+    assert.equal(claims.filter(Boolean).length, 1);
+    assert.deepEqual(await ledger.read(importKey), { state: 'CLAIMED', count: null });
+    await ledger.finish(importKey, 'DISPATCHED', 2);
+    assert.deepEqual(await ledger.read(importKey), { state: 'DISPATCHED', count: 2 });
+    assert.equal(await ledger.claim(importKey), false);
+    await assert.rejects(ledger.finish(importKey, 'UNCERTAIN', null));
+    const otherImport = { ...importKey, instanceId: b.id };
+    assert.equal(await ledger.claim(otherImport), true);
+    assert.equal(await ledger.claim({ ...importKey, bundleId: 'BUNDLE' }), true);
+    console.log('provider-parity: original JSON key type/case, tenant isolation, labels, chat uniqueness and durable history claim passed');
   } finally {
     await repository.instance.deleteMany({ where: { id: { in: [a.id, b.id] } } });
     await repository.$disconnect();

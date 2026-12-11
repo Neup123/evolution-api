@@ -115,6 +115,7 @@ model Instance {
   LocalReadSnapshot       LocalReadSnapshot[]
   IsOnWhatsapp            IsOnWhatsapp[]
   OutboundMessageAudit    OutboundMessageAudit[]
+  GroupHistoryImport      GroupHistoryImport[]
   OutboundMessageQueue    OutboundMessageQueue[]
   RecipientEngagement     RecipientEngagement[]
   SettingsTemplateBinding SettingsTemplateBinding[]
@@ -1153,4 +1154,18 @@ model ArchiveSyncGap {
   resolvedAt  DateTime? @db.Timestamptz(6)
 
   @@index([accountId, status, createdAt])
+}
+
+model GroupHistoryImport {
+  id         String   @id @default(cuid())
+  instanceId String
+  groupJid   String   @db.VarChar(100)
+  bundleId   String   @db.VarChar(100)
+  state      String   @default("CLAIMED") @db.VarChar(20)
+  count      Int?
+  createdAt  DateTime @default(now()) @db.Timestamp(3)
+  updatedAt  DateTime @updatedAt @db.Timestamp(3)
+  Instance   Instance @relation(fields: [instanceId], references: [id], onDelete: Cascade)
+
+  @@unique([instanceId, groupJid, bundleId])
 }
