@@ -31,7 +31,8 @@ try{
   run('audit','npm',['audit','--omit=dev','--audit-level=high','--json'],{timeout:120000});
   npm('prisma-generate','db:generate');
   run('postgres-init','su',['postgres','-c','initdb -D /tmp/evolution-pg -A trust']);
-  pgStarted=run('postgres-start','su',['postgres','-c','pg_ctl -D /tmp/evolution-pg -l /tmp/evolution-pg/server.log -o "-h 127.0.0.1 -p 5432" -w start']).status===0;
+  pgStarted=run('postgres-start','su',['postgres','-c','pg_ctl -D /tmp/evolution-pg -l /tmp/evolution-pg/server.log -o "-h 127.0.0.1 -p 5432 -k /tmp/evolution-pg" -w start']).status===0;
+  if(!pgStarted)run('postgres-start-log','cat',['/tmp/evolution-pg/server.log']);
   if(pgStarted){
    run('postgres-create','createdb',['-h','127.0.0.1','-U','postgres','evolution_test']);
    npm('postgres-migrate','db:deploy');
@@ -47,7 +48,7 @@ try{
   }
   npm('typecheck-and-build','build',{timeout:240000});
   npm('lint','lint:check',{timeout:180000});
-  node('generate-contracts',['scripts/check-baileys-contract-repeatable.mjs'],{timeout:180000});
+  node('generate-contracts',['scripts/check-baileys-contract-repeatable.mjs','--offline'],{timeout:180000});
   if(pgStarted){
    run('postgres-backup','pg_dump',['-h','127.0.0.1','-U','postgres','-Fc','-f','/tmp/evo-test.dump','evolution_test']);
    run('postgres-create-restore','createdb',['-h','127.0.0.1','-U','postgres','evolution_restore']);
