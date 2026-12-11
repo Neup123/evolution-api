@@ -4,7 +4,8 @@ export function retryCacheOptions(env: Record<string, string | undefined> = proc
     const raw = env[name];
     if (raw === undefined || raw === '') return fallback;
     const value = Number(raw);
-    if (!Number.isSafeInteger(value) || value < min || value > max) throw new Error(`Invalid ${name}: expected integer ${min}..${max}`);
+    if (!Number.isSafeInteger(value) || value < min || value > max)
+      throw new Error(`Invalid ${name}: expected integer ${min}..${max}`);
     return value;
   };
   return {

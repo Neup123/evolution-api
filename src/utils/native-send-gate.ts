@@ -1,11 +1,15 @@
 export const DELIVERY_UNKNOWN = 'delivery_unknown';
 export class DeliveryUnknownError extends Error {
   readonly code = DELIVERY_UNKNOWN;
-  constructor() { super('WhatsApp send deadline expired; delivery is unknown. Do not retry automatically.'); }
+  constructor() {
+    super('WhatsApp send deadline expired; delivery is unknown. Do not retry automatically.');
+  }
 }
 export class SendBusyError extends Error {
   readonly code = 'concurrency_limit';
-  constructor() { super('An earlier WhatsApp send is still in flight'); }
+  constructor() {
+    super('An earlier WhatsApp send is still in flight');
+  }
 }
 
 /** Idle -> in flight -> settled; timeout reports uncertainty but does not release the native operation. */
@@ -15,7 +19,9 @@ export class NativeSendGate {
     if (this.active) throw new SendBusyError();
     const pending = Promise.resolve().then(operation);
     this.active = pending;
-    const release = () => { if (this.active === pending) this.active = undefined; };
+    const release = () => {
+      if (this.active === pending) this.active = undefined;
+    };
     pending.then(release, release);
     let timer: ReturnType<typeof setTimeout>;
     try {
@@ -25,7 +31,9 @@ export class NativeSendGate {
           timer = setTimeout(() => reject(new DeliveryUnknownError()), timeoutMs);
         }),
       ]);
-    } finally { clearTimeout(timer!); }
+    } finally {
+      clearTimeout(timer!);
+    }
   }
 }
 

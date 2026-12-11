@@ -3,8 +3,18 @@ import { CacheService } from '@api/services/cache.service';
 import { CacheConf, configService } from '@config/env.config';
 import { Logger } from '@config/logger.config';
 import { INSTANCE_DIR } from '@config/path.config';
-import { createFileMessageSecretStore, createMessageSecretStore, MESSAGE_SECRET_CATEGORY } from '@utils/auth-message-secret-store';
-import { atomicAuthWrite, boundedAuthOperations, decodeStoredCredentials, readAuthFile, serializeAuthWrites } from '@utils/auth-state-durability';
+import {
+  createFileMessageSecretStore,
+  createMessageSecretStore,
+  MESSAGE_SECRET_CATEGORY,
+} from '@utils/auth-message-secret-store';
+import {
+  atomicAuthWrite,
+  boundedAuthOperations,
+  decodeStoredCredentials,
+  readAuthFile,
+  serializeAuthWrites,
+} from '@utils/auth-state-durability';
 import { AuthenticationState, BufferJSON, initAuthCreds, WAProto as proto } from 'baileys';
 import fs from 'fs/promises';
 import path from 'path';
@@ -91,14 +101,14 @@ export default async function useMultiFileAuthStatePrisma(
   await fs.mkdir(localFolder, { recursive: true });
   const messageSecrets = configService.get<CacheConf>('CACHE').REDIS.ENABLED
     ? createMessageSecretStore({
-        read: field => cache.hGetStrict(sessionId, field),
+        read: (field) => cache.hGetStrict(sessionId, field),
         write: (field, value) => cache.hSetStrict(sessionId, field, value),
-        remove: field => cache.hDeleteStrict(sessionId, field),
-        fields: prefix => cache.hFields(sessionId, prefix),
+        remove: (field) => cache.hDeleteStrict(sessionId, field),
+        fields: (prefix) => cache.hFields(sessionId, prefix),
       })
     : createFileMessageSecretStore(localFolder, {
-        encode: value => JSON.stringify(value, BufferJSON.replacer),
-        decode: value => JSON.parse(value, BufferJSON.reviver),
+        encode: (value) => JSON.stringify(value, BufferJSON.replacer),
+        decode: (value) => JSON.parse(value, BufferJSON.reviver),
       });
 
   const decode = (text: string) => JSON.parse(text, BufferJSON.reviver);
@@ -119,16 +129,19 @@ export default async function useMultiFileAuthStatePrisma(
         create: { sessionId, creds: wrapped },
         update: { creds: wrapped },
       });
-    } catch { throw new Error('Auth credential persistence failed'); }
+    } catch {
+      throw new Error('Auth credential persistence failed');
+    }
   }
 
   async function readData(key: string): Promise<any> {
-    if (key !== 'creds') return redis
-      ? cache.hGetStrict(sessionId, key)
-      : readAuthFile(localFile(key), decode);
+    if (key !== 'creds') return redis ? cache.hGetStrict(sessionId, key) : readAuthFile(localFile(key), decode);
     let row;
-    try { row = await prismaRepository.session.findUnique({ where: { sessionId } }); }
-    catch { throw new Error('Auth credential storage unavailable'); }
+    try {
+      row = await prismaRepository.session.findUnique({ where: { sessionId } });
+    } catch {
+      throw new Error('Auth credential storage unavailable');
+    }
     return row ? decodeStoredCredentials(row.creds, decode) : null;
   }
 
@@ -179,9 +192,10 @@ export default async function useMultiFileAuthStatePrisma(
           const data = {};
           await boundedAuthOperations(
             ids.map((id) => async () => {
-              let value = String(type) === MESSAGE_SECRET_CATEGORY
-                ? await messageSecrets.get(id)
-                : await readData(`${type}-${id}`);
+              let value =
+                String(type) === MESSAGE_SECRET_CATEGORY
+                  ? await messageSecrets.get(id)
+                  : await readData(`${type}-${id}`);
               if (type === 'app-state-sync-key' && value) {
                 value = proto.Message.AppStateSyncKeyData.create(value);
               }
@@ -198,9 +212,13 @@ export default async function useMultiFileAuthStatePrisma(
               const value = data[category][id];
               const key = `${category}-${id}`;
 
-              tasks.push(() => category === MESSAGE_SECRET_CATEGORY
-                ? messageSecrets.set(id, value)
-                : value == null ? removeData(key) : writeData(value, key));
+              tasks.push(() =>
+                category === MESSAGE_SECRET_CATEGORY
+                  ? messageSecrets.set(id, value)
+                  : value == null
+                    ? removeData(key)
+                    : writeData(value, key),
+              );
             }
           }
           await boundedAuthOperations(tasks);

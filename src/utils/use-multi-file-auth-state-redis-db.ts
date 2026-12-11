@@ -14,10 +14,10 @@ export async function useMultiFileAuthStateRedisDb(
 }> {
   const logger = new Logger('useMultiFileAuthStateRedisDb');
   const messageSecrets = createMessageSecretStore({
-    read: field => cache.hGetStrict(instanceName, field),
+    read: (field) => cache.hGetStrict(instanceName, field),
     write: (field, value) => cache.hSetStrict(instanceName, field, value),
-    remove: field => cache.hDeleteStrict(instanceName, field),
-    fields: prefix => cache.hFields(instanceName, prefix),
+    remove: (field) => cache.hDeleteStrict(instanceName, field),
+    fields: (prefix) => cache.hFields(instanceName, prefix),
   });
 
   const serialize = serializeAuthWrites();
@@ -49,9 +49,10 @@ export async function useMultiFileAuthStateRedisDb(
           const data: { [_: string]: SignalDataTypeMap[type] } = {};
           await boundedAuthOperations(
             ids.map((id) => async () => {
-              let value = String(type) === MESSAGE_SECRET_CATEGORY
-                ? await messageSecrets.get(id)
-                : await readData(`${type}-${id}`);
+              let value =
+                String(type) === MESSAGE_SECRET_CATEGORY
+                  ? await messageSecrets.get(id)
+                  : await readData(`${type}-${id}`);
               if (type === 'app-state-sync-key' && value) {
                 value = proto.Message.AppStateSyncKeyData.create(value);
               }
@@ -68,9 +69,13 @@ export async function useMultiFileAuthStateRedisDb(
             for (const id in data[category]) {
               const value = data[category][id];
               const key = `${category}-${id}`;
-              tasks.push(() => category === MESSAGE_SECRET_CATEGORY
-                ? messageSecrets.set(id, value)
-                : value == null ? removeData(key) : writeData(value, key));
+              tasks.push(() =>
+                category === MESSAGE_SECRET_CATEGORY
+                  ? messageSecrets.set(id, value)
+                  : value == null
+                    ? removeData(key)
+                    : writeData(value, key),
+              );
             }
           }
 

@@ -347,7 +347,12 @@ export class OutboundMessageQueueService {
         status: 'PROCESSING',
         lockedAt: { lt: new Date(now.getTime() - 300_000) },
       },
-      data: { status: 'FAILED', lockedAt: null, reason: 'delivery_unknown', lastError: 'Worker claim expired; reconcile delivery before manual retry.' },
+      data: {
+        status: 'FAILED',
+        lockedAt: null,
+        reason: 'delivery_unknown',
+        lastError: 'Worker claim expired; reconcile delivery before manual retry.',
+      },
     });
     const candidate = await this.repository.outboundMessageQueue.findFirst({
       where: { instanceId, status: 'PENDING', scheduledAt: { lte: now } },

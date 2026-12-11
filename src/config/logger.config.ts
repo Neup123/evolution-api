@@ -60,7 +60,24 @@ const isSensitiveKey = (key: string): boolean => {
   const normalized = key.replace(/[^a-z0-9]/gi, '').toLowerCase();
   return (
     ['authorization', 'password', 'passwd', 'secret', 'token', 'apikey', 'jwtkey', 'masterkey'].includes(normalized) ||
-    ['creds', 'session', 'sessionrecord', 'privatekey', 'privkey', 'mediakey', 'identitykey', 'signedidentitykey', 'signedprekey', 'noisekey', 'advsecretkey', 'pairingcode', 'qr', 'qrcode', 'messagecontextinfo', 'messagesecret'].includes(normalized) ||
+    [
+      'creds',
+      'session',
+      'sessionrecord',
+      'privatekey',
+      'privkey',
+      'mediakey',
+      'identitykey',
+      'signedidentitykey',
+      'signedprekey',
+      'noisekey',
+      'advsecretkey',
+      'pairingcode',
+      'qr',
+      'qrcode',
+      'messagecontextinfo',
+      'messagesecret',
+    ].includes(normalized) ||
     normalized.endsWith('privatekey') ||
     normalized.endsWith('password') ||
     normalized.endsWith('secret') ||

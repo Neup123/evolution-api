@@ -20,8 +20,13 @@ export type SecretStore = {
 // Baileys 7.2 escapes reserved characters before composing the ID. Keep
 // its exact spelling; never decode % sequences or normalize PN/LID aliases.
 export function messageSecretField(id: string): string {
-  if (typeof id !== 'string' || !id || /[\\/:<>"|?*\u0000-\u001f]/.test(id) || id.split('_').length !== 3 ||
-      id.split('_').some(part => !part)) {
+  if (
+    typeof id !== 'string' ||
+    !id ||
+    /[\\/:<>"|?*\u0000-\u001f]/.test(id) ||
+    id.split('_').length !== 3 ||
+    id.split('_').some((part) => !part)
+  ) {
     throw new Error('Invalid message-secret record ID');
   }
   return PREFIX + id;
@@ -29,8 +34,11 @@ export function messageSecretField(id: string): string {
 export function messageSecretId(field: string): string | undefined {
   if (!field.startsWith(PREFIX)) return undefined;
   const id = field.slice(PREFIX.length);
-  try { return messageSecretField(id) === field ? id : undefined; }
-  catch { return undefined; }
+  try {
+    return messageSecretField(id) === field ? id : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function storageFailure(operation: string): Error {
@@ -43,34 +51,46 @@ export function createMessageSecretStore(backend: FieldBackend): SecretStore {
   return {
     async get(id) {
       const field = messageSecretField(id);
-      try { return await backend.read(field); }
-      catch { throw storageFailure('read'); }
+      try {
+        return await backend.read(field);
+      } catch {
+        throw storageFailure('read');
+      }
     },
     async set(id, value) {
       const field = messageSecretField(id);
       try {
         if (value == null) await backend.remove(field);
         else await backend.write(field, value);
-      } catch { throw storageFailure(value == null ? 'delete' : 'write'); }
+      } catch {
+        throw storageFailure(value == null ? 'delete' : 'write');
+      }
     },
     async *listIds(type) {
-      if (type !== MESSAGE_SECRET_CATEGORY) throw new Error('Only message-secret enumeration is supported by this adapter');
+      if (type !== MESSAGE_SECRET_CATEGORY)
+        throw new Error('Only message-secret enumeration is supported by this adapter');
       try {
         for await (const field of backend.fields(PREFIX)) {
           const id = messageSecretId(field);
           if (id) yield id;
         }
-      } catch { throw storageFailure('enumeration'); }
+      } catch {
+        throw storageFailure('enumeration');
+      }
     },
   };
 }
 
-export function createFileMessageSecretStore(directory: string, codec: { encode(value: any): string; decode(value: string): any }): SecretStore {
+export function createFileMessageSecretStore(
+  directory: string,
+  codec: { encode(value: any): string; decode(value: string): any },
+): SecretStore {
   const filename = (field: string) => join(directory, field + '.json');
   return createMessageSecretStore({
     async read(field) {
-      try { return codec.decode(await readFile(filename(field), 'utf8')); }
-      catch (error) {
+      try {
+        return codec.decode(await readFile(filename(field), 'utf8'));
+      } catch (error) {
         if (error?.code === 'ENOENT') return null;
         throw error;
       }
@@ -82,13 +102,18 @@ export function createFileMessageSecretStore(directory: string, codec: { encode(
       try {
         await writeFile(temporary, codec.encode(value), { mode: 0o600, flag: 'wx' });
         await rename(temporary, target);
-      } finally { await rm(temporary, { force: true }).catch(() => undefined); }
+      } finally {
+        await rm(temporary, { force: true }).catch(() => undefined);
+      }
     },
-    async remove(field) { await rm(filename(field), { force: true }); },
+    async remove(field) {
+      await rm(filename(field), { force: true });
+    },
     async *fields(prefix) {
       let dir;
-      try { dir = await opendir(directory); }
-      catch (error) {
+      try {
+        dir = await opendir(directory);
+      } catch (error) {
         if (error?.code === 'ENOENT') return;
         throw error;
       }
@@ -115,13 +140,19 @@ export function createIndexedProviderMessageSecretStore(backend: RecordBackend):
   let tail = Promise.resolve();
   const serialize = (work: () => Promise<unknown>): Promise<unknown> => {
     const next = tail.then(work);
-    tail = next.then(() => undefined, () => undefined);
+    tail = next.then(
+      () => undefined,
+      () => undefined,
+    );
     return next;
   };
   const readIndex = async (shard: string): Promise<string[]> => {
     const value = await backend.read(indexKey(shard));
     if (value == null) return [];
-    if (!Array.isArray(value) || value.some(field => typeof field !== 'string' || !messageSecretId(field) || shardOf(field) !== shard)) {
+    if (
+      !Array.isArray(value) ||
+      value.some((field) => typeof field !== 'string' || !messageSecretId(field) || shardOf(field) !== shard)
+    ) {
       throw new Error('Invalid message-secret index');
     }
     return [...new Set<string>(value)];
@@ -144,7 +175,11 @@ export function createIndexedProviderMessageSecretStore(backend: RecordBackend):
         const shard = shardOf(field);
         await backend.remove(recordKey(field));
         const index = await readIndex(shard);
-        if (index.includes(field)) await backend.write(indexKey(shard), index.filter(item => item !== field));
+        if (index.includes(field))
+          await backend.write(
+            indexKey(shard),
+            index.filter((item) => item !== field),
+          );
       });
     },
     async *fields(prefix) {

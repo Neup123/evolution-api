@@ -11,11 +11,16 @@ export function hydrateMediaBytes(value: unknown, length = 32): Uint8Array {
     if (value && typeof value === 'object' && (value as any).type === 'Buffer') candidate = (value as any).data;
     if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
       const entries = Object.entries(candidate);
-      if (entries.length !== length || !entries.every(([key], i) => key === String(i))) throw new Error('Invalid media key encoding');
+      if (entries.length !== length || !entries.every(([key], i) => key === String(i)))
+        throw new Error('Invalid media key encoding');
       candidate = entries.map(([, byte]) => byte);
     }
-    if (!Array.isArray(candidate) || candidate.length !== length ||
-      !candidate.every(byte => Number.isInteger(byte) && byte >= 0 && byte <= 255)) throw new Error('Invalid media key encoding');
+    if (
+      !Array.isArray(candidate) ||
+      candidate.length !== length ||
+      !candidate.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255)
+    )
+      throw new Error('Invalid media key encoding');
     bytes = Uint8Array.from(candidate);
   }
   if (bytes.length !== length) throw new Error('Invalid media key length');
@@ -31,5 +36,7 @@ export async function boundedMediaRead<T>(operation: () => Promise<T>, timeoutMs
         timer = setTimeout(() => reject(new Error('Media download deadline exceeded')), timeoutMs);
       }),
     ]);
-  } finally { clearTimeout(timer!); }
+  } finally {
+    clearTimeout(timer!);
+  }
 }

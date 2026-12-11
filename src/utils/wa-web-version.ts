@@ -29,9 +29,15 @@ export const WA_WEB_VERSION_FALLBACK: WaVersion = [2, 3000, 1046341789];
 
 function normalize(value: unknown): WaVersion | undefined {
   const values = typeof value === 'string' ? value.split(/[.,]/).map(Number) : value;
-  if (!Array.isArray(values) || values.length !== 3 ||
-      values[0] !== 2 || values[1] !== 3000 ||
-      !Number.isSafeInteger(values[2]) || values[2] <= 0) return undefined;
+  if (
+    !Array.isArray(values) ||
+    values.length !== 3 ||
+    values[0] !== 2 ||
+    values[1] !== 3000 ||
+    !Number.isSafeInteger(values[2]) ||
+    values[2] <= 0
+  )
+    return undefined;
   return [2, 3000, values[2]];
 }
 
@@ -40,8 +46,8 @@ async function readCache(path: string): Promise<CacheEntry | undefined> {
     const data = JSON.parse(await readFile(path, 'utf8'));
     const version = normalize(data?.version);
     if (!version) return undefined;
-    const fetchedAt = Number.isSafeInteger(data.fetchedAt) && data.fetchedAt >= 0 &&
-      data.fetchedAt <= Date.now() ? data.fetchedAt : 0;
+    const fetchedAt =
+      Number.isSafeInteger(data.fetchedAt) && data.fetchedAt >= 0 && data.fetchedAt <= Date.now() ? data.fetchedAt : 0;
     return { version, fetchedAt };
   } catch {
     return undefined;
@@ -86,8 +92,11 @@ export function createWaVersionResolver() {
   let tail = Promise.resolve();
   const resolve = async (options: ResolveOptions): Promise<ResolveResult> => {
     const persisted = await readCache(options.cachePath);
-    if (persisted && (persisted.version[2] > known.version[2] ||
-      (persisted.version[2] === known.version[2] && persisted.fetchedAt > known.fetchedAt))) {
+    if (
+      persisted &&
+      (persisted.version[2] > known.version[2] ||
+        (persisted.version[2] === known.version[2] && persisted.fetchedAt > known.fetchedAt))
+    ) {
       known = persisted;
     }
     const age = Math.max(0, options.maxAgeMs ?? 6 * 60 * 60 * 1000);
@@ -121,15 +130,21 @@ export function createWaVersionResolver() {
       }
     }
     let cacheWriteFailed = false;
-    if (!persisted || known.version[2] > persisted.version[2] ||
-        (known.version[2] === persisted.version[2] && known.fetchedAt > persisted.fetchedAt)) {
+    if (
+      !persisted ||
+      known.version[2] > persisted.version[2] ||
+      (known.version[2] === persisted.version[2] && known.fetchedAt > persisted.fetchedAt)
+    ) {
       cacheWriteFailed = !(await writeCache(options.cachePath, known));
     }
     return { version: [...known.version], isLatest: source === 'fetch', source, error, cacheWriteFailed };
   };
   return (options: ResolveOptions): Promise<ResolveResult> => {
     const next = tail.then(() => resolve(options));
-    tail = next.then(() => undefined, () => undefined);
+    tail = next.then(
+      () => undefined,
+      () => undefined,
+    );
     return next;
   };
 }

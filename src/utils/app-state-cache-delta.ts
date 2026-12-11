@@ -7,7 +7,8 @@ export function contactDelta(contact: ContactDelta, instanceId: string) {
     instanceId,
     ...(name !== undefined ? { pushName: name } : {}),
     ...(contact.imgUrl === null || (typeof contact.imgUrl === 'string' && contact.imgUrl !== 'changed')
-      ? { profilePicUrl: contact.imgUrl } : {}),
+      ? { profilePicUrl: contact.imgUrl }
+      : {}),
   };
   return { data, pictureChanged: contact.imgUrl === 'changed' };
 }

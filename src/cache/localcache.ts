@@ -53,7 +53,9 @@ export class LocalCache implements ICache {
 
   async hGetStrict(key: string, field: string) {
     const data = LocalCache.localCache.get(this.buildKey(key)) as Record<string, string>;
-    return data && Object.prototype.hasOwnProperty.call(data, field) ? JSON.parse(data[field], BufferJSON.reviver) : null;
+    return data && Object.prototype.hasOwnProperty.call(data, field)
+      ? JSON.parse(data[field], BufferJSON.reviver)
+      : null;
   }
 
   async hSetStrict(key: string, field: string, value: any): Promise<void> {

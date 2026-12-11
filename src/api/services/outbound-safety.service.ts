@@ -545,7 +545,9 @@ export class OutboundSafetyService {
           data: { reason: 'delivery_unknown' },
         });
       }
-    } finally { if (auditId) this.release(instanceId); }
+    } finally {
+      if (auditId) this.release(instanceId);
+    }
   }
 
   private release(instanceId: string) {

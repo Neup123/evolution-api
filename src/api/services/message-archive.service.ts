@@ -76,12 +76,19 @@ export function messageUpdateIdentity(keyId: string, status: string, remoteJid: 
 export function directReceiptEvidence(
   key: { remoteJid?: string | null; fromMe?: boolean | null },
   receipt: { receiptTimestamp?: unknown; readTimestamp?: unknown; playedTimestamp?: unknown },
-  current: { archiveState?: string | null; status?: string | null; deliveredAt?: Date | null; readAt?: Date | null; playedAt?: Date | null },
+  current: {
+    archiveState?: string | null;
+    status?: string | null;
+    deliveredAt?: Date | null;
+    readAt?: Date | null;
+    playedAt?: Date | null;
+  },
   messageTimestamp: number,
 ) {
   if (typeof key.fromMe !== 'boolean' || !/^[^@]+@(s\.whatsapp\.net|lid)$/.test(key.remoteJid ?? '')) return undefined;
   const parse = (value: unknown): Date | undefined => {
-    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0 || value < messageTimestamp) return undefined;
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0 || value < messageTimestamp)
+      return undefined;
     const date = new Date(value * 1000);
     return Number.isNaN(date.getTime()) ? undefined : date;
   };
@@ -92,7 +99,7 @@ export function directReceiptEvidence(
   if (!incoming) return undefined;
   const archiveState = mergeMessageArchiveState(current.archiveState, incoming);
   const first = (existing: Date | null | undefined, observed: Date | undefined) =>
-    observed && (!existing || observed < existing) ? observed : existing ?? undefined;
+    observed && (!existing || observed < existing) ? observed : (existing ?? undefined);
   return {
     archiveState,
     status: archiveState === incoming ? (incoming === 'DELIVERED' ? 'DELIVERY_ACK' : incoming) : current.status,

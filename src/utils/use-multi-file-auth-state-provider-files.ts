@@ -37,8 +37,8 @@
 import { ProviderFiles } from '@api/provider/sessions';
 import { Logger } from '@config/logger.config';
 import { createIndexedProviderMessageSecretStore, MESSAGE_SECRET_CATEGORY } from '@utils/auth-message-secret-store';
-import { AuthenticationCreds, AuthenticationState, BufferJSON, initAuthCreds, proto, SignalDataTypeMap } from 'baileys';
 import { boundedAuthOperations, requireValidCredentials, serializeAuthWrites } from '@utils/auth-state-durability';
+import { AuthenticationCreds, AuthenticationState, BufferJSON, initAuthCreds, proto, SignalDataTypeMap } from 'baileys';
 
 export type AuthState = {
   state: AuthenticationState;
@@ -67,19 +67,27 @@ export class AuthStateProvider {
       try {
         const json = typeof response.data === 'string' ? response.data : JSON.stringify(response.data);
         return JSON.parse(json, BufferJSON.reviver);
-      } catch { throw new Error('Remote auth decode failed'); }
+      } catch {
+        throw new Error('Remote auth decode failed');
+      }
     };
     const writeData = async (data: any, key: string) => {
-      const [response, error] = await this.providerFiles.write(instance, key, { data: JSON.stringify(data, BufferJSON.replacer) });
-      if (error || !response || response.status < 200 || response.status >= 300) throw new Error('Remote auth write failed');
+      const [response, error] = await this.providerFiles.write(instance, key, {
+        data: JSON.stringify(data, BufferJSON.replacer),
+      });
+      if (error || !response || response.status < 200 || response.status >= 300)
+        throw new Error('Remote auth write failed');
     };
     const removeData = async (key: string) => {
       const [response, error] = await this.providerFiles.delete(instance, key);
       if (response?.status === 404) return;
-      if (error || !response || response.status < 200 || response.status >= 300) throw new Error('Remote auth delete failed');
+      if (error || !response || response.status < 200 || response.status >= 300)
+        throw new Error('Remote auth delete failed');
     };
     const messageSecrets = createIndexedProviderMessageSecretStore({
-      read: readData, write: (key, value) => writeData(value, key), remove: removeData,
+      read: readData,
+      write: (key, value) => writeData(value, key),
+      remove: removeData,
     });
 
     const removeCreds = async () => {
@@ -108,9 +116,10 @@ export class AuthStateProvider {
             const data: { [_: string]: SignalDataTypeMap[type] } = {};
             await boundedAuthOperations(
               ids.map((id) => async () => {
-                let value = String(type) === MESSAGE_SECRET_CATEGORY
-                  ? await messageSecrets.get(id)
-                  : await readData(`${type}-${id}`);
+                let value =
+                  String(type) === MESSAGE_SECRET_CATEGORY
+                    ? await messageSecrets.get(id)
+                    : await readData(`${type}-${id}`);
                 if (type === 'app-state-sync-key' && value) {
                   value = proto.Message.AppStateSyncKeyData.create(value);
                 }
@@ -127,9 +136,13 @@ export class AuthStateProvider {
               for (const id in data[category]) {
                 const value = data[category][id];
                 const key = `${category}-${id}`;
-                tasks.push(() => category === MESSAGE_SECRET_CATEGORY
-                  ? messageSecrets.set(id, value)
-                  : value == null ? removeData(key) : writeData(value, key));
+                tasks.push(() =>
+                  category === MESSAGE_SECRET_CATEGORY
+                    ? messageSecrets.set(id, value)
+                    : value == null
+                      ? removeData(key)
+                      : writeData(value, key),
+                );
               }
             }
 
