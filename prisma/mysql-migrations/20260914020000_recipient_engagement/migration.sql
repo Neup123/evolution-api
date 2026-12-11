@@ -19,7 +19,7 @@ CREATE TABLE `RecipientEngagement` (
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 INSERT IGNORE INTO `RecipientEngagement` (`id`, `instanceId`, `recipient`, `firstInboundAt`, `lastInboundAt`, `firstOutboundAt`, `lastOutboundAt`, `createdAt`, `updatedAt`)
-SELECT MD5(CONCAT(`instanceId`, ':', JSON_UNQUOTE(JSON_EXTRACT(`key`, '$.remoteJid')))), `instanceId`, LOWER(JSON_UNQUOTE(JSON_EXTRACT(`key`, '$.remoteJid'))),
+SELECT MD5(CONCAT(`instanceId`, ':', LOWER(JSON_UNQUOTE(JSON_EXTRACT(`key`, '$.remoteJid'))))), `instanceId`, LOWER(JSON_UNQUOTE(JSON_EXTRACT(`key`, '$.remoteJid'))),
   MIN(CASE WHEN COALESCE(JSON_EXTRACT(`key`, '$.fromMe'), false) = false THEN FROM_UNIXTIME(`messageTimestamp`) END),
   MAX(CASE WHEN COALESCE(JSON_EXTRACT(`key`, '$.fromMe'), false) = false THEN FROM_UNIXTIME(`messageTimestamp`) END),
   MIN(CASE WHEN COALESCE(JSON_EXTRACT(`key`, '$.fromMe'), false) = true THEN FROM_UNIXTIME(`messageTimestamp`) END),

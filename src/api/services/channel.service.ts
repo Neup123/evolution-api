@@ -650,105 +650,33 @@ export class ChannelStartupService {
       participant?: string;
     };
 
-    const timestampFilter = {};
-    if (query?.where?.messageTimestamp) {
-      if (query.where.messageTimestamp['gte'] && query.where.messageTimestamp['lte']) {
-        timestampFilter['messageTimestamp'] = {
-          gte: Math.floor(new Date(query.where.messageTimestamp['gte']).getTime() / 1000),
-          lte: Math.floor(new Date(query.where.messageTimestamp['lte']).getTime() / 1000),
-        };
-      }
-    }
+    const range = query?.where?.messageTimestamp;
+    const timestamp =
+      range?.['gte'] && range?.['lte']
+        ? {
+            gte: Math.floor(new Date(range['gte']).getTime() / 1000),
+            lte: Math.floor(new Date(range['lte']).getTime() / 1000),
+          }
+        : undefined;
 
-    const count = await this.prismaRepository.message.count({
-      where: {
-        instanceId: this.instanceId,
+    if (!query?.offset) query.offset = 50;
+    if (!query?.page) query.page = 1;
+    const { count, ids } = await this.prismaRepository.messagePageIds(
+      this.instanceId,
+      {
         id: query?.where?.id,
         source: query?.where?.source,
         messageType: query?.where?.messageType,
-        ...timestampFilter,
-        AND: [
-          keyFilters?.id ? { key: { path: ['id'], equals: keyFilters?.id } } : {},
-          keyFilters?.fromMe !== undefined ? { key: { path: ['fromMe'], equals: keyFilters.fromMe } } : {},
-          keyFilters?.participant ? { key: { path: ['participant'], equals: keyFilters?.participant } } : {},
-          ...(keyFilters?.remoteJid || keyFilters?.remoteJidAlt
-            ? [
-                {
-                  OR: [
-                    ...(keyFilters.remoteJid
-                      ? [
-                          { key: { path: ['remoteJid'], equals: keyFilters.remoteJid } },
-                          { key: { path: ['remoteJidAlt'], equals: keyFilters.remoteJid } },
-                          { remoteJid: keyFilters.remoteJid },
-                          { remoteJidAlt: keyFilters.remoteJid },
-                        ]
-                      : []),
-                    ...(keyFilters.remoteJidAlt
-                      ? [
-                          { key: { path: ['remoteJid'], equals: keyFilters.remoteJidAlt } },
-                          { key: { path: ['remoteJidAlt'], equals: keyFilters.remoteJidAlt } },
-                          { remoteJid: keyFilters.remoteJidAlt },
-                          { remoteJidAlt: keyFilters.remoteJidAlt },
-                        ]
-                      : []),
-                  ],
-                },
-              ]
-            : []),
-        ],
+        timestamp,
+        key: keyFilters,
       },
-    });
-
-    if (!query?.offset) {
-      query.offset = 50;
-    }
-
-    if (!query?.page) {
-      query.page = 1;
-    }
+      query.offset * (query.page - 1),
+      Number(query.offset),
+    );
 
     const messages = await this.prismaRepository.message.findMany({
-      where: {
-        instanceId: this.instanceId,
-        id: query?.where?.id,
-        source: query?.where?.source,
-        messageType: query?.where?.messageType,
-        ...timestampFilter,
-        AND: [
-          keyFilters?.id ? { key: { path: ['id'], equals: keyFilters?.id } } : {},
-          keyFilters?.fromMe !== undefined ? { key: { path: ['fromMe'], equals: keyFilters.fromMe } } : {},
-          keyFilters?.participant ? { key: { path: ['participant'], equals: keyFilters?.participant } } : {},
-          ...(keyFilters?.remoteJid || keyFilters?.remoteJidAlt
-            ? [
-                {
-                  OR: [
-                    ...(keyFilters.remoteJid
-                      ? [
-                          { key: { path: ['remoteJid'], equals: keyFilters.remoteJid } },
-                          { key: { path: ['remoteJidAlt'], equals: keyFilters.remoteJid } },
-                          { remoteJid: keyFilters.remoteJid },
-                          { remoteJidAlt: keyFilters.remoteJid },
-                        ]
-                      : []),
-                    ...(keyFilters.remoteJidAlt
-                      ? [
-                          { key: { path: ['remoteJid'], equals: keyFilters.remoteJidAlt } },
-                          { key: { path: ['remoteJidAlt'], equals: keyFilters.remoteJidAlt } },
-                          { remoteJid: keyFilters.remoteJidAlt },
-                          { remoteJidAlt: keyFilters.remoteJidAlt },
-                        ]
-                      : []),
-                  ],
-                },
-              ]
-            : []),
-        ],
-      },
-      orderBy: {
-        messageTimestamp: 'desc',
-      },
-      skip: query.offset * (query?.page === 1 ? 0 : (query?.page as number) - 1),
-      take: query.offset,
+      where: { instanceId: this.instanceId, id: { in: ids } },
+      orderBy: [{ messageTimestamp: 'desc' }, { id: 'desc' }],
       select: {
         id: true,
         key: true,

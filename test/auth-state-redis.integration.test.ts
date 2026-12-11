@@ -11,8 +11,10 @@ import { useMultiFileAuthStateRedisDb } from '../src/utils/use-multi-file-auth-s
 
 async function run() {
   const uri = process.env.CACHE_REDIS_URI;
-  if (uri !== 'redis://127.0.0.1:56379' || process.env.CACHE_REDIS_PREFIX_KEY !== 'synthetic-baileys-auth') {
-    throw new Error('Disposable loopback Redis fixture only');
+  const disposable = uri === 'redis://127.0.0.1:56379' ||
+    (process.argv.includes('--disposable-compose') && uri === 'redis://redis-test:6379');
+  if (!disposable || process.env.CACHE_REDIS_PREFIX_KEY !== 'synthetic-baileys-auth') {
+    throw new Error('Disposable Redis fixture only');
   }
   const engine = new RedisCache(configService, 'fixture');
   const cache = new CacheService(engine);

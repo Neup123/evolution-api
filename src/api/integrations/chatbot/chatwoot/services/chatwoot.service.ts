@@ -2655,9 +2655,7 @@ export class ChatwootService {
       const filteredMessages = savedMessages.filter((msg) => {
         const key = msg.key as WAMessageKey;
         return (
-          typeof key?.id === 'string' &&
-          !importedIds.has(key.id) &&
-          !chatwootImport.isIgnorePhoneNumber(key?.remoteJid)
+          typeof key?.id === 'string' && !importedIds.has(key.id) && !chatwootImport.isIgnorePhoneNumber(key?.remoteJid)
         );
       });
       const messagesRaw: any[] = [];

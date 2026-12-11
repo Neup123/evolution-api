@@ -1,6 +1,9 @@
 -- Provider parity for the archive schema and instance-scoped labels.
 -- The original MySQL migration created a globally unique Label.labelId.
 ALTER TABLE `Label` DROP INDEX `Label_labelId_key`, ADD UNIQUE INDEX `Label_labelId_instanceId_key` (`labelId`, `instanceId`);
+-- MySQL never received the PostgreSQL 20251122003044 composite Chat uniqueness migration.
+-- Fail on pre-existing duplicates rather than deleting or silently merging chats.
+CREATE UNIQUE INDEX `Chat_instanceId_remoteJid_key` ON `Chat` (`instanceId`, `remoteJid`);
 
 CREATE TABLE `ArchiveAccount` (
   `id` VARCHAR(191) NOT NULL,
