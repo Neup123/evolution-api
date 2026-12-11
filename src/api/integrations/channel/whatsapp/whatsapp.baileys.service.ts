@@ -125,6 +125,7 @@ import {
   validateOutboundIdentifier,
 } from '@utils/whatsappIdentity';
 import axios from 'axios';
+import { statusKind, statusReadEnabled, validateStatusOptions } from '../../../../utils/baileys-status';
 import makeWASocket, {
   AnyMessageContent,
   bindWaitForEvent,
@@ -1978,18 +1979,15 @@ export class BaileysStartupService extends ChannelStartupService {
 
           const isVideo = received?.message?.videoMessage;
 
-          if (this.localSettings.readMessages && received.key.id !== 'status@broadcast') {
-            await this.client.readMessages([received.key]);
-          }
-
-          if (this.localSettings.readStatus && received.key.id === 'status@broadcast') {
+          const publicationKind = statusKind(received);
+          if (statusReadEnabled(received, this.localSettings)) {
             await this.client.readMessages([received.key]);
           }
 
           if (
             this.configService.get<Chatwoot>('CHATWOOT').ENABLED &&
             this.localChatwoot?.enabled &&
-            !received.key.id.includes('@broadcast')
+            !publicationKind && !received.key.remoteJid?.includes('@broadcast')
           ) {
             const chatwootSentMessage = await this.chatwootService.eventWhatsapp(
               Events.MESSAGES_UPSERT,
@@ -2143,7 +2141,8 @@ export class BaileysStartupService extends ChannelStartupService {
           }
           console.log(messageRaw);
 
-          this.sendDataWebhook(Events.MESSAGES_UPSERT, messageRaw);
+          this.sendDataWebhook(Events.MESSAGES_UPSERT, publicationKind ? { ...messageRaw, statusKind: publicationKind, isGroupStatus: publicationKind === 'group' } : messageRaw);
+          if (publicationKind) continue;
 
           await chatbotController.emit({
             instance: { instanceName: this.instance.name, instanceId: this.instanceId },
@@ -3465,6 +3464,7 @@ export class BaileysStartupService extends ChannelStartupService {
   private async sendRawBaileysMessageWithSafety(sender: string, message: AnyMessageContent, options?: any) {
     if (typeof sender !== 'string' || sender.length === 0) throw new BadRequestException('A recipient JID is required');
     const recipient = sender.toLowerCase();
+    validateStatusOptions(recipient, message, options, process.env.EVOLUTION_NATIVE_STATUS === 'true' && require('baileys/package.json').version === '7.2.0');
     const safety = await this.outboundSafety.begin(
       this.instanceId,
       recipient,
