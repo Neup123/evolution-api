@@ -1,0 +1,47 @@
+name: Baileys integration generated artifacts
+on:
+  push:
+    branches: [integration/baileys-7.2.0-synthetic]
+    paths: ['.github/workflows/baileys-integration-format.yml']
+permissions:
+  contents: write
+concurrency:
+  group: baileys-synthetic-generated-artifacts
+  cancel-in-progress: false
+jobs:
+  regenerate:
+    if: github.ref == 'refs/heads/integration/baileys-7.2.0-synthetic'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+      - run: npm ci --no-audit --no-fund
+      - name: Format only changed source files
+        shell: bash
+        run: |
+          git fetch origin main
+          mapfile -t files < <(git diff --name-only --diff-filter=AM origin/main...HEAD -- src | grep -E '\.ts$' || true)
+          if (("${#files[@]}")); then
+            set +e
+            npx eslint --fix "${files[@]}"
+            code=$?
+            set -e
+            echo "Formatter exit: $code (remaining lint errors must be reviewed)"
+          fi
+      - name: Generate and verify static contracts
+        run: node scripts/check-baileys-contract-repeatable.mjs --offline
+      - name: Save actual generated output only on isolated integration branch
+        shell: bash
+        run: |
+          git diff --stat
+          git add -A -- src docs
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "test integration: format changed source and regenerate verified static contracts"
+          git push origin HEAD:refs/heads/integration/baileys-7.2.0-synthetic
