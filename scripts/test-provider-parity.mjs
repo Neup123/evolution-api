@@ -1,0 +1,85 @@
+import assert from 'node:assert/strict';
+import { spawnSync, execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+assert(process.argv.includes('--disposable-compose'), 'Disposable compose environment only');
+assert(!fs.existsSync('.env'), 'Refusing checkout containing .env');
+const sha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+const archiveKey = randomBytes(32).toString('base64');
+const env = { ...process.env };
+for (const name of Object.keys(env)) {
+  if (/^(DATABASE_|ARCHIVE_|CACHE_|REDIS_|AUTHENTICATION_|EVOLUTION_|WEBHOOK_|PROVIDER_|S3_|OPENAI_|CHATWOOT_)/.test(name)) delete env[name];
+}
+Object.assign(env, { ARCHIVE_ENABLED: 'true', ARCHIVE_MASTER_KEY: archiveKey, ARCHIVE_API_KEY: 'archive-test-key' });
+const providers = {
+  mysql: 'mysql://root@mysql-test:3306/evolution_test',
+  postgresql: 'postgresql://postgres@postgres-test:5432/evolution_test?schema=public',
+};
+const results = [];
+function step(label, command, args, extra = {}) {
+  const started = Date.now();
+  const r = spawnSync(command, args, { encoding: 'utf8', env: { ...env, ...extra }, timeout: 600000, maxBuffer: 32 * 1024 * 1024 });
+  const result = { label, exit: r.status, signal: r.signal, ms: Date.now() - started };
+  results.push(result);
+  console.log('STEP ' + JSON.stringify(result));
+  const output = ((r.stdout || '') + (r.stderr || '')).replaceAll(archiveKey, '[REDACTED]').replace(/(?:postgresql|mysql):\/\/[^\s]+/g, '[FIXTURE_DB_URI]');
+  if (r.status !== 0) console.log('FAIL ' + JSON.stringify({ label, output: output.slice(-18000), error: r.error?.message }));
+  else if (/fixture|provider|build|migration/.test(label)) console.log('PASS ' + JSON.stringify({ label, output: output.slice(-1200) }));
+  return r.status === 0;
+}
+const tsx = './node_modules/.bin/tsx';
+const tsc = './node_modules/.bin/tsc';
+const installed = JSON.parse(fs.readFileSync('node_modules/baileys/package.json', 'utf8'));
+console.log('TEST_SOURCE ' + JSON.stringify({ sha, node: process.version, baileys: installed.version }));
+const mysqlOnly = process.argv.includes('--mysql-only');
+for (const [provider, uri] of Object.entries(providers)) {
+  if (mysqlOnly && provider !== 'mysql') continue;
+  const e = { DATABASE_PROVIDER: provider, DATABASE_CONNECTION_URI: uri };
+  const host = provider === 'mysql' ? 'mysql-test' : 'postgres-test';
+  const port = provider === 'mysql' ? 3306 : 5432;
+  const net = await import('node:net');
+  let reachable = false;
+  for (let i = 0; i < 90 && !reachable; i++) {
+    reachable = await new Promise((resolve) => {
+      const socket = net.createConnection({ host, port });
+      const done = (ok) => { socket.destroy(); resolve(ok); };
+      socket.setTimeout(1000);
+      socket.once('connect', () => done(true));
+      socket.once('timeout', () => done(false));
+      socket.once('error', () => done(false));
+    });
+    if (!reachable) await sleep(1000);
+  }
+  if (!reachable) {
+    results.push({ label: provider + '-ready', exit: 1 });
+    console.log('FAIL ' + JSON.stringify({ label: provider + '-ready', output: 'Fixture database port unreachable' }));
+    continue;
+  }
+  if (!step(provider + '-generate', 'npm', ['run', 'db:generate'], e)) continue;
+  step(provider + '-typecheck', tsc, ['--noEmit'], e);
+  if (!step(provider + '-migration', 'npm', ['run', 'db:deploy'], e)) continue;
+  step(provider + '-fixture-original-key', tsx, ['test/provider-parity.integration.test.ts'], e);
+  step(provider + '-fixture-archive', 'npm', ['run', 'test:archive'], e);
+  step(provider + '-fixture-queue', 'npm', ['run', 'test:outbound-queue:postgres'], e);
+  step(provider + '-fixture-safety', 'npm', ['run', 'test:outbound-safety:postgres'], e);
+  if (provider === 'postgresql') {
+    step(provider + '-build', 'npm', ['run', 'build'], e);
+    for (const name of ['local-read','log-redaction','message-archive','outbound-safety','outbound-queue','delete-message','settings-templates','review-surfaces','mistakes-generator']) {
+      step('fixture-' + name, 'npm', ['run', 'test:' + name], e);
+    }
+    const tests = ['auth-state-durability','auth-message-secret-store','archive-message-key-resolution','direct-receipt-evidence','archive-media-recovery','app-state-cache-delta','inbound-replay-guard','call-event-context','wa-web-version','baileys-retry-cache','native-send-gate','baileys-status','native-interactive','linked-media','newsletter-send','group-history-selection','group-history-control','optional-voip','native-socket-lifecycle','media-gif-options'];
+    step('fixture-pure-features', tsx, ['--test', ...tests.map((name) => 'test/' + name + '.test.ts')], e);
+    step('fixture-native', process.execPath, ['--experimental-test-module-mocks','--test','test/baileys-native-offline-query-lifecycle.test.mjs','test/baileys-stable-pairing.test.mjs'], e);
+    step('fixture-critical-dependencies', process.execPath, ['--test','test/critical-dependency-regression.test.mjs'], e);
+    step('fixture-watch', process.execPath, ['--test','test/upstream-release-watch.test.mjs'], e);
+    step('fixture-redis-auth', tsx, ['test/auth-state-redis.integration.test.ts','--disposable-compose'], { ...e, CACHE_REDIS_ENABLED: 'true', CACHE_REDIS_PREFIX_KEY: 'synthetic-baileys-auth', CACHE_REDIS_URI: 'redis://redis-test:6379' });
+    for (const name of ['audit:archive-docs','audit:runtime-openapi','audit:chat-docs','audit:baileys-docs','audit:webhook-docs' ]) step(name, 'npm', ['run',name], e);
+    step('lint', 'npm', ['run','lint:check'], e);
+  }
+}
+step('fixture-native-security', process.execPath, ['--test','test/baileys-security-native.test.mjs']);
+step('fixture-thumbnail-argv', process.execPath, ['--experimental-test-module-mocks','--test','test/baileys-thumbnail-argv.test.mjs']);
+console.log('PROVIDER_GATE_RESULT ' + JSON.stringify({ sha, results, mysqlOnly, excluded: ['live WhatsApp account','live-read API audit','production image'], releaseApproved: false }));
+if (results.some((r) => r.exit !== 0)) process.exitCode = 1;

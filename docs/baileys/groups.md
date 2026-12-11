@@ -118,6 +118,15 @@ Response `result` structure:
       "type": "boolean",
       "description": "boolean"
     },
+    "memberShareGroupHistoryMode": {
+      "type": "string",
+      "enum": [
+        "admin_share",
+        "all_member_share",
+        "all_member_share_toggle_on"
+      ],
+      "description": "GroupMemberShareHistoryMode"
+    },
     "isCommunity": {
       "type": "boolean",
       "description": "Whether the metadata represents a parent community."
@@ -179,6 +188,7 @@ Create a WhatsApp group and add the supplied participants.
 |---|---:|---|
 | `subject` | yes | string |
 | `participants` | yes | Participant WhatsApp JIDs, each including the @s.whatsapp.net suffix. |
+| `options` | no | GroupCreateOptions |
 
 Response `result` structure:
 
@@ -285,6 +295,15 @@ Response `result` structure:
     "joinApprovalMode": {
       "type": "boolean",
       "description": "boolean"
+    },
+    "memberShareGroupHistoryMode": {
+      "type": "string",
+      "enum": [
+        "admin_share",
+        "all_member_share",
+        "all_member_share_toggle_on"
+      ],
+      "description": "GroupMemberShareHistoryMode"
     },
     "isCommunity": {
       "type": "boolean",
@@ -750,6 +769,15 @@ Response `result` structure:
     "joinApprovalMode": {
       "type": "boolean",
       "description": "boolean"
+    },
+    "memberShareGroupHistoryMode": {
+      "type": "string",
+      "enum": [
+        "admin_share",
+        "all_member_share",
+        "all_member_share_toggle_on"
+      ],
+      "description": "GroupMemberShareHistoryMode"
     },
     "isCommunity": {
       "type": "boolean",

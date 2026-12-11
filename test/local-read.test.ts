@@ -21,6 +21,9 @@ const snapshotKey = (instanceId: string, method: string, argumentsKey: string) =
   `${instanceId}:${method}:${argumentsKey}`;
 
 const repository = {
+  // No settings template is bound in the default-cache scenarios below.
+  settingsTemplateBinding: { findUnique: async () => null },
+  settingsTemplate: { findUnique: async () => null },
   instance: {
     findUnique: async ({ where }: any) =>
       where.name === 'alpha'

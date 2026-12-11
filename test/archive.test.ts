@@ -32,6 +32,32 @@ async function run() {
     await service.authorize('archive-test-key', 'archive:read');
     await assert.rejects(service.authorize('wrong', 'archive:read'));
 
+    // Two writers on one account must advance a single hash-chain checkpoint.
+    const parallelAccount = 'archive-concurrent-test';
+    await service.capture({
+      instanceName: parallelAccount,
+      event: 'messages.upsert',
+      data: { key: { id: 'initial', remoteJid: 'synthetic@g.us', fromMe: false }, message: { conversation: 'seed' } },
+    });
+    await Promise.all(
+      Array.from({ length: 8 }, (_, i) =>
+        service.capture({
+          instanceName: parallelAccount,
+          event: 'messages.upsert',
+          data: {
+            key: { id: 'parallel-' + i, remoteJid: 'synthetic@g.us', fromMe: false },
+            message: { conversation: 'synthetic' },
+          },
+        }),
+      ),
+    );
+    const chain = await repository.archiveEvent.findMany({
+      where: { instanceName: parallelAccount },
+      orderBy: { sequence: 'asc' },
+    });
+    assert.deepEqual(chain.map((event) => event.sequence), Array.from({ length: 9 }, (_, i) => BigInt(i + 1)));
+    assert.equal((await service.verify(parallelAccount)).valid, true);
+
     const message = {
       key: { id: 'message-1', remoteJid: '120363000000000000@g.us', fromMe: false },
       messageTimestamp: 1_788_960_000,

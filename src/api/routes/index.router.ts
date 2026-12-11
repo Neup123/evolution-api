@@ -20,6 +20,7 @@ import { BusinessRouter } from './business.router';
 import { CallRouter } from './call.router';
 import { ChatRouter } from './chat.router';
 import { GroupRouter } from './group.router';
+import { HttpStatus } from './http-status';
 import { InstanceRouter } from './instance.router';
 import { LabelRouter } from './label.router';
 import { ProxyRouter } from './proxy.router';
@@ -28,18 +29,6 @@ import { SettingsRouter } from './settings.router';
 import { SettingsTemplateRouter } from './settingsTemplate.router';
 import { TemplateRouter } from './template.router';
 import { ViewsRouter } from './view.router';
-
-enum HttpStatus {
-  OK = 200,
-  CREATED = 201,
-  NOT_FOUND = 404,
-  FORBIDDEN = 403,
-  BAD_REQUEST = 400,
-  UNAUTHORIZED = 401,
-  INTERNAL_SERVER_ERROR = 500,
-  GATEWAY_TIMEOUT = 504,
-  TOO_MANY_REQUESTS = 429,
-}
 
 const router: Router = Router();
 const serverConfig = configService.get('SERVER');

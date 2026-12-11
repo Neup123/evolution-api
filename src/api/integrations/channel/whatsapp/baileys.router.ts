@@ -110,6 +110,36 @@ export class BaileysRouter extends RouterBroker {
         res.status(HttpStatus.OK).json(response);
       });
 
+    this.router.post('/groups/shareSelectedHistory/:instanceName', ...guards, async (req, res) => {
+      const response = await this.dataValidate<InstanceDto>({
+        request: req,
+        schema: instanceSchema,
+        ClassRef: InstanceDto,
+        execute: (instance) => baileysController.shareSelectedGroupHistory(instance, req.body),
+      });
+      res.status(HttpStatus.OK).json(response);
+    });
+
+    this.router.post('/groups/importSelectedHistory/:instanceName', ...guards, async (req, res) => {
+      const response = await this.dataValidate<InstanceDto>({
+        request: req,
+        schema: instanceSchema,
+        ClassRef: InstanceDto,
+        execute: (instance) => baileysController.importSelectedGroupHistory(instance, req.body),
+      });
+      res.status(HttpStatus.OK).json(response);
+    });
+
+    this.router.post('/groups/setHistoryPolicy/:instanceName', ...guards, async (req, res) => {
+      const response = await this.dataValidate<InstanceDto>({
+        request: req,
+        schema: instanceSchema,
+        ClassRef: InstanceDto,
+        execute: (instance) => baileysController.setGroupHistoryPolicy(instance, req.body),
+      });
+      res.status(HttpStatus.OK).json(response);
+    });
+
     this.router.get(this.routerPath('methods'), ...guards, async (_req, res) => {
       res.status(HttpStatus.OK).json(baileysController.listMethods());
     });

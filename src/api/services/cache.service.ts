@@ -20,6 +20,30 @@ export class CacheService {
     return this.cache.get(key);
   }
 
+  // Preserve the existing two-layer hash serialization so these records remain
+  // compatible with old cache readers. Unlike best-effort cache calls, failures
+  // must reach Baileys to allow its retry/retention machinery to run.
+  async hGetStrict(key: string, field: string) {
+    if (!this.cache?.hGetStrict) throw new Error('Strict hash read unavailable');
+    const data = await this.cache.hGetStrict(key, field);
+    return data === null || data === undefined ? null : JSON.parse(data, BufferJSON.reviver);
+  }
+
+  async hSetStrict(key: string, field: string, value: any): Promise<void> {
+    if (!this.cache?.hSetStrict) throw new Error('Strict hash write unavailable');
+    await this.cache.hSetStrict(key, field, JSON.stringify(value, BufferJSON.replacer));
+  }
+
+  async hDeleteStrict(key: string, field: string): Promise<void> {
+    if (!this.cache?.hDeleteStrict) throw new Error('Strict hash delete unavailable');
+    await this.cache.hDeleteStrict(key, field);
+  }
+
+  hFields(key: string, prefix: string): AsyncIterable<string> {
+    if (!this.cache?.hFields) throw new Error('Hash enumeration unavailable');
+    return this.cache.hFields(key, prefix);
+  }
+
   public async hGet(key: string, field: string) {
     if (!this.cache) {
       return null;

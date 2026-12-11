@@ -3,6 +3,18 @@ import { CacheService } from '@api/services/cache.service';
 import { CacheConf, configService } from '@config/env.config';
 import { Logger } from '@config/logger.config';
 import { INSTANCE_DIR } from '@config/path.config';
+import {
+  createFileMessageSecretStore,
+  createMessageSecretStore,
+  MESSAGE_SECRET_CATEGORY,
+} from '@utils/auth-message-secret-store';
+import {
+  atomicAuthWrite,
+  boundedAuthOperations,
+  decodeStoredCredentials,
+  readAuthFile,
+  serializeAuthWrites,
+} from '@utils/auth-state-durability';
 import { AuthenticationState, BufferJSON, initAuthCreds, WAProto as proto } from 'baileys';
 import fs from 'fs/promises';
 import path from 'path';
@@ -65,15 +77,6 @@ async function deleteAuthKey(sessionId: string): Promise<any> {
   }
 }
 
-async function fileExists(file: string): Promise<any> {
-  try {
-    const stat = await fs.stat(file);
-    if (stat.isFile()) return true;
-  } catch {
-    return;
-  }
-}
-
 const logger = new Logger('useMultiFileAuthStatePrisma');
 
 export default async function useMultiFileAuthStatePrisma(
@@ -87,63 +90,56 @@ export default async function useMultiFileAuthStatePrisma(
   const localFolder = path.join(INSTANCE_DIR, sessionId);
   const localFile = (key: string) => path.join(localFolder, fixFileName(key) + '.json');
   await fs.mkdir(localFolder, { recursive: true });
+  const messageSecrets = configService.get<CacheConf>('CACHE').REDIS.ENABLED
+    ? createMessageSecretStore({
+        read: (field) => cache.hGetStrict(sessionId, field),
+        write: (field, value) => cache.hSetStrict(sessionId, field, value),
+        remove: (field) => cache.hDeleteStrict(sessionId, field),
+        fields: (prefix) => cache.hFields(sessionId, prefix),
+      })
+    : createFileMessageSecretStore(localFolder, {
+        encode: (value) => JSON.stringify(value, BufferJSON.replacer),
+        decode: (value) => JSON.parse(value, BufferJSON.reviver),
+      });
 
-  async function writeData(data: any, key: string): Promise<any> {
+  const decode = (text: string) => JSON.parse(text, BufferJSON.reviver);
+  const serialize = serializeAuthWrites();
+  const redis = configService.get<CacheConf>('CACHE').REDIS.ENABLED;
+
+  async function writeData(data: any, key: string): Promise<void> {
     const dataString = JSON.stringify(data, BufferJSON.replacer);
-    const cacheConfig = configService.get<CacheConf>('CACHE');
-
-    if (key != 'creds') {
-      if (cacheConfig.REDIS.ENABLED) {
-        return await cache.hSet(sessionId, key, data);
-      } else {
-        await fs.writeFile(localFile(key), dataString);
-        return;
-      }
+    if (key !== 'creds') {
+      if (redis) await cache.hSetStrict(sessionId, key, data);
+      else await atomicAuthWrite(localFile(key), dataString);
+      return;
     }
-    await saveKey(sessionId, dataString);
-    return;
+    const wrapped = JSON.stringify(dataString);
+    try {
+      await prismaRepository.session.upsert({
+        where: { sessionId },
+        create: { sessionId, creds: wrapped },
+        update: { creds: wrapped },
+      });
+    } catch {
+      throw new Error('Auth credential persistence failed');
+    }
   }
 
   async function readData(key: string): Promise<any> {
+    if (key !== 'creds') return redis ? cache.hGetStrict(sessionId, key) : readAuthFile(localFile(key), decode);
+    let row;
     try {
-      let rawData;
-      const cacheConfig = configService.get<CacheConf>('CACHE');
-
-      if (key != 'creds') {
-        if (cacheConfig.REDIS.ENABLED) {
-          return await cache.hGet(sessionId, key);
-        } else {
-          if (!(await fileExists(localFile(key)))) return null;
-          rawData = await fs.readFile(localFile(key), { encoding: 'utf-8' });
-          return JSON.parse(rawData, BufferJSON.reviver);
-        }
-      } else {
-        rawData = await getAuthKey(sessionId);
-      }
-
-      const parsedData = JSON.parse(rawData, BufferJSON.reviver);
-      return parsedData;
+      row = await prismaRepository.session.findUnique({ where: { sessionId } });
     } catch {
-      return null;
+      throw new Error('Auth credential storage unavailable');
     }
+    return row ? decodeStoredCredentials(row.creds, decode) : null;
   }
 
-  async function removeData(key: string): Promise<any> {
-    try {
-      const cacheConfig = configService.get<CacheConf>('CACHE');
-
-      if (key != 'creds') {
-        if (cacheConfig.REDIS.ENABLED) {
-          return await cache.hDelete(sessionId, key);
-        } else {
-          await fs.unlink(localFile(key));
-        }
-      } else {
-        await deleteAuthKey(sessionId);
-      }
-    } catch {
-      return;
-    }
+  async function removeData(key: string): Promise<void> {
+    if (key === 'creds') throw new Error('Use explicit credential removal');
+    if (redis) await cache.hDeleteStrict(sessionId, key);
+    else await fs.rm(localFile(key), { force: true });
   }
 
   async function removeCreds(): Promise<any> {
@@ -161,6 +157,12 @@ export default async function useMultiFileAuthStatePrisma(
       logger.warn({ action: 'redis.delete', sessionId, err });
     }
 
+    // New message secrets follow the lifetime of the auth instance.
+    if (!cacheConfig.REDIS.ENABLED) {
+      for await (const id of messageSecrets.listIds(MESSAGE_SECRET_CATEGORY)) {
+        await messageSecrets.set(id, null);
+      }
+    }
     logger.info({ action: 'auth.key.delete', sessionId });
 
     await deleteAuthKey(sessionId);
@@ -176,11 +178,15 @@ export default async function useMultiFileAuthStatePrisma(
     state: {
       creds,
       keys: {
+        ...{ listIds: (type: string) => messageSecrets.listIds(type) },
         get: async (type, ids) => {
           const data = {};
-          await Promise.all(
-            ids.map(async (id) => {
-              let value = await readData(`${type}-${id}`);
+          await boundedAuthOperations(
+            ids.map((id) => async () => {
+              let value =
+                String(type) === MESSAGE_SECRET_CATEGORY
+                  ? await messageSecrets.get(id)
+                  : await readData(`${type}-${id}`);
               if (type === 'app-state-sync-key' && value) {
                 value = proto.Message.AppStateSyncKeyData.create(value);
               }
@@ -191,22 +197,26 @@ export default async function useMultiFileAuthStatePrisma(
           return data;
         },
         set: async (data) => {
-          const tasks = [];
+          const tasks: Array<() => Promise<unknown>> = [];
           for (const category in data) {
             for (const id in data[category]) {
               const value = data[category][id];
               const key = `${category}-${id}`;
 
-              tasks.push(value ? writeData(value, key) : removeData(key));
+              tasks.push(() =>
+                category === MESSAGE_SECRET_CATEGORY
+                  ? messageSecrets.set(id, value)
+                  : value == null
+                    ? removeData(key)
+                    : writeData(value, key),
+              );
             }
           }
-          await Promise.all(tasks);
+          await boundedAuthOperations(tasks);
         },
       },
     },
-    saveCreds: () => {
-      return writeData(creds, 'creds');
-    },
+    saveCreds: () => serialize(() => writeData(creds, 'creds')),
 
     removeCreds,
   };

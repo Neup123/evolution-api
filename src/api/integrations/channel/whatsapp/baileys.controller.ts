@@ -18,6 +18,18 @@ export class BaileysController {
     private readonly localReadService: LocalReadService,
   ) {}
 
+  public async importSelectedGroupHistory({ instanceName }: InstanceDto, data: unknown) {
+    return this.waMonitor.waInstances[instanceName].importSelectedGroupHistory(data);
+  }
+
+  public async setGroupHistoryPolicy({ instanceName }: InstanceDto, data: unknown) {
+    return this.waMonitor.waInstances[instanceName].setGroupHistoryPolicy(data);
+  }
+
+  public async shareSelectedGroupHistory({ instanceName }: InstanceDto, data: unknown) {
+    return this.waMonitor.waInstances[instanceName].shareSelectedGroupHistory(data);
+  }
+
   public async onWhatsapp({ instanceName }: InstanceDto, body: any, live = false) {
     const read = await this.localReadService.execute({
       instanceName,
@@ -97,6 +109,9 @@ export class BaileysController {
         ]),
       ),
       manualRoutes: {
+        shareSelectedGroupHistory: '/baileys/groups/shareSelectedHistory/:instanceName',
+        importSelectedGroupHistory: '/baileys/groups/importSelectedHistory/:instanceName',
+        setGroupHistoryPolicy: '/baileys/groups/setHistoryPolicy/:instanceName',
         onWhatsapp: '/baileys/account/onWhatsapp/:instanceName',
         profilePictureUrl: '/baileys/account/profilePictureUrl/:instanceName',
         assertSessions: '/baileys/advanced/assertSessions/:instanceName',

@@ -125,8 +125,8 @@ export class ArchiveService {
       const decoded = Buffer.from(this.config.MASTER_KEY, 'base64');
       this.key = decoded.length === 32 ? decoded : undefined;
     }
-    if (this.config.ENABLED && this.provider !== 'postgresql' && this.provider !== 'psql_bouncer') {
-      this.logger.warn('WhatsApp archive is PostgreSQL-only; capture is disabled for this provider.');
+    if (this.config.ENABLED && !['postgresql', 'psql_bouncer', 'mysql'].includes(this.provider)) {
+      this.logger.warn('WhatsApp archive capture is disabled for this provider.');
     }
     if (this.config.ENABLED && !this.key) {
       this.logger.error('ARCHIVE_MASTER_KEY must be a base64-encoded 32-byte key; archive capture will fail closed.');
@@ -134,7 +134,7 @@ export class ArchiveService {
   }
 
   public isEnabled() {
-    return this.config.ENABLED && (this.provider === 'postgresql' || this.provider === 'psql_bouncer');
+    return this.config.ENABLED && ['postgresql', 'psql_bouncer', 'mysql'].includes(this.provider);
   }
 
   public async authorize(key: string | undefined, requiredScope: string) {
@@ -198,14 +198,24 @@ export class ArchiveService {
     const encrypted = retain ? this.encrypt(serialized) : undefined;
 
     await this.prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${account.id}))`;
-      // The account checkpoint remains immutable across purges. Reading the
-      // last retained row would restart the sequence when a purge removed the
-      // archive tail (or every event), invalidating the tombstone-covered chain.
-      const checkpoint = await tx.archiveAccount.findUniqueOrThrow({
-        where: { id: account.id },
-        select: { lastSequence: true, headHash: true },
-      });
+      // Lock and read the current checkpoint, not a MySQL repeatable-read snapshot.
+      // Keep PostgreSQL's existing transaction-scoped advisory lock.
+      let checkpoint: { lastSequence: bigint; headHash: string | null };
+      if (this.provider === 'mysql') {
+        const [locked] = await tx.$queryRaw<{ lastSequence: bigint; headHash: string | null }[]>`
+          SELECT \`lastSequence\`, \`headHash\` FROM \`ArchiveAccount\`
+          WHERE \`id\` = ${account.id} FOR UPDATE
+        `;
+        if (!locked) throw new Error('Archive account checkpoint missing');
+        checkpoint = locked;
+      } else {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${account.id}))`;
+        checkpoint = await tx.archiveAccount.findUniqueOrThrow({
+          where: { id: account.id },
+          select: { lastSequence: true, headHash: true },
+        });
+      }
+      // Never derive the next sequence from the last retained row: purge can remove the tail.
       const sequence = checkpoint.lastSequence + 1n;
       const eventId = randomUUID();
       const recordHash = this.chainDigest(

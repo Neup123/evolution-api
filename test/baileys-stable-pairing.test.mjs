@@ -1,0 +1,28 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { patchStablePairing, installBaileysGuards } from '../scripts/patch-baileys-stable-pairing.mjs';
+
+const nativeReceive = [
+  "buildAckStanza(node, errorCode, authState.creds.me?.id);",
+  "['status', handleStatus]",
+  "ws.on('CB:status', handler);",
+  "const linkCodeCompanionReg = getBinaryNodeChild(node, 'link_code_companion_reg');",
+  "const ref = toRequiredBuffer(getBinaryNodeChildBuffer(linkCodeCompanionReg, 'link_code_pairing_ref'));",
+].join('\n');
+const nativeSocket = "ws.on('CB:notification,type:companion_reg_refresh', node => getBinaryNodeChild(node, 'pair-device-rotate-qr'));";
+
+test('stable patch only adds the missing guard and is idempotent', () => {
+  const patched = patchStablePairing(nativeReceive, nativeSocket);
+  assert.match(patched, /if \(!linkCodeCompanionReg \|\| !getBinaryNodeChildBuffer\(linkCodeCompanionReg, 'primary_identity_pub'\)/);
+  assert.match(patched, /'link_code_pairing_wrapped_primary_ephemeral_pub'\)\) \{ break; \}/);
+  assert.equal(patchStablePairing(patched, nativeSocket), patched);
+});
+
+test('missing native fixes or unexpected artifact fail closed', () => {
+  assert.throws(() => patchStablePairing(nativeReceive.replace("['status', handleStatus]", ''), nativeSocket), /native receive guard/);
+  assert.throws(() => patchStablePairing(nativeReceive, ''), /native pairing guard/);
+  assert.throws(() => patchStablePairing(nativeReceive.replace('const ref =', 'const different ='), nativeSocket), /Unexpected stable pairing branch/);
+});
+
+
+test('installed 7.2.0 artifact is compatible and install guard is idempotent', async () => { await installBaileysGuards(); await installBaileysGuards(); });

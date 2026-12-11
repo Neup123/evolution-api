@@ -30,7 +30,7 @@
     "audit:runtime-openapi": "node scripts/generate-runtime-openapi.mjs --check && node scripts/audit-runtime-openapi.mjs",
     "audit:chat-docs": "node scripts/audit-chat-openapi.mjs",
     "audit:live-reads": "node scripts/audit-live-read-methods.mjs",
-    "postinstall": "node scripts/patch-libsignal-logging.mjs",
+    "postinstall": "node scripts/patch-libsignal-logging.mjs && node scripts/patch-baileys-stable-pairing.mjs",
     "commit": "cz",
     "commitlint": "commitlint --edit",
     "db:generate": "node runWithProvider.js \"npx prisma generate --schema ./prisma/DATABASE_PROVIDER-schema.prisma\"",
@@ -74,8 +74,12 @@
   },
   "homepage": "https://github.com/EvolutionAPI/evolution-api#readme",
   "lint-staged": {
-    "src/**/*.{ts,js}": ["eslint --fix"],
-    "src/**/*.ts": ["sh -c 'tsc --noEmit'"]
+    "src/**/*.{ts,js}": [
+      "eslint --fix"
+    ],
+    "src/**/*.ts": [
+      "sh -c 'tsc --noEmit'"
+    ]
   },
   "config": {
     "commitizen": {
@@ -95,7 +99,7 @@
     "amqplib": "^0.10.5",
     "audio-decode": "^2.2.3",
     "axios": "^1.7.9",
-    "baileys": "7.0.0-rc14",
+    "baileys": "7.2.0",
     "class-validator": "^0.14.1",
     "compression": "^1.7.5",
     "cors": "^2.8.5",
@@ -174,5 +178,14 @@
     "tsx": "^4.20.5",
     "typescript": "^5.7.2",
     "yaml": "^2.8.1"
+  },
+  "overrides": {
+    "@aws-sdk/xml-builder": {
+      "fast-xml-parser": "5.12.1"
+    },
+    "minio": {
+      "fast-xml-parser": "4.5.7"
+    },
+    "proxy-addr": "2.0.8"
   }
 }

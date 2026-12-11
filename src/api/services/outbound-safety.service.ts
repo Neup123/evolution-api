@@ -19,7 +19,7 @@ export const DEFAULT_AUTOMATION_SAFETY: Required<AutomationSafetySettings> = {
     recipientPerMinute: 10,
     recipientPerDay: 250,
     minimumIntervalMs: 750,
-    maxConcurrentSends: 4,
+    maxConcurrentSends: 1,
   },
   outreach: { enabled: true, newOrDormantRecipientsPerDay: 50, dormantAfterDays: 180 },
   quietHours: { enabled: false, start: '22:00', end: '08:00', timeZone: 'UTC' },
@@ -45,7 +45,7 @@ export function normalizeAutomationSafety(value?: AutomationSafetySettings | nul
   return {
     enabled: value?.enabled ?? DEFAULT_AUTOMATION_SAFETY.enabled,
     typing,
-    rateLimit: { ...DEFAULT_AUTOMATION_SAFETY.rateLimit, ...(value?.rateLimit ?? {}) },
+    rateLimit: { ...DEFAULT_AUTOMATION_SAFETY.rateLimit, ...(value?.rateLimit ?? {}), maxConcurrentSends: 1 },
     outreach: { ...DEFAULT_AUTOMATION_SAFETY.outreach, ...(value?.outreach ?? {}) },
     quietHours: { ...DEFAULT_AUTOMATION_SAFETY.quietHours, ...(value?.quietHours ?? {}) },
     duplicate: { ...DEFAULT_AUTOMATION_SAFETY.duplicate, ...(value?.duplicate ?? {}) },
@@ -531,6 +531,18 @@ export class OutboundSafetyService {
           data: { status: 'FAILED', reason: 'send_failed' },
         });
       }
+    } finally {
+      if (auditId) this.release(instanceId);
+    }
+  }
+
+  public async uncertain(instanceId: string, auditId: string): Promise<void> {
+    try {
+      if (auditId)
+        await this.repository.outboundMessageAudit.update({
+          where: { id: auditId },
+          data: { status: 'FAILED', reason: 'delivery_unknown' },
+        });
     } finally {
       if (auditId) this.release(instanceId);
     }
