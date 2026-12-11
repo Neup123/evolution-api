@@ -1,0 +1,5 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {validateLinkedMedia,canonicalMediaParent} from '../src/utils/linked-media.ts';
+test('reject invalid albums and image hashes',()=>{assert.throws(()=>validateLinkedMedia('1@lid',{album:{expectedImageCount:20}}));assert.throws(()=>validateLinkedMedia('1@lid',{poll:{contentType:'IMAGE',values:['A','B'],optionImageHashes:[new Uint8Array(32)]}}));});
+test('parent must be own same-chat acknowledged row',()=>{const key={id:'a',remoteJid:'1@lid',fromMe:true};const a=validateLinkedMedia('1@lid',{image:Buffer.from('x'),association:{type:'HD_IMAGE_DUAL_UPLOAD',parent:key}})!;const row={instanceId:'i',key,message:{imageMessage:{}},serverAcceptedAt:new Date()};assert.deepEqual(canonicalMediaParent(row,'i','1@lid',a),{type:a.type,parent:key});assert.throws(()=>canonicalMediaParent({...row,serverAcceptedAt:null},'i','1@lid',a));assert.throws(()=>canonicalMediaParent(row,'j','1@lid',a));assert.throws(()=>validateLinkedMedia('2@lid',{image:{},association:{type:a.type,parent:key}}));});
