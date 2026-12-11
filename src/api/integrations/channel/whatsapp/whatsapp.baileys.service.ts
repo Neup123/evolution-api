@@ -109,6 +109,7 @@ import { Boom } from '@hapi/boom';
 import { createId as cuid } from '@paralleldrive/cuid2';
 import { Instance, Prisma } from '@prisma/client';
 import { createJid } from '@utils/createJid';
+import { inboundReplayKey, RecentInboundReplayGuard } from '@utils/inbound-replay-guard';
 import { makeProxyAgent, makeProxyAgentUndici } from '@utils/makeProxyAgent';
 import { getOnWhatsappCache, saveOnWhatsappCache } from '@utils/onWhatsappCache';
 import { status } from '@utils/renderStatus';
@@ -293,6 +294,7 @@ export class BaileysStartupService extends ChannelStartupService {
   private endSession = false;
   private logBaileys = this.configService.get<Log>('LOG').BAILEYS;
   private eventProcessingQueue: Promise<void> = Promise.resolve();
+  private readonly inboundReplay = new RecentInboundReplayGuard();
   private outboundQueueTimer?: NodeJS.Timeout;
   private outboundQueueProcessing = false;
 
@@ -1633,6 +1635,7 @@ export class BaileysStartupService extends ChannelStartupService {
         }
 
         const messagesRaw: any[] = [];
+        const batchIds = new Set<string>();
 
         const messagesRepository: Set<string> = new Set(
           chatwootImport.getRepositoryMessagesCache(instance) ??
@@ -1653,7 +1656,7 @@ export class BaileysStartupService extends ChannelStartupService {
         }
 
         for (const m of messages) {
-          if (!m.message || !m.key || !m.messageTimestamp) {
+          if (!m.message || !m.key?.id || !m.key.remoteJid || !m.messageTimestamp) {
             continue;
           }
 
@@ -1667,7 +1670,7 @@ export class BaileysStartupService extends ChannelStartupService {
             }
           }
 
-          if (messagesRepository?.has(m.key.id)) {
+          if (messagesRepository?.has(m.key.id) || batchIds.has(m.key.id)) {
             continue;
           }
 
@@ -1681,6 +1684,7 @@ export class BaileysStartupService extends ChannelStartupService {
           }
 
           messagesRaw.push(this.prepareMessage(m));
+          batchIds.add(m.key.id);
         }
 
         this.sendDataWebhook(Events.MESSAGES_SET, [...messagesRaw], true, undefined, {
@@ -1702,6 +1706,7 @@ export class BaileysStartupService extends ChannelStartupService {
             ),
           }));
           await this.prismaRepository.message.createMany({ data: archivedMessages, skipDuplicates: true });
+          for (const id of batchIds) messagesRepository.add(id);
         }
 
         if (
@@ -1734,6 +1739,10 @@ export class BaileysStartupService extends ChannelStartupService {
     ) => {
       try {
         for (const received of messages) {
+          try {
+            if (!received?.key?.id || !received.key.remoteJid) continue;
+            const replayKey = inboundReplayKey(received);
+            if (replayKey && this.inboundReplay.has(replayKey)) continue;
           if (
             received?.messageStubParameters?.some?.((param) =>
               [
@@ -1812,6 +1821,7 @@ export class BaileysStartupService extends ChannelStartupService {
             }
           }
 
+          if (editedMessage && replayKey) this.inboundReplay.remember(replayKey);
           if ((type !== 'notify' && type !== 'append') || editedMessage || !received?.message) {
             continue;
           }
@@ -2143,7 +2153,8 @@ export class BaileysStartupService extends ChannelStartupService {
           }
           console.log(messageRaw);
 
-          this.sendDataWebhook(Events.MESSAGES_UPSERT, messageRaw);
+          await this.sendDataWebhook(Events.MESSAGES_UPSERT, messageRaw);
+          if (replayKey) this.inboundReplay.remember(replayKey);
 
           await chatbotController.emit({
             instance: { instanceName: this.instance.name, instanceId: this.instanceId },
@@ -2219,6 +2230,10 @@ export class BaileysStartupService extends ChannelStartupService {
               update: contactRaw,
               create: contactRaw,
             });
+          } catch {
+            // A malformed/failed item must not suppress the rest of an offline batch.
+            this.logger.warn('WhatsApp inbound item failed; continuing remaining batch');
+          }
         }
       } catch (error) {
         this.logger.error(error);
@@ -2652,6 +2667,7 @@ export class BaileysStartupService extends ChannelStartupService {
             if (!this.endSession) {
               const database = this.configService.get<Database>('DATABASE');
               const settings = await this.findSettings();
+              if (socket !== this.client || this.endSession) return;
 
               if (events.call) {
                 const call = events.call[0];
