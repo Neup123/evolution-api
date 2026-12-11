@@ -17,16 +17,21 @@ export async function atomicAuthWrite(path: string, text: string): Promise<void>
   finally { await rm(temp, { force: true }).catch(() => undefined); }
 }
 
+export function requireValidCredentials<T>(creds: T): T {
+  const value = creds as any;
+  if (!value || typeof value !== 'object' || !value.noiseKey || !value.signedIdentityKey || !value.signedPreKey) {
+    throw new Error('Stored credentials are corrupt; restore a verified backup');
+  }
+  return creds;
+}
+
 export function decodeStoredCredentials(value: unknown, decode: (text: string) => any): any {
   // Prisma historically wraps the BufferJSON string in JSON a second time.
   if (typeof value !== 'string') throw new Error('Invalid stored credentials');
   try {
     const inner = JSON.parse(value);
     const creds = decode(typeof inner === 'string' ? inner : value);
-    if (!creds || typeof creds !== 'object' || !creds.noiseKey || !creds.signedIdentityKey || !creds.signedPreKey) {
-      throw new Error('Invalid credentials');
-    }
-    return creds;
+    return requireValidCredentials(creds);
   } catch { throw new Error('Stored credentials are corrupt; restore a verified backup'); }
 }
 
