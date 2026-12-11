@@ -60,6 +60,7 @@ import { PrismaRepository } from '@api/repository/repository.service';
 import { chatbotController, localReadService, waMonitor } from '@api/server.module';
 import { CacheService } from '@api/services/cache.service';
 import { ChannelStartupService } from '@api/services/channel.service';
+import { groupHistoryImportLedger } from '@api/services/group-history-import-ledger';
 import {
   acknowledgementTimestamps,
   alternateJid,
@@ -84,7 +85,6 @@ import {
   OutboundQueueWaitTooLongError,
   QUEUEABLE_OUTBOUND_SAFETY_CODES,
 } from '@api/services/outbound-message-queue.service';
-import { groupHistoryImportLedger } from '@api/services/group-history-import-ledger';
 import { OutboundSafetyService } from '@api/services/outbound-safety.service';
 import { SettingsTemplateService } from '@api/services/settings-template.service';
 import { Events, MessageSubtype, TypeMediaMessage, wa } from '@api/types/wa.types';
