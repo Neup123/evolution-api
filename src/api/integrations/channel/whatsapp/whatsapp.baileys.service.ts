@@ -109,6 +109,7 @@ import { Boom } from '@hapi/boom';
 import { createId as cuid } from '@paralleldrive/cuid2';
 import { Instance, Prisma } from '@prisma/client';
 import { createJid } from '@utils/createJid';
+import { contactDelta, scopedGroupCacheKey } from '@utils/app-state-cache-delta';
 import { makeProxyAgent, makeProxyAgentUndici } from '@utils/makeProxyAgent';
 import { getOnWhatsappCache, saveOnWhatsappCache } from '@utils/onWhatsappCache';
 import { status } from '@utils/renderStatus';
@@ -1447,29 +1448,24 @@ export class BaileysStartupService extends ChannelStartupService {
     },
 
     'contacts.update': async (contacts: Partial<Contact>[]) => {
-      const contactsRaw: { remoteJid: string; pushName?: string; profilePicUrl?: string; instanceId: string }[] = [];
-      for await (const contact of contacts) {
-        this.logger.debug(`Updating contact: ${JSON.stringify(contact, null, 2)}`);
-        contactsRaw.push({
-          remoteJid: contact.id,
-          pushName: contact?.name ?? contact?.verifiedName,
-          instanceId: this.instanceId,
-        });
-      }
+      const deltas = contacts.map(contact => contactDelta(contact, this.instanceId)).filter(Boolean);
+      this.sendDataWebhook(Events.CONTACTS_UPDATE, deltas.map(delta => ({
+        ...delta.data,
+        ...(delta.pictureChanged ? { profilePictureChanged: true } : {}),
+      })));
 
-      this.sendDataWebhook(Events.CONTACTS_UPDATE, contactsRaw);
-
-      if (this.configService.get<Database>('DATABASE').SAVE_DATA.CONTACTS) {
-        const updateTransactions = contactsRaw.map((contact) =>
+      // An absent imgUrl is not a deletion. 'changed' invalidates cached reads;
+      // only an explicit null clears the persisted photo URL.
+      if (this.configService.get<Database>('DATABASE').SAVE_DATA.CONTACTS && deltas.length) {
+        const operations = deltas.map(({ data }) =>
           this.prismaRepository.contact.upsert({
-            where: { remoteJid_instanceId: { remoteJid: contact.remoteJid, instanceId: contact.instanceId } },
-            create: contact,
-            update: contact,
+            where: { remoteJid_instanceId: { remoteJid: data.remoteJid, instanceId: this.instanceId } },
+            create: data,
+            update: data,
           }),
         );
-        await this.prismaRepository.$transaction(updateTransactions);
+        await this.prismaRepository.$transaction(operations);
       }
-
       await localReadService.invalidate(this.instanceId, [
         'chat.fetchProfilePictureUrl',
         'chat.fetchProfile',
@@ -2770,7 +2766,13 @@ export class BaileysStartupService extends ChannelStartupService {
                 }
 
                 if (events['group.member-tag.update']) {
-                  this.sendDataWebhook(Events.GROUP_MEMBER_TAG_UPDATE, events['group.member-tag.update']);
+                  const tag = events['group.member-tag.update'];
+                  this.sendDataWebhook(Events.GROUP_MEMBER_TAG_UPDATE, tag);
+                  // An empty label explicitly removes the tag. Invalidate instead of retaining old metadata.
+                  if (tag.groupId && isJidGroup(tag.groupId)) {
+                    await groupMetadataCache.delete(scopedGroupCacheKey(this.instanceId, tag.groupId));
+                    await localReadService.invalidate(this.instanceId, ['groupMetadata', 'communityMetadata', 'groupFetchAllParticipating', 'communityFetchAllParticipating', 'group.findGroupInfos', 'group.fetchAllGroups', 'group.participants']);
+                  }
                 }
               }
 
@@ -5600,7 +5602,7 @@ export class BaileysStartupService extends ChannelStartupService {
 
       if ((cacheConf?.REDIS?.ENABLED && cacheConf?.REDIS?.URI !== '') || cacheConf?.LOCAL?.ENABLED) {
         this.logger.verbose(`Updating cache for group: ${groupJid}`);
-        await groupMetadataCache.set(groupJid, { timestamp: Date.now(), data: meta });
+        await groupMetadataCache.set(scopedGroupCacheKey(this.instanceId, groupJid), { timestamp: Date.now(), data: meta });
       }
 
       return meta;
@@ -5616,15 +5618,12 @@ export class BaileysStartupService extends ChannelStartupService {
     const cacheConf = this.configService.get<CacheConf>('CACHE');
 
     if ((cacheConf?.REDIS?.ENABLED && cacheConf?.REDIS?.URI !== '') || cacheConf?.LOCAL?.ENABLED) {
-      if (await groupMetadataCache?.has(groupJid)) {
-        console.log(`Cache request for group: ${groupJid}`);
-        const meta = await groupMetadataCache.get(groupJid);
-
-        if (Date.now() - meta.timestamp > 3600000) {
-          await this.updateGroupMetadataCache(groupJid);
-        }
-
-        return meta.data;
+      const cacheKey = scopedGroupCacheKey(this.instanceId, groupJid);
+      if (await groupMetadataCache?.has(cacheKey)) {
+        const meta = await groupMetadataCache.get(cacheKey);
+        if (meta?.data && Date.now() - meta.timestamp <= 3600000) return meta.data;
+        await groupMetadataCache.delete(cacheKey);
+        return await this.updateGroupMetadataCache(groupJid);
       }
 
       console.log(`Cache request for group: ${groupJid} - not found`);
