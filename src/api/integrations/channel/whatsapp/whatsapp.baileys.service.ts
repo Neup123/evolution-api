@@ -125,6 +125,7 @@ import { canonicalMediaParent, isLinkedMedia, validateLinkedMedia } from '@utils
 import { makeProxyAgent, makeProxyAgentUndici } from '@utils/makeProxyAgent';
 import { normalizeVideoGifOptions } from '@utils/media-gif-options';
 import { nativeButtons, nativeList } from '@utils/native-interactive';
+import { createNativeReconnectPolicy, NativeConstructionGate } from '@utils/native-socket-lifecycle';
 import {
   DELIVERY_UNKNOWN,
   DeliveryUnknownError,
@@ -336,12 +337,37 @@ export class BaileysStartupService extends ChannelStartupService {
     return this.stateConnection;
   }
 
+  private readonly nativeConstruction = new NativeConstructionGate<WASocket>();
+  private nativeStopping = false;
+  private nativeLifecycleEnabled() {
+    return process.env.EVOLUTION_NATIVE_SOCKET_LIFECYCLE === 'true' && BAILEYS_VERSION === '7.2.0';
+  }
+  private startNativeConnection(socket: WASocket) {
+    if (['open', 'connecting', 'reconnecting'].includes(socket.getStatus())) return;
+    void socket.connect().catch(() => this.logger.warn('Native connection ended without opening'));
+  }
+
   public async logoutInstance() {
+    if (this.nativeLifecycleEnabled()) {
+      this.nativeStopping = true;
+      await this.nativeConstruction.settle();
+      this.endSession = true;
+      try {
+        await this.client?.logout('Explicit instance logout');
+      } catch {
+        // Explicit logout must not discard credentials on a failed native logout.
+        this.nativeStopping = false;
+        this.endSession = false;
+        throw new InternalServerErrorException('Native logout failed; credentials retained');
+      }
+      await this.client?.destroy();
+    }
     this.stopOutboundQueueWorker();
     this.messageProcessor.onDestroy();
-    await this.client?.logout('Log out instance: ' + this.instanceName);
-
-    this.client?.ws?.close();
+    if (!this.nativeLifecycleEnabled()) {
+      await this.client?.logout('Log out instance: ' + this.instanceName);
+      this.client?.ws?.close();
+    }
 
     const db = this.configService.get<Database>('DATABASE');
     const cache = this.configService.get<CacheConf>('CACHE');
@@ -504,6 +530,18 @@ export class BaileysStartupService extends ChannelStartupService {
     if (connection === 'close') {
       this.stopOutboundQueueWorker();
       const statusCode = (lastDisconnect?.error as Boom)?.output?.statusCode;
+      if (this.nativeLifecycleEnabled()) {
+        // The native policy is the only reconnect scheduler. Never delete auth
+        // or emit the legacy destructive logout event from a transport close.
+        const last = lastDisconnect as any;
+        await this.prismaRepository.instance.update({
+          where: { id: this.instanceId },
+          data: { connectionStatus: 'close', disconnectionAt: new Date(), disconnectionReasonCode: statusCode,
+            disconnectionObject: JSON.stringify({ statusCode, initiatedBy: last?.initiatedBy }) },
+        });
+        await this.sendDataWebhook(Events.CONNECTION_UPDATE, { instance: this.instance.name, ...this.stateConnection, initiatedBy: last?.initiatedBy });
+        return;
+      }
       const codesToNotReconnect = [DisconnectReason.loggedOut, DisconnectReason.forbidden, 402, 406];
       const shouldReconnect = !codesToNotReconnect.includes(statusCode);
       if (shouldReconnect) {
@@ -773,7 +811,11 @@ export class BaileysStartupService extends ChannelStartupService {
 
     this.endSession = false;
 
-    this.client = makeWASocket(socketConfig);
+    if (this.nativeLifecycleEnabled() && this.localSettings.wavoipToken)
+      throw new BadRequestException('Native socket lifecycle cannot share ownership with legacy WA VoIP');
+    this.client = makeWASocket(this.nativeLifecycleEnabled() ? {
+      ...socketConfig, autoConnect: false, reconnect: createNativeReconnectPolicy(),
+    } : socketConfig);
 
     if (this.localSettings.wavoipToken && this.localSettings.wavoipToken.length > 0) {
       useVoiceCallsBaileys(this.localSettings.wavoipToken, this.client, this.connectionStatus.state as any, true);
@@ -792,11 +834,28 @@ export class BaileysStartupService extends ChannelStartupService {
     });
 
     this.phoneNumber = number;
+    if (this.nativeLifecycleEnabled()) {
+      if (this.nativeStopping) { await this.client.destroy(); throw new Error('Instance is stopping'); }
+      this.startNativeConnection(this.client);
+    }
 
     return this.client;
   }
 
   public async connectToWhatsapp(number?: string): Promise<WASocket> {
+    if (!this.nativeLifecycleEnabled()) return this.createLegacyConnection(number);
+    if (this.nativeStopping) throw new BadRequestException('Instance is stopping');
+    return this.nativeConstruction.run(async () => {
+      if (this.nativeStopping) throw new BadRequestException('Instance is stopping');
+      if (this.client && typeof this.client.getStatus === 'function' && this.client.getStatus() !== 'destroyed') {
+        this.startNativeConnection(this.client);
+        return this.client;
+      }
+      return this.createLegacyConnection(number);
+    });
+  }
+
+  private async createLegacyConnection(number?: string): Promise<WASocket> {
     try {
       this.loadChatwoot();
       this.loadSettings();
@@ -2137,7 +2196,8 @@ export class BaileysStartupService extends ChannelStartupService {
             }
 
             if (events['connection.update']) {
-              this.connectionUpdate(events['connection.update']);
+              if (this.nativeLifecycleEnabled()) await this.connectionUpdate(events['connection.update']);
+              else this.connectionUpdate(events['connection.update']);
             }
 
             if (events['creds.update']) {

@@ -17,3 +17,28 @@ test('reuse only registered closed native socket of the active generation', () =
   state = 'destroyed';
   assert.equal(canReuseNativeSocket(socket, true, true, 1, 1), false);
 });
+
+import { createNativeReconnectPolicy, NativeConstructionGate } from '../src/utils/native-socket-lifecycle.ts';
+test('single native reconnect policy handles transient, terminal and restart grace cases', () => {
+  let now = 100000;
+  const policy = createNativeReconnectPolicy(() => now, () => 0);
+  const c = { initiatedBy: 'server', attempt: 1, isLoggedIn: true };
+  for (const code of [408, 428, 515, 516]) assert.equal(typeof policy({...c,statusCode:code}), 'number');
+  assert.equal(policy({...c,statusCode:408,isLoggedIn:false}),false);
+  assert.equal(typeof policy({...c,statusCode:401}), 'number');
+  now += 31000;
+  for (const code of [401,402,403,406,411,440,500]) assert.equal(policy({...c,statusCode:code}),false);
+  assert.equal(policy({...c,statusCode:408,initiatedBy:'local'}),false);
+  assert.equal(policy({...c,statusCode:408,attempt:9}),false);
+});
+test('simultaneous initial construction shares one promise and failures release it', async () => {
+  const gate = new NativeConstructionGate<number>();
+  let count=0;
+  const a=gate.run(async()=>{count++;throw Error('initial failure')});
+  const b=gate.run(async()=>{count++;return 2});
+  assert.equal(a,b);
+  await assert.rejects(a,/initial failure/);
+  assert.equal(count,1);
+  assert.equal(await gate.run(async()=>{count++;return 3}),3);
+  assert.equal(count,2);
+});

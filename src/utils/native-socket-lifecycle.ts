@@ -39,3 +39,34 @@ export function canReuseNativeSocket(
     asNativeLifecycle(socket)?.getStatus() === 'closed'
   );
 }
+
+export type NativeReconnectContext = { statusCode?: number; initiatedBy: string; attempt: number; isLoggedIn: boolean };
+
+/** Upstream owns scheduling; Evolution supplies only a bounded policy. */
+export function createNativeReconnectPolicy(now = Date.now, random = Math.random) {
+  let restartGraceUntil = 0;
+  return (ctx: NativeReconnectContext): number | false => {
+    if (ctx.initiatedBy === 'local' || ctx.attempt < 1 || ctx.attempt > 8) return false;
+    const code = ctx.statusCode;
+    if ([402,403,406,411,440,500].includes(code ?? 0)) return false;
+    if (code === 515) restartGraceUntil = now() + 30_000;
+    if (code === 401 && !(ctx.isLoggedIn && now() <= restartGraceUntil)) return false;
+    if (code === 408 && !ctx.isLoggedIn) return false;
+    const ceiling = Math.min(30_000, 500 * 2 ** (ctx.attempt - 1));
+    return Math.max(100, Math.floor(ceiling * (0.5 + 0.5 * random())));
+  };
+}
+
+/** Serializes construction, not the long-running native connect promise. */
+export class NativeConstructionGate<T> {
+  private pending?: Promise<T>;
+  run(construct: () => Promise<T>): Promise<T> {
+    if (this.pending) return this.pending;
+    const pending = Promise.resolve().then(construct);
+    this.pending = pending;
+    const clear = () => { if (this.pending === pending) this.pending = undefined; };
+    pending.then(clear, clear);
+    return pending;
+  }
+  async settle() { if (this.pending) await this.pending.catch(() => undefined); }
+}
