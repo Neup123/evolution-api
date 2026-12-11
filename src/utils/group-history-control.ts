@@ -12,8 +12,11 @@ function group(value: unknown): string {
     throw new Error('Valid group JID required');
   return value;
 }
+function hasControlOrWhitespace(value: string): boolean {
+  return /\s/.test(value) || [...value].some((char) => char.charCodeAt(0) < 32);
+}
 function id(value: unknown): string {
-  if (typeof value !== 'string' || !value.length || value.length > 100 || /[\s\x00-\x1f]/.test(value))
+  if (typeof value !== 'string' || !value.length || value.length > 100 || hasControlOrWhitespace(value))
     throw new Error('Valid message ID required');
   return value;
 }
@@ -73,8 +76,8 @@ export function prepareHistoryImport(
     throw new Error('Bundle not found in this instance and group');
   const bundleId = id(key.id);
   if (key.fromMe !== false) throw new Error('Only received history bundles may be imported');
-  const participant = member(key.participant ?? record.participant);
-  if (self.includes(participant)) throw new Error('Cannot import an own bundle');
+  const participant = key.participant ?? record.participant;
+  if (self.includes(member(participant))) throw new Error('Cannot import an own bundle');
   const timestamp = record.messageTimestamp;
   if (typeof timestamp !== 'number' || !Number.isSafeInteger(timestamp) || timestamp <= 0 || timestamp > now || now - timestamp > 14 * 86400)
     throw new Error('History bundle expired or invalid timestamp');
@@ -92,9 +95,10 @@ export function prepareHistoryImport(
     throw new Error('Unsupported history bundle size');
   // Native downloader selects the media host. No stored URL/host is forwarded.
   const directPath = bundle.directPath;
-  if (typeof directPath !== 'string' || directPath.length > 4096 || !directPath.startsWith('/') || directPath.startsWith('//') || /[\\\s\x00-\x1f]/.test(directPath))
+  if (typeof directPath !== 'string' || directPath.length > 4096 || !directPath.startsWith('/') || directPath.startsWith('//') || directPath.includes('\\') || hasControlOrWhitespace(directPath))
     throw new Error('Invalid native media path');
-  const { url: _url, ...nativeBundle } = bundle;
+  const nativeBundle = { ...bundle };
+  delete nativeBundle.url;
   return {
     bundleId,
     message: {
