@@ -113,8 +113,12 @@ import { Boom } from '@hapi/boom';
 import { createId as cuid } from '@paralleldrive/cuid2';
 import { Instance, Prisma } from '@prisma/client';
 import { createJid } from '@utils/createJid';
+import { CallOfferDeduplicator, callReplyRecipient } from '@utils/call-event-context';
+import { boundedMediaRead, hydrateMediaBytes } from '@utils/archive-media-recovery';
 import { makeProxyAgent, makeProxyAgentUndici } from '@utils/makeProxyAgent';
 import { normalizeVideoGifOptions } from '@utils/media-gif-options';
+import { DELIVERY_UNKNOWN, DeliveryUnknownError, NativeSendGate, nativeMediaIdleTimeout, queryFailureCode, SendBusyError } from '@utils/native-send-gate';
+import { asNativeLifecycle, canReuseNativeSocket, nativeLifecycleConfig } from '@utils/native-socket-lifecycle';
 import { getOnWhatsappCache, saveOnWhatsappCache } from '@utils/onWhatsappCache';
 import { status } from '@utils/renderStatus';
 import { sendTelemetry } from '@utils/sendTelemetry';
@@ -144,7 +148,6 @@ import makeWASocket, {
   decryptPollVote,
   delay,
   DisconnectReason,
-  downloadContentFromMessage,
   downloadMediaMessage,
   fetchLatestWaWebVersion,
   generateMessageIDV2,
@@ -298,6 +301,7 @@ export class BaileysStartupService extends ChannelStartupService {
   private endSession = false;
   private logBaileys = this.configService.get<Log>('LOG').BAILEYS;
   private eventProcessingQueue: Promise<void> = Promise.resolve();
+  private readonly callOffers = new CallOfferDeduplicator();
   private outboundQueueTimer?: NodeJS.Timeout;
   private outboundQueueProcessing = false;
 
@@ -313,31 +317,25 @@ export class BaileysStartupService extends ChannelStartupService {
     return this.stateConnection;
   }
 
-  // A stuck Baileys per-account key mutex must not park API send requests forever.
-  // This bounds the caller's wait; it does not cancel an operation already inside Baileys.
-  private async withSendTimeout<T>(operation: () => Promise<T>): Promise<T> {
+  private readonly nativeSendGate = new NativeSendGate();
+
+  private sendDeadlineMs(): number {
     const parsed = Number(process.env.EVOLUTION_SEND_TIMEOUT_MS);
-    const timeoutMs = Number.isFinite(parsed) && parsed > 0 ? parsed : 60_000;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      return await Promise.race([
-        operation(),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error(`WhatsApp send timed out after ${timeoutMs}ms`)), timeoutMs);
-          timer.unref?.();
-        }),
-      ]);
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 60_000;
+  }
+
+  private async withSendTimeout<T>(operation: () => Promise<T>): Promise<T> {
+    return this.nativeSendGate.run(operation, this.sendDeadlineMs());
   }
 
   private sendBaileysMessage(...args: Parameters<WASocket['sendMessage']>) {
-    return this.withSendTimeout(() => this.client.sendMessage(...args));
+    const socket = this.client;
+    return this.withSendTimeout(() => socket.sendMessage(...args));
   }
 
   private relayBaileysMessage(...args: Parameters<WASocket['relayMessage']>) {
-    return this.withSendTimeout(() => this.client.relayMessage(...args));
+    const socket = this.client;
+    return this.withSendTimeout(() => socket.relayMessage(...args));
   }
 
   public async logoutInstance() {
@@ -620,7 +618,7 @@ export class BaileysStartupService extends ChannelStartupService {
         this.scheduleReconnect(DisconnectReason.connectionLost);
       } finally {
         try {
-          socket.end(disconnectError);
+          await socket.end(disconnectError);
         } catch (endError) {
           this.logger.error(`Socket watchdog socket end failed: ${String(endError)}`);
         }
@@ -697,7 +695,9 @@ export class BaileysStartupService extends ChannelStartupService {
       this.pendingReconnect = { settle: (kind, code) => finish({ kind, code }) };
       const deadline = setTimeout(() => finish({ kind: 'timed_out' }), this.reconnectAttemptTimeoutMs);
       deadline.unref?.();
-      void this.connectToWhatsapp(this.phoneNumber).catch((error) => finish({ kind: 'threw', error }));
+      const reusable = canReuseNativeSocket(this.client, this.nativeLifecycleActive, Boolean(this.instance?.authState?.state?.creds?.registered), this.activeSocketBuildRevision, this.socketBuildRevision);
+      const attemptConnection = reusable ? asNativeLifecycle(this.client)!.connect() : this.connectToWhatsapp(this.phoneNumber);
+      void attemptConnection.catch((error) => finish({ kind: 'threw', error }));
     });
 
     this.logger.info(
@@ -739,7 +739,7 @@ export class BaileysStartupService extends ChannelStartupService {
         this.logger.error(error);
       }
       try {
-        this.client?.end(
+        await this.client?.end(
           new Boom('WhatsApp reconnect attempt failed', { statusCode: DisconnectReason.connectionLost }),
         );
       } catch (error) {
@@ -1124,7 +1124,36 @@ export class BaileysStartupService extends ChannelStartupService {
     }
   }
 
+  private async disposeClientForRebuild(): Promise<void> {
+    if (this.socketDisposal) return this.socketDisposal;
+    const previous = this.client;
+    if (!previous) return;
+    this.activeSocketBuildRevision = undefined;
+    this.client = undefined;
+    const native = this.nativeLifecycleActive && asNativeLifecycle(previous);
+    const disposal = (async () => {
+      try {
+        if (native) await native.destroy(new Error('Superseded WhatsApp socket'));
+        else {
+          (previous.ev as any)?.removeAllListeners?.();
+          await previous.end(new Error('Superseded WhatsApp socket'));
+          previous.ws?.close();
+        }
+      } catch {
+        this.client = previous;
+        throw new Error('Could not dispose superseded WhatsApp socket');
+      }
+    })();
+    this.socketDisposal = disposal;
+    try { await disposal; }
+    finally { if (this.socketDisposal === disposal) this.socketDisposal = undefined; }
+  }
+
   private async createClient(number?: string, buildRevision = this.socketBuildRevision): Promise<WASocket> {
+    const lifecycle = nativeLifecycleConfig(process.env.EVOLUTION_BAILEYS_NATIVE_LIFECYCLE, process.env.EVOLUTION_BAILEYS_NATIVE_LIFECYCLE === 'true' ? require('baileys/package.json').version : '');
+    if (buildRevision !== this.socketBuildRevision) throw new Error('Superseded WhatsApp socket build');
+    await this.disposeClientForRebuild();
+    if (buildRevision !== this.socketBuildRevision) throw new Error('Superseded WhatsApp socket build');
     const authState = await this.defineAuthState();
     if (buildRevision !== this.socketBuildRevision) throw new Error('Superseded WhatsApp socket build');
     this.instance.authState = authState;
@@ -1198,6 +1227,7 @@ export class BaileysStartupService extends ChannelStartupService {
 
     const socketConfig: UserFacingSocketConfig = {
       ...options,
+      ...lifecycle,
       version,
       logger: P({ level: this.logBaileys }),
       printQRInTerminal: false,
@@ -1260,27 +1290,12 @@ export class BaileysStartupService extends ChannelStartupService {
 
     // Never allow two sockets to use the same credential state. Do not call
     // logout(): this is a reconnect, and logout would revoke paired creds.
-    const previousSocket = this.client;
-    if (previousSocket) {
-      try {
-        (previousSocket.ev as any)?.removeAllListeners?.();
-        (previousSocket.ws as any)?.removeAllListeners?.();
-      } catch (error) {
-        this.logger.warn({ message: 'Could not remove superseded socket listeners', error });
-      }
-      try {
-        previousSocket.end(new Error('Superseded WhatsApp socket'));
-      } catch (error) {
-        this.logger.warn({ message: 'Could not end superseded socket', error });
-      }
-      try {
-        previousSocket.ws?.close();
-      } catch (error) {
-        this.logger.warn({ message: 'Could not close superseded WebSocket', error });
-      }
-    }
-
     this.client = makeWASocket(socketConfig);
+    this.nativeLifecycleActive = Boolean(lifecycle);
+    if (lifecycle && !asNativeLifecycle(this.client)) {
+      await this.client.end(new Error('Native lifecycle unavailable'));
+      throw new Error('Native Baileys lifecycle methods unavailable');
+    }
     this.startConnectionSupervisor();
     this.client.ws.on('CB:stream:error', (node: { attrs?: { code?: string | number } }) => {
       if (String(node?.attrs?.code) === '515') this.lastStream515At = Date.now();
@@ -1294,19 +1309,25 @@ export class BaileysStartupService extends ChannelStartupService {
     this.eventHandler();
 
     this.client.ws.on('CB:call', (packet) => {
-      console.log('CB:call', packet);
       const payload = { event: 'CB:call', packet: packet };
       this.sendDataWebhook(Events.CALL, payload, true, ['websocket']);
     });
 
     this.client.ws.on('CB:ack,class:call', (packet) => {
-      console.log('CB:ack,class:call', packet);
       const payload = { event: 'CB:ack,class:call', packet: packet };
       this.sendDataWebhook(Events.CALL, payload, true, ['websocket']);
     });
 
     this.phoneNumber = number;
 
+    if (this.nativeLifecycleActive) {
+      const socket = this.client;
+      // connect() resolves on login, not construction. Preserve Evolution's
+      // existing open-event/DB acceptance gate and avoid a second reconnect loop.
+      void asNativeLifecycle(socket)!.connect().catch(() => {
+        if (socket === this.client) this.logger.warn('Native WhatsApp connection attempt ended before open');
+      });
+    }
     return this.client;
   }
 
@@ -1754,26 +1775,9 @@ export class BaileysStartupService extends ChannelStartupService {
               ].some((err) => param?.includes?.(err)),
             )
           ) {
-            this.logger.warn(`Message ignored with messageStubParameters: ${JSON.stringify(received, null, 2)}`);
+            this.logger.warn('Message ignored due to decryption or session failure');
             continue;
           }
-          if (received.message?.conversation || received.message?.extendedTextMessage?.text) {
-            const text = received.message?.conversation || received.message?.extendedTextMessage?.text;
-
-            if (text == 'requestPlaceholder' && !requestId) {
-              const messageId = await this.client.requestPlaceholderResend(received.key);
-
-              console.log('requested placeholder resync, id=', messageId);
-            } else if (requestId) {
-              console.log('Message received from phone, id=', requestId, received);
-            }
-
-            if (text == 'onDemandHistSync') {
-              const messageId = await this.client.fetchMessageHistory(50, received.key, received.messageTimestamp!);
-              console.log('requested on-demand sync, id=', messageId);
-            }
-          }
-
           const editedMessage =
             received?.message?.protocolMessage || received?.message?.editedMessage?.message?.protocolMessage;
 
@@ -2136,13 +2140,12 @@ export class BaileysStartupService extends ChannelStartupService {
             }
           }
 
-          this.logger.verbose(messageRaw);
+          this.logger.verbose(`Received message type=${messageRaw.messageType ?? 'unknown'}`);
 
           sendTelemetry(`received.message.${messageRaw.messageType ?? 'unknown'}`);
           if (messageRaw.key.remoteJid?.includes('@lid') && messageRaw.key.remoteJidAlt) {
             messageRaw.key.remoteJid = messageRaw.key.remoteJidAlt;
           }
-          console.log(messageRaw);
 
           this.sendDataWebhook(Events.MESSAGES_UPSERT, messageRaw);
 
@@ -2641,22 +2644,28 @@ export class BaileysStartupService extends ChannelStartupService {
               const settings = await this.findSettings();
 
               if (events.call) {
-                const call = events.call[0];
-
-                if (settings?.rejectCall && call.status == 'offer') {
-                  this.client.rejectCall(call.id, call.from);
-                }
-
-                if (settings?.msgCall?.trim().length > 0 && call.status == 'offer') {
-                  if (call.from.endsWith('@lid')) {
-                    call.from = await this.client.signalRepository.lidMapping.getPNForLID(call.from as string);
+                for (const call of events.call) {
+                  if (socket !== this.client || this.endSession) break;
+                  // Preserve the original event, including stable Baileys group/caller metadata.
+                  await this.sendDataWebhook(Events.CALL, { ...call });
+                  if (!this.callOffers.take(call)) continue;
+                  if (settings?.rejectCall) {
+                    try {
+                      await socket.rejectCall(call.id, call.from);
+                    } catch {
+                      this.logger.warn('WhatsApp call rejection failed');
+                    }
                   }
-                  const msg = await this.sendBaileysMessage(call.from, { text: settings.msgCall });
-
-                  this.client.ev.emit('messages.upsert', { messages: [msg], type: 'notify' });
+                  const recipient = callReplyRecipient(call);
+                  if (recipient && settings?.msgCall?.trim() && socket === this.client && !this.endSession) {
+                    try {
+                      // Use the ordinary text route (safety policy, queue and archive).
+                      await this.textMessage({ number: recipient, text: settings.msgCall });
+                    } catch {
+                      this.logger.warn('WhatsApp call auto-reply failed or was blocked');
+                    }
+                  }
                 }
-
-                this.sendDataWebhook(Events.CALL, call);
               }
 
               if (events['creds.update']) {
@@ -3100,9 +3109,9 @@ export class BaileysStartupService extends ChannelStartupService {
 
       if (batches.length === 0) return firstMessage;
 
-      await Promise.allSettled(
-        batches.map(async (batch) => {
-          const messageSent = await this.sendBaileysMessage(
+      for (const batch of batches) {
+        try {
+          await this.sendBaileysMessage(
             sender,
             message['status'].content as unknown as AnyMessageContent,
             {
@@ -3113,9 +3122,11 @@ export class BaileysStartupService extends ChannelStartupService {
             } as unknown as MiscMessageGenerationOptions,
           );
 
-          return messageSent;
-        }),
-      );
+        } catch {
+          // Earlier batches may already have reached WhatsApp. Never replay the parent.
+          throw new DeliveryUnknownError();
+        }
+      }
 
       return firstMessage;
     }
@@ -3415,11 +3426,14 @@ export class BaileysStartupService extends ChannelStartupService {
     } catch (error) {
       if (!deliveryRecorded) {
         try {
-          await this.outboundSafety.failed(this.instanceId, safety.auditId, error?.message ?? error?.toString());
+          if (error instanceof DeliveryUnknownError) await this.outboundSafety.uncertain(this.instanceId, safety.auditId);
+          else await this.outboundSafety.failed(this.instanceId, safety.auditId, error?.message ?? error?.toString());
         } catch (auditError) {
           this.logger.warn(['Could not update failed outbound delivery audit', auditError?.message]);
         }
       }
+      if (error instanceof DeliveryUnknownError) throw new BadRequestException({ code: DELIVERY_UNKNOWN, message: error.message, retryable: false });
+      if (error instanceof SendBusyError) throw new TooManyRequestsException({ code: error.code, retryAfterSeconds: 1, message: error.message });
       this.logger.error(error);
       throw new BadRequestException(error.toString());
     }
@@ -3470,7 +3484,8 @@ export class BaileysStartupService extends ChannelStartupService {
     } catch (error) {
       if (!delivered) {
         try {
-          await this.outboundSafety.failed(this.instanceId, safety.auditId, error?.message ?? error?.toString());
+          if (error instanceof DeliveryUnknownError) await this.outboundSafety.uncertain(this.instanceId, safety.auditId);
+          else await this.outboundSafety.failed(this.instanceId, safety.auditId, error?.message ?? error?.toString());
         } catch (auditError) {
           this.logger.warn(['Could not update failed raw Baileys delivery audit', auditError?.message]);
         }
@@ -3681,7 +3696,7 @@ export class BaileysStartupService extends ChannelStartupService {
           await this.outboundMessageQueue.fail(
             queued.id,
             error?.message ?? error?.toString() ?? 'Queue send failed',
-            safetyError?.code ?? 'delivery_failed',
+            (Array.isArray(error?.message) && error.message[0]?.code === DELIVERY_UNKNOWN) ? DELIVERY_UNKNOWN : safetyError?.code ?? 'delivery_failed',
           );
           this.logger.error([`Outbound queue item ${queued.id} failed`, error?.message ?? error]);
         }
@@ -3843,7 +3858,7 @@ export class BaileysStartupService extends ChannelStartupService {
         {
           [type]: mediaInput,
         } as any,
-        { upload: this.client.waUploadToServer },
+        { upload: this.client.waUploadToServer, mediaUploadTimeoutMs: nativeMediaIdleTimeout(this.sendDeadlineMs()) } as any,
       );
 
       const mediaType = mediaMessage.mediatype + 'Message';
@@ -5128,7 +5143,12 @@ export class BaileysStartupService extends ChannelStartupService {
       const m = data?.message;
       const convertToMp4 = data?.convertToMp4 ?? false;
 
-      const msg = m?.message ? m : ((await this.getMessage(m.key, true)) as proto.IWebMessageInfo);
+      if (!m?.key?.id) throw new BadRequestException('Message key is required');
+      const archived = getBuffer ? undefined : await this.getMessage(m.key, true, true) as proto.IWebMessageInfo;
+      const trusted = Boolean(getBuffer && m.message) || Boolean(archived);
+      // Raw client payloads may still be downloaded but cannot request a peer reupload.
+      const source = archived ?? (m.message ? m : undefined);
+      const msg = source ? structuredClone(source) : undefined;
 
       if (!msg) {
         throw 'Message not found';
@@ -5178,46 +5198,25 @@ export class BaileysStartupService extends ChannelStartupService {
         }
       }
 
-      if (typeof mediaMessage['mediaKey'] === 'object') {
-        msg.message[mediaType].mediaKey = Uint8Array.from(Object.values(mediaMessage['mediaKey']));
-      }
-
-      let buffer: Buffer;
-
-      try {
-        buffer = await downloadMediaMessage(
-          { key: msg?.key, message: msg?.message },
-          'buffer',
-          {},
-          { logger: P({ level: 'error' }) as any, reuploadRequest: this.client.updateMediaMessage },
-        );
-      } catch {
-        this.logger.error('Download Media failed, trying to retry in 5 seconds...');
-        await new Promise((resolve) => setTimeout(resolve, 5000));
-        const mediaType = Object.keys(msg.message).find((key) => key.endsWith('Message'));
-        if (!mediaType) throw new Error('Could not determine mediaType for fallback');
-
-        try {
-          const media = await downloadContentFromMessage(
-            {
-              mediaKey: msg.message?.[mediaType]?.mediaKey,
-              directPath: msg.message?.[mediaType]?.directPath,
-              url: `https://mmg.whatsapp.net${msg?.message?.[mediaType]?.directPath}`,
-            },
-            await this.mapMediaType(mediaType),
-            {},
-          );
-          const chunks = [];
-          for await (const chunk of media) {
-            chunks.push(chunk);
-          }
-          buffer = Buffer.concat(chunks);
-          this.logger.info('Download Media with downloadContentFromMessage was successful!');
-        } catch (fallbackErr) {
-          this.logger.error('Download Media with downloadContentFromMessage also failed!');
-          throw fallbackErr;
-        }
-      }
+      const selectedMedia = msg.message[mediaType];
+      if (selectedMedia?.mediaKey != null) selectedMedia.mediaKey = hydrateMediaBytes(selectedMedia.mediaKey);
+      const socket = this.client;
+      let requestedReupload = false;
+      const buffer = await boundedMediaRead(() => downloadMediaMessage(
+        { key: msg.key, message: msg.message },
+        'buffer',
+        {},
+        trusted ? {
+          logger: P({ level: 'silent' }) as any,
+          reuploadRequest: async (message) => {
+            if (requestedReupload || socket !== this.client || this.endSession) {
+              throw new Error('Media reupload unavailable');
+            }
+            requestedReupload = true;
+            return socket.updateMediaMessage(message);
+          },
+        } : undefined,
+      ));
       const typeMessage = getContentType(msg.message);
 
       const ext = mimeTypes.extension(mediaMessage?.['mimetype']);
@@ -5261,9 +5260,8 @@ export class BaileysStartupService extends ChannelStartupService {
         buffer: getBuffer ? buffer : null,
       };
     } catch (error) {
-      this.logger.error('Error processing media message:');
-      this.logger.error(error);
-      throw new BadRequestException(error.toString());
+      this.logger.warn('Media download or conversion failed');
+      throw new BadRequestException('Media download or conversion failed');
     }
   }
 
@@ -6429,6 +6427,10 @@ export class BaileysStartupService extends ChannelStartupService {
       return response;
     } catch (error) {
       if (error && typeof error === 'object' && (error as any).status === 429) throw error;
+      if (error instanceof DeliveryUnknownError) throw new BadRequestException({ code: DELIVERY_UNKNOWN, message: error.message, retryable: false });
+      if (error instanceof SendBusyError) throw new TooManyRequestsException({ code: error.code, retryAfterSeconds: 1, message: error.message });
+      const queryCode = queryFailureCode(error);
+      if (queryCode) throw new BadRequestException({ code: queryCode, method, retryable: false, message: 'WhatsApp query did not complete successfully; verify the operation before retrying.' });
       const message = error instanceof Error ? error.message : String(error);
       const isConnectionFailure = /connection closed|timed? ?out|socket|disconnected/i.test(message);
       const methodMetadata = BAILEYS_METHOD_METADATA[method] as unknown as { parameters?: { name: string }[] };

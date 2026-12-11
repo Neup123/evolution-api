@@ -1,0 +1,32 @@
+{
+  "nums": [
+    98,
+    103,
+    104,
+    97,
+    99,
+    100
+  ],
+  "conflicts": [
+    {
+      "n": 100,
+      "file": "src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts",
+      "pre": [
+        "  private endSession = false;",
+        "  private logBaileys = this.configService.get<Log>('LOG').BAILEYS;",
+        "  private eventProcessingQueue: Promise<void> = Promise.resolve();"
+      ],
+      "old": [],
+      "next": [
+        "  private nativeLifecycleActive = false;",
+        "  private socketDisposal?: Promise<void>;"
+      ],
+      "post": [
+        "  private outboundQueueTimer?: NodeJS.Timeout;",
+        "  private outboundQueueProcessing = false;",
+        ""
+      ]
+    }
+  ],
+  "applied": []
+}

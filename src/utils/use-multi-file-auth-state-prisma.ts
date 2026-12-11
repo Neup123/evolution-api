@@ -4,6 +4,7 @@ import { CacheConf, configService } from '@config/env.config';
 import { Logger } from '@config/logger.config';
 import { INSTANCE_DIR } from '@config/path.config';
 import { createFileMessageSecretStore, createMessageSecretStore, MESSAGE_SECRET_CATEGORY } from '@utils/auth-message-secret-store';
+import { atomicAuthWrite, boundedAuthOperations, decodeStoredCredentials, readAuthFile, serializeAuthWrites } from '@utils/auth-state-durability';
 import { AuthenticationState, BufferJSON, initAuthCreds, WAProto as proto } from 'baileys';
 import fs from 'fs/promises';
 import path from 'path';
@@ -100,62 +101,41 @@ export default async function useMultiFileAuthStatePrisma(
         decode: value => JSON.parse(value, BufferJSON.reviver),
       });
 
-  async function writeData(data: any, key: string): Promise<any> {
-    const dataString = JSON.stringify(data, BufferJSON.replacer);
-    const cacheConfig = configService.get<CacheConf>('CACHE');
+  const decode = (text: string) => JSON.parse(text, BufferJSON.reviver);
+  const serialize = serializeAuthWrites();
+  const redis = configService.get<CacheConf>('CACHE').REDIS.ENABLED;
 
-    if (key != 'creds') {
-      if (cacheConfig.REDIS.ENABLED) {
-        return await cache.hSet(sessionId, key, data);
-      } else {
-        await fs.writeFile(localFile(key), dataString);
-        return;
-      }
+  async function writeData(data: any, key: string): Promise<void> {
+    const dataString = JSON.stringify(data, BufferJSON.replacer);
+    if (key !== 'creds') {
+      if (redis) await cache.hSetStrict(sessionId, key, data);
+      else await atomicAuthWrite(localFile(key), dataString);
+      return;
     }
-    await saveKey(sessionId, dataString);
-    return;
+    const wrapped = JSON.stringify(dataString);
+    try {
+      await prismaRepository.session.upsert({
+        where: { sessionId },
+        create: { sessionId, creds: wrapped },
+        update: { creds: wrapped },
+      });
+    } catch { throw new Error('Auth credential persistence failed'); }
   }
 
   async function readData(key: string): Promise<any> {
-    try {
-      let rawData;
-      const cacheConfig = configService.get<CacheConf>('CACHE');
-
-      if (key != 'creds') {
-        if (cacheConfig.REDIS.ENABLED) {
-          return await cache.hGet(sessionId, key);
-        } else {
-          if (!(await fileExists(localFile(key)))) return null;
-          rawData = await fs.readFile(localFile(key), { encoding: 'utf-8' });
-          return JSON.parse(rawData, BufferJSON.reviver);
-        }
-      } else {
-        rawData = await getAuthKey(sessionId);
-      }
-
-      const parsedData = JSON.parse(rawData, BufferJSON.reviver);
-      return parsedData;
-    } catch {
-      return null;
-    }
+    if (key !== 'creds') return redis
+      ? cache.hGetStrict(sessionId, key)
+      : readAuthFile(localFile(key), decode);
+    let row;
+    try { row = await prismaRepository.session.findUnique({ where: { sessionId } }); }
+    catch { throw new Error('Auth credential storage unavailable'); }
+    return row ? decodeStoredCredentials(row.creds, decode) : null;
   }
 
-  async function removeData(key: string): Promise<any> {
-    try {
-      const cacheConfig = configService.get<CacheConf>('CACHE');
-
-      if (key != 'creds') {
-        if (cacheConfig.REDIS.ENABLED) {
-          return await cache.hDelete(sessionId, key);
-        } else {
-          await fs.unlink(localFile(key));
-        }
-      } else {
-        await deleteAuthKey(sessionId);
-      }
-    } catch {
-      return;
-    }
+  async function removeData(key: string): Promise<void> {
+    if (key === 'creds') throw new Error('Use explicit credential removal');
+    if (redis) await cache.hDeleteStrict(sessionId, key);
+    else await fs.rm(localFile(key), { force: true });
   }
 
   async function removeCreds(): Promise<any> {
@@ -197,8 +177,8 @@ export default async function useMultiFileAuthStatePrisma(
         ...{ listIds: (type: string) => messageSecrets.listIds(type) },
         get: async (type, ids) => {
           const data = {};
-          await Promise.all(
-            ids.map(async (id) => {
+          await boundedAuthOperations(
+            ids.map((id) => async () => {
               let value = String(type) === MESSAGE_SECRET_CATEGORY
                 ? await messageSecrets.get(id)
                 : await readData(`${type}-${id}`);
@@ -212,24 +192,22 @@ export default async function useMultiFileAuthStatePrisma(
           return data;
         },
         set: async (data) => {
-          const tasks = [];
+          const tasks: Array<() => Promise<unknown>> = [];
           for (const category in data) {
             for (const id in data[category]) {
               const value = data[category][id];
               const key = `${category}-${id}`;
 
-              tasks.push(category === MESSAGE_SECRET_CATEGORY
+              tasks.push(() => category === MESSAGE_SECRET_CATEGORY
                 ? messageSecrets.set(id, value)
-                : value ? writeData(value, key) : removeData(key));
+                : value == null ? removeData(key) : writeData(value, key));
             }
           }
-          await Promise.all(tasks);
+          await boundedAuthOperations(tasks);
         },
       },
     },
-    saveCreds: () => {
-      return writeData(creds, 'creds');
-    },
+    saveCreds: () => serialize(() => writeData(creds, 'creds')),
 
     removeCreds,
   };

@@ -38,7 +38,7 @@ import { ProviderFiles } from '@api/provider/sessions';
 import { Logger } from '@config/logger.config';
 import { createIndexedProviderMessageSecretStore, MESSAGE_SECRET_CATEGORY } from '@utils/auth-message-secret-store';
 import { AuthenticationCreds, AuthenticationState, BufferJSON, initAuthCreds, proto, SignalDataTypeMap } from 'baileys';
-import { isNotEmpty } from 'class-validator';
+import { boundedAuthOperations, requireValidCredentials, serializeAuthWrites } from '@utils/auth-state-durability';
 
 export type AuthState = {
   state: AuthenticationState;
@@ -54,70 +54,33 @@ export class AuthStateProvider {
   public async authStateProvider(instance: string): Promise<AuthState> {
     const [, error] = await this.providerFiles.create(instance);
     if (error) {
-      this.logger.error(['Failed to create folder on file server', error?.message, error?.stack]);
-      return;
+      throw new Error('Remote auth instance initialization failed');
     }
 
-    const messageSecrets = createIndexedProviderMessageSecretStore({
-      read: async key => {
-        const [response, error] = await this.providerFiles.read(instance, key);
-        if (error) {
-          if (response?.status === 404) return null;
-          throw new Error('Remote auth read failed');
-        }
-        if (!response || response.data === undefined || response.data === null) return null;
+    const serialize = serializeAuthWrites();
+    const readData = async (key: string) => {
+      const [response, error] = await this.providerFiles.read(instance, key);
+      if (response?.status === 404) return null;
+      if (error || !response || response.status < 200 || response.status >= 300 || response.data == null) {
+        throw new Error('Remote auth read failed');
+      }
+      try {
         const json = typeof response.data === 'string' ? response.data : JSON.stringify(response.data);
         return JSON.parse(json, BufferJSON.reviver);
-      },
-      write: async (key, value) => {
-        const [response, error] = await this.providerFiles.write(instance, key, {
-          data: JSON.stringify(value, BufferJSON.replacer),
-        });
-        if (error || !response || response.status < 200 || response.status >= 300) {
-          throw new Error('Remote auth write failed');
-        }
-      },
-      remove: async key => {
-        const [response, error] = await this.providerFiles.delete(instance, key);
-        if (response?.status === 404) return;
-        if (error || !response || response.status < 200 || response.status >= 300) {
-          throw new Error('Remote auth delete failed');
-        }
-      },
-    });
-
-    const writeData = async (data: any, key: string): Promise<any> => {
-      const json = JSON.stringify(data, BufferJSON.replacer);
-      const [response, error] = await this.providerFiles.write(instance, key, {
-        data: json,
-      });
-      if (error) {
-        // this.logger.error(['writeData', error?.message, error?.stack]);
-        return;
-      }
-      return response;
+      } catch { throw new Error('Remote auth decode failed'); }
     };
-
-    const readData = async (key: string): Promise<any> => {
-      const [response, error] = await this.providerFiles.read(instance, key);
-      if (error) {
-        // this.logger.error(['readData', error?.message, error?.stack]);
-        return;
-      }
-      if (isNotEmpty(response?.data)) {
-        return JSON.parse(JSON.stringify(response.data), BufferJSON.reviver);
-      }
+    const writeData = async (data: any, key: string) => {
+      const [response, error] = await this.providerFiles.write(instance, key, { data: JSON.stringify(data, BufferJSON.replacer) });
+      if (error || !response || response.status < 200 || response.status >= 300) throw new Error('Remote auth write failed');
     };
-
     const removeData = async (key: string) => {
       const [response, error] = await this.providerFiles.delete(instance, key);
-      if (error) {
-        // this.logger.error(['removeData', error?.message, error?.stack]);
-        return;
-      }
-
-      return response;
+      if (response?.status === 404) return;
+      if (error || !response || response.status < 200 || response.status >= 300) throw new Error('Remote auth delete failed');
     };
+    const messageSecrets = createIndexedProviderMessageSecretStore({
+      read: readData, write: (key, value) => writeData(value, key), remove: removeData,
+    });
 
     const removeCreds = async () => {
       const [response, error] = await this.providerFiles.removeSession(instance);
@@ -131,7 +94,8 @@ export class AuthStateProvider {
       return;
     };
 
-    const creds: AuthenticationCreds = (await readData('creds')) || initAuthCreds();
+    const storedCreds = await readData('creds');
+    const creds: AuthenticationCreds = storedCreds === null ? initAuthCreds() : requireValidCredentials(storedCreds);
 
     return {
       state: {
@@ -142,8 +106,8 @@ export class AuthStateProvider {
             // eslint-disable-next-line @typescript-eslint/ban-ts-comment
             // @ts-ignore
             const data: { [_: string]: SignalDataTypeMap[type] } = {};
-            await Promise.all(
-              ids.map(async (id) => {
+            await boundedAuthOperations(
+              ids.map((id) => async () => {
                 let value = String(type) === MESSAGE_SECRET_CATEGORY
                   ? await messageSecrets.get(id)
                   : await readData(`${type}-${id}`);
@@ -158,23 +122,22 @@ export class AuthStateProvider {
             return data;
           },
           set: async (data: any) => {
-            const tasks: Promise<void>[] = [];
+            const tasks: Array<() => Promise<unknown>> = [];
             for (const category in data) {
               for (const id in data[category]) {
                 const value = data[category][id];
                 const key = `${category}-${id}`;
-                if (category === MESSAGE_SECRET_CATEGORY) await messageSecrets.set(id, value);
-                else tasks.push(value ? await writeData(value, key) : await removeData(key));
+                tasks.push(() => category === MESSAGE_SECRET_CATEGORY
+                  ? messageSecrets.set(id, value)
+                  : value == null ? removeData(key) : writeData(value, key));
               }
             }
 
-            await Promise.all(tasks);
+            await boundedAuthOperations(tasks);
           },
         },
       },
-      saveCreds: async () => {
-        return await writeData(creds, 'creds');
-      },
+      saveCreds: () => serialize(() => writeData(creds, 'creds')),
 
       removeCreds,
     };
