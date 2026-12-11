@@ -122,6 +122,11 @@ import { retryCacheOptions } from '@utils/baileys-retry-cache';
 import { resolveWaWebVersion } from '@utils/wa-web-version';
 import { makeProxyAgent, makeProxyAgentUndici } from '@utils/makeProxyAgent';
 import { normalizeVideoGifOptions } from '@utils/media-gif-options';
+import { DELIVERY_UNKNOWN, DeliveryUnknownError, NativeSendGate, nativeMediaIdleTimeout, queryFailureCode, SendBusyError } from '@utils/native-send-gate';
+import { statusKind, statusReadEnabled, validateStatusOptions } from '@utils/baileys-status';
+import { nativeButtons, nativeList } from '@utils/native-interactive';
+import { isLinkedMedia, validateLinkedMedia, canonicalMediaParent } from '@utils/linked-media';
+import { newsletterMutationKey, canonicalNewsletterKey, validateNewsletterPublication } from '@utils/newsletter-send';
 import { getOnWhatsappCache, saveOnWhatsappCache } from '@utils/onWhatsappCache';
 import { status } from '@utils/renderStatus';
 import { sendTelemetry } from '@utils/sendTelemetry';
@@ -158,6 +163,7 @@ import makeWASocket, {
   GetCatalogOptions,
   getContentType,
   getDevice,
+  getInteractiveResponse,
   GroupMetadata,
   isJidBroadcast,
   isJidGroup,
@@ -202,7 +208,7 @@ import sharp from 'sharp';
 import { PassThrough, Readable } from 'stream';
 import { v4 } from 'uuid';
 
-import { BaileysApiMethod, isBaileysApiMethod } from './baileys.methods';
+import { BAILEYS_VERSION, BaileysApiMethod, isBaileysApiMethod } from './baileys.methods';
 import { BaileysMessageProcessor } from './baileysMessage.processor';
 import { useVoiceCallsBaileys } from './voiceCalls/useVoiceCallsBaileys';
 
@@ -1433,18 +1439,15 @@ export class BaileysStartupService extends ChannelStartupService {
 
           const isVideo = received?.message?.videoMessage;
 
-          if (this.localSettings.readMessages && received.key.id !== 'status@broadcast') {
-            await this.client.readMessages([received.key]);
-          }
-
-          if (this.localSettings.readStatus && received.key.id === 'status@broadcast') {
+          const publicationKind = statusKind(received);
+          if (statusReadEnabled(received, this.localSettings)) {
             await this.client.readMessages([received.key]);
           }
 
           if (
             this.configService.get<Chatwoot>('CHATWOOT').ENABLED &&
             this.localChatwoot?.enabled &&
-            !received.key.id.includes('@broadcast')
+            !publicationKind && !received.key.remoteJid?.includes('@broadcast')
           ) {
             const chatwootSentMessage = await this.chatwootService.eventWhatsapp(
               Events.MESSAGES_UPSERT,
@@ -1597,8 +1600,14 @@ export class BaileysStartupService extends ChannelStartupService {
             messageRaw.key.remoteJid = messageRaw.key.remoteJidAlt;
           }
 
-          await this.sendDataWebhook(Events.MESSAGES_UPSERT, messageRaw);
+          const interactiveResponse = getInteractiveResponse(received);
+          await this.sendDataWebhook(Events.MESSAGES_UPSERT, {
+            ...messageRaw,
+            ...(publicationKind ? { statusKind: publicationKind, isGroupStatus: publicationKind === 'group' } : {}),
+            ...(interactiveResponse ? { interactiveResponse } : {}),
+          });
           if (replayKey) this.inboundReplay.remember(replayKey);
+          if (publicationKind) continue;
 
           await chatbotController.emit({
             instance: { instanceName: this.instance.name, instanceId: this.instanceId },
@@ -2427,6 +2436,23 @@ export class BaileysStartupService extends ChannelStartupService {
     }
   }
 
+  private readonly nativeSendGate = new NativeSendGate();
+
+  private sendDeadlineMs(): number {
+    const value = Number(process.env.EVOLUTION_SEND_TIMEOUT_MS);
+    return Number.isFinite(value) && value > 0 ? Math.min(value, 300_000) : 60_000;
+  }
+
+  private sendBaileysMessage(...args: Parameters<WASocket['sendMessage']>) {
+    const socket = this.client;
+    return this.nativeSendGate.run(() => socket.sendMessage(...args), this.sendDeadlineMs());
+  }
+
+  private relayBaileysMessage(...args: Parameters<WASocket['relayMessage']>) {
+    const socket = this.client;
+    return this.nativeSendGate.run(() => socket.relayMessage(...args), this.sendDeadlineMs());
+  }
+
   private async sendMessage(
     sender: string,
     message: any,
@@ -2455,6 +2481,11 @@ export class BaileysStartupService extends ChannelStartupService {
     // Do not generate messageId here. Use it only when supplied by the caller; generating it here prevents WhatsApp from identifying the source.
     if (messageId) option.messageId = messageId;
 
+    if (message.interactive || message.list) {
+      if (process.env.EVOLUTION_NATIVE_INTERACTIVE !== 'true' || BAILEYS_VERSION !== '7.2.0')
+        throw new BadRequestException('Native interactive is disabled');
+      return this.sendBaileysMessage(sender, message, { ...option, linkPreview });
+    }
     if (message['viewOnceMessage']) {
       const m = generateWAMessageFromContent(sender, message, {
         timestamp: new Date(),
@@ -2462,7 +2493,7 @@ export class BaileysStartupService extends ChannelStartupService {
         messageId,
         quoted,
       });
-      const id = await this.client.relayMessage(sender, message, { messageId });
+      const id = await this.relayBaileysMessage(sender, message, { messageId });
       m.key = { id: id, remoteJid: sender, participant: isPnUser(sender) ? sender : undefined, fromMe: true };
       for (const [key, value] of Object.entries(m)) {
         if (!value || (isArray(value) && value.length) === 0) {
@@ -2480,7 +2511,7 @@ export class BaileysStartupService extends ChannelStartupService {
       sender !== 'status@broadcast'
     ) {
       if (message['reactionMessage']) {
-        return await this.client.sendMessage(
+        return await this.sendBaileysMessage(
           sender,
           {
             react: {
@@ -2498,7 +2529,7 @@ export class BaileysStartupService extends ChannelStartupService {
     }
 
     if (message['conversation']) {
-      return await this.client.sendMessage(
+      return await this.sendBaileysMessage(
         sender,
         {
           text: message['conversation'],
@@ -2511,7 +2542,7 @@ export class BaileysStartupService extends ChannelStartupService {
     }
 
     if (!message['audio'] && !message['poll'] && !message['sticker'] && sender != 'status@broadcast') {
-      return await this.client.sendMessage(
+      return await this.sendBaileysMessage(
         sender,
         {
           forward: { key: { remoteJid: this.instance.wuid, fromMe: true }, message },
@@ -2547,7 +2578,7 @@ export class BaileysStartupService extends ChannelStartupService {
       const firstBatch = batches.shift();
 
       if (firstBatch) {
-        firstMessage = await this.client.sendMessage(
+        firstMessage = await this.sendBaileysMessage(
           sender,
           message['status'].content as unknown as AnyMessageContent,
           {
@@ -2562,9 +2593,9 @@ export class BaileysStartupService extends ChannelStartupService {
 
       if (batches.length === 0) return firstMessage;
 
-      await Promise.allSettled(
-        batches.map(async (batch) => {
-          const messageSent = await this.client.sendMessage(
+      for (const batch of batches) {
+        try {
+          await this.sendBaileysMessage(
             sender,
             message['status'].content as unknown as AnyMessageContent,
             {
@@ -2575,14 +2606,15 @@ export class BaileysStartupService extends ChannelStartupService {
             } as unknown as MiscMessageGenerationOptions,
           );
 
-          return messageSent;
-        }),
-      );
+        } catch {
+          throw new DeliveryUnknownError();
+        }
+      }
 
       return firstMessage;
     }
 
-    return await this.client.sendMessage(
+    return await this.sendBaileysMessage(
       sender,
       message as unknown as AnyMessageContent,
       option as unknown as MiscMessageGenerationOptions,
@@ -2877,11 +2909,14 @@ export class BaileysStartupService extends ChannelStartupService {
     } catch (error) {
       if (!deliveryRecorded) {
         try {
-          await this.outboundSafety.failed(this.instanceId, safety.auditId, error?.message ?? error?.toString());
+          if (error instanceof DeliveryUnknownError) await this.outboundSafety.uncertain(this.instanceId, safety.auditId);
+          else await this.outboundSafety.failed(this.instanceId, safety.auditId, error?.message ?? error?.toString());
         } catch (auditError) {
           this.logger.warn(['Could not update failed outbound delivery audit', auditError?.message]);
         }
       }
+      if (error instanceof DeliveryUnknownError) throw new BadRequestException({ code: DELIVERY_UNKNOWN, message: error.message, retryable: false });
+      if (error instanceof SendBusyError) throw new TooManyRequestsException({ code: error.code, retryAfterSeconds: 1, message: error.message });
       this.logger.error(error);
       throw new BadRequestException(error.toString());
     }
@@ -2904,6 +2939,38 @@ export class BaileysStartupService extends ChannelStartupService {
   private async sendRawBaileysMessageWithSafety(sender: string, message: AnyMessageContent, options?: any) {
     if (typeof sender !== 'string' || sender.length === 0) throw new BadRequestException('A recipient JID is required');
     const recipient = sender.toLowerCase();
+    validateStatusOptions(recipient, message, options, process.env.EVOLUTION_NATIVE_STATUS === 'true' && BAILEYS_VERSION === '7.2.0');
+    const linked = isLinkedMedia(message);
+    const newsletter = isJidNewsletter(recipient);
+    let channelMutation = false;
+    if (linked) {
+      if (process.env.EVOLUTION_NATIVE_LINKED_MEDIA !== 'true' || BAILEYS_VERSION !== '7.2.0')
+        throw new BadRequestException('Experimental linked media disabled');
+      if (!this.configService.get<Database>('DATABASE').SAVE_DATA.NEW_MESSAGE)
+        throw new BadRequestException('Local message archive required for linked media');
+      const association = validateLinkedMedia(recipient, message);
+      if (association) {
+        const row = await this.prismaRepository.message.findUnique({ where: { instanceId_waMessageId: { instanceId: this.instanceId, waMessageId: association.id } } });
+        message = { ...message, association: canonicalMediaParent(row, this.instanceId, recipient, association) } as AnyMessageContent;
+      }
+    }
+    if (newsletter) {
+      if (process.env.EVOLUTION_NATIVE_NEWSLETTER !== 'true' || BAILEYS_VERSION !== '7.2.0')
+        throw new BadRequestException('Experimental native channel sending disabled');
+      validateNewsletterPublication(message, options);
+      const metadata: any = await this.client.newsletterMetadata('jid', recipient);
+      const role = metadata?.viewer_metadata?.role;
+      const self = [this.client.user?.id, (this.client.user as any)?.lid].filter(Boolean).map(jidNormalizedUser);
+      if (metadata?.id !== recipient || (!['OWNER', 'ADMIN'].includes(role) && !(metadata.owner && self.includes(jidNormalizedUser(metadata.owner)))))
+        throw new BadRequestException('Channel publishing authority could not be verified');
+      const mutation = newsletterMutationKey(recipient, message);
+      if (mutation) {
+        const row = await this.prismaRepository.message.findUnique({ where: { instanceId_waMessageId: { instanceId: this.instanceId, waMessageId: mutation.id } } });
+        const key = canonicalNewsletterKey(row, this.instanceId, recipient, mutation.id);
+        message = { ...message, ...((message as any).delete ? { delete: key } : { edit: key }) } as AnyMessageContent;
+        channelMutation = true;
+      }
+    }
     const safety = await this.outboundSafety.begin(
       this.instanceId,
       recipient,
@@ -2920,19 +2987,29 @@ export class BaileysStartupService extends ChannelStartupService {
 
     let delivered = false;
     try {
-      await this.applyOutboundPresence(recipient, safety.delayMs, safety.presence);
-      const result = await this.client.sendMessage(recipient, message, options);
+      if (newsletter) { if (safety.delayMs > 0) await delay(safety.delayMs); }
+      else await this.applyOutboundPresence(recipient, safety.delayMs, safety.presence);
+      const result = await this.sendBaileysMessage(recipient, message, options);
       delivered = true;
       try {
         await this.outboundSafety.sent(this.instanceId, safety.auditId);
       } catch (auditError) {
         this.logger.warn(['Could not update raw Baileys delivery audit', auditError?.message]);
       }
+      if ((linked || (newsletter && !channelMutation)) && result?.key?.id) {
+        const raw = this.prepareMessage(result);
+        if (this.configService.get<Database>('DATABASE').SAVE_DATA.NEW_MESSAGE) {
+          try { await this.persistArchivedMessage(raw, 'LOCAL_OUTBOUND'); }
+          catch { this.logger.warn('Native publication sent but archive write failed; do not retry automatically'); }
+        }
+        await this.sendDataWebhook(Events.SEND_MESSAGE, raw);
+      }
       return result;
     } catch (error) {
       if (!delivered) {
         try {
-          await this.outboundSafety.failed(this.instanceId, safety.auditId, error?.message ?? error?.toString());
+          if (error instanceof DeliveryUnknownError) await this.outboundSafety.uncertain(this.instanceId, safety.auditId);
+          else await this.outboundSafety.failed(this.instanceId, safety.auditId, error?.message ?? error?.toString());
         } catch (auditError) {
           this.logger.warn(['Could not update failed raw Baileys delivery audit', auditError?.message]);
         }
@@ -3143,7 +3220,7 @@ export class BaileysStartupService extends ChannelStartupService {
           await this.outboundMessageQueue.fail(
             queued.id,
             error?.message ?? error?.toString() ?? 'Queue send failed',
-            safetyError?.code ?? 'delivery_failed',
+            (Array.isArray(error?.message) && error.message[0]?.code === DELIVERY_UNKNOWN) ? DELIVERY_UNKNOWN : safetyError?.code ?? 'delivery_failed',
           );
           this.logger.error([`Outbound queue item ${queued.id} failed`, error?.message ?? error]);
         }
@@ -3305,7 +3382,7 @@ export class BaileysStartupService extends ChannelStartupService {
         {
           [type]: mediaInput,
         } as any,
-        { upload: this.client.waUploadToServer },
+        { upload: this.client.waUploadToServer, mediaUploadTimeoutMs: nativeMediaIdleTimeout(this.sendDeadlineMs()) } as any,
       );
 
       const mediaType = mediaMessage.mediatype + 'Message';
@@ -3836,6 +3913,12 @@ export class BaileysStartupService extends ChannelStartupService {
   ]);
 
   public async buttonMessage(data: SendButtonsDto) {
+    if (process.env.EVOLUTION_NATIVE_INTERACTIVE === 'true') {
+      return this.sendMessageWithTyping(data.number, nativeButtons(data) as any, {
+        delay: data.delay, presence: 'composing', quoted: data.quoted,
+        mentioned: data.mentioned, mentionsEveryOne: data.mentionsEveryOne, settingsTemplateId: data.settingsTemplateId,
+      });
+    }
     if (data.buttons.length === 0) {
       throw new BadRequestException('At least one button is required');
     }
@@ -3962,6 +4045,12 @@ export class BaileysStartupService extends ChannelStartupService {
   }
 
   public async listMessage(data: SendListDto) {
+    if (process.env.EVOLUTION_NATIVE_INTERACTIVE === 'true') {
+      return this.sendMessageWithTyping(data.number, nativeList(data) as any, {
+        delay: data.delay, presence: 'composing', quoted: data.quoted,
+        mentioned: data.mentioned, mentionsEveryOne: data.mentionsEveryOne, settingsTemplateId: data.settingsTemplateId,
+      });
+    }
     return await this.sendMessageWithTyping(
       data.number,
       {
@@ -4533,7 +4622,7 @@ export class BaileysStartupService extends ChannelStartupService {
 
       let response;
       try {
-        response = await this.client.sendMessage(
+        response = await this.sendBaileysMessage(
           deleteKey.remoteJid,
           { delete: deleteKey },
           { messageId: revokeMessageId },
@@ -4913,7 +5002,7 @@ export class BaileysStartupService extends ChannelStartupService {
         }
       }
 
-      const messageSent = await this.client.sendMessage(jid, { ...(options as any), edit: data.key });
+      const messageSent = await this.sendBaileysMessage(jid, { ...(options as any), edit: data.key });
       if (messageSent) {
         const editedMessage =
           messageSent?.message?.protocolMessage || messageSent?.message?.editedMessage?.message?.protocolMessage;
@@ -5869,6 +5958,10 @@ export class BaileysStartupService extends ChannelStartupService {
       return response;
     } catch (error) {
       if (error && typeof error === 'object' && (error as any).status === 429) throw error;
+      if (error instanceof DeliveryUnknownError) throw new BadRequestException({ code: DELIVERY_UNKNOWN, message: error.message, retryable: false });
+      if (error instanceof SendBusyError) throw new TooManyRequestsException({ code: error.code, retryAfterSeconds: 1, message: error.message });
+      const queryCode = queryFailureCode(error);
+      if (queryCode) throw new BadRequestException({ code: queryCode, method, retryable: false, message: 'WhatsApp query did not complete successfully; verify before retrying.' });
       const message = error instanceof Error ? error.message : String(error);
       const isConnectionFailure = /connection closed|timed? ?out|socket|disconnected/i.test(message);
       const methodMetadata = BAILEYS_METHOD_METADATA[method] as unknown as { parameters?: { name: string }[] };
