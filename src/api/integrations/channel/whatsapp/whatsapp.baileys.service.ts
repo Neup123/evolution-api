@@ -110,6 +110,7 @@ import { createId as cuid } from '@paralleldrive/cuid2';
 import { Instance, Prisma } from '@prisma/client';
 import { createJid } from '@utils/createJid';
 import { makeProxyAgent, makeProxyAgentUndici } from '@utils/makeProxyAgent';
+import { asNativeLifecycle, canReuseNativeSocket, nativeLifecycleConfig } from '@utils/native-socket-lifecycle';
 import { getOnWhatsappCache, saveOnWhatsappCache } from '@utils/onWhatsappCache';
 import { status } from '@utils/renderStatus';
 import { sendTelemetry } from '@utils/sendTelemetry';
@@ -293,6 +294,7 @@ export class BaileysStartupService extends ChannelStartupService {
   private endSession = false;
   private logBaileys = this.configService.get<Log>('LOG').BAILEYS;
   private eventProcessingQueue: Promise<void> = Promise.resolve();
+  private nativeLifecycleActive = false;
   private outboundQueueTimer?: NodeJS.Timeout;
   private outboundQueueProcessing = false;
 
@@ -615,7 +617,7 @@ export class BaileysStartupService extends ChannelStartupService {
         this.scheduleReconnect(DisconnectReason.connectionLost);
       } finally {
         try {
-          socket.end(disconnectError);
+          await socket.end(disconnectError);
         } catch (endError) {
           this.logger.error(`Socket watchdog socket end failed: ${String(endError)}`);
         }
@@ -692,7 +694,9 @@ export class BaileysStartupService extends ChannelStartupService {
       this.pendingReconnect = { settle: (kind, code) => finish({ kind, code }) };
       const deadline = setTimeout(() => finish({ kind: 'timed_out' }), this.reconnectAttemptTimeoutMs);
       deadline.unref?.();
-      void this.connectToWhatsapp(this.phoneNumber).catch((error) => finish({ kind: 'threw', error }));
+      const reusable = canReuseNativeSocket(this.client, this.nativeLifecycleActive, Boolean(this.instance?.authState?.state?.creds?.registered), this.activeSocketBuildRevision, this.socketBuildRevision);
+      const attemptConnection = reusable ? asNativeLifecycle(this.client)!.connect() : this.connectToWhatsapp(this.phoneNumber);
+      void attemptConnection.catch((error) => finish({ kind: 'threw', error }));
     });
 
     this.logger.info(
@@ -734,7 +738,7 @@ export class BaileysStartupService extends ChannelStartupService {
         this.logger.error(error);
       }
       try {
-        this.client?.end(
+        await this.client?.end(
           new Boom('WhatsApp reconnect attempt failed', { statusCode: DisconnectReason.connectionLost }),
         );
       } catch (error) {
@@ -1191,8 +1195,10 @@ export class BaileysStartupService extends ChannelStartupService {
       }
     }
 
+    const lifecycle = nativeLifecycleConfig(process.env.EVOLUTION_BAILEYS_NATIVE_LIFECYCLE, process.env.EVOLUTION_BAILEYS_NATIVE_LIFECYCLE === 'true' ? require('baileys/package.json').version : '');
     const socketConfig: UserFacingSocketConfig = {
       ...options,
+      ...lifecycle,
       version,
       logger: P({ level: this.logBaileys }),
       printQRInTerminal: false,
@@ -1257,25 +1263,31 @@ export class BaileysStartupService extends ChannelStartupService {
     // logout(): this is a reconnect, and logout would revoke paired creds.
     const previousSocket = this.client;
     if (previousSocket) {
+      // Fence old callbacks before awaiting teardown. Do not remove native
+      // transport listeners before destroy(), which owns their cleanup.
+      this.activeSocketBuildRevision = undefined;
+      this.client = undefined;
+      const native = this.nativeLifecycleActive && asNativeLifecycle(previousSocket);
       try {
-        (previousSocket.ev as any)?.removeAllListeners?.();
-        (previousSocket.ws as any)?.removeAllListeners?.();
-      } catch (error) {
-        this.logger.warn({ message: 'Could not remove superseded socket listeners', error });
-      }
-      try {
-        previousSocket.end(new Error('Superseded WhatsApp socket'));
-      } catch (error) {
-        this.logger.warn({ message: 'Could not end superseded socket', error });
-      }
-      try {
-        previousSocket.ws?.close();
-      } catch (error) {
-        this.logger.warn({ message: 'Could not close superseded WebSocket', error });
+        if (native) await native.destroy(new Error('Superseded WhatsApp socket'));
+        else {
+          (previousSocket.ev as any)?.removeAllListeners?.();
+          await previousSocket.end(new Error('Superseded WhatsApp socket'));
+          previousSocket.ws?.close();
+        }
+      } catch {
+        // Do not open a second socket while teardown is unconfirmed.
+        this.client = previousSocket;
+        throw new Error('Could not dispose superseded WhatsApp socket');
       }
     }
-
+    if (buildRevision !== this.socketBuildRevision) throw new Error('Superseded WhatsApp socket build');
     this.client = makeWASocket(socketConfig);
+    this.nativeLifecycleActive = Boolean(lifecycle);
+    if (lifecycle && !asNativeLifecycle(this.client)) {
+      await this.client.end(new Error('Native lifecycle unavailable'));
+      throw new Error('Native Baileys lifecycle methods unavailable');
+    }
     this.startConnectionSupervisor();
     this.client.ws.on('CB:stream:error', (node: { attrs?: { code?: string | number } }) => {
       if (String(node?.attrs?.code) === '515') this.lastStream515At = Date.now();
@@ -1302,6 +1314,14 @@ export class BaileysStartupService extends ChannelStartupService {
 
     this.phoneNumber = number;
 
+    if (this.nativeLifecycleActive) {
+      const socket = this.client;
+      // connect() resolves on login, not construction. Preserve Evolution's
+      // existing open-event/DB acceptance gate and avoid a second reconnect loop.
+      void asNativeLifecycle(socket)!.connect().catch(() => {
+        if (socket === this.client) this.logger.warn('Native WhatsApp connection attempt ended before open');
+      });
+    }
     return this.client;
   }
 
