@@ -536,6 +536,18 @@ export class OutboundSafetyService {
     }
   }
 
+  // Keep the reservation countable; no definitive delivery or failure was observed.
+  public async uncertain(instanceId: string, auditId: string): Promise<void> {
+    try {
+      if (auditId) {
+        await this.repository.outboundMessageAudit.updateMany({
+          where: { id: auditId, instanceId, status: 'PENDING' },
+          data: { reason: 'delivery_unknown' },
+        });
+      }
+    } finally { if (auditId) this.release(instanceId); }
+  }
+
   private release(instanceId: string) {
     const active = inFlightByInstance.get(instanceId) ?? 0;
     if (active <= 1) inFlightByInstance.delete(instanceId);
