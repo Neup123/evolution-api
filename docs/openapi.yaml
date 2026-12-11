@@ -56,6 +56,53 @@ paths:
               schema:
                 type: object
                 additionalProperties: true
+  /baileys/groups/shareSelectedHistory/{instanceName}:
+    post:
+      tags:
+        - Baileys groups
+      summary: Share explicitly selected recent text messages with one group member
+      description: Experimental, disabled by default. Requires current group administrator, another current group member as recipient and same-instance, same-group local messages. No automatic history import or sharing.
+      operationId: shareSelectedGroupHistory
+      parameters:
+        - *a1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - groupJid
+                - recipient
+                - messageIds
+                - confirm
+              properties:
+                groupJid:
+                  type: string
+                  pattern: ^\d+(?:-\d+)?@g\.us$
+                recipient:
+                  type: string
+                  pattern: ^\d+@(lid|s\.whatsapp\.net)$
+                messageIds:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  uniqueItems: true
+                  items:
+                    type: string
+                    minLength: 1
+                    maxLength: 100
+                confirm:
+                  type: boolean
+                  enum:
+                    - true
+      responses:
+        "200":
+          description: Native operation completed; delivery is not independently confirmed.
+        "400":
+          description: Experimental flag disabled, invalid selection, or group authorization failed.
+        "429":
+          description: Outbound safety limit or cooldown.
   /webhook/set-many/{instanceName}:
     post:
       tags:

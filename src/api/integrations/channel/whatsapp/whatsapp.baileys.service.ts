@@ -125,7 +125,6 @@ import { canonicalMediaParent, isLinkedMedia, validateLinkedMedia } from '@utils
 import { makeProxyAgent, makeProxyAgentUndici } from '@utils/makeProxyAgent';
 import { normalizeVideoGifOptions } from '@utils/media-gif-options';
 import { nativeButtons, nativeList } from '@utils/native-interactive';
-import { createNativeReconnectPolicy, NativeConstructionGate } from '@utils/native-socket-lifecycle';
 import {
   DELIVERY_UNKNOWN,
   DeliveryUnknownError,
@@ -134,6 +133,7 @@ import {
   queryFailureCode,
   SendBusyError,
 } from '@utils/native-send-gate';
+import { createNativeReconnectPolicy, NativeConstructionGate } from '@utils/native-socket-lifecycle';
 import { canonicalNewsletterKey, newsletterMutationKey, validateNewsletterPublication } from '@utils/newsletter-send';
 import { getOnWhatsappCache, saveOnWhatsappCache } from '@utils/onWhatsappCache';
 import { status } from '@utils/renderStatus';
@@ -536,10 +536,18 @@ export class BaileysStartupService extends ChannelStartupService {
         const last = lastDisconnect as any;
         await this.prismaRepository.instance.update({
           where: { id: this.instanceId },
-          data: { connectionStatus: 'close', disconnectionAt: new Date(), disconnectionReasonCode: statusCode,
-            disconnectionObject: JSON.stringify({ statusCode, initiatedBy: last?.initiatedBy }) },
+          data: {
+            connectionStatus: 'close',
+            disconnectionAt: new Date(),
+            disconnectionReasonCode: statusCode,
+            disconnectionObject: JSON.stringify({ statusCode, initiatedBy: last?.initiatedBy }),
+          },
         });
-        await this.sendDataWebhook(Events.CONNECTION_UPDATE, { instance: this.instance.name, ...this.stateConnection, initiatedBy: last?.initiatedBy });
+        await this.sendDataWebhook(Events.CONNECTION_UPDATE, {
+          instance: this.instance.name,
+          ...this.stateConnection,
+          initiatedBy: last?.initiatedBy,
+        });
         return;
       }
       const codesToNotReconnect = [DisconnectReason.loggedOut, DisconnectReason.forbidden, 402, 406];
@@ -813,9 +821,15 @@ export class BaileysStartupService extends ChannelStartupService {
 
     if (this.nativeLifecycleEnabled() && this.localSettings.wavoipToken)
       throw new BadRequestException('Native socket lifecycle cannot share ownership with legacy WA VoIP');
-    this.client = makeWASocket(this.nativeLifecycleEnabled() ? {
-      ...socketConfig, autoConnect: false, reconnect: createNativeReconnectPolicy(),
-    } : socketConfig);
+    this.client = makeWASocket(
+      this.nativeLifecycleEnabled()
+        ? {
+            ...socketConfig,
+            autoConnect: false,
+            reconnect: createNativeReconnectPolicy(),
+          }
+        : socketConfig,
+    );
 
     if (this.localSettings.wavoipToken && this.localSettings.wavoipToken.length > 0) {
       useVoiceCallsBaileys(this.localSettings.wavoipToken, this.client, this.connectionStatus.state as any, true);
@@ -835,7 +849,10 @@ export class BaileysStartupService extends ChannelStartupService {
 
     this.phoneNumber = number;
     if (this.nativeLifecycleEnabled()) {
-      if (this.nativeStopping) { await this.client.destroy(); throw new Error('Instance is stopping'); }
+      if (this.nativeStopping) {
+        await this.client.destroy();
+        throw new Error('Instance is stopping');
+      }
       this.startNativeConnection(this.client);
     }
 
