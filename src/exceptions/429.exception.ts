@@ -1,4 +1,4 @@
-import { HttpStatus } from '@api/routes/index.router';
+import { HttpStatus } from '@api/routes/http-status';
 
 export class TooManyRequestsException {
   constructor(...objectError: any[]) {
