@@ -1,0 +1,21 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { inboundReplayKey, RecentInboundReplayGuard } from '../src/utils/inbound-replay-guard.ts';
+test('replay guard does not hide recovered or revised messages', () => {
+  const key = { id: 'm', remoteJid: '123@lid', fromMe: false };
+  assert.equal(inboundReplayKey({ key }), undefined);
+  const a = inboundReplayKey({ key, message: { conversation: 'a' } })!;
+  const b = inboundReplayKey({ key, message: { conversation: 'b' } })!;
+  const c = inboundReplayKey({ key: { ...key, fromMe: true }, message: { conversation: 'a' } })!;
+  const guard = new RecentInboundReplayGuard(2, 100);
+  assert.notEqual(a, b);
+  assert.notEqual(a, c);
+  guard.remember(a, 0);
+  assert.equal(guard.has(a, 1), true);
+  assert.equal(guard.has(b, 1), false);
+  assert.equal(guard.has(a, 101), false);
+  guard.remember(a, 102); guard.remember(b, 103); guard.remember(c, 104);
+  assert.equal(guard.has(a, 105), false);
+  assert.equal(guard.has(c, 105), true);
+  assert.equal(new RecentInboundReplayGuard().has(c, 105), false);
+});
