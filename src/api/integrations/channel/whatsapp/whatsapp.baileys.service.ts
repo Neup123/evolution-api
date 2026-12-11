@@ -125,6 +125,7 @@ import {
   validateOutboundIdentifier,
 } from '@utils/whatsappIdentity';
 import axios from 'axios';
+import { validateHistorySelection, selectGroupHistoryRows } from '../../../../utils/group-history-selection';
 import makeWASocket, {
   AnyMessageContent,
   bindWaitForEvent,
@@ -1212,6 +1213,7 @@ export class BaileysStartupService extends ChannelStartupService {
       keepAliveIntervalMs: 30_000,
       qrTimeout: 45_000,
       emitOwnEvents: false,
+      ...{ autoImportGroupHistory: false },
       shouldIgnoreJid: (jid) => {
         if (this.localSettings.syncFullHistory && isJidGroup(jid)) {
           return false;
@@ -6283,6 +6285,34 @@ export class BaileysStartupService extends ChannelStartupService {
       );
     }
     return value;
+  }
+
+  public async shareSelectedGroupHistory(data: unknown) {
+    if (process.env.EVOLUTION_NATIVE_GROUP_HISTORY !== 'true' || require('baileys/package.json').version !== '7.2.0') throw new BadRequestException('Experimental group history disabled');
+    const selection = validateHistorySelection(data);
+    const socket = this.client;
+    const method = (socket as any).sendGroupHistory;
+    if (typeof method !== 'function') throw new BadRequestException('Group history unavailable');
+    const group = await socket.groupMetadata(selection.groupJid);
+    const participants = group.participants ?? [];
+    const self = [socket.user?.id, (socket.user as any)?.lid].filter(Boolean).map(jidNormalizedUser);
+    if (!participants.some(p=>self.includes(jidNormalizedUser(p.id)) && ['admin','superadmin'].includes(p.admin))) throw new BadRequestException('Group administrator required');
+    if (!participants.some(p=>p.id===selection.recipient) || self.includes(selection.recipient)) throw new BadRequestException('Recipient must be another current group member');
+    const rows = await this.prismaRepository.message.findMany({where:{instanceId:this.instanceId,id:{in:selection.messageIds}}});
+    const messages = selectGroupHistoryRows(rows,selection,this.instanceId);
+    const settings = await this.settingsTemplates.resolve(this.instanceId, selection.recipient);
+    const safety = await this.outboundSafety.begin(this.instanceId,selection.recipient,{groupHistory:selection.messageIds},settings?.automationSafety ?? this.localSettings.automationSafety);
+    if (safety.allowed===false) throw new TooManyRequestsException({code:safety.code,retryAfterSeconds:safety.retryAfterSeconds,message:'History sharing blocked by safety policy'});
+    try {
+      if (socket!==this.client) throw new Error('Socket changed before history share');
+      await this.applyOutboundPresence(selection.recipient,safety.delayMs,safety.presence);
+      const result = await this.withSendTimeout(()=>method.call(socket,selection.groupJid,[selection.recipient],messages,{sendNotice:false,limit:messages.length}));
+      await this.outboundSafety.sent(this.instanceId,safety.auditId);
+      return this.serializeBaileysApiValue(result);
+    } catch (error) {
+      // No automatic resend: an accepted bundle might have been sent.
+      throw new BadRequestException('History share failed or has unknown delivery; reconcile before retry');
+    }
   }
 
   public async baileysInvoke(method: BaileysApiMethod, args: unknown[] = []) {
