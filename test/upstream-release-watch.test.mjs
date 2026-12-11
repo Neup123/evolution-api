@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { compareVersions, inspectRegistry, marker, reviewed, reviewBody, selectReleases, stableVersion } from '../scripts/upstream-release-watch.mjs';
+import { compareVersions, inspectRegistry, marker, reviewed, reviewBody, selectReleases, stableVersion, main, publicGitHubRead } from '../scripts/upstream-release-watch.mjs';
 
 const release = (tag_name, fields = {}) => ({ tag_name, draft: false, prerelease: false, ...fields });
 
@@ -47,4 +47,53 @@ test('review reports license and activation signals and never asserts a clean sc
   const unavailable = reviewBody({ key: 'baileys', tag: '7.3.0', compareError: 'GitHub compare failed' });
   assert.match(unavailable, /Source diff: unavailable/);
   assert.match(unavailable, /not a guarantee/);
+});
+
+test('public dry-run API paginates without auth and fails closed on upstream errors', async () => {
+  const pages = [];
+  const values = await publicGitHubRead('repos/example/repo/issues?per_page=100', {
+    paginate: true,
+    fetchImpl: async (url, opts) => {
+      assert.equal(url.origin, 'https://api.github.com');
+      assert.equal(opts.headers.Authorization, undefined);
+      assert.equal(opts.redirect, 'error');
+      const page = Number(url.searchParams.get('page'));
+      pages.push(page);
+      return new Response(JSON.stringify([{ id: page }]), { headers: page === 1 ? { link: '<https://api.github.com/example>; rel="next"' } : {} });
+    },
+  });
+  assert.deepEqual(pages, [1, 2]);
+  assert.deepEqual(values, [{ id: 1 }, { id: 2 }]);
+  await assert.rejects(publicGitHubRead('repos/example/repo/issues', { fetchImpl: async () => new Response('', { status: 403 }) }), /HTTP 403/);
+  await assert.rejects(publicGitHubRead('https://example.invalid/repos/a/b'), /Invalid public GitHub endpoint/);
+});
+
+function registryFixture(name, version, repo = 'WhiskeySockets/Baileys') {
+  return { name, version, repository: { url: 'https://github.com/' + repo }, dist: { integrity: 'sha512-fixture', tarball: 'https://registry.npmjs.org/fixture.tgz' } };
+}
+test('dry-run handles simultaneous release candidates, no change, and closed duplicate', async () => {
+  const lines = [];
+  const issues = [{ state: 'closed', body: marker('baileys', '7.3.0') }];
+  const read = async endpoint => {
+    if (endpoint.includes('/issues?')) return issues.slice();
+    if (endpoint.includes('/compare/')) return { files: [{ filename: 'LICENSE' }] };
+    if (endpoint.includes('evolution-api/releases')) return [release('2.3.8'), release('2.4.0')];
+    if (endpoint.includes('Baileys/releases')) return [release('7.2.0'), release('7.3.0'), release('7.4.0'), release('8.0.0-rc.1')];
+    throw new Error('Unexpected request');
+  };
+  await main({ dryRun: true, repo: 'example/repo', readGitHub: read, readRegistry: async (name, version) => registryFixture(name, name === 'protococktail' ? '3.0.0' : version), report: x => lines.push(x) });
+  assert.deepEqual(lines, [
+    'DRY RUN: Upstream stable evolution 2.4.0 - review for adoption',
+    'DRY RUN: Upstream stable baileys 7.4.0 - review for adoption',
+    'DRY RUN: Upstream stable protococktail 3.0.0 - review for adoption',
+    'Upstream release review complete',
+  ]);
+  const unchanged = [];
+  await main({ dryRun: true, repo: 'example/repo', readGitHub: async endpoint => endpoint.includes('/issues?') ? [] : endpoint.includes('evolution-api') ? [release('2.3.8')] : [release('7.2.0')], readRegistry: async () => registryFixture('protococktail', '2.1029496320.0'), report: x => unchanged.push(x) });
+  assert.deepEqual(unchanged, ['Upstream release review complete']);
+});
+
+test('dry-run rejects registry failure and incomplete issue or release scans', async () => {
+  await assert.rejects(main({ dryRun: true, repo: 'example/repo', readGitHub: async () => { throw new Error('GitHub unavailable'); }, report: () => {} }), /GitHub unavailable/);
+  await assert.rejects(main({ dryRun: true, repo: 'example/repo', readGitHub: async endpoint => endpoint.includes('/issues?') ? [] : (() => { throw new Error('releases unavailable'); })(), readRegistry: async () => { throw new Error('registry unavailable'); }, report: () => {} }), /registry unavailable/);
 });

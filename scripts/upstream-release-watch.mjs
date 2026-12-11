@@ -93,45 +93,69 @@ function gh(args, input) {
 function pages(endpoint) {
   return JSON.parse(gh(['api', '--paginate', '--slurp', endpoint])).flat();
 }
+// Read-only public API fallback for local dry runs without a GitHub token.
+export async function publicGitHubRead(endpoint, { paginate = false, fetchImpl = fetch } = {}) {
+  const url = new URL(endpoint, 'https://api.github.com/');
+  if (url.origin !== 'https://api.github.com' || !url.pathname.startsWith('/repos/')) throw new Error('Invalid public GitHub endpoint');
+  const items = [];
+  let page = 1;
+  for (;;) {
+    if (paginate) url.searchParams.set('page', String(page));
+    const response = await fetchImpl(url, {
+      headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'evolution-upstream-review-dry-run' },
+      redirect: 'error',
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!response.ok) throw new Error(`GitHub HTTP ${response.status} for ${url.pathname}`);
+    const value = await response.json();
+    if (!paginate) return value;
+    if (!Array.isArray(value)) throw new Error('Expected GitHub page array');
+    items.push(...value);
+    if (!/;\s*rel="next"/.test(response.headers.get('link') ?? '')) return items;
+    if (++page > 100) throw new Error('Public GitHub pagination limit reached');
+  }
+}
 async function registry(name, version) {
   const response = await fetch(`https://registry.npmjs.org/${encodeURIComponent(name)}/${encodeURIComponent(version)}`, { signal: AbortSignal.timeout(15000) });
   if (!response.ok) throw new Error(`npm registry HTTP ${response.status} for ${name}@${version}`);
   return response.json();
 }
 
-export async function main({ dryRun = false } = {}) {
-  const repo = process.env.GITHUB_REPOSITORY;
+export async function main({ dryRun = false, repo = process.env.GITHUB_REPOSITORY, readGitHub, readRegistry = registry, report = console.log } = {}) {
   if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error('GITHUB_REPOSITORY is required');
   const lock = JSON.parse(readFileSync('package-lock.json', 'utf8'));
   const manifest = JSON.parse(readFileSync('package.json', 'utf8'));
   // All states, all pages, including legacy unlabeled issues. Closed reviews
   // count as reviewed. A concurrency group prevents simultaneous creation.
-  const issues = pages(`repos/${repo}/issues?state=all&per_page=100`);
+  const read = readGitHub ?? (dryRun && !process.env.GH_TOKEN && !process.env.GITHUB_TOKEN
+    ? publicGitHubRead
+    : async (endpoint, { paginate = false } = {}) => paginate ? pages(endpoint) : JSON.parse(gh(['api', endpoint])));
+  const issues = await read(`repos/${repo}/issues?state=all&per_page=100`, { paginate: true });
   if (!dryRun) gh(['label', 'create', 'upstream-release', '--repo', repo, '--color', '0E8A16', '--description', 'Tracking issue for an upstream stable release', '--force']);
   const errors = [];
   const create = (key, tag, body) => {
     const title = `Upstream stable ${key} ${stableVersion(tag).join('.')} - review for adoption`;
-    if (dryRun) console.log(`DRY RUN: ${title}`);
+    if (dryRun) report(`DRY RUN: ${title}`);
     else console.log(gh(['issue', 'create', '--repo', repo, '--title', title, '--body-file', '-', '--label', 'upstream-release'], body));
     issues.push({ title, body });
   };
   for (const upstream of UPSTREAMS) {
     try {
-      const releases = pages(`repos/${upstream.repo}/releases?per_page=100`);
+      const releases = await read(`repos/${upstream.repo}/releases?per_page=100`, { paginate: true });
       const pinned = upstream.key === 'evolution' ? `fork ${manifest.version}; reviewed base ${REVIEW_FLOORS.evolution}` : lock.packages?.['node_modules/baileys']?.version;
       const candidates = selectReleases(releases, upstream.key, REVIEW_FLOORS[upstream.key], issues);
       for (const release of candidates) {
         try {
           const tag = release.tag_name;
           if (reviewed(issues, upstream.key, tag)) continue;
-          const npm = upstream.npm ? inspectRegistry(await registry(upstream.npm, stableVersion(tag).join('.')), upstream.npm, tag, upstream.repo) : undefined;
+          const npm = upstream.npm ? inspectRegistry(await readRegistry(upstream.npm, stableVersion(tag).join('.')), upstream.npm, tag, upstream.repo) : undefined;
           const predecessor = releases.filter(r => !r.draft && !r.prerelease && stableVersion(r.tag_name) && compareVersions(r.tag_name, tag) < 0)
             .sort((a,b) => compareVersions(b.tag_name,a.tag_name))[0];
           let changedFiles = [];
           let compareError;
           if (predecessor) {
             try {
-              const compare = JSON.parse(gh(['api', `repos/${upstream.repo}/compare/${encodeURIComponent(predecessor.tag_name)}...${encodeURIComponent(tag)}`]));
+              const compare = await read(`repos/${upstream.repo}/compare/${encodeURIComponent(predecessor.tag_name)}...${encodeURIComponent(tag)}`);
               changedFiles = (compare.files ?? []).map(f => f.filename);
               if (!compare.files || compare.files.length >= 300) compareError = 'diff absent or potentially truncated';
             } catch { compareError = 'GitHub compare failed'; }
@@ -144,7 +168,7 @@ export async function main({ dryRun = false } = {}) {
   // Protocol revisions publish independently of Baileys release tags. Watch
   // only the registry's latest stable revision, not every historical revision.
   try {
-    const meta = await registry('protococktail', 'latest');
+    const meta = await readRegistry('protococktail', 'latest');
     const tag = meta.version;
     if (stableVersion(tag) && compareVersions(tag, REVIEW_FLOORS.protococktail) > 0 && !reviewed(issues, 'protococktail', tag)) {
       const npm = inspectRegistry(meta, 'protococktail', tag, 'WhiskeySockets/Baileys');
@@ -152,7 +176,7 @@ export async function main({ dryRun = false } = {}) {
     }
   } catch (error) { errors.push(`protococktail: ${error.message}`); }
   if (errors.length) throw new Error(errors.join('\n'));
-  console.log('Upstream release review complete');
+  report('Upstream release review complete');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
