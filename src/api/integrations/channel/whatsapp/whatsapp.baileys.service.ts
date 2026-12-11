@@ -186,7 +186,6 @@ import cron from 'node-cron';
 import { join } from 'path';
 import P from 'pino';
 import qrcode, { QRCodeToDataURLOptions } from 'qrcode';
-import qrcodeTerminal from 'qrcode-terminal';
 import sharp from 'sharp';
 import { PassThrough, Readable } from 'stream';
 import { v4 } from 'uuid';
@@ -922,14 +921,28 @@ export class BaileysStartupService extends ChannelStartupService {
         color: { light: '#ffffff', dark: color },
       };
 
+      const qrGeneration = this.instance.qrcode.count;
       if (this.phoneNumber) {
-        await delay(1000);
-        this.instance.qrcode.pairingCode = await this.client.requestPairingCode(this.phoneNumber);
+        this.instance.qrcode.pairingCode = null;
+        try {
+          await delay(1000);
+          if (socket !== this.client || qrGeneration !== this.instance.qrcode.count || revision !== this.connectionRevision) return;
+          const accepted = await socket.requestPairingCode(this.phoneNumber);
+          if (socket !== this.client || qrGeneration !== this.instance.qrcode.count || revision !== this.connectionRevision) return;
+          this.instance.qrcode.pairingCode = accepted;
+        } catch {
+          if (socket !== this.client || qrGeneration !== this.instance.qrcode.count || revision !== this.connectionRevision) return;
+          // Stable Baileys throws on server refusal. Never advertise an old
+          // or unaccepted pairing code; the current QR remains available.
+          this.instance.qrcode.pairingCode = null;
+          this.logger.warn('WhatsApp pairing-code request refused or timed out; use current QR or retry later');
+        }
       } else {
         this.instance.qrcode.pairingCode = null;
       }
 
       qrcode.toDataURL(qr, optsQrcode, (error, base64) => {
+        if (socket !== this.client || qrGeneration !== this.instance.qrcode.count || revision !== this.connectionRevision) return;
         if (error) {
           this.logger.error('Qrcode generate failed:' + error.toString());
           return;
@@ -953,12 +966,7 @@ export class BaileysStartupService extends ChannelStartupService {
         }
       });
 
-      qrcodeTerminal.generate(qr, { small: true }, (qrcode) =>
-        this.logger.log(
-          `\n{ instance: ${this.instance.name} pairingCode: ${this.instance.qrcode.pairingCode}, qrcodeCount: ${this.instance.qrcode.count} }\n` +
-            qrcode,
-        ),
-      );
+      this.logger.info(`WhatsApp pairing QR refreshed instance=${this.instance.name} count=${qrGeneration}`);
 
       await this.persistConnectionTransition(revision, { connectionStatus: 'connecting' });
     }
