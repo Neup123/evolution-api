@@ -18,7 +18,8 @@ const pg=path.join(tmp,'pgdata');
 const socket=path.join(tmp,'pgsocket');
 fs.mkdirSync(socket);
 const key=randomBytes(32).toString('base64');
-const apiKey=randomBytes(24).toString('hex');
+// Archive fixture explicitly verifies this known, synthetic-only key.
+const apiKey='archive-test-key';
 Object.assign(env,{DATABASE_PROVIDER:'postgresql',DATABASE_CONNECTION_URI:'postgresql://postgres@127.0.0.1:55432/evolution_test?schema=public',ARCHIVE_ENABLED:'true',ARCHIVE_MASTER_KEY:key,ARCHIVE_API_KEY:apiKey});
 const redact=s=>String(s??'').replaceAll(key,'[REDACTED]').replaceAll(apiKey,'[REDACTED]').replace(/(?:postgresql|mysql):\/\/[^\s]+/g,'[FIXTURE_DB_URI]');
 const results=[];
