@@ -1,0 +1,317 @@
+{
+  "deployment": "lxep09ipz2wpnxqpp1rl9kkx",
+  "application": "jr0lxiihittc3pfxzuckvfnh",
+  "sha": "99920fa6cafa69235105432fde968a9f2d0c6b87",
+  "lockHash": "c3545b9556b51b96c546583150d8631761e76598f111d69c387e1e322dd344fa",
+  "node": "v24.24.0",
+  "results": [
+    {
+      "label": "commit",
+      "exit": 0,
+      "signal": null,
+      "ms": 6
+    },
+    {
+      "label": "npm-ci",
+      "exit": 0,
+      "signal": null,
+      "ms": 23098
+    },
+    {
+      "label": "audit",
+      "exit": 1,
+      "signal": null,
+      "ms": 11667
+    },
+    {
+      "label": "prisma-generate",
+      "exit": 0,
+      "signal": null,
+      "ms": 1646
+    },
+    {
+      "label": "postgres-init",
+      "exit": 0,
+      "signal": null,
+      "ms": 1191
+    },
+    {
+      "label": "postgres-start",
+      "exit": 1,
+      "signal": null,
+      "ms": 109
+    },
+    {
+      "label": "fixture-app-state-cache-delta.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 319
+    },
+    {
+      "label": "fixture-archive-media-recovery.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 306
+    },
+    {
+      "label": "fixture-archive-message-key-resolution.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 328
+    },
+    {
+      "label": "fixture-archive.test.ts",
+      "exit": null,
+      "reason": "disposable PostgreSQL failed"
+    },
+    {
+      "label": "fixture-auth-message-secret-store.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 320
+    },
+    {
+      "label": "fixture-auth-state-durability.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 332
+    },
+    {
+      "label": "fixture-baileys-retry-cache.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 328
+    },
+    {
+      "label": "fixture-baileys-stable-preparation.test.mjs",
+      "exit": 0,
+      "signal": null,
+      "ms": 101
+    },
+    {
+      "label": "fixture-baileys-status-ack.test.mjs",
+      "exit": 0,
+      "signal": null,
+      "ms": 114
+    },
+    {
+      "label": "fixture-baileys-status.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 353
+    },
+    {
+      "label": "fixture-call-event-context.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 319
+    },
+    {
+      "label": "fixture-connection-recovery.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 4301
+    },
+    {
+      "label": "fixture-direct-receipt-evidence.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 332
+    },
+    {
+      "label": "fixture-disconnection-fields.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 2553
+    },
+    {
+      "label": "fixture-group-history-selection.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 307
+    },
+    {
+      "label": "fixture-inbound-replay-guard.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 311
+    },
+    {
+      "label": "fixture-linked-media.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 305
+    },
+    {
+      "label": "fixture-local-read.test.ts",
+      "exit": 1,
+      "signal": null,
+      "ms": 2023
+    },
+    {
+      "label": "fixture-log-redaction.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 557
+    },
+    {
+      "label": "fixture-media-gif-options.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 310
+    },
+    {
+      "label": "fixture-message-archive.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 317
+    },
+    {
+      "label": "fixture-message-key.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 313
+    },
+    {
+      "label": "fixture-mistakes-generator.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 313
+    },
+    {
+      "label": "fixture-native-interactive.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 308
+    },
+    {
+      "label": "fixture-native-send-gate.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 325
+    },
+    {
+      "label": "fixture-native-socket-lifecycle.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 317
+    },
+    {
+      "label": "fixture-newsletter-send.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 319
+    },
+    {
+      "label": "fixture-optional-voip.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 301
+    },
+    {
+      "label": "fixture-outbound-message-queue.postgres.test.ts",
+      "exit": null,
+      "reason": "disposable PostgreSQL failed"
+    },
+    {
+      "label": "fixture-outbound-message-queue.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 307
+    },
+    {
+      "label": "fixture-outbound-safety.postgres.test.ts",
+      "exit": null,
+      "reason": "disposable PostgreSQL failed"
+    },
+    {
+      "label": "fixture-outbound-safety.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 386
+    },
+    {
+      "label": "fixture-review-surfaces.test.ts",
+      "exit": 1,
+      "signal": null,
+      "ms": 303
+    },
+    {
+      "label": "fixture-settings-template-hierarchy.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 287
+    },
+    {
+      "label": "fixture-socket-watchdog.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 2621
+    },
+    {
+      "label": "fixture-upstream-release-watch.test.mjs",
+      "exit": 0,
+      "signal": null,
+      "ms": 103
+    },
+    {
+      "label": "fixture-wa-web-version.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 338
+    },
+    {
+      "label": "typecheck-and-build",
+      "exit": 2,
+      "signal": null,
+      "ms": 5873
+    },
+    {
+      "label": "lint",
+      "exit": 1,
+      "signal": null,
+      "ms": 9023
+    },
+    {
+      "label": "generate-contracts",
+      "exit": 1,
+      "signal": null,
+      "ms": 7877
+    },
+    {
+      "label": "mysql-generate",
+      "exit": 0,
+      "signal": null,
+      "ms": 1570
+    },
+    {
+      "label": "mysql-typecheck",
+      "exit": 2,
+      "signal": null,
+      "ms": 5080
+    }
+  ],
+  "unverified": [
+    "actual WhatsApp pairing and delivery",
+    "phone rendering",
+    "real account reconnect",
+    "native VoIP hardware and media",
+    "MySQL actual migration",
+    "n8n end-to-end",
+    "RC14 installed ACK artifact test"
+  ],
+  "sections": {
+    "typecheck-and-build": "\n> evolution-api@5.5.7 build\n> tsc --noEmit && tsup\n\nsrc/cache/rediscache.ts(49,64): error TS2339: Property 'toString' does not exist on type 'never'.\n",
+    "generate-contracts": "\n> evolution-api@5.5.7 generate:baileys-api\n> node scripts/generate-baileys-openapi.mjs\n\nGenerated 135 typed Baileys operations from 7.2.0.\n\n> evolution-api@5.5.7 generate:runtime-openapi\n> node scripts/generate-runtime-openapi.mjs\n\nGenerated 204 runtime route operations.\n\n> evolution-api@5.5.7 generate:webhook-docs\n> node scripts/generate-webhook-asyncapi.mjs\n\nGenerated AsyncAPI documentation for 49 webhook events.\n\n> evolution-api@5.5.7 generate:baileys-api\n> node scripts/generate-baileys-openapi.mjs\n\nGenerated 135 typed Baileys operations from 7.2.0.\n\n> evolution-api@5.5.7 generate:runtime-openapi\n> node scripts/generate-runtime-openapi.mjs\n\nGenerated 204 runtime route operations.\n\n> evolution-api@5.5.7 generate:webhook-docs\n> node scripts/generate-webhook-asyncapi.mjs\n\nGenerated AsyncAPI documentation for 49 webhook events.\n\n> evolution-api@5.5.7 audit:baileys-docs\n> node scripts/audit-baileys-contract.mjs\n\nAudited 135 Baileys request/response documentation sections successfully.\n\n> evolution-api@5.5.7 audit:webhook-docs\n> node scripts/audit-webhook-docs.mjs\n\nAudited 49 webhook event contracts successfully.\n\n> evolution-api@5.5.7 audit:archive-docs\n> node scripts/audit-archive-contract.mjs\n\nAudited 20 archive operations and their response contracts successfully.\n\n> evolution-api@5.5.7 audit:runtime-openapi\n> node scripts/generate-runtime-openapi.mjs --check && node scripts/audit-runtime-openapi.mjs\n\nAudited 204 runtime operations and presentation conventions successfully.\nAudited exact validator fields for 122 runtime operations and response/error contracts for 204.\n\n> evolution-api@5.5.7 audit:chat-docs\n> node scripts/audit-chat-openapi.mjs\n\nAudited 23 chat operations against runtime schemas successfully.\n\n> evolution-api@5.5.7 audit:live-reads\n> node scripts/audit-live-read-methods.mjs\n\nfile:///test/scripts/audit-live-read-methods.mjs:7\n  throw new Error('Set EVOLUTION_API_URL, EVOLUTION_API_KEY, and EVOLUTION_INSTANCE');\n        ^\n\nError: Set EVOLUTION_API_URL, EVOLUTION_API_KEY, and EVOLUTION_INSTANCE\n    at file:///test/scripts/audit-live-read-methods.mjs:7:9\n    at ModuleJob.run (node:internal/modules/esm/module_job:561:25)\n    at async node:internal/modules/esm/loader:647:26\n    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:101:5)\n\nNode.js v24.24.0\nnode:internal/errors:986\n  const err = new Error(message);\n              ^\n\nError: Command failed: npm run audit:live-reads\n    at genericNodeError (node:internal/errors:986:15)\n    at wrappedFn (node:internal/errors:540:14)\n    at checkExecSyncError (node:child_process:1010:11)\n    at execFileSync (node:child_process:1046:15)\n    at run (file:///test/scripts/check-baileys-contract-repeatable.mjs:4:21)\n    at file:///test/scripts/check-baileys-contract-repeatable.mjs:8:147\n    at ModuleJob.run (node:internal/modules/esm/module_job:561:25)\n    at async node:internal/modules/esm/loader:647:26\n    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:101:5) {\n  status: 1,\n  signal: null,\n  output: [ null, null, null ],\n  pid: 1909,\n  stdout: null,\n  stderr: null\n}\n\nNode.js v24.24.0\n",
+    "fixture-review-surfaces.test.ts": "node:internal/modules/run_main:107\n    triggerUncaughtException(\n    ^\n\nAssertionError [ERR_ASSERTION]: embedded Manager contains Mistakes generator\n    at assert (/test/test/review-surfaces.test.ts:8:3)\n    at Object.<anonymous> (/test/test/review-surfaces.test.ts:26:53)\n    at Module._compile (node:internal/modules/cjs/loader:1941:14)\n    at Object.transformer (/test/node_modules/tsx/dist/register-D46fvsV_.cjs:3:1104)\n    at Module.load (node:internal/modules/cjs/loader:1663:32)\n    at Module.<anonymous> (node:internal/modules/cjs/loader:1453:12)\n    at Module.loadWithTestBridge [as _load] (/test/test/support/whatsapp-rust-bridge-test-preload.cjs:37:23)\n    at wrapModuleLoad (node:internal/modules/cjs/loader:261:19)\n    at loadCJSModuleWithModuleLoad (node:internal/modules/esm/translators:372:15)\n    at ModuleWrap.<anonymous> (node:internal/modules/esm/translators:244:9) {\n  generatedMessage: false,\n  code: 'ERR_ASSERTION',\n  actual: false,\n  expected: true,\n  operator: '==',\n  diff: 'simple'\n}\n\nNode.js v24.24.0\n✖ test/review-surfaces.test.ts (253.398106ms)\nℹ tests 1\nℹ suites 0\nℹ pass 0\nℹ fail 1\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 264.160185\n\n✖ failing tests:\n\ntest at test/review-surfaces.test.ts:1:1\n✖ test/review-surfaces.test.ts (253.398106ms)\n  'test failed'\n",
+    "mysql-typecheck": "smaRepository'.\nsrc/api/services/archive.service.ts(290,25): error TS2694: Namespace '\"/test/node_modules/.prisma/client/index\".Prisma' has no exported member 'ArchiveEventWhereInput'.\nsrc/api/services/archive.service.ts(300,36): error TS2339: Property 'archiveEvent' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(314,36): error TS2339: Property 'archiveMedia' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(330,39): error TS2339: Property 'archiveMessage' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(334,41): error TS2339: Property 'archiveMessageRevision' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(343,24): error TS2339: Property 'archiveReceipt' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(356,24): error TS2339: Property 'archiveReaction' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(369,24): error TS2339: Property 'archiveGroupMembership' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(382,24): error TS2339: Property 'archiveCall' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(391,24): error TS2339: Property 'archiveSyncGap' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(400,24): error TS2339: Property 'archivePurgeTombstone' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(456,24): error TS2339: Property 'archivePolicy' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(469,50): error TS2339: Property 'archivePolicy' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(471,24): error TS2339: Property 'archivePolicy' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(488,28): error TS2339: Property 'archiveEvent' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(491,61): error TS2339: Property 'archiveEvent' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(492,19): error TS2339: Property 'archiveMedia' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(499,39): error TS2339: Property 'archivePurgePreview' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(519,39): error TS2339: Property 'archivePurgePreview' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(524,40): error TS2339: Property 'archivePurgeJob' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(529,29): error TS2339: Property 'archiveEvent' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(535,30): error TS2724: '\"/test/node_modules/.prisma/client/index\".Prisma' has no exported member named 'ArchiveMediaWhereInput'. Did you mean 'MediaWhereInput'?\nsrc/api/services/archive.service.ts(538,37): error TS2339: Property 'archiveMedia' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(553,28): error TS2339: Property 'archivePurgeJob' does not exist on type 'Omit<PrismaClient<PrismaClientOptions, LogLevel, DefaultArgs>, \"$connect\" | \"$disconnect\" | \"$on\" | \"$transaction\" | \"$extends\">'.\nsrc/api/services/archive.service.ts(563,37): error TS2339: Property 'archiveMedia' does not exist on type 'Omit<PrismaClient<PrismaClientOptions, LogLevel, DefaultArgs>, \"$connect\" | \"$disconnect\" | \"$on\" | \"$transaction\" | \"$extends\">'.\nsrc/api/services/archive.service.ts(568,20): error TS2339: Property 'archiveEvent' does not exist on type 'Omit<PrismaClient<PrismaClientOptions, LogLevel, DefaultArgs>, \"$connect\" | \"$disconnect\" | \"$on\" | \"$transaction\" | \"$extends\">'.\nsrc/api/services/archive.service.ts(575,20): error TS2339: Property 'archiveMessageRevision' does not exist on type 'Omit<PrismaClient<PrismaClientOptions, LogLevel, DefaultArgs>, \"$connect\" | \"$disconnect\" | \"$on\" | \"$transaction\" | \"$extends\">'.\nsrc/api/services/archive.service.ts(582,20): error TS2339: Property 'archiveMessageRevision' does not exist on type 'Omit<PrismaClient<PrismaClientOptions, LogLevel, DefaultArgs>, \"$connect\" | \"$disconnect\" | \"$on\" | \"$transaction\" | \"$extends\">'.\nsrc/api/services/archive.service.ts(588,23): error TS2339: Property 'archiveMessageRevision' does not exist on type 'Omit<PrismaClient<PrismaClientOptions, LogLevel, DefaultArgs>, \"$connect\" | \"$disconnect\" | \"$on\" | \"$transaction\" | \"$extends\">'.\nsrc/api/services/archive.service.ts(589,33): error TS2345: Argument of type 'unknown' is not assignable to parameter of type 'string'.\nsrc/api/services/archive.service.ts(592,20): error TS2339: Property 'archiveMessage' does not exist on type 'Omit<PrismaClient<PrismaClientOptions, LogLevel, DefaultArgs>, \"$connect\" | \"$disconnect\" | \"$on\" | \"$transaction\" | \"$extends\">'.\nsrc/api/services/archive.service.ts(595,20): error TS2339: Property 'archiveReceipt' does not exist on type 'Omit<PrismaClient<PrismaClientOptions, LogLevel, DefaultArgs>, \"$connect\" | \"$disconnect\" | \"$on\" | \"$transaction\" | \"$extends\">'.\nsrc/api/services/archive.service.ts(598,20): error TS2339: Property 'archiveReaction' does not exist on type 'Omit<PrismaClient<PrismaClientOptions, LogLevel, DefaultArgs>, \"$connect\" | \"$disconnect\" | \"$on\" | \"$transaction\" | \"$extends\">'.\nsrc/api/services/archive.service.ts(601,20): error TS2339: Property 'archiveEntityRevision' does not exist on type 'Omit<PrismaClient<PrismaClientOptions, LogLevel, DefaultArgs>, \"$connect\" | \"$disconnect\" | \"$on\" | \"$transaction\" | \"$extends\">'.\nsrc/api/services/archive.service.ts(606,20): error TS2339: Property 'archiveGroupMembership' does not exist on type 'Omit<PrismaClient<PrismaClientOptions, LogLevel, DefaultArgs>, \"$connect\" | \"$disconnect\" | \"$on\" | \"$transaction\" | \"$extends\">'.\nsrc/api/services/archive.service.ts(611,20): error TS2339: Property 'archiveCall' does not exist on type 'Omit<PrismaClient<PrismaClientOptions, LogLevel, DefaultArgs>, \"$connect\" | \"$disconnect\" | \"$on\" | \"$transaction\" | \"$extends\">'.\nsrc/api/services/archive.service.ts(614,20): error TS2339: Property 'archiveSyncGap' does not exist on type 'Omit<PrismaClient<PrismaClientOptions, LogLevel, DefaultArgs>, \"$connect\" | \"$disconnect\" | \"$on\" | \"$transaction\" | \"$extends\">'.\nsrc/api/services/archive.service.ts(618,20): error TS2339: Property 'archiveEvent' does not exist on type 'Omit<PrismaClient<PrismaClientOptions, LogLevel, DefaultArgs>, \"$connect\" | \"$disconnect\" | \"$on\" | \"$transaction\" | \"$extends\">'.\nsrc/api/services/archive.service.ts(619,33): error TS2339: Property 'archivePurgeTombstone' does not exist on type 'Omit<PrismaClient<PrismaClientOptions, LogLevel, DefaultArgs>, \"$connect\" | \"$disconnect\" | \"$on\" | \"$transaction\" | \"$extends\">'.\nsrc/api/services/archive.service.ts(641,34): error TS2339: Property 'archivePurgeTombstone' does not exist on type 'Omit<PrismaClient<PrismaClientOptions, LogLevel, DefaultArgs>, \"$connect\" | \"$disconnect\" | \"$on\" | \"$transaction\" | \"$extends\">'.\nsrc/api/services/archive.service.ts(652,16): error TS2339: Property 'archivePurgeJob' does not exist on type 'Omit<PrismaClient<PrismaClientOptions, LogLevel, DefaultArgs>, \"$connect\" | \"$disconnect\" | \"$on\" | \"$transaction\" | \"$extends\">'.\nsrc/api/services/archive.service.ts(662,38): error TS2339: Property 'archiveEvent' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(666,42): error TS2339: Property 'archivePurgeTombstone' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(791,40): error TS2339: Property 'archivePolicy' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(830,33): error TS2339: Property 'archiveMessage' does not exist on type 'TransactionClient'.\nsrc/api/services/archive.service.ts(834,39): error TS2339: Property 'archiveMessage' does not exist on type 'TransactionClient'.\nsrc/api/services/archive.service.ts(851,16): error TS2339: Property 'archiveMessageRevision' does not exist on type 'TransactionClient'.\nsrc/api/services/archive.service.ts(864,16): error TS2339: Property 'archiveReceipt' does not exist on type 'TransactionClient'.\nsrc/api/services/archive.service.ts(879,16): error TS2339: Property 'archiveReaction' does not exist on type 'TransactionClient'.\nsrc/api/services/archive.service.ts(894,16): error TS2339: Property 'archiveEntityRevision' does not exist on type 'TransactionClient'.\nsrc/api/services/archive.service.ts(903,18): error TS2339: Property 'archiveGroupMembership' does not exist on type 'TransactionClient'.\nsrc/api/services/archive.service.ts(918,16): error TS2339: Property 'archiveCall' does not exist on type 'TransactionClient'.\nsrc/api/services/archive.service.ts(937,16): error TS2339: Property 'archiveSyncGap' does not exist on type 'TransactionClient'.\nsrc/api/services/archive.service.ts(950,16): error TS2339: Property 'archiveIdentityMapping' does not exist on type 'TransactionClient'.\nsrc/api/services/archive.service.ts(973,14): error TS2339: Property 'archiveMedia' does not exist on type 'TransactionClient'.\nsrc/api/services/archive.service.ts(1082,39): error TS2339: Property 'archiveAccount' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(1099,74): error TS2694: Namespace '\"/test/node_modules/.prisma/client/index\".Prisma' has no exported member 'ArchiveEventWhereInput'.\nsrc/api/services/archive.service.ts(1108,79): error TS2724: '\"/test/node_modules/.prisma/client/index\".Prisma' has no exported member named 'ArchiveMediaWhereInput'. Did you mean 'MediaWhereInput'?\nsrc/api/services/channel.service.ts(671,11): error TS2322: Type '{ key: { path: string[]; equals: string; }; } | {}' is not assignable to type 'MessageWhereInput'.\n  Types of property 'key' are incompatible.\n    Type '{ path: string[]; equals: string; }' is not assignable to type 'JsonFilter<\"Message\">'.\n      Types of property 'path' are incompatible.\n        Type 'string[]' is not assignable to type 'string'.\nsrc/api/services/channel.service.ts(672,11): error TS2322: Type '{ key: { path: string[]; equals: boolean; }; } | {}' is not assignable to type 'MessageWhereInput'.\n  Types of property 'key' are incompatible.\n    Type '{ path: string[]; equals: boolean; }' is not assignable to type 'JsonFilter<\"Message\">'.\n      Types of property 'path' are incompatible.\n        Type 'string[]' is not assignable to type 'string'.\nsrc/api/services/channel.service.ts(673,11): error TS2322: Type '{ key: { path: string[]; equals: string; }; } | {}' is not assignable to type 'MessageWhereInput'.\n  Types of property 'key' are incompatible.\n    Type '{ path: string[]; equals: string; }' is not assignable to type 'JsonFilter<\"Message\">'.\n      Types of property 'path' are incompatible.\n        Type 'string[]' is not assignable to type 'string'.\nsrc/api/services/channel.service.ts(674,11): error TS2322: Type '{ OR: ({ key: { path: string[]; equals: string; }; } | { remoteJid: string; } | { remoteJidAlt: string; })[]; }' is not assignable to type 'MessageWhereInput'.\n  Types of property 'OR' are incompatible.\n    Type '({ key: { path: string[]; equals: string; }; } | { remoteJid: string; } | { remoteJidAlt: string; })[]' is not assignable to type 'MessageWhereInput[]'.\n      Type '{ key: { path: string[]; equals: string; }; } | { remoteJid: string; } | { remoteJidAlt: string; }' is not assignable to type 'MessageWhereInput'.\n        Types of property 'key' are incompatible.\n          Type '{ path: string[]; equals: string; }' is not assignable to type 'JsonFilter<\"Message\">'.\n            Types of property 'path' are incompatible.\n              Type 'string[]' is not assignable to type 'string'.\nsrc/api/services/channel.service.ts(718,11): error TS2322: Type '{ key: { path: string[]; equals: string; }; } | {}' is not assignable to type 'MessageWhereInput'.\n  Types of property 'key' are incompatible.\n  ",
+    "lint": "                                                                                                                                                                          prettier/prettier\n  68:18  error  Replace `=true;this.audioCleanup?.();this.audioCleanup=undefined;this.active=` with `·=·true;⏎····this.audioCleanup?.();⏎····this.audioCleanup·=·undefined;⏎····this.active·=·`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          prettier/prettier\n  69:18  error  Replace `=this.manager;this.manager=undefined;` with `·=·this.manager;⏎····this.manager·=·undefined;⏎····`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               prettier/prettier\n\n/test/src/utils/use-multi-file-auth-state-prisma.ts\n    6:9   error  Replace `·createFileMessageSecretStore,·createMessageSecretStore,·MESSAGE_SECRET_CATEGORY·` with `⏎··createFileMessageSecretStore,⏎··createMessageSecretStore,⏎··MESSAGE_SECRET_CATEGORY,⏎`                                            prettier/prettier\n    7:9   error  Replace `·atomicAuthWrite,·boundedAuthOperations,·decodeStoredCredentials,·readAuthFile,·serializeAuthWrites·` with `⏎··atomicAuthWrite,⏎··boundedAuthOperations,⏎··decodeStoredCredentials,⏎··readAuthFile,⏎··serializeAuthWrites,⏎`  prettier/prettier\n   70:16  error  'fileExists' is defined but never used                                                                                                                                                                                                 @typescript-eslint/no-unused-vars\n   94:15  error  Replace `field` with `(field)`                                                                                                                                                                                                         prettier/prettier\n   96:17  error  Replace `field` with `(field)`                                                                                                                                                                                                         prettier/prettier\n   97:17  error  Replace `prefix` with `(prefix)`                                                                                                                                                                                                       prettier/prettier\n  100:17  error  Replace `value` with `(value)`                                                                                                                                                                                                         prettier/prettier\n  101:17  error  Replace `value` with `(value)`                                                                                                                                                                                                         prettier/prettier\n  122:14  error  Replace `·throw·new·Error('Auth·credential·persistence·failed');` with `⏎······throw·new·Error('Auth·credential·persistence·failed');⏎···`                                                                                             prettier/prettier\n  126:38  error  Replace `⏎······?·cache.hGetStrict(sessionId,·key)⏎·····` with `·?·cache.hGetStrict(sessionId,·key)`                                                                                                                                   prettier/prettier\n  130:10  error  Replace `·row·=·await·prismaRepository.session.findUnique({·where:·{·sessionId·}·});·}` with `⏎······row·=·await·prismaRepository.session.findUnique({·where:·{·sessionId·}·});`                                                       prettier/prettier\n  131:4   error  Replace `·catch·{·throw·new·Error('Auth·credential·storage·unavailable');` with `·}·catch·{⏎······throw·new·Error('Auth·credential·storage·unavailable');⏎···`                                                                         prettier/prettier\n  182:26  error  Insert `⏎···············`                                                                                                                                                                                                              prettier/prettier\n  183:17  error  Insert `··`                                                                                                                                                                                                                            prettier/prettier\n  184:1   error  Insert `··`                                                                                                                                                                                                                            prettier/prettier\n  201:31  error  Insert `⏎···············`                                                                                                                                                                                                              prettier/prettier\n  202:17  error  Insert `··`                                                                                                                                                                                                                            prettier/prettier\n  203:1   error  Replace `················:·value·==·null·?·removeData(key)·:·writeData(value,·key)` with `··················:·value·==·null⏎····················?·removeData(key)⏎····················:·writeData(value,·key),⏎··············`         prettier/prettier\n\n/test/src/utils/use-multi-file-auth-state-provider-files.ts\n   37:1   error  Run autofix to sort these imports!                                                                                                                                                                    simple-import-sort/imports\n   70:16  error  Replace `·throw·new·Error('Remote·auth·decode·failed');` with `⏎········throw·new·Error('Remote·auth·decode·failed');⏎·····`                                                                          prettier/prettier\n   73:80  error  Replace `·data:·JSON.stringify(data,·BufferJSON.replacer)` with `⏎········data:·JSON.stringify(data,·BufferJSON.replacer),⏎·····`                                                                     prettier/prettier\n   74:81  error  Insert `⏎·······`                                                                                                                                                                                     prettier/prettier\n   79:81  error  Insert `⏎·······`                                                                                                                                                                                     prettier/prettier\n   82:22  error  Replace `·write:·(key,·value)·=>·writeData(value,·key),` with `⏎······write:·(key,·value)·=>·writeData(value,·key),⏎·····`                                                                            prettier/prettier\n  111:28  error  Insert `⏎·················`                                                                                                                                                                           prettier/prettier\n  112:19  error  Insert `··`                                                                                                                                                                                           prettier/prettier\n  113:1   error  Insert `··`                                                                                                                                                                                           prettier/prettier\n  130:33  error  Insert `⏎·················`                                                                                                                                                                           prettier/prettier\n  131:1   error  Insert `··`                                                                                                                                                                                           prettier/prettier\n  132:19  error  Replace `:·value·==·null·?·removeData(key)·:·writeData(value,·key)` with `··:·value·==·null⏎······················?·removeData(key)⏎······················:·writeData(value,·key),⏎················`  prettier/prettier\n\n/test/src/utils/use-multi-file-auth-state-redis-db.ts\n  17:11  error  Replace `field` with `(field)`                                                                                                                                                                                                  prettier/prettier\n  19:13  error  Replace `field` with `(field)`                                                                                                                                                                                                  prettier/prettier\n  20:13  error  Replace `prefix` with `(prefix)`                                                                                                                                                                                                prettier/prettier\n  52:26  error  Insert `⏎···············`                                                                                                                                                                                                       prettier/prettier\n  53:17  error  Insert `··`                                                                                                                                                                                                                     prettier/prettier\n  54:1   error  Insert `··`                                                                                                                                                                                                                     prettier/prettier\n  71:31  error  Insert `⏎···············`                                                                                                                                                                                                       prettier/prettier\n  72:17  error  Insert `··`                                                                                                                                                                                                                     prettier/prettier\n  73:1   error  Replace `················:·value·==·null·?·removeData(key)·:·writeData(value,·key)` with `··················:·value·==·null⏎····················?·removeData(key)⏎····················:·writeData(value,·key),⏎··············`  prettier/prettier\n\n/test/src/utils/wa-web-version.ts\n   32:7   error  Replace `!Array.isArray(values)·||` with `⏎····!Array.isArray(values)·||⏎···`                                                                                                                                    prettier/prettier\n   33:5   error  Replace `··values[0]·!==·2·||` with `values[0]·!=="
+  },
+  "notes": [
+    "Local read failed with circular exception import; corrected in 354b6d0d.",
+    "PostgreSQL start failed; explicit Unix socket directory and log capture added in 354b6d0d.",
+    "Redis HSCAN typecheck error corrected in 354b6d0d.",
+    "Static contract generator completed twice and all offline audits passed; live-read gate lacked disposable connection.",
+    "Audit failed."
+  ]
+}
