@@ -112,6 +112,7 @@ import { Boom } from '@hapi/boom';
 import { createId as cuid } from '@paralleldrive/cuid2';
 import { Instance, Prisma } from '@prisma/client';
 import { createJid } from '@utils/createJid';
+import { boundedMediaRead, hydrateMediaBytes } from '@utils/archive-media-recovery';
 import { makeProxyAgent, makeProxyAgentUndici } from '@utils/makeProxyAgent';
 import { getOnWhatsappCache, saveOnWhatsappCache } from '@utils/onWhatsappCache';
 import { status } from '@utils/renderStatus';
@@ -141,7 +142,6 @@ import makeWASocket, {
   decryptPollVote,
   delay,
   DisconnectReason,
-  downloadContentFromMessage,
   downloadMediaMessage,
   generateMessageIDV2,
   generateWAMessageFromContent,
@@ -5124,7 +5124,12 @@ export class BaileysStartupService extends ChannelStartupService {
       const m = data?.message;
       const convertToMp4 = data?.convertToMp4 ?? false;
 
-      const msg = m?.message ? m : ((await this.getMessage(m.key, true)) as proto.IWebMessageInfo);
+      if (!m?.key?.id) throw new BadRequestException('Message key is required');
+      const archived = getBuffer ? undefined : await this.getMessage(m.key, true, true) as proto.IWebMessageInfo;
+      const trusted = Boolean(getBuffer && m.message) || Boolean(archived);
+      // Raw client payloads may still be downloaded but cannot request a peer reupload.
+      const source = archived ?? (m.message ? m : undefined);
+      const msg = source ? structuredClone(source) : undefined;
 
       if (!msg) {
         throw 'Message not found';
@@ -5174,46 +5179,25 @@ export class BaileysStartupService extends ChannelStartupService {
         }
       }
 
-      if (typeof mediaMessage['mediaKey'] === 'object') {
-        msg.message[mediaType].mediaKey = Uint8Array.from(Object.values(mediaMessage['mediaKey']));
-      }
-
-      let buffer: Buffer;
-
-      try {
-        buffer = await downloadMediaMessage(
-          { key: msg?.key, message: msg?.message },
-          'buffer',
-          {},
-          { logger: P({ level: 'error' }) as any, reuploadRequest: this.client.updateMediaMessage },
-        );
-      } catch {
-        this.logger.error('Download Media failed, trying to retry in 5 seconds...');
-        await new Promise((resolve) => setTimeout(resolve, 5000));
-        const mediaType = Object.keys(msg.message).find((key) => key.endsWith('Message'));
-        if (!mediaType) throw new Error('Could not determine mediaType for fallback');
-
-        try {
-          const media = await downloadContentFromMessage(
-            {
-              mediaKey: msg.message?.[mediaType]?.mediaKey,
-              directPath: msg.message?.[mediaType]?.directPath,
-              url: `https://mmg.whatsapp.net${msg?.message?.[mediaType]?.directPath}`,
-            },
-            await this.mapMediaType(mediaType),
-            {},
-          );
-          const chunks = [];
-          for await (const chunk of media) {
-            chunks.push(chunk);
-          }
-          buffer = Buffer.concat(chunks);
-          this.logger.info('Download Media with downloadContentFromMessage was successful!');
-        } catch (fallbackErr) {
-          this.logger.error('Download Media with downloadContentFromMessage also failed!');
-          throw fallbackErr;
-        }
-      }
+      const selectedMedia = msg.message[mediaType];
+      if (selectedMedia?.mediaKey != null) selectedMedia.mediaKey = hydrateMediaBytes(selectedMedia.mediaKey);
+      const socket = this.client;
+      let requestedReupload = false;
+      const buffer = await boundedMediaRead(() => downloadMediaMessage(
+        { key: msg.key, message: msg.message },
+        'buffer',
+        {},
+        trusted ? {
+          logger: P({ level: 'silent' }) as any,
+          reuploadRequest: async (message) => {
+            if (requestedReupload || socket !== this.client || this.endSession) {
+              throw new Error('Media reupload unavailable');
+            }
+            requestedReupload = true;
+            return socket.updateMediaMessage(message);
+          },
+        } : undefined,
+      ));
       const typeMessage = getContentType(msg.message);
 
       const ext = mimeTypes.extension(mediaMessage?.['mimetype']);
@@ -5257,9 +5241,8 @@ export class BaileysStartupService extends ChannelStartupService {
         buffer: getBuffer ? buffer : null,
       };
     } catch (error) {
-      this.logger.error('Error processing media message:');
-      this.logger.error(error);
-      throw new BadRequestException(error.toString());
+      this.logger.warn('Media download or conversion failed');
+      throw new BadRequestException('Media download or conversion failed');
     }
   }
 
