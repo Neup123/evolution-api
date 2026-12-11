@@ -132,3 +132,52 @@ export function buildDeleteMessageKey(
     ...(participant ? { participant } : {}),
   };
 }
+
+
+export type ArchivedKeyRow = {
+  instanceId: string;
+  waMessageId?: string | null;
+  key: unknown;
+  remoteJid?: string | null;
+  remoteJidAlt?: string | null;
+  participant?: string | null;
+};
+
+/**
+ * Resolve an existing record, not a new outbound recipient. Only aliases
+ * already present on the archived row/key are authoritative; caller-supplied
+ * alternate JIDs cannot redirect a lookup. Missing or ambiguous matches fail
+ * closed. Protocol retries require the complete chat and direction identity.
+ */
+export function selectArchivedMessage<T extends ArchivedKeyRow>(
+  rows: readonly T[],
+  instanceId: string,
+  requested: MessageKeyLike,
+  requireCompleteIdentity = false,
+): T | undefined {
+  if (!requested?.id || !instanceId) return undefined;
+  if (requireCompleteIdentity && (!requested.remoteJid || typeof requested.fromMe !== 'boolean')) return undefined;
+  const matches = rows.filter(row => {
+    if (row.instanceId !== instanceId || !row.key || typeof row.key !== 'object') return false;
+    const stored = row.key as MessageKeyLike;
+    if (stored.id !== requested.id || (row.waMessageId && row.waMessageId !== requested.id)) return false;
+    if (typeof requested.fromMe === 'boolean' && stored.fromMe !== requested.fromMe) return false;
+    const chats = [stored.remoteJid, stored.remoteJidAlt, row.remoteJid, row.remoteJidAlt].filter(Boolean);
+    if (requested.remoteJid && !chats.includes(requested.remoteJid)) return false;
+    const participants = [stored.participant, stored.participantAlt, row.participant].filter(Boolean);
+    if (requested.participant && !participants.includes(requested.participant)) return false;
+    return true;
+  });
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+/** Older archive records may store a message secret as base64 JSON. */
+export function hydrateArchivedMessageSecret<T extends { messageContextInfo?: { messageSecret?: unknown } | null }>(message: T): T {
+  const secret = message?.messageContextInfo?.messageSecret;
+  if (typeof secret !== 'string') return message;
+  // Reject arbitrary or malformed data rather than manufacturing a key.
+  if (!/^[A-Za-z0-9+/]{43}=$/.test(secret)) return message;
+  const bytes = Buffer.from(secret, 'base64');
+  if (bytes.length !== 32) return message;
+  return { ...message, messageContextInfo: { ...message.messageContextInfo, messageSecret: bytes } };
+}
