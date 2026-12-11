@@ -1,5 +1,7 @@
 import { CacheService } from '@api/services/cache.service';
 import { Logger } from '@config/logger.config';
+import { createMessageSecretStore, MESSAGE_SECRET_CATEGORY } from '@utils/auth-message-secret-store';
+import { boundedAuthOperations, requireValidCredentials, serializeAuthWrites } from '@utils/auth-state-durability';
 import { AuthenticationCreds, AuthenticationState, initAuthCreds, proto, SignalDataTypeMap } from 'baileys';
 
 export async function useMultiFileAuthStateRedisDb(
@@ -11,31 +13,17 @@ export async function useMultiFileAuthStateRedisDb(
   removeCreds: () => Promise<void>;
 }> {
   const logger = new Logger('useMultiFileAuthStateRedisDb');
+  const messageSecrets = createMessageSecretStore({
+    read: (field) => cache.hGetStrict(instanceName, field),
+    write: (field, value) => cache.hSetStrict(instanceName, field, value),
+    remove: (field) => cache.hDeleteStrict(instanceName, field),
+    fields: (prefix) => cache.hFields(instanceName, prefix),
+  });
 
-  const writeData = async (data: any, key: string): Promise<any> => {
-    try {
-      return await cache.hSet(instanceName, key, data);
-    } catch (error) {
-      return logger.error({ localError: 'writeData', error });
-    }
-  };
-
-  const readData = async (key: string): Promise<any> => {
-    try {
-      return await cache.hGet(instanceName, key);
-    } catch (error) {
-      logger.error({ localError: 'readData', error });
-      return;
-    }
-  };
-
-  const removeData = async (key: string) => {
-    try {
-      return await cache.hDelete(instanceName, key);
-    } catch (error) {
-      logger.error({ readData: 'removeData', error });
-    }
-  };
+  const serialize = serializeAuthWrites();
+  const writeData = async (data: any, key: string) => cache.hSetStrict(instanceName, key, data);
+  const readData = async (key: string) => cache.hGetStrict(instanceName, key);
+  const removeData = async (key: string) => cache.hDeleteStrict(instanceName, key);
 
   async function removeCreds(): Promise<any> {
     try {
@@ -47,19 +35,24 @@ export async function useMultiFileAuthStateRedisDb(
     }
   }
 
-  const creds: AuthenticationCreds = (await readData('creds')) || initAuthCreds();
+  const storedCreds = await readData('creds');
+  const creds: AuthenticationCreds = storedCreds === null ? initAuthCreds() : requireValidCredentials(storedCreds);
 
   return {
     state: {
       creds,
       keys: {
+        ...{ listIds: (type: string) => messageSecrets.listIds(type) },
         get: async (type, ids: string[]) => {
           // eslint-disable-next-line @typescript-eslint/ban-ts-comment
           // @ts-ignore
           const data: { [_: string]: SignalDataTypeMap[type] } = {};
-          await Promise.all(
-            ids.map(async (id) => {
-              let value = await readData(`${type}-${id}`);
+          await boundedAuthOperations(
+            ids.map((id) => async () => {
+              let value =
+                String(type) === MESSAGE_SECRET_CATEGORY
+                  ? await messageSecrets.get(id)
+                  : await readData(`${type}-${id}`);
               if (type === 'app-state-sync-key' && value) {
                 value = proto.Message.AppStateSyncKeyData.create(value);
               }
@@ -71,22 +64,26 @@ export async function useMultiFileAuthStateRedisDb(
           return data;
         },
         set: async (data: any) => {
-          const tasks: Promise<void>[] = [];
+          const tasks: Array<() => Promise<unknown>> = [];
           for (const category in data) {
             for (const id in data[category]) {
               const value = data[category][id];
               const key = `${category}-${id}`;
-              tasks.push(value ? await writeData(value, key) : await removeData(key));
+              tasks.push(() =>
+                category === MESSAGE_SECRET_CATEGORY
+                  ? messageSecrets.set(id, value)
+                  : value == null
+                    ? removeData(key)
+                    : writeData(value, key),
+              );
             }
           }
 
-          await Promise.all(tasks);
+          await boundedAuthOperations(tasks);
         },
       },
     },
-    saveCreds: async () => {
-      return await writeData(creds, 'creds');
-    },
+    saveCreds: () => serialize(() => writeData(creds, 'creds')),
 
     removeCreds,
   };

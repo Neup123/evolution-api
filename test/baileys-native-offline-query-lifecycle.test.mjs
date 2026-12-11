@@ -1,0 +1,148 @@
+import assert from 'node:assert/strict';
+import { test, mock } from 'node:test';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { setTimeout as sleep } from 'node:timers/promises';
+const require = createRequire(import.meta.url);
+const root = dirname(require.resolve('baileys/package.json'));
+const lib = name => pathToFileURL(join(root, 'lib', name)).href;
+assert.equal(require('baileys/package.json').version, '7.2.0');
+const { AbstractSocketClient } = await import(lib('Socket/Client/types.js'));
+let nextFrames = [];
+class FakeSocket extends AbstractSocketClient {
+  sent = [];
+  opened = false;
+  connects = 0;
+  failNext = false;
+  get isOpen() { return this.opened; }
+  get isClosed() { return !this.opened; }
+  get isClosing() { return false; }
+  get isConnecting() { return false; }
+  connect() {
+    assert.equal(this.url.hostname, '127.0.0.1');
+    this.connects++;
+    this.opened = true;
+  }
+  close() { this.opened = false; }
+  send(data, cb) {
+    if (this.failNext) { this.failNext = false; cb?.(new Error('synthetic write failure')); return false; }
+    this.sent.push(Buffer.from(data));
+    cb?.();
+    return true;
+  }
+}
+mock.module(lib('Socket/Client/index.js'), { namedExports: { AbstractSocketClient, WebSocketClient: FakeSocket } });
+mock.module(lib('Utils/noise-handler.js'), { namedExports: {
+  verifyNoiseCertificateChain() {},
+  makeNoiseHandler: () => ({
+    encodeFrame: data => data,
+    encrypt: data => data,
+    processHandshake: async () => new Uint8Array(),
+    finishInit: async () => {},
+    decodeFrame: async (_data, onFrame) => {
+      const frames = nextFrames;
+      nextFrames = [];
+      for (const frame of frames) onFrame(frame);
+    },
+  }),
+} });
+const { makeSocket } = await import(lib('Socket/socket.js'));
+const { DEFAULT_CONNECTION_CONFIG, OFFLINE_BATCH_DEBOUNCE_MS } = await import(lib('Defaults/index.js'));
+const { initAuthCreds } = await import(lib('Utils/auth-utils.js'));
+const { decodeBinaryNode } = await import(lib('WABinary/index.js'));
+const logger = { level: 'silent', trace(){}, debug(){}, info(){}, warn(){}, error(){}, fatal(){}, child(){ return this; } };
+const preview = count => ({ tag:'ib', attrs:{from:'s.whatsapp.net'}, content:[{tag:'offline_preview',attrs:{count:String(count)}}] });
+const end = count => ({ tag:'ib', attrs:{from:'s.whatsapp.net'}, content:[{tag:'offline',attrs:{count:String(count)}}] });
+const stanzas = (start,count) => Array.from({length:count}, (_,i) => ({
+  tag:['notification','receipt','message','status','call'][i%5],
+  attrs:{id:'synthetic-'+(start+i),from:'s.whatsapp.net',type:'unknown-test',offline:'0'},
+}));
+function setup(autoConnect = true) {
+  const values = new Map();
+  const keys = {
+    async get(type,ids) { return Object.fromEntries(ids.filter(id=>values.has(type+':'+id)).map(id=>[id,values.get(type+':'+id)])); },
+    async set(data) { for(const [type, records] of Object.entries(data)) for(const [id,value] of Object.entries(records)) { if(value==null)values.delete(type+':'+id);else values.set(type+':'+id,value); } },
+  };
+  const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, auth:{creds:initAuthCreds(),keys}, autoConnect, reconnect:false, logger, waWebSocketUrl:'wss://127.0.0.1:1', defaultQueryTimeoutMs:100 });
+  const updates = [];
+  sock.ev.on('connection.update', update => updates.push(update));
+  const ws = sock.ws;
+  const receive = async (frames, wait = OFFLINE_BATCH_DEBOUNCE_MS + 100) => {
+    nextFrames = frames;
+    ws.emit('message', Buffer.alloc(0));
+    await sleep(wait);
+  };
+  const batchRequests = async () => {
+    const requests=[];
+    for(const data of ws.sent) {
+      try {const node=await decodeBinaryNode(data);if(node.tag==='ib'&&Array.isArray(node.content)&&node.content[0]?.tag==='offline_batch')requests.push(node.content[0].attrs.count);}
+      catch {}
+    }
+    assert.ok(requests.every(count=>count==='100'));
+    return requests.length;
+  };
+  return { sock,ws,updates,receive,batchRequests };
+}
+for(const count of [0,100,101,250]) {
+  test('installed native offline pagination '+count+' stanzas', async () => {
+    const f=setup();
+    try {
+      await f.receive([preview(count)]);
+      assert.equal(await f.batchRequests(),1);
+      assert.equal(f.updates.some(x=>x.receivedPendingNotifications===true),false);
+      let expected=1;
+      for(let offset=0;offset<count;offset+=100) {
+        const batch=stanzas(offset,Math.min(100,count-offset));
+        const last=offset+batch.length===count;
+        if(last) await f.receive([...batch,end(count)]);
+        else {await f.receive(batch);expected++;}
+        assert.equal(await f.batchRequests(),expected);
+        if(!last)assert.equal(f.updates.some(x=>x.receivedPendingNotifications===true),false);
+      }
+      if(count===0)await f.receive([end(0)]);
+      assert.equal(f.updates.filter(x=>x.receivedPendingNotifications===true).length,1);
+      await f.receive(stanzas(count,10));
+      assert.equal(await f.batchRequests(),expected,'late offline-tagged frames must not restart completed catchup');
+    } finally {await f.sock.end(undefined);}
+  });
+}
+test('installed socket retries failed offline request and stops on close',async()=>{
+  const f=setup();
+  try{
+    await f.receive([preview(250)]);
+    f.ws.failNext=true;
+    await f.receive(stanzas(0,100),OFFLINE_BATCH_DEBOUNCE_MS*3+100);
+    assert.equal(f.ws.failNext,false);
+    assert.equal(await f.batchRequests(),2);
+    await f.receive(stanzas(100,5),0);
+    f.ws.emit('close');
+    await sleep(OFFLINE_BATCH_DEBOUNCE_MS+100);
+    assert.equal(await f.batchRequests(),2);
+  }finally{await f.sock.end(undefined);}
+});
+test('installed query rejects duplicate and timeout instead of ambiguous undefined',async()=>{
+  const f=setup();
+  try{
+    const first=f.sock.waitForMessage('synthetic-dup',200);
+    const rejected=assert.rejects(first,error=>error?.output?.statusCode===408);
+    await assert.rejects(f.sock.waitForMessage('synthetic-dup',200),error=>error?.output?.statusCode===409);
+    await rejected;
+    const second=f.sock.waitForMessage('synthetic-dup',200);
+    f.ws.emit('TAG:synthetic-dup',{tag:'iq',attrs:{id:'synthetic-dup'}});
+    assert.equal((await second).tag,'iq');
+  }finally{await f.sock.end(undefined);}
+});
+test('installed manual socket lifecycle closes/reopens and terminal destroy rejects reuse',async()=>{
+  const f=setup(false);
+  try{
+    assert.equal(f.ws.connects,0);
+    const pending=f.sock.connect();const rejected=assert.rejects(pending);
+    await sleep(10);assert.equal(f.ws.connects,1);
+    await f.sock.disconnect();await rejected;
+    const next=f.sock.connect();const rejectedAgain=assert.rejects(next);
+    await sleep(10);assert.equal(f.ws.connects,2);
+    await f.sock.destroy();await rejectedAgain;
+    await assert.rejects(f.sock.connect(),/destroyed/);
+  }finally{await f.sock.destroy();}
+});

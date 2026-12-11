@@ -7,6 +7,13 @@ export interface ICache {
 
   hSet(key: string, field: string, value: any): Promise<void>;
 
+  // Strict hash operations for durable auth records. Legacy cache calls retain
+  // their best-effort behavior; auth operations must propagate storage errors.
+  hGetStrict?(key: string, field: string): Promise<any>;
+  hSetStrict?(key: string, field: string, value: any): Promise<void>;
+  hDeleteStrict?(key: string, field: string): Promise<void>;
+  hFields?(key: string, prefix: string): AsyncIterable<string>;
+
   has(key: string): Promise<boolean>;
 
   keys(appendCriteria?: string): Promise<string[]>;
