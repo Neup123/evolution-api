@@ -113,6 +113,8 @@ import { Boom } from '@hapi/boom';
 import { createId as cuid } from '@paralleldrive/cuid2';
 import { Instance, Prisma } from '@prisma/client';
 import { createJid } from '@utils/createJid';
+import { inboundReplayKey, RecentInboundReplayGuard } from '@utils/inbound-replay-guard';
+import { contactDelta, scopedGroupCacheKey } from '@utils/app-state-cache-delta';
 import { CallOfferDeduplicator, callReplyRecipient } from '@utils/call-event-context';
 import { boundedMediaRead, hydrateMediaBytes } from '@utils/archive-media-recovery';
 import { makeProxyAgent, makeProxyAgentUndici } from '@utils/makeProxyAgent';
@@ -135,6 +137,7 @@ import {
   validateOutboundIdentifier,
 } from '@utils/whatsappIdentity';
 import axios from 'axios';
+import { retryCacheOptions } from '../../../../utils/baileys-retry-cache';
 import makeWASocket, {
   AnyMessageContent,
   bindWaitForEvent,
@@ -1236,6 +1239,7 @@ export class BaileysStartupService extends ChannelStartupService {
         keys: makeCacheableSignalKeyStore(this.instance.authState.state.keys, P({ level: 'error' }) as any),
       },
       msgRetryCounterCache: this.msgRetryCounterCache,
+      ...{ recentMessageCache: retryCacheOptions() },
       generateHighQualityLinkPreview: true,
       getMessage: async (key) => (await this.getMessage(key, false, true)) as proto.IMessage | undefined,
       ...browserOptions,
@@ -1247,6 +1251,7 @@ export class BaileysStartupService extends ChannelStartupService {
       keepAliveIntervalMs: 30_000,
       qrTimeout: 45_000,
       emitOwnEvents: false,
+      ...{ autoImportGroupHistory: false },
       shouldIgnoreJid: (jid) => {
         if (this.localSettings.syncFullHistory && isJidGroup(jid)) {
           return false;
@@ -1473,29 +1478,24 @@ export class BaileysStartupService extends ChannelStartupService {
     },
 
     'contacts.update': async (contacts: Partial<Contact>[]) => {
-      const contactsRaw: { remoteJid: string; pushName?: string; profilePicUrl?: string; instanceId: string }[] = [];
-      for await (const contact of contacts) {
-        this.logger.debug(`Updating contact: ${JSON.stringify(contact, null, 2)}`);
-        contactsRaw.push({
-          remoteJid: contact.id,
-          pushName: contact?.name ?? contact?.verifiedName,
-          instanceId: this.instanceId,
-        });
-      }
+      const deltas = contacts.map(contact => contactDelta(contact, this.instanceId)).filter(Boolean);
+      this.sendDataWebhook(Events.CONTACTS_UPDATE, deltas.map(delta => ({
+        ...delta.data,
+        ...(delta.pictureChanged ? { profilePictureChanged: true } : {}),
+      })));
 
-      this.sendDataWebhook(Events.CONTACTS_UPDATE, contactsRaw);
-
-      if (this.configService.get<Database>('DATABASE').SAVE_DATA.CONTACTS) {
-        const updateTransactions = contactsRaw.map((contact) =>
+      // An absent imgUrl is not a deletion. 'changed' invalidates cached reads;
+      // only an explicit null clears the persisted photo URL.
+      if (this.configService.get<Database>('DATABASE').SAVE_DATA.CONTACTS && deltas.length) {
+        const operations = deltas.map(({ data }) =>
           this.prismaRepository.contact.upsert({
-            where: { remoteJid_instanceId: { remoteJid: contact.remoteJid, instanceId: contact.instanceId } },
-            create: contact,
-            update: contact,
+            where: { remoteJid_instanceId: { remoteJid: data.remoteJid, instanceId: this.instanceId } },
+            create: data,
+            update: data,
           }),
         );
-        await this.prismaRepository.$transaction(updateTransactions);
+        await this.prismaRepository.$transaction(operations);
       }
-
       await localReadService.invalidate(this.instanceId, [
         'chat.fetchProfilePictureUrl',
         'chat.fetchProfile',
@@ -1660,6 +1660,7 @@ export class BaileysStartupService extends ChannelStartupService {
         }
 
         const messagesRaw: any[] = [];
+        const batchIds = new Set<string>();
 
         const messagesRepository: Set<string> = new Set(
           chatwootImport.getRepositoryMessagesCache(instance) ??
@@ -1680,7 +1681,7 @@ export class BaileysStartupService extends ChannelStartupService {
         }
 
         for (const m of messages) {
-          if (!m.message || !m.key || !m.messageTimestamp) {
+          if (!m.message || !m.key?.id || !m.key.remoteJid || !m.messageTimestamp) {
             continue;
           }
 
@@ -1694,7 +1695,7 @@ export class BaileysStartupService extends ChannelStartupService {
             }
           }
 
-          if (messagesRepository?.has(m.key.id)) {
+          if (messagesRepository?.has(m.key.id) || batchIds.has(m.key.id)) {
             continue;
           }
 
@@ -1708,6 +1709,7 @@ export class BaileysStartupService extends ChannelStartupService {
           }
 
           messagesRaw.push(this.prepareMessage(m));
+          batchIds.add(m.key.id);
         }
 
         this.sendDataWebhook(Events.MESSAGES_SET, [...messagesRaw], true, undefined, {
@@ -1729,6 +1731,7 @@ export class BaileysStartupService extends ChannelStartupService {
             ),
           }));
           await this.prismaRepository.message.createMany({ data: archivedMessages, skipDuplicates: true });
+          for (const id of batchIds) messagesRepository.add(id);
         }
 
         if (
@@ -1761,6 +1764,10 @@ export class BaileysStartupService extends ChannelStartupService {
     ) => {
       try {
         for (const received of messages) {
+          try {
+            if (!received?.key?.id || !received.key.remoteJid) continue;
+            const replayKey = inboundReplayKey(received);
+            if (replayKey && this.inboundReplay.has(replayKey)) continue;
           if (
             received?.messageStubParameters?.some?.((param) =>
               [
@@ -1817,6 +1824,7 @@ export class BaileysStartupService extends ChannelStartupService {
             }
           }
 
+          if (editedMessage && replayKey) this.inboundReplay.remember(replayKey);
           if ((type !== 'notify' && type !== 'append') || editedMessage || !received?.message) {
             continue;
           }
@@ -1983,18 +1991,15 @@ export class BaileysStartupService extends ChannelStartupService {
 
           const isVideo = received?.message?.videoMessage;
 
-          if (this.localSettings.readMessages && received.key.id !== 'status@broadcast') {
-            await this.client.readMessages([received.key]);
-          }
-
-          if (this.localSettings.readStatus && received.key.id === 'status@broadcast') {
+          const publicationKind = statusKind(received);
+          if (statusReadEnabled(received, this.localSettings)) {
             await this.client.readMessages([received.key]);
           }
 
           if (
             this.configService.get<Chatwoot>('CHATWOOT').ENABLED &&
             this.localChatwoot?.enabled &&
-            !received.key.id.includes('@broadcast')
+            !publicationKind && !received.key.remoteJid?.includes('@broadcast')
           ) {
             const chatwootSentMessage = await this.chatwootService.eventWhatsapp(
               Events.MESSAGES_UPSERT,
@@ -2147,7 +2152,8 @@ export class BaileysStartupService extends ChannelStartupService {
             messageRaw.key.remoteJid = messageRaw.key.remoteJidAlt;
           }
 
-          this.sendDataWebhook(Events.MESSAGES_UPSERT, messageRaw);
+          await this.sendDataWebhook(Events.MESSAGES_UPSERT, messageRaw);
+          if (replayKey) this.inboundReplay.remember(replayKey);
 
           await chatbotController.emit({
             instance: { instanceName: this.instance.name, instanceId: this.instanceId },
@@ -2223,6 +2229,10 @@ export class BaileysStartupService extends ChannelStartupService {
               update: contactRaw,
               create: contactRaw,
             });
+          } catch {
+            // A malformed/failed item must not suppress the rest of an offline batch.
+            this.logger.warn('WhatsApp inbound item failed; continuing remaining batch');
+          }
         }
       } catch (error) {
         this.logger.error(error);
@@ -2642,6 +2652,7 @@ export class BaileysStartupService extends ChannelStartupService {
             if (!this.endSession) {
               const database = this.configService.get<Database>('DATABASE');
               const settings = await this.findSettings();
+              if (socket !== this.client || this.endSession) return;
 
               if (events.call) {
                 for (const call of events.call) {
@@ -2756,7 +2767,13 @@ export class BaileysStartupService extends ChannelStartupService {
                 }
 
                 if (events['group.member-tag.update']) {
-                  this.sendDataWebhook(Events.GROUP_MEMBER_TAG_UPDATE, events['group.member-tag.update']);
+                  const tag = events['group.member-tag.update'];
+                  this.sendDataWebhook(Events.GROUP_MEMBER_TAG_UPDATE, tag);
+                  // An empty label explicitly removes the tag. Invalidate instead of retaining old metadata.
+                  if (tag.groupId && isJidGroup(tag.groupId)) {
+                    await groupMetadataCache.delete(scopedGroupCacheKey(this.instanceId, tag.groupId));
+                    await localReadService.invalidate(this.instanceId, ['groupMetadata', 'communityMetadata', 'groupFetchAllParticipating', 'communityFetchAllParticipating', 'group.findGroupInfos', 'group.fetchAllGroups', 'group.participants']);
+                  }
                 }
               }
 
@@ -3001,6 +3018,11 @@ export class BaileysStartupService extends ChannelStartupService {
 
     // Do not generate messageId here. Use it only when supplied by the caller; generating it here prevents WhatsApp from identifying the source.
     if (messageId) option.messageId = messageId;
+
+    if (message.interactive || message.list) {
+      if (process.env.EVOLUTION_NATIVE_INTERACTIVE !== 'true' || require('baileys/package.json').version !== '7.2.0') throw new BadRequestException('Native interactive is disabled');
+      return this.sendBaileysMessage(sender, message, { ...option, linkPreview });
+    }
 
     if (message['viewOnceMessage']) {
       const m = generateWAMessageFromContent(sender, message, {
@@ -3456,6 +3478,7 @@ export class BaileysStartupService extends ChannelStartupService {
   private async sendRawBaileysMessageWithSafety(sender: string, message: AnyMessageContent, options?: any) {
     if (typeof sender !== 'string' || sender.length === 0) throw new BadRequestException('A recipient JID is required');
     const recipient = sender.toLowerCase();
+    validateStatusOptions(recipient, message, options, process.env.EVOLUTION_NATIVE_STATUS === 'true' && require('baileys/package.json').version === '7.2.0');
     const safety = await this.outboundSafety.begin(
       this.instanceId,
       recipient,
@@ -4389,6 +4412,10 @@ export class BaileysStartupService extends ChannelStartupService {
   ]);
 
   public async buttonMessage(data: SendButtonsDto) {
+    if (process.env.EVOLUTION_NATIVE_INTERACTIVE === 'true') {
+      const message = nativeButtons(data);
+      return this.sendMessageWithTyping(data.number, message, { delay: data.delay, presence: 'composing', quoted: data.quoted, mentioned: data.mentioned, mentionsEveryOne: data.mentionsEveryOne, settingsTemplateId: data.settingsTemplateId });
+    }
     if (data.buttons.length === 0) {
       throw new BadRequestException('At least one button is required');
     }
@@ -4515,6 +4542,10 @@ export class BaileysStartupService extends ChannelStartupService {
   }
 
   public async listMessage(data: SendListDto) {
+    if (process.env.EVOLUTION_NATIVE_INTERACTIVE === 'true') {
+      const message = nativeList(data);
+      return this.sendMessageWithTyping(data.number, message, { delay: data.delay, presence: 'composing', quoted: data.quoted, mentioned: data.mentioned, mentionsEveryOne: data.mentionsEveryOne, settingsTemplateId: data.settingsTemplateId });
+    }
     return await this.sendMessageWithTyping(
       data.number,
       {
@@ -5579,7 +5610,7 @@ export class BaileysStartupService extends ChannelStartupService {
 
       if ((cacheConf?.REDIS?.ENABLED && cacheConf?.REDIS?.URI !== '') || cacheConf?.LOCAL?.ENABLED) {
         this.logger.verbose(`Updating cache for group: ${groupJid}`);
-        await groupMetadataCache.set(groupJid, { timestamp: Date.now(), data: meta });
+        await groupMetadataCache.set(scopedGroupCacheKey(this.instanceId, groupJid), { timestamp: Date.now(), data: meta });
       }
 
       return meta;
@@ -5595,15 +5626,12 @@ export class BaileysStartupService extends ChannelStartupService {
     const cacheConf = this.configService.get<CacheConf>('CACHE');
 
     if ((cacheConf?.REDIS?.ENABLED && cacheConf?.REDIS?.URI !== '') || cacheConf?.LOCAL?.ENABLED) {
-      if (await groupMetadataCache?.has(groupJid)) {
-        console.log(`Cache request for group: ${groupJid}`);
-        const meta = await groupMetadataCache.get(groupJid);
-
-        if (Date.now() - meta.timestamp > 3600000) {
-          await this.updateGroupMetadataCache(groupJid);
-        }
-
-        return meta.data;
+      const cacheKey = scopedGroupCacheKey(this.instanceId, groupJid);
+      if (await groupMetadataCache?.has(cacheKey)) {
+        const meta = await groupMetadataCache.get(cacheKey);
+        if (meta?.data && Date.now() - meta.timestamp <= 3600000) return meta.data;
+        await groupMetadataCache.delete(cacheKey);
+        return await this.updateGroupMetadataCache(groupJid);
       }
 
       console.log(`Cache request for group: ${groupJid} - not found`);
@@ -6288,6 +6316,34 @@ export class BaileysStartupService extends ChannelStartupService {
       );
     }
     return value;
+  }
+
+  public async shareSelectedGroupHistory(data: unknown) {
+    if (process.env.EVOLUTION_NATIVE_GROUP_HISTORY !== 'true' || require('baileys/package.json').version !== '7.2.0') throw new BadRequestException('Experimental group history disabled');
+    const selection = validateHistorySelection(data);
+    const socket = this.client;
+    const method = (socket as any).sendGroupHistory;
+    if (typeof method !== 'function') throw new BadRequestException('Group history unavailable');
+    const group = await socket.groupMetadata(selection.groupJid);
+    const participants = group.participants ?? [];
+    const self = [socket.user?.id, (socket.user as any)?.lid].filter(Boolean).map(jidNormalizedUser);
+    if (!participants.some(p=>self.includes(jidNormalizedUser(p.id)) && ['admin','superadmin'].includes(p.admin))) throw new BadRequestException('Group administrator required');
+    if (!participants.some(p=>p.id===selection.recipient) || self.includes(selection.recipient)) throw new BadRequestException('Recipient must be another current group member');
+    const rows = await this.prismaRepository.message.findMany({where:{instanceId:this.instanceId,id:{in:selection.messageIds}}});
+    const messages = selectGroupHistoryRows(rows,selection,this.instanceId);
+    const settings = await this.settingsTemplates.resolve(this.instanceId, selection.recipient);
+    const safety = await this.outboundSafety.begin(this.instanceId,selection.recipient,{groupHistory:selection.messageIds},settings?.automationSafety ?? this.localSettings.automationSafety);
+    if (safety.allowed===false) throw new TooManyRequestsException({code:safety.code,retryAfterSeconds:safety.retryAfterSeconds,message:'History sharing blocked by safety policy'});
+    try {
+      if (socket!==this.client) throw new Error('Socket changed before history share');
+      await this.applyOutboundPresence(selection.recipient,safety.delayMs,safety.presence);
+      const result = await this.withSendTimeout(()=>method.call(socket,selection.groupJid,[selection.recipient],messages,{sendNotice:false,limit:messages.length}));
+      await this.outboundSafety.sent(this.instanceId,safety.auditId);
+      return this.serializeBaileysApiValue(result);
+    } catch (error) {
+      // No automatic resend: an accepted bundle might have been sent.
+      throw new BadRequestException('History share failed or has unknown delivery; reconcile before retry');
+    }
   }
 
   public async baileysInvoke(method: BaileysApiMethod, args: unknown[] = []) {

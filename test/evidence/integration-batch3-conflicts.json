@@ -1,0 +1,128 @@
+{
+  "nums": [
+    101,
+    102,
+    105,
+    106,
+    107,
+    108
+  ],
+  "conflicts": [
+    {
+      "n": 102,
+      "file": "src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts",
+      "pre": [
+        "  private endSession = false;",
+        "  private logBaileys = this.configService.get<Log>('LOG').BAILEYS;",
+        "  private eventProcessingQueue: Promise<void> = Promise.resolve();"
+      ],
+      "old": [],
+      "next": [
+        "  private readonly inboundReplay = new RecentInboundReplayGuard();"
+      ],
+      "post": [
+        "  private outboundQueueTimer?: NodeJS.Timeout;",
+        "  private outboundQueueProcessing = false;",
+        ""
+      ]
+    },
+    {
+      "n": 106,
+      "file": "src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts",
+      "pre": [
+        "  validateOutboundIdentifier,",
+        "} from '@utils/whatsappIdentity';",
+        "import axios from 'axios';"
+      ],
+      "old": [],
+      "next": [
+        "import { statusKind, statusReadEnabled, validateStatusOptions } from '../../../../utils/baileys-status';"
+      ],
+      "post": [
+        "import makeWASocket, {",
+        "  AnyMessageContent,",
+        "  bindWaitForEvent,"
+      ]
+    },
+    {
+      "n": 106,
+      "file": "src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts",
+      "pre": [
+        "          }",
+        "          console.log(messageRaw);",
+        ""
+      ],
+      "old": [
+        "          this.sendDataWebhook(Events.MESSAGES_UPSERT, messageRaw);"
+      ],
+      "next": [
+        "          this.sendDataWebhook(Events.MESSAGES_UPSERT, publicationKind ? { ...messageRaw, statusKind: publicationKind, isGroupStatus: publicationKind === 'group' } : messageRaw);",
+        "          if (publicationKind) continue;"
+      ],
+      "post": [
+        "",
+        "          await chatbotController.emit({",
+        "            instance: { instanceName: this.instance.name, instanceId: this.instanceId },"
+      ]
+    },
+    {
+      "n": 107,
+      "file": "src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts",
+      "pre": [
+        "  validateOutboundIdentifier,",
+        "} from '@utils/whatsappIdentity';",
+        "import axios from 'axios';"
+      ],
+      "old": [],
+      "next": [
+        "import { nativeButtons, nativeList } from '../../../../utils/native-interactive';"
+      ],
+      "post": [
+        "import makeWASocket, {",
+        "  AnyMessageContent,",
+        "  bindWaitForEvent,"
+      ]
+    },
+    {
+      "n": 107,
+      "file": "src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts",
+      "pre": [
+        "          }",
+        "          console.log(messageRaw);",
+        ""
+      ],
+      "old": [
+        "          this.sendDataWebhook(Events.MESSAGES_UPSERT, messageRaw);"
+      ],
+      "next": [
+        "          const normalizeInteractive = require('baileys').getInteractiveResponse;",
+        "          const interactiveResponse = typeof normalizeInteractive === 'function' ? normalizeInteractive(received) : undefined;",
+        "          this.sendDataWebhook(Events.MESSAGES_UPSERT, interactiveResponse ? { ...messageRaw, interactiveResponse } : messageRaw);"
+      ],
+      "post": [
+        "",
+        "          await chatbotController.emit({",
+        "            instance: { instanceName: this.instance.name, instanceId: this.instanceId },"
+      ]
+    },
+    {
+      "n": 108,
+      "file": "src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts",
+      "pre": [
+        "  validateOutboundIdentifier,",
+        "} from '@utils/whatsappIdentity';",
+        "import axios from 'axios';"
+      ],
+      "old": [],
+      "next": [
+        "import { validateHistorySelection, selectGroupHistoryRows } from '../../../../utils/group-history-selection';"
+      ],
+      "post": [
+        "import makeWASocket, {",
+        "  AnyMessageContent,",
+        "  bindWaitForEvent,"
+      ]
+    }
+  ],
+  "applied": []
+}
