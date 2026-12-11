@@ -1,0 +1,8 @@
+{
+  "sha": "b0a77d199effa8fa3a2a2145f304085588b0520b",
+  "application": "sptxevmm7krq8xoikzi3nuys",
+  "command": "npm ci --no-audit --no-fund && npx tsx test/local-read.test.ts",
+  "exit": 0,
+  "log": "local read-through tests passed\nLOCAL_READ_EXIT=0",
+  "change": "Fixture mocks unbound settings templates; no production behavior changed after integrated v3."
+}
