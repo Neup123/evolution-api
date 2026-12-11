@@ -1,0 +1,13 @@
+# Upstream release review watch
+
+The existing Evolution-only GitHub workflow now checks Evolution API and Baileys stable GitHub releases daily and the latest stable protococktail npm revision. It never installs a release, changes a dependency, merges a branch or deploys anything. The December 2026 review is the initial floor (Evolution 2.3.8, Baileys 7.2.0, protococktail 2.1029496320.0); historical reviews are not re-opened. The protocol registry version may differ from the tagged monorepo's source version: compare actual published dependencies before adopting.
+
+A candidate must be a non-draft, non-prerelease numeric version (even if GitHub incorrectly labels an RC as stable). Exact package metadata, integrity, repository and available attestation metadata are checked for npm packages; this is not cryptographic provenance verification. The issue includes release notes, pinned versions, source diff/license signals where available and a manual adoption checklist. All open and closed issues are searched via paginated API with an exact upstream/version marker; legacy Evolution titles also deduplicate. A workflow concurrency group serializes runs.
+
+## Operation
+
+Actions → Upstream release watch → Run workflow with dry_run enabled to report candidates without writing. Disable dry_run only to allow creation of review issues. Scheduled runs create review issues by default. A failure is visible as a failed workflow; no dependency or production state is modified. Disable the workflow to pause monitoring. Each protocol check covers only the latest registry version, not every intermediate protocol revision.
+
+## Acceptance
+
+`node --test test/upstream-release-watch.test.mjs` verifies version filtering, deduplication including closed issues, npm metadata and review body semantics. It does not exercise GitHub/npm network calls or live Actions permissions. Before treating this watch as operational, run the workflow manually in dry-run and reporting modes, inspect the issue and repeat to verify no duplicates. The source-diff keyword scan is advisory; it is not a licensing or activation security audit.
