@@ -1,0 +1,35 @@
+/** Decode only explicit byte encodings found in the archive's JSON records. */
+export function hydrateMediaBytes(value: unknown, length = 32): Uint8Array {
+  let bytes: Uint8Array;
+  if (value instanceof Uint8Array) bytes = value;
+  else if (typeof value === 'string') {
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(value) || value.length % 4 !== 0) throw new Error('Invalid media key encoding');
+    bytes = Buffer.from(value, 'base64');
+    if (Buffer.from(bytes).toString('base64') !== value) throw new Error('Invalid media key encoding');
+  } else {
+    let candidate = value;
+    if (value && typeof value === 'object' && (value as any).type === 'Buffer') candidate = (value as any).data;
+    if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
+      const entries = Object.entries(candidate);
+      if (entries.length !== length || !entries.every(([key], i) => key === String(i))) throw new Error('Invalid media key encoding');
+      candidate = entries.map(([, byte]) => byte);
+    }
+    if (!Array.isArray(candidate) || candidate.length !== length ||
+      !candidate.every(byte => Number.isInteger(byte) && byte >= 0 && byte <= 255)) throw new Error('Invalid media key encoding');
+    bytes = Uint8Array.from(candidate);
+  }
+  if (bytes.length !== length) throw new Error('Invalid media key length');
+  return bytes;
+}
+
+export async function boundedMediaRead<T>(operation: () => Promise<T>, timeoutMs = 60_000): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  try {
+    return await Promise.race([
+      Promise.resolve().then(operation),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Media download deadline exceeded')), timeoutMs);
+      }),
+    ]);
+  } finally { clearTimeout(timer!); }
+}
