@@ -5178,15 +5178,15 @@ export class BaileysStartupService extends ChannelStartupService {
           const messageId = messageSent.message?.protocolMessage?.key?.id;
           if (messageId && this.configService.get<Database>('DATABASE').SAVE_DATA.NEW_MESSAGE) {
             let message = await this.prismaRepository.message.findFirst({
-              where: { key: { path: ['id'], equals: messageId } },
+              where: await this.prismaRepository.messageKeyWhere(this.instanceId, 'id', messageId, { first: true }),
             });
             if (!message) throw new NotFoundException('Message not found');
 
             if (!(message.key.valueOf() as any).fromMe) {
-              new BadRequestException('You cannot edit others messages');
+              throw new BadRequestException('You cannot edit others messages');
             }
             if ((message.key.valueOf() as any)?.deleted) {
-              new BadRequestException('You cannot edit deleted messages');
+              throw new BadRequestException('You cannot edit deleted messages');
             }
 
             if (oldMessage.messageType === 'conversation' || oldMessage.messageType === 'extendedTextMessage') {
@@ -5747,7 +5747,19 @@ export class BaileysStartupService extends ChannelStartupService {
     if (timestamp === undefined || timestamp === null) return 0;
 
     // Use raw SQL to avoid JSON path issues
-    const result = await this.prismaRepository.$executeRaw`
+    const mysql = this.configService.get<Database>('DATABASE').PROVIDER === 'mysql';
+    const result = mysql
+      ? await this.prismaRepository.$executeRaw`
+          UPDATE \`Message\`
+          SET \`status\` = ${status[4]}
+          WHERE \`instanceId\` = ${this.instanceId}
+            AND BINARY JSON_UNQUOTE(JSON_EXTRACT(\`key\`, '$.remoteJid')) = BINARY ${remoteJid}
+            AND JSON_TYPE(JSON_EXTRACT(\`key\`, '$.fromMe')) = 'BOOLEAN'
+            AND JSON_UNQUOTE(JSON_EXTRACT(\`key\`, '$.fromMe')) = 'false'
+            AND \`messageTimestamp\` <= ${timestamp}
+            AND (\`status\` IS NULL OR \`status\` = ${status[3]})
+        `
+      : await this.prismaRepository.$executeRaw`
       UPDATE "Message"
       SET "status" = ${status[4]}
       WHERE "instanceId" = ${this.instanceId}
@@ -5769,17 +5781,27 @@ export class BaileysStartupService extends ChannelStartupService {
   }
 
   private async updateChatUnreadMessages(remoteJid: string): Promise<number> {
-    const [chat, unreadMessages] = await Promise.all([
-      this.prismaRepository.chat.findFirst({ where: { remoteJid } }),
-      // Use raw SQL to avoid JSON path issues
-      this.prismaRepository.$queryRaw`
+    const mysql = this.configService.get<Database>('DATABASE').PROVIDER === 'mysql';
+    const [chat, unreadRows] = await Promise.all([
+      this.prismaRepository.chat.findFirst({ where: { remoteJid, instanceId: this.instanceId } }),
+      mysql
+        ? this.prismaRepository.$queryRaw<{ count: bigint }[]>`
+            SELECT COUNT(*) AS count FROM \`Message\`
+            WHERE \`instanceId\` = ${this.instanceId}
+              AND BINARY JSON_UNQUOTE(JSON_EXTRACT(\`key\`, '$.remoteJid')) = BINARY ${remoteJid}
+              AND JSON_TYPE(JSON_EXTRACT(\`key\`, '$.fromMe')) = 'BOOLEAN'
+              AND JSON_UNQUOTE(JSON_EXTRACT(\`key\`, '$.fromMe')) = 'false'
+              AND \`status\` = ${status[3]}
+          `
+        : this.prismaRepository.$queryRaw<{ count: number }[]>`
         SELECT COUNT(*)::int as count FROM "Message"
         WHERE "instanceId" = ${this.instanceId}
         AND "key"->>'remoteJid' = ${remoteJid}
         AND ("key"->>'fromMe')::boolean = false
         AND "status" = ${status[3]}
-      `.then((result: any[]) => result[0]?.count || 0),
+      `,
     ]);
+    const unreadMessages = Number(unreadRows[0]?.count ?? 0);
 
     if (chat && chat.unreadMessages !== unreadMessages) {
       await this.prismaRepository.chat.update({ where: { id: chat.id }, data: { unreadMessages } });
@@ -5788,7 +5810,32 @@ export class BaileysStartupService extends ChannelStartupService {
     return unreadMessages;
   }
 
+  private async updateMysqlLabel(labelId: string, instanceId: string, chatId: string, add: boolean) {
+    await this.prismaRepository.$transaction(async (tx) => {
+      await tx.$executeRaw`
+        INSERT INTO \`Chat\` (\`id\`, \`instanceId\`, \`remoteJid\`, \`labels\`, \`createdAt\`, \`updatedAt\`)
+        VALUES (${cuid()}, ${instanceId}, ${chatId}, JSON_ARRAY(), CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        ON DUPLICATE KEY UPDATE \`id\` = \`id\`
+      `;
+      const rows = await tx.$queryRaw<{ id: string; labels: unknown }[]>`
+        SELECT \`id\`, \`labels\` FROM \`Chat\`
+        WHERE \`instanceId\` = ${instanceId} AND \`remoteJid\` = ${chatId} FOR UPDATE
+      `;
+      if (rows.length !== 1) throw new Error('Expected one instance-scoped chat for label update');
+      const raw = rows[0].labels;
+      const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (parsed !== null && (!Array.isArray(parsed) || parsed.some((v) => typeof v !== 'string')))
+        throw new Error('Invalid stored chat labels');
+      const labels = new Set<string>(parsed ?? []);
+      if (add) labels.add(labelId);
+      else labels.delete(labelId);
+      await tx.chat.update({ where: { id: rows[0].id }, data: { labels: [...labels] } });
+    });
+  }
+
   private async addLabel(labelId: string, instanceId: string, chatId: string) {
+    if (this.configService.get<Database>('DATABASE').PROVIDER === 'mysql')
+      return this.updateMysqlLabel(labelId, instanceId, chatId, true);
     const id = cuid();
 
     await this.prismaRepository.$executeRawUnsafe(
@@ -5813,6 +5860,8 @@ export class BaileysStartupService extends ChannelStartupService {
   }
 
   private async removeLabel(labelId: string, instanceId: string, chatId: string) {
+    if (this.configService.get<Database>('DATABASE').PROVIDER === 'mysql')
+      return this.updateMysqlLabel(labelId, instanceId, chatId, false);
     const id = cuid();
 
     await this.prismaRepository.$executeRawUnsafe(
