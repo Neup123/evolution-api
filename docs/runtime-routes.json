@@ -83964,15 +83964,9 @@
                 "enabled": {
                   "type": "boolean"
                 },
-                "minLetters": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 1000
-                },
-                "maxLetters": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 1000
+                "lettersPerMistake": {
+                  "type": "number",
+                  "minimum": 1
                 },
                 "probability": {
                   "type": "integer",
@@ -83982,8 +83976,7 @@
               },
               "required": [
                 "enabled",
-                "minLetters",
-                "maxLetters",
+                "lettersPerMistake",
                 "probability"
               ]
             }
@@ -84507,15 +84500,9 @@
                         "enabled": {
                           "type": "boolean"
                         },
-                        "minLetters": {
-                          "type": "integer",
-                          "minimum": 0,
-                          "maximum": 1000
-                        },
-                        "maxLetters": {
-                          "type": "integer",
-                          "minimum": 0,
-                          "maximum": 1000
+                        "lettersPerMistake": {
+                          "type": "number",
+                          "minimum": 1
                         },
                         "probability": {
                           "type": "integer",
@@ -84525,8 +84512,7 @@
                       },
                       "required": [
                         "enabled",
-                        "minLetters",
-                        "maxLetters",
+                        "lettersPerMistake",
                         "probability"
                       ]
                     }
@@ -84786,15 +84772,9 @@
                         "enabled": {
                           "type": "boolean"
                         },
-                        "minLetters": {
-                          "type": "integer",
-                          "minimum": 0,
-                          "maximum": 1000
-                        },
-                        "maxLetters": {
-                          "type": "integer",
-                          "minimum": 0,
-                          "maximum": 1000
+                        "lettersPerMistake": {
+                          "type": "number",
+                          "minimum": 1
                         },
                         "probability": {
                           "type": "integer",
@@ -84804,8 +84784,7 @@
                       },
                       "required": [
                         "enabled",
-                        "minLetters",
-                        "maxLetters",
+                        "lettersPerMistake",
                         "probability"
                       ]
                     }
@@ -85734,15 +85713,9 @@
                 "enabled": {
                   "type": "boolean"
                 },
-                "minLetters": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 1000
-                },
-                "maxLetters": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 1000
+                "lettersPerMistake": {
+                  "type": "number",
+                  "minimum": 1
                 },
                 "probability": {
                   "type": "integer",
@@ -85752,8 +85725,7 @@
               },
               "required": [
                 "enabled",
-                "minLetters",
-                "maxLetters",
+                "lettersPerMistake",
                 "probability"
               ]
             }
@@ -86280,15 +86252,9 @@
                         "enabled": {
                           "type": "boolean"
                         },
-                        "minLetters": {
-                          "type": "integer",
-                          "minimum": 0,
-                          "maximum": 1000
-                        },
-                        "maxLetters": {
-                          "type": "integer",
-                          "minimum": 0,
-                          "maximum": 1000
+                        "lettersPerMistake": {
+                          "type": "number",
+                          "minimum": 1
                         },
                         "probability": {
                           "type": "integer",
@@ -86298,8 +86264,7 @@
                       },
                       "required": [
                         "enabled",
-                        "minLetters",
-                        "maxLetters",
+                        "lettersPerMistake",
                         "probability"
                       ]
                     }
@@ -86562,15 +86527,9 @@
                         "enabled": {
                           "type": "boolean"
                         },
-                        "minLetters": {
-                          "type": "integer",
-                          "minimum": 0,
-                          "maximum": 1000
-                        },
-                        "maxLetters": {
-                          "type": "integer",
-                          "minimum": 0,
-                          "maximum": 1000
+                        "lettersPerMistake": {
+                          "type": "number",
+                          "minimum": 1
                         },
                         "probability": {
                           "type": "integer",
@@ -86580,8 +86539,7 @@
                       },
                       "required": [
                         "enabled",
-                        "minLetters",
-                        "maxLetters",
+                        "lettersPerMistake",
                         "probability"
                       ]
                     }
@@ -87869,15 +87827,9 @@
             "enabled": {
               "type": "boolean"
             },
-            "minLetters": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 1000
-            },
-            "maxLetters": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 1000
+            "lettersPerMistake": {
+              "type": "number",
+              "minimum": 1
             },
             "probability": {
               "type": "integer",
@@ -87887,8 +87839,7 @@
           },
           "required": [
             "enabled",
-            "minLetters",
-            "maxLetters",
+            "lettersPerMistake",
             "probability"
           ]
         },
@@ -88478,15 +88429,9 @@
                     "enabled": {
                       "type": "boolean"
                     },
-                    "minLetters": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 1000
-                    },
-                    "maxLetters": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 1000
+                    "lettersPerMistake": {
+                      "type": "number",
+                      "minimum": 1
                     },
                     "probability": {
                       "type": "integer",
@@ -88496,8 +88441,7 @@
                   },
                   "required": [
                     "enabled",
-                    "minLetters",
-                    "maxLetters",
+                    "lettersPerMistake",
                     "probability"
                   ]
                 },
@@ -88813,15 +88757,9 @@
                     "enabled": {
                       "type": "boolean"
                     },
-                    "minLetters": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 1000
-                    },
-                    "maxLetters": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 1000
+                    "lettersPerMistake": {
+                      "type": "number",
+                      "minimum": 1
                     },
                     "probability": {
                       "type": "integer",
@@ -88831,8 +88769,7 @@
                   },
                   "required": [
                     "enabled",
-                    "minLetters",
-                    "maxLetters",
+                    "lettersPerMistake",
                     "probability"
                   ]
                 },

@@ -1,0 +1,58 @@
+{
+  "sourceCommit": "b0a77d199effa8fa3a2a2145f304085588b0520b",
+  "coolifyApplication": "r8svnfumcznz7ok199q7zdiw",
+  "deployment": "jkhmgn17ow6tt2kxktmrfhln",
+  "contractGenerationExit": 0,
+  "repeatabilityFingerprint": "5d8a0d95ca2d530cbe010f552bb7aa79bb7e4c9148aaeab00de2eed44d9f1ed2",
+  "generated": {
+    "baileys": 135,
+    "runtime": 204,
+    "webhook": 49
+  },
+  "audits": [
+    "Baileys HTTP",
+    "webhook AsyncAPI",
+    "archive",
+    "runtime",
+    "chat"
+  ],
+  "verifiedGitBlobs": [
+    {
+      "path": "docs/asyncapi.yaml",
+      "sha": "384ae1080dfb1903c0e72725b5dd022232daf4da"
+    },
+    {
+      "path": "docs/baileys/account.md",
+      "sha": "9387ec48f9fa5dfea8df6b5b2e4311c160041822"
+    },
+    {
+      "path": "docs/baileys/communities.md",
+      "sha": "ff23f6778547d5f5a2cdc0f1b046b81c204aaee2"
+    },
+    {
+      "path": "docs/baileys/groups.md",
+      "sha": "c9404b43a5a129be82ba3dba7bb0673711c2b467"
+    },
+    {
+      "path": "docs/baileys/messages.md",
+      "sha": "0a983d4538b3df2ea9fce7feef9b1844a2d23e65"
+    },
+    {
+      "path": "docs/openapi.yaml",
+      "sha": "d2804ddc33c4c2561f763a72bbf99640d5090358"
+    },
+    {
+      "path": "docs/runtime-routes.json",
+      "sha": "4ed4fd9e83bbe5176585a3d699d68405a2c32c43"
+    },
+    {
+      "path": "src/api/integrations/channel/whatsapp/baileys.generated.ts",
+      "sha": "00536f08b3deb9118b17a6a3029f44f0bc88f293"
+    },
+    {
+      "path": "docs/baileys/contract-version.json",
+      "sha": "7e9fc1cf4edd2bb248f4defce92a4b8b48a83d31"
+    }
+  ],
+  "limitation": "Only generated docs and metadata committed in this change. Formatting was run on changed source in the disposable checkout but not committed; lint remained red (14 findings), and live-read audit was not run."
+}

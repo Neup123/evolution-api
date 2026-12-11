@@ -118,6 +118,15 @@ Response `result` structure:
       "type": "boolean",
       "description": "boolean"
     },
+    "memberShareGroupHistoryMode": {
+      "type": "string",
+      "enum": [
+        "admin_share",
+        "all_member_share",
+        "all_member_share_toggle_on"
+      ],
+      "description": "GroupMemberShareHistoryMode"
+    },
     "isCommunity": {
       "type": "boolean",
       "description": "Whether the metadata represents a parent community."
@@ -285,6 +294,15 @@ Response `result` structure:
     "joinApprovalMode": {
       "type": "boolean",
       "description": "boolean"
+    },
+    "memberShareGroupHistoryMode": {
+      "type": "string",
+      "enum": [
+        "admin_share",
+        "all_member_share",
+        "all_member_share_toggle_on"
+      ],
+      "description": "GroupMemberShareHistoryMode"
     },
     "isCommunity": {
       "type": "boolean",
@@ -454,6 +472,15 @@ Response `result` structure:
     "joinApprovalMode": {
       "type": "boolean",
       "description": "boolean"
+    },
+    "memberShareGroupHistoryMode": {
+      "type": "string",
+      "enum": [
+        "admin_share",
+        "all_member_share",
+        "all_member_share_toggle_on"
+      ],
+      "description": "GroupMemberShareHistoryMode"
     },
     "isCommunity": {
       "type": "boolean",
@@ -1034,6 +1061,15 @@ Response `result` structure:
     "joinApprovalMode": {
       "type": "boolean",
       "description": "boolean"
+    },
+    "memberShareGroupHistoryMode": {
+      "type": "string",
+      "enum": [
+        "admin_share",
+        "all_member_share",
+        "all_member_share_toggle_on"
+      ],
+      "description": "GroupMemberShareHistoryMode"
     },
     "isCommunity": {
       "type": "boolean",
