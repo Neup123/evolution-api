@@ -10,6 +10,10 @@
 - [Feature fixtures](../test/evidence/clean-v5.5.2-feature-fixtures.json)
 - [Critical dependency remediation and reproducible contracts](../test/evidence/clean-v5.5.2-candidate-preparation.json)
 - [35/35 integrated gates at 97f2f898](../test/evidence/clean-v5.5.2-full-integration.json) (PostgreSQL, Redis, build, lint, migration, backup/restore, archive/outbound/Manager and five API audits; separate MySQL typecheck failed)
+- [Provider parity run 1](../test/evidence/clean-v5.5.2-provider-parity-first.json): isolated MySQL 8.4 / PostgreSQL 17; baseline failures recorded.
+- [Provider parity run 2](../test/evidence/clean-v5.5.2-provider-parity-second.json): 28/29 gates passed at c3245521; both provider TypeScript checks, all PostgreSQL fixtures/build/lint and Redis passed; only MySQL historical migration failed.
+- [Provider parity run 3](../test/evidence/clean-v5.5.2-provider-parity-third.json): MySQL generation/typecheck passed at 2eecadfa; strict-mode recipient aggregation migration passed, next historical migration exposed incompatible ADD COLUMN IF NOT EXISTS; three installed-native security tests passed.
+- [Group history control unit evidence](../test/evidence/clean-v5.5.2-group-history-control.json): local exact-blob tests and standalone strict TypeScript; full provider/service/contract gate pending.
 - [Paired benchmark](../test/evidence/clean-v5.5.2-benchmark.json) (5 samples of 1,000 crypto iterations; 812 synthetic file keys; not live throughput).
 - n8n: Neup123/n8n-nodes-evolution-api#25; exact method metadata matched the stable candidate. Prior synthetic n8n runtime results are not a live-server verification.
 
@@ -21,11 +25,11 @@ All entries remain open pending their acceptance criteria. Passing a unit fixtur
 |---|---|---|
 | #61 | One in-process native send lease, instance-wide cooldown, safety concurrency pinned to one, timeout uncertainty retained | Audit every send path, Manager setting removal, concurrent service/process and restart coverage |
 | #62 | Stable native ACK/offline source guard and installed native fixtures instead of porting obsolete rc14 patch | Live/ignored/pre-pair status ACK and failure parity through connected service |
-| #63 | Exact stable dependency lock, clean npm ci, PostgreSQL build/lint, 35-step suite, old patches not wholesale imported | MySQL compile and runtime parity, production-equivalent image build/digest, release security gate |
+| #63 | Exact stable dependency lock, clean npm ci, PostgreSQL build/lint, 35-step suite, both provider typechecks at c3245521, 17 archive models and scoped MySQL query paths | MySQL full migration/runtime parity and final HEAD retest, production-equivalent image build/digest, release security gate |
 | #64 | Auth persistence and durability fixtures, real Redis 812 keys, isolated PostgreSQL migrations | Full old serialized-session compatibility and rollback, failure injection, actual reconnect/encrypt/decrypt |
 | #65 | Stable native QR/pairing patch guard and refusal handling, native fixtures | Successful disposable QR and code pairing and registered-session preservation |
 | #66 | Local monotonic version resolver with opt-in flag and fixture coverage | Confirm live compatibility with protocol revision, production cache migration and real network timeout |
-| #67 | Redaction tests; scoped critical fixes; 0 critical, 59 high and 26 moderate reported | Advisory-specific TLS/malformed input/thumbnail/retry tests, disposition of remaining risks and clean production image |
+| #67 | Redaction tests; scoped critical fixes; 0 critical, 59 high and 26 moderate reported; installed-native Noise root/issuer/signature, malformed certificate, TLS rejection/trust and FFmpeg argv tests passed at 2eecadfa; removed raw on-demand history log | Final redaction/full gate, remaining advisory and retry risk disposition, clean production image |
 | #68 | Independent opt-in native lifecycle with bounded upstream-owned reconnect policy, construction gate, terminal close/explicit logout paths | Full service/DB state and cleanup/race tests; live reconnect/QR, legacy fallback; no old reconnect commits imported |
 | #69 | Native offline pagination fixture plus inbound replay guard and archive tests | Mixed backlog end-to-end canonical IDs, interrupt/resume, live-after-backlog and webhook count |
 | #70 | App-state cache delta and local-read fixtures, instance scope | Mixed malformed/valid native sync and prompt ACK at service level |
@@ -37,7 +41,7 @@ All entries remain open pending their acceptance criteria. Passing a unit fixtur
 | #76 | Bounded retry cache, 812 real Redis synthetic keys | Full concurrent prekey refill/restart and representative DB performance |
 | #77 | Native status classification, mentions validation, read separation, opt-in adapter | Group status mutation/reply and all native delivery scenarios on disposable client |
 | #78 | Opt-in interactive mapping and response normalization, validated buttons/list | Supported type rendering, full inbound duplicate/capability integration; unsupported variants remain excluded |
-| #79 | Default-off explicit same-group text history sharing, current-admin/member checks, no auto import | Controlled imports/toggles remain unimplemented; actual recipient rendering and partial failure handling |
+| #79 | Default-off explicit same-group text sharing; additional double-gated import from stored received bundle and admin policy routes, durable unique claim migrations, five local helper tests including duplicate/uncertain states | New service/provider migrations, retention and authorization, full generated contract/lint, actual history persistence and disposable client rendering |
 | #80 | Optional VoIP adapter design/fixture; no real calls or recordings | Native plugin/native dependencies build, authorized routes and consenting-device tests |
 | #81 | Opt-in linked media parent association validation | Full HD/album/image-poll parent ACK and partial failure scenarios |
 | #82 | Opt-in channel send/mutation validation and role checks | Full channel media/poll/subscriber/server ACK semantics and owned-channel tests |
@@ -50,7 +54,13 @@ All entries remain open pending their acceptance criteria. Passing a unit fixtur
 
 ## MySQL blocker
 
-MySQL Prisma generation succeeded but TypeScript failed on the existing provider parity gap: archive models missing, Label composite unique absent, PostgreSQL-style JSON filters used by MySQL-generated types. The code also contains PostgreSQL-specific SQL for archive serialization, labels, unread counts and Chatwoot integration. Do not mask errors with casts or claim MySQL runtime support from schema generation. A safe provider port requires schema/migration and isolated MySQL runtime verification. See the saved diagnostics in the 35-step integration evidence.
+The initial compile gap was corrected: 17 archive models and migration, per-instance label/chat uniqueness, provider-specific parameterized JSON key/page queries, read/unread and Chatwoot/Meta paths, row locking for archive chain, and provider integration fixtures. Both provider generation and TypeScript checks passed on c3245521. PostgreSQL runtime and Redis passed on that commit. MySQL 8.4 still exposed two pre-existing historical migration incompatibilities. The strict-mode recipient aggregation fix was proven by progression past that migration in run 3; incompatible `ADD COLUMN IF NOT EXISTS` in fuzzy duplicate similarity was corrected in d5a839b. That correction and all later changes require a fresh migration and full runtime test. Historical migration checksum differences must be reviewed on already-migrated databases; no production migration, schema change or reset was attempted.
+
+The isolated Coolify service `evolution-baileys-provider-parity` was stopped and observed exited. A subsequent service update to rerun the corrected migration was blocked by the tool safety check. No attempt was made to bypass it. This is a test infrastructure blocker, not evidence that MySQL runtime parity passed.
+
+## Group history control
+
+The new local helper suite passed 5/5 on Node 22.16.0 and strict standalone TypeScript with exact GitHub blob hashes. The draft integration commit 901c1ad adds the guarded native routes, provider ledger and migration fixtures, and OpenAPI changes. Actual provider migrations, full TypeScript/build/lint, generated contract reproducibility and service-level tests are not yet verified on that commit. Both experimental feature flags remain disabled by default; no connected WhatsApp account was used.
 
 ## Security and rollback
 
