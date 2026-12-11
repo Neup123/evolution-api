@@ -1,0 +1,110 @@
+{
+  "nums": [
+    109,
+    110,
+    111,
+    112,
+    113,
+    114
+  ],
+  "conflicts": [
+    {
+      "n": 110,
+      "file": "src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts",
+      "pre": [
+        "  validateOutboundIdentifier,",
+        "} from '@utils/whatsappIdentity';",
+        "import axios from 'axios';"
+      ],
+      "old": [],
+      "next": [
+        "import { isLinkedMedia, validateLinkedMedia, canonicalMediaParent } from '../../../../utils/linked-media';"
+      ],
+      "post": [
+        "import makeWASocket, {",
+        "  AnyMessageContent,",
+        "  bindWaitForEvent,"
+      ]
+    },
+    {
+      "n": 110,
+      "file": "src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts",
+      "pre": [
+        "  private async sendRawBaileysMessageWithSafety(sender: string, message: AnyMessageContent, options?: any) {",
+        "    if (typeof sender !== 'string' || sender.length === 0) throw new BadRequestException('A recipient JID is required');",
+        "    const recipient = sender.toLowerCase();"
+      ],
+      "old": [],
+      "next": [
+        "    const linked = isLinkedMedia(message);",
+        "    if (linked) {",
+        "      if(process.env.EVOLUTION_NATIVE_LINKED_MEDIA !== 'true' || require('baileys/package.json').version !== '7.2.0') throw new BadRequestException('Experimental linked media disabled');",
+        "      if(!this.configService.get<Database>('DATABASE').SAVE_DATA.NEW_MESSAGE) throw new BadRequestException('Local message archive required for linked media');",
+        "      const association = validateLinkedMedia(recipient,message);",
+        "      if(association){",
+        "        const row=await this.prismaRepository.message.findUnique({where:{instanceId_waMessageId:{instanceId:this.instanceId,waMessageId:association.id}}});",
+        "        message={...message,association:canonicalMediaParent(row,this.instanceId,recipient,association)} as AnyMessageContent;",
+        "      }",
+        "    }"
+      ],
+      "post": [
+        "    const safety = await this.outboundSafety.begin(",
+        "      this.instanceId,",
+        "      recipient,"
+      ]
+    },
+    {
+      "n": 111,
+      "file": "src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts",
+      "pre": [
+        "  validateOutboundIdentifier,",
+        "} from '@utils/whatsappIdentity';",
+        "import axios from 'axios';"
+      ],
+      "old": [],
+      "next": [
+        "import { newsletterMutationKey, canonicalNewsletterKey, validateNewsletterPublication } from '../../../../utils/newsletter-send';"
+      ],
+      "post": [
+        "import makeWASocket, {",
+        "  AnyMessageContent,",
+        "  bindWaitForEvent,"
+      ]
+    },
+    {
+      "n": 111,
+      "file": "src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts",
+      "pre": [
+        "  private async sendRawBaileysMessageWithSafety(sender: string, message: AnyMessageContent, options?: any) {",
+        "    if (typeof sender !== 'string' || sender.length === 0) throw new BadRequestException('A recipient JID is required');",
+        "    const recipient = sender.toLowerCase();"
+      ],
+      "old": [],
+      "next": [
+        "    const newsletter = isJidNewsletter(recipient);",
+        "    let channelMutation = false;",
+        "    if(newsletter){",
+        "      if(process.env.EVOLUTION_NATIVE_NEWSLETTER !== 'true' || require('baileys/package.json').version !== '7.2.0') throw new BadRequestException('Experimental native channel sending disabled');",
+        "      validateNewsletterPublication(message,options);",
+        "      const metadata:any=await this.client.newsletterMetadata('jid',recipient);",
+        "      const role=metadata?.viewer_metadata?.role;",
+        "      const self=[this.client.user?.id,(this.client.user as any)?.lid].filter(Boolean).map(jidNormalizedUser);",
+        "      if(metadata?.id!==recipient || (!['OWNER','ADMIN'].includes(role) && !(metadata.owner && self.includes(jidNormalizedUser(metadata.owner)))))throw new BadRequestException('Channel publishing authority could not be verified');",
+        "      const mutation=newsletterMutationKey(recipient,message);",
+        "      if(mutation){",
+        "        const row=await this.prismaRepository.message.findUnique({where:{instanceId_waMessageId:{instanceId:this.instanceId,waMessageId:mutation.id}}});",
+        "        const key=canonicalNewsletterKey(row,this.instanceId,recipient,mutation.id);",
+        "        message={...message,...((message as any).delete?{delete:key}:{edit:key})} as AnyMessageContent;",
+        "        channelMutation=true;",
+        "      }",
+        "    }"
+      ],
+      "post": [
+        "    const safety = await this.outboundSafety.begin(",
+        "      this.instanceId,",
+        "      recipient,"
+      ]
+    }
+  ],
+  "applied": []
+}

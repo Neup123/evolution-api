@@ -1,4 +1,4 @@
-export const BAILEYS_VERSION = '7.0.0-rc14';
+export const BAILEYS_VERSION: string = require('baileys/package.json').version;
 
 export const BAILEYS_METHOD_GROUPS = {
   communities: [
@@ -191,6 +191,14 @@ export const BAILEYS_UNSUPPORTED_API_METHODS = [
   'updateServerTimeOffset',
   'logout',
   'end',
+  'connect',
+  'disconnect',
+  'destroy',
+  'sendGroupHistory',
+  'importGroupHistoryBundle',
+  'groupHistoryToggle',
+  'groupMemberShareHistoryMode',
+  'setCallStanzaHandler',
 ] as const;
 
 export function isBaileysApiMethod(value: string): value is BaileysApiMethod {

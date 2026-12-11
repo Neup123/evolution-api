@@ -3495,13 +3495,28 @@ export class BaileysStartupService extends ChannelStartupService {
 
     let delivered = false;
     try {
-      await this.applyOutboundPresence(recipient, safety.delayMs, safety.presence);
+      if(newsletter) { if(safety.delayMs>0) await delay(safety.delayMs); }
+      else await this.applyOutboundPresence(recipient, safety.delayMs, safety.presence);
       const result = await this.sendBaileysMessage(recipient, message, options);
       delivered = true;
       try {
         await this.outboundSafety.sent(this.instanceId, safety.auditId);
       } catch (auditError) {
         this.logger.warn(['Could not update raw Baileys delivery audit', auditError?.message]);
+      }
+      if(linked && result?.key?.id){
+        const raw=this.prepareMessage(result);
+        try { await this.persistArchivedMessage(raw,'LOCAL_OUTBOUND'); }
+        catch { this.logger.warn('Linked media sent, but local archive write failed; do not retry automatically'); }
+        this.sendDataWebhook(Events.SEND_MESSAGE,raw);
+      }
+      if(newsletter && !channelMutation && result?.key?.id){
+        const raw=this.prepareMessage(result);
+        if(this.configService.get<Database>('DATABASE').SAVE_DATA.NEW_MESSAGE){
+          try {await this.persistArchivedMessage(raw,'LOCAL_OUTBOUND');}
+          catch {this.logger.warn('Channel post sent but local archive write failed; do not retry automatically');}
+        }
+        this.sendDataWebhook(Events.SEND_MESSAGE,raw);
       }
       return result;
     } catch (error) {
