@@ -33,7 +33,9 @@ const tsx = './node_modules/.bin/tsx';
 const tsc = './node_modules/.bin/tsc';
 const installed = JSON.parse(fs.readFileSync('node_modules/baileys/package.json', 'utf8'));
 console.log('TEST_SOURCE ' + JSON.stringify({ sha, node: process.version, baileys: installed.version }));
+const mysqlOnly = process.argv.includes('--mysql-only');
 for (const [provider, uri] of Object.entries(providers)) {
+  if (mysqlOnly && provider !== 'mysql') continue;
   const e = { DATABASE_PROVIDER: provider, DATABASE_CONNECTION_URI: uri };
   const host = provider === 'mysql' ? 'mysql-test' : 'postgres-test';
   const port = provider === 'mysql' ? 3306 : 5432;
@@ -77,5 +79,7 @@ for (const [provider, uri] of Object.entries(providers)) {
     step('lint', 'npm', ['run','lint:check'], e);
   }
 }
-console.log('PROVIDER_GATE_RESULT ' + JSON.stringify({ sha, results, releaseApproved: false }));
+step('fixture-native-security', process.execPath, ['--test','test/baileys-security-native.test.mjs']);
+step('fixture-thumbnail-argv', process.execPath, ['--experimental-test-module-mocks','--test','test/baileys-thumbnail-argv.test.mjs']);
+console.log('PROVIDER_GATE_RESULT ' + JSON.stringify({ sha, results, mysqlOnly, excluded: ['live WhatsApp account','live-read API audit','production image'], releaseApproved: false }));
 if (results.some((r) => r.exit !== 0)) process.exitCode = 1;
