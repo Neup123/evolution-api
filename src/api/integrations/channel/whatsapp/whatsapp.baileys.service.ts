@@ -170,6 +170,7 @@ import makeWASocket, {
   GetCatalogOptions,
   getContentType,
   getDevice,
+  getInteractiveResponse,
   GroupMetadata,
   isJidBroadcast,
   isJidGroup,
@@ -213,7 +214,7 @@ import { PassThrough, Readable } from 'stream';
 import { v4 } from 'uuid';
 
 import { retryCacheOptions } from '../../../../utils/baileys-retry-cache';
-import { BaileysApiMethod, isBaileysApiMethod } from './baileys.methods';
+import { BAILEYS_VERSION, BaileysApiMethod, isBaileysApiMethod } from './baileys.methods';
 import { BaileysMessageProcessor } from './baileysMessage.processor';
 import { useVoiceCallsBaileys } from './voiceCalls/useVoiceCallsBaileys';
 
@@ -1201,7 +1202,7 @@ export class BaileysStartupService extends ChannelStartupService {
   private async createClient(number?: string, buildRevision = this.socketBuildRevision): Promise<WASocket> {
     const lifecycle = nativeLifecycleConfig(
       process.env.EVOLUTION_BAILEYS_NATIVE_LIFECYCLE,
-      process.env.EVOLUTION_BAILEYS_NATIVE_LIFECYCLE === 'true' ? require('baileys/package.json').version : '',
+      process.env.EVOLUTION_BAILEYS_NATIVE_LIFECYCLE === 'true' ? BAILEYS_VERSION : '',
     );
     if (buildRevision !== this.socketBuildRevision) throw new Error('Superseded WhatsApp socket build');
     await this.disposeClientForRebuild();
@@ -1813,7 +1814,7 @@ export class BaileysStartupService extends ChannelStartupService {
     },
 
     'messages.upsert': async (
-      { messages, type, requestId }: { messages: WAMessage[]; type: MessageUpsertType; requestId?: string },
+      { messages, type }: { messages: WAMessage[]; type: MessageUpsertType; requestId?: string },
       settings: any,
     ) => {
       try {
@@ -2207,9 +2208,8 @@ export class BaileysStartupService extends ChannelStartupService {
               messageRaw.key.remoteJid = messageRaw.key.remoteJidAlt;
             }
 
-            const normalizeInteractive = require('baileys').getInteractiveResponse;
             const interactiveResponse =
-              typeof normalizeInteractive === 'function' ? normalizeInteractive(received) : undefined;
+              typeof getInteractiveResponse === 'function' ? getInteractiveResponse(received) : undefined;
             const payload = {
               ...messageRaw,
               ...(publicationKind ? { statusKind: publicationKind, isGroupStatus: publicationKind === 'group' } : {}),
@@ -3094,7 +3094,7 @@ export class BaileysStartupService extends ChannelStartupService {
     if (messageId) option.messageId = messageId;
 
     if (message.interactive || message.list) {
-      if (process.env.EVOLUTION_NATIVE_INTERACTIVE !== 'true' || require('baileys/package.json').version !== '7.2.0')
+      if (process.env.EVOLUTION_NATIVE_INTERACTIVE !== 'true' || BAILEYS_VERSION !== '7.2.0')
         throw new BadRequestException('Native interactive is disabled');
       return this.sendBaileysMessage(sender, message, { ...option, linkPreview });
     }
@@ -3559,11 +3559,11 @@ export class BaileysStartupService extends ChannelStartupService {
       recipient,
       message,
       options,
-      process.env.EVOLUTION_NATIVE_STATUS === 'true' && require('baileys/package.json').version === '7.2.0',
+      process.env.EVOLUTION_NATIVE_STATUS === 'true' && BAILEYS_VERSION === '7.2.0',
     );
     const linked = isLinkedMedia(message);
     if (linked) {
-      if (process.env.EVOLUTION_NATIVE_LINKED_MEDIA !== 'true' || require('baileys/package.json').version !== '7.2.0')
+      if (process.env.EVOLUTION_NATIVE_LINKED_MEDIA !== 'true' || BAILEYS_VERSION !== '7.2.0')
         throw new BadRequestException('Experimental linked media disabled');
       if (!this.configService.get<Database>('DATABASE').SAVE_DATA.NEW_MESSAGE)
         throw new BadRequestException('Local message archive required for linked media');
@@ -3581,7 +3581,7 @@ export class BaileysStartupService extends ChannelStartupService {
     const newsletter = isJidNewsletter(recipient);
     let channelMutation = false;
     if (newsletter) {
-      if (process.env.EVOLUTION_NATIVE_NEWSLETTER !== 'true' || require('baileys/package.json').version !== '7.2.0')
+      if (process.env.EVOLUTION_NATIVE_NEWSLETTER !== 'true' || BAILEYS_VERSION !== '7.2.0')
         throw new BadRequestException('Experimental native channel sending disabled');
       validateNewsletterPublication(message, options);
       const metadata: any = await this.client.newsletterMetadata('jid', recipient);
@@ -5459,7 +5459,7 @@ export class BaileysStartupService extends ChannelStartupService {
         base64: buffer.toString('base64'),
         buffer: getBuffer ? buffer : null,
       };
-    } catch (error) {
+    } catch {
       this.logger.warn('Media download or conversion failed');
       throw new BadRequestException('Media download or conversion failed');
     }
@@ -6492,7 +6492,7 @@ export class BaileysStartupService extends ChannelStartupService {
   }
 
   public async shareSelectedGroupHistory(data: unknown) {
-    if (process.env.EVOLUTION_NATIVE_GROUP_HISTORY !== 'true' || require('baileys/package.json').version !== '7.2.0')
+    if (process.env.EVOLUTION_NATIVE_GROUP_HISTORY !== 'true' || BAILEYS_VERSION !== '7.2.0')
       throw new BadRequestException('Experimental group history disabled');
     const selection = validateHistorySelection(data);
     const socket = this.client;
@@ -6533,7 +6533,7 @@ export class BaileysStartupService extends ChannelStartupService {
       );
       await this.outboundSafety.sent(this.instanceId, safety.auditId);
       return this.serializeBaileysApiValue(result);
-    } catch (error) {
+    } catch {
       // No automatic resend: an accepted bundle might have been sent.
       await this.outboundSafety
         .uncertain(this.instanceId, safety.auditId)

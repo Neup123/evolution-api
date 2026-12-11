@@ -1,4 +1,6 @@
-export const BAILEYS_VERSION: string = require('baileys/package.json').version;
+import baileysPackage from 'baileys/package.json';
+
+export const BAILEYS_VERSION: string = baileysPackage.version;
 
 export const BAILEYS_METHOD_GROUPS = {
   communities: [

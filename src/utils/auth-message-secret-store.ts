@@ -23,7 +23,8 @@ export function messageSecretField(id: string): string {
   if (
     typeof id !== 'string' ||
     !id ||
-    /[\\/:<>"|?*\u0000-\u001f]/.test(id) ||
+    /[\\/:<>"|?*]/.test(id) ||
+    Array.from(id).some((character) => character.charCodeAt(0) < 32) ||
     id.split('_').length !== 3 ||
     id.split('_').some((part) => !part)
   ) {

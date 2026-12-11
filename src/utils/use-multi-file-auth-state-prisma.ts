@@ -77,15 +77,6 @@ async function deleteAuthKey(sessionId: string): Promise<any> {
   }
 }
 
-async function fileExists(file: string): Promise<any> {
-  try {
-    const stat = await fs.stat(file);
-    if (stat.isFile()) return true;
-  } catch {
-    return;
-  }
-}
-
 const logger = new Logger('useMultiFileAuthStatePrisma');
 
 export default async function useMultiFileAuthStatePrisma(

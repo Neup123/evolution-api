@@ -10,7 +10,8 @@ export class SettingsTemplateService {
   private validate(settings?: TemplateSettings) {
     if (
       settings?.mistakesGenerator &&
-      (!Number.isFinite(settings.mistakesGenerator.lettersPerMistake) || settings.mistakesGenerator.lettersPerMistake < 1)
+      (!Number.isFinite(settings.mistakesGenerator.lettersPerMistake) ||
+        settings.mistakesGenerator.lettersPerMistake < 1)
     )
       throw new BadRequestException('mistakesGenerator.lettersPerMistake must be at least 1.');
   }
