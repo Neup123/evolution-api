@@ -1,0 +1,11 @@
+{
+  "sha": "7fade1a69ef107b8d6e3a428569642eb293afdb0",
+  "application": "nzibj7m8i49s4bsv7e4tuupe",
+  "deployment": "7escyf3ktxovigzpxrjhvq9b",
+  "logs": "TEST_SOURCE {\"sha\":\"7fade1a69ef107b8d6e3a428569642eb293afdb0\",\"node\":\"v24.24.0\",\"lockSha256\":\"c3545b9556b51b96c546583150d8631761e76598f111d69c387e1e322dd344fa\"}\nSTEP {\"label\":\"postgres-init\",\"exit\":0,\"signal\":null,\"ms\":1171}\nSTEP {\"label\":\"postgres-start\",\"exit\":0,\"signal\":null,\"ms\":111}\nSTEP {\"label\":\"postgres-create\",\"exit\":0,\"signal\":null,\"ms\":41}\nSTEP {\"label\":\"prisma-generate\",\"exit\":0,\"signal\":null,\"ms\":2832}\nSTEP {\"label\":\"postgres-migrate\",\"exit\":0,\"signal\":null,\"ms\":1532}\nSTEP {\"label\":\"fixture-archive\",\"exit\":0,\"signal\":null,\"ms\":638}\nOUTPUT {\"label\":\"fixture-archive\",\"output\":\"\\n> evolution-api@5.5.7 test:archive\\n> tsx ./test/archive.test.ts\\n\\nArchive capture, encryption, policy, purge, tamper detection, and integrity tests passed.\\n\"}\nSTEP {\"label\":\"postgres-stop\",\"exit\":0,\"signal\":null,\"ms\":302}\nSYNTHETIC_RESULT {\"sha\":\"7fade1a69ef107b8d6e3a428569642eb293afdb0\",\"results\":[{\"label\":\"postgres-init\",\"exit\":0,\"signal\":null,\"ms\":1171},{\"label\":\"postgres-start\",\"exit\":0,\"signal\":null,\"ms\":111},{\"label\":\"postgres-create\",\"exit\":0,\"signal\":null,\"ms\":41},{\"label\":\"prisma-generate\",\"exit\":0,\"signal\":null,\"ms\":2832},{\"label\":\"postgres-migrate\",\"exit\":0,\"signal\":null,\"ms\":1532},{\"label\":\"fixture-archive\",\"exit\":0,\"signal\":null,\"ms\":638},{\"label\":\"postgres-stop\",\"exit\":0,\"signal\":null,\"ms\":302}],\"mode\":\"archive-only\",\"releaseApproved\":false,\"unverified\":[\"actual WhatsApp pairing, delivery, reconnect and device rendering\",\"hardware VoIP\",\"MySQL actual migration\",\"dependency security advisory fixtures and audit exceptions\",\"live-read audit requiring connected instance\"]}\nARCHIVE_RETEST_EXIT=0",
+  "registryVersions": {
+    "fastXmlParser4": "4.5.7",
+    "fastXmlParser5": "5.12.1",
+    "proxyAddr": "2.0.8"
+  }
+}
