@@ -110,6 +110,7 @@ import { createId as cuid } from '@paralleldrive/cuid2';
 import { Instance, Prisma } from '@prisma/client';
 import { createJid } from '@utils/createJid';
 import { makeProxyAgent, makeProxyAgentUndici } from '@utils/makeProxyAgent';
+import { DELIVERY_UNKNOWN, DeliveryUnknownError, NativeSendGate, nativeMediaIdleTimeout, queryFailureCode, SendBusyError } from '@utils/native-send-gate';
 import { getOnWhatsappCache, saveOnWhatsappCache } from '@utils/onWhatsappCache';
 import { status } from '@utils/renderStatus';
 import { sendTelemetry } from '@utils/sendTelemetry';
@@ -308,31 +309,25 @@ export class BaileysStartupService extends ChannelStartupService {
     return this.stateConnection;
   }
 
-  // A stuck Baileys per-account key mutex must not park API send requests forever.
-  // This bounds the caller's wait; it does not cancel an operation already inside Baileys.
-  private async withSendTimeout<T>(operation: () => Promise<T>): Promise<T> {
+  private readonly nativeSendGate = new NativeSendGate();
+
+  private sendDeadlineMs(): number {
     const parsed = Number(process.env.EVOLUTION_SEND_TIMEOUT_MS);
-    const timeoutMs = Number.isFinite(parsed) && parsed > 0 ? parsed : 60_000;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      return await Promise.race([
-        operation(),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error(`WhatsApp send timed out after ${timeoutMs}ms`)), timeoutMs);
-          timer.unref?.();
-        }),
-      ]);
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 60_000;
+  }
+
+  private async withSendTimeout<T>(operation: () => Promise<T>): Promise<T> {
+    return this.nativeSendGate.run(operation, this.sendDeadlineMs());
   }
 
   private sendBaileysMessage(...args: Parameters<WASocket['sendMessage']>) {
-    return this.withSendTimeout(() => this.client.sendMessage(...args));
+    const socket = this.client;
+    return this.withSendTimeout(() => socket.sendMessage(...args));
   }
 
   private relayBaileysMessage(...args: Parameters<WASocket['relayMessage']>) {
-    return this.withSendTimeout(() => this.client.relayMessage(...args));
+    const socket = this.client;
+    return this.withSendTimeout(() => socket.relayMessage(...args));
   }
 
   public async logoutInstance() {
@@ -3123,9 +3118,9 @@ export class BaileysStartupService extends ChannelStartupService {
 
       if (batches.length === 0) return firstMessage;
 
-      await Promise.allSettled(
-        batches.map(async (batch) => {
-          const messageSent = await this.sendBaileysMessage(
+      for (const batch of batches) {
+        try {
+          await this.sendBaileysMessage(
             sender,
             message['status'].content as unknown as AnyMessageContent,
             {
@@ -3136,9 +3131,11 @@ export class BaileysStartupService extends ChannelStartupService {
             } as unknown as MiscMessageGenerationOptions,
           );
 
-          return messageSent;
-        }),
-      );
+        } catch {
+          // Earlier batches may already have reached WhatsApp. Never replay the parent.
+          throw new DeliveryUnknownError();
+        }
+      }
 
       return firstMessage;
     }
@@ -3438,11 +3435,14 @@ export class BaileysStartupService extends ChannelStartupService {
     } catch (error) {
       if (!deliveryRecorded) {
         try {
-          await this.outboundSafety.failed(this.instanceId, safety.auditId, error?.message ?? error?.toString());
+          if (error instanceof DeliveryUnknownError) await this.outboundSafety.uncertain(this.instanceId, safety.auditId);
+          else await this.outboundSafety.failed(this.instanceId, safety.auditId, error?.message ?? error?.toString());
         } catch (auditError) {
           this.logger.warn(['Could not update failed outbound delivery audit', auditError?.message]);
         }
       }
+      if (error instanceof DeliveryUnknownError) throw new BadRequestException({ code: DELIVERY_UNKNOWN, message: error.message, retryable: false });
+      if (error instanceof SendBusyError) throw new TooManyRequestsException({ code: error.code, retryAfterSeconds: 1, message: error.message });
       this.logger.error(error);
       throw new BadRequestException(error.toString());
     }
@@ -3493,7 +3493,8 @@ export class BaileysStartupService extends ChannelStartupService {
     } catch (error) {
       if (!delivered) {
         try {
-          await this.outboundSafety.failed(this.instanceId, safety.auditId, error?.message ?? error?.toString());
+          if (error instanceof DeliveryUnknownError) await this.outboundSafety.uncertain(this.instanceId, safety.auditId);
+          else await this.outboundSafety.failed(this.instanceId, safety.auditId, error?.message ?? error?.toString());
         } catch (auditError) {
           this.logger.warn(['Could not update failed raw Baileys delivery audit', auditError?.message]);
         }
@@ -3704,7 +3705,7 @@ export class BaileysStartupService extends ChannelStartupService {
           await this.outboundMessageQueue.fail(
             queued.id,
             error?.message ?? error?.toString() ?? 'Queue send failed',
-            safetyError?.code ?? 'delivery_failed',
+            (Array.isArray(error?.message) && error.message[0]?.code === DELIVERY_UNKNOWN) ? DELIVERY_UNKNOWN : safetyError?.code ?? 'delivery_failed',
           );
           this.logger.error([`Outbound queue item ${queued.id} failed`, error?.message ?? error]);
         }
@@ -3860,7 +3861,7 @@ export class BaileysStartupService extends ChannelStartupService {
         {
           [type]: mediaInput,
         } as any,
-        { upload: this.client.waUploadToServer },
+        { upload: this.client.waUploadToServer, mediaUploadTimeoutMs: nativeMediaIdleTimeout(this.sendDeadlineMs()) } as any,
       );
 
       const mediaType = mediaMessage.mediatype + 'Message';
@@ -6422,6 +6423,10 @@ export class BaileysStartupService extends ChannelStartupService {
       return response;
     } catch (error) {
       if (error && typeof error === 'object' && (error as any).status === 429) throw error;
+      if (error instanceof DeliveryUnknownError) throw new BadRequestException({ code: DELIVERY_UNKNOWN, message: error.message, retryable: false });
+      if (error instanceof SendBusyError) throw new TooManyRequestsException({ code: error.code, retryAfterSeconds: 1, message: error.message });
+      const queryCode = queryFailureCode(error);
+      if (queryCode) throw new BadRequestException({ code: queryCode, method, retryable: false, message: 'WhatsApp query did not complete successfully; verify the operation before retrying.' });
       const message = error instanceof Error ? error.message : String(error);
       const isConnectionFailure = /connection closed|timed? ?out|socket|disconnected/i.test(message);
       const methodMetadata = BAILEYS_METHOD_METADATA[method] as unknown as { parameters?: { name: string }[] };
