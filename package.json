@@ -31,6 +31,7 @@
     "audit:chat-docs": "node scripts/audit-chat-openapi.mjs",
     "audit:live-reads": "node scripts/audit-live-read-methods.mjs",
     "postinstall": "node scripts/patch-baileys-versioned.mjs",
+    "test:baileys-status-ack": "node --test test/baileys-status-ack.test.mjs",
     "prepare:baileys-stable": "node scripts/prepare-baileys-stable.mjs --prepare-candidate",
     "test:baileys-stable-preparation": "node --test test/baileys-stable-preparation.test.mjs",
     "commit": "cz",
