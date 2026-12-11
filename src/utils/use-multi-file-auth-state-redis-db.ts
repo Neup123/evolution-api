@@ -1,7 +1,7 @@
 import { CacheService } from '@api/services/cache.service';
 import { Logger } from '@config/logger.config';
 import { createMessageSecretStore, MESSAGE_SECRET_CATEGORY } from '@utils/auth-message-secret-store';
-import { boundedAuthOperations, serializeAuthWrites } from '@utils/auth-state-durability';
+import { boundedAuthOperations, requireValidCredentials, serializeAuthWrites } from '@utils/auth-state-durability';
 import { AuthenticationCreds, AuthenticationState, initAuthCreds, proto, SignalDataTypeMap } from 'baileys';
 
 export async function useMultiFileAuthStateRedisDb(
@@ -35,7 +35,8 @@ export async function useMultiFileAuthStateRedisDb(
     }
   }
 
-  const creds: AuthenticationCreds = (await readData('creds')) || initAuthCreds();
+  const storedCreds = await readData('creds');
+  const creds: AuthenticationCreds = storedCreds === null ? initAuthCreds() : requireValidCredentials(storedCreds);
 
   return {
     state: {
