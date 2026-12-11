@@ -1,7 +1,8 @@
 FROM node:24-bookworm
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends postgresql postgresql-client && rm -rf /var/lib/apt/lists/*
+ARG SOURCE_REVISION
 WORKDIR /work
-COPY . .
+RUN test -n "$SOURCE_REVISION" && git clone --quiet https://github.com/Neup123/evolution-api.git . && git checkout --quiet "$SOURCE_REVISION"
 RUN npm ci --no-audit --no-fund && chown -R node:node /work
 USER node
 CMD ["sh","-c","node scripts/verify-baileys-synthetic-container.mjs --disposable-container; code=$?; echo SYNTHETIC_PROCESS_EXIT=$code; sleep 900; exit $code"]
