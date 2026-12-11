@@ -65,5 +65,6 @@ try{
 } finally {
   if(started)step('postgres-stop',pgTool('pg_ctl'),['-D',pg,'-m','fast','-w','stop']);
   fs.rmSync(tmp,{recursive:true,force:true});
+  if(results.some(result=>result.exit!==0))process.exitCode=1;
   console.log('SYNTHETIC_RESULT '+JSON.stringify({sha,results,releaseApproved:false,unverified:['actual WhatsApp pairing, delivery, reconnect and device rendering','hardware VoIP','MySQL actual migration','dependency security advisory fixtures and audit exceptions','live-read audit requiring connected instance']}));
 }
