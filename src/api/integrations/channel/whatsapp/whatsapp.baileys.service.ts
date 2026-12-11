@@ -109,6 +109,7 @@ import { Boom } from '@hapi/boom';
 import { createId as cuid } from '@paralleldrive/cuid2';
 import { Instance, Prisma } from '@prisma/client';
 import { createJid } from '@utils/createJid';
+import { CallOfferDeduplicator, callReplyRecipient } from '@utils/call-event-context';
 import { makeProxyAgent, makeProxyAgentUndici } from '@utils/makeProxyAgent';
 import { getOnWhatsappCache, saveOnWhatsappCache } from '@utils/onWhatsappCache';
 import { status } from '@utils/renderStatus';
@@ -293,6 +294,7 @@ export class BaileysStartupService extends ChannelStartupService {
   private endSession = false;
   private logBaileys = this.configService.get<Log>('LOG').BAILEYS;
   private eventProcessingQueue: Promise<void> = Promise.resolve();
+  private readonly callOffers = new CallOfferDeduplicator();
   private outboundQueueTimer?: NodeJS.Timeout;
   private outboundQueueProcessing = false;
 
@@ -1289,13 +1291,11 @@ export class BaileysStartupService extends ChannelStartupService {
     this.eventHandler();
 
     this.client.ws.on('CB:call', (packet) => {
-      console.log('CB:call', packet);
       const payload = { event: 'CB:call', packet: packet };
       this.sendDataWebhook(Events.CALL, payload, true, ['websocket']);
     });
 
     this.client.ws.on('CB:ack,class:call', (packet) => {
-      console.log('CB:ack,class:call', packet);
       const payload = { event: 'CB:ack,class:call', packet: packet };
       this.sendDataWebhook(Events.CALL, payload, true, ['websocket']);
     });
@@ -2654,22 +2654,28 @@ export class BaileysStartupService extends ChannelStartupService {
               const settings = await this.findSettings();
 
               if (events.call) {
-                const call = events.call[0];
-
-                if (settings?.rejectCall && call.status == 'offer') {
-                  this.client.rejectCall(call.id, call.from);
-                }
-
-                if (settings?.msgCall?.trim().length > 0 && call.status == 'offer') {
-                  if (call.from.endsWith('@lid')) {
-                    call.from = await this.client.signalRepository.lidMapping.getPNForLID(call.from as string);
+                for (const call of events.call) {
+                  if (socket !== this.client || this.endSession) break;
+                  // Preserve the original event, including stable Baileys group/caller metadata.
+                  await this.sendDataWebhook(Events.CALL, { ...call });
+                  if (!this.callOffers.take(call)) continue;
+                  if (settings?.rejectCall) {
+                    try {
+                      await socket.rejectCall(call.id, call.from);
+                    } catch {
+                      this.logger.warn('WhatsApp call rejection failed');
+                    }
                   }
-                  const msg = await this.sendBaileysMessage(call.from, { text: settings.msgCall });
-
-                  this.client.ev.emit('messages.upsert', { messages: [msg], type: 'notify' });
+                  const recipient = callReplyRecipient(call);
+                  if (recipient && settings?.msgCall?.trim() && socket === this.client && !this.endSession) {
+                    try {
+                      // Use the ordinary text route (safety policy, queue and archive).
+                      await this.textMessage({ number: recipient, text: settings.msgCall });
+                    } catch {
+                      this.logger.warn('WhatsApp call auto-reply failed or was blocked');
+                    }
+                  }
                 }
-
-                this.sendDataWebhook(Events.CALL, call);
               }
 
               if (events['creds.update']) {
