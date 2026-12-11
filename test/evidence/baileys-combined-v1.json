@@ -1,0 +1,769 @@
+{
+  "deployment": "xyby2v5usncy4wpvo9yrxpzc",
+  "application": "j5p1rnekuk1vq543x07ybfz7",
+  "runnerCommit": "780e52d590a86e61ce1c25d7f1c83fa186ea1409",
+  "node": "24.24.0",
+  "resolved": {
+    "baileys": "7.2.0",
+    "libsignal": "7.0.1",
+    "baileys-core": "0.6.1",
+    "protococktail": "3.1058029178.0"
+  },
+  "plan": {
+    "baseline": "a2864d2e52e8f434084dcee0c9f869382c53bc33",
+    "heads": [
+      {
+        "pr": 90,
+        "sha": "df3ea5234e79b34187e4e34cbc2484991f02a66c",
+        "base": "main"
+      },
+      {
+        "pr": 89,
+        "sha": "75ab4f3487d2339dbd3d22ead92a1c87ca083d81",
+        "base": "main"
+      },
+      {
+        "pr": 91,
+        "sha": "da0093f28f76ca2c3b5698ac9465a0efae237f12",
+        "base": "main"
+      },
+      {
+        "pr": 92,
+        "sha": "dda249e55163d5b57d64def895cc5fca75aa829c",
+        "base": "main"
+      },
+      {
+        "pr": 93,
+        "sha": "7be005f78c144e5e2e374e57d7432f92d33478c0",
+        "base": "main"
+      },
+      {
+        "pr": 94,
+        "sha": "4ff3ff7667a3d9f1be232ad521df7f3921189952",
+        "base": "main"
+      },
+      {
+        "pr": 95,
+        "sha": "b50fd8dcbf5b7f732d30e9400d514d73adebd1bd",
+        "base": "fix/73-archive-message-key-resolution"
+      },
+      {
+        "pr": 98,
+        "sha": "1c526e6f32e6ced083700ab887564f453e3c9af0",
+        "base": "fix/73-archive-message-key-resolution"
+      },
+      {
+        "pr": 103,
+        "sha": "86d23318c1d0f0933d636491ecd544887e81a9ef",
+        "base": "feat/74-message-secret-key-storage"
+      },
+      {
+        "pr": 104,
+        "sha": "dac8b9ecea48bebb3f08df5f1cf76f36511cbbac",
+        "base": "main"
+      },
+      {
+        "pr": 96,
+        "sha": "96eca4b42706768a4dd6e282967555ab967f2904",
+        "base": "fix/66-local-wa-version-resolver"
+      },
+      {
+        "pr": 97,
+        "sha": "879c026ee85a26d4a64cba9e2d31c2a6cbdca254",
+        "base": "main"
+      },
+      {
+        "pr": 99,
+        "sha": "7c8810c4474d8c2e26c8b09585fcaf08a991c2e8",
+        "base": "main"
+      },
+      {
+        "pr": 100,
+        "sha": "c5f4c65112b751b6d4ed74196d041b93573496d9",
+        "base": "main"
+      },
+      {
+        "pr": 101,
+        "sha": "6b9f7701faad6de871677378331539fe00d7add5",
+        "base": "main"
+      },
+      {
+        "pr": 102,
+        "sha": "ec4365e9142d4b752f3a7606a2adceda2f1a9e12",
+        "base": "main"
+      },
+      {
+        "pr": 105,
+        "sha": "f796135dc523391a2b732765978fd818cb125e01",
+        "base": "main"
+      },
+      {
+        "pr": 106,
+        "sha": "bd716bfe46878ba1b954308c95c115cc1f2c29a7",
+        "base": "main"
+      },
+      {
+        "pr": 107,
+        "sha": "8252bcdcc58858616940817f2f108380b36b8b8c",
+        "base": "main"
+      },
+      {
+        "pr": 108,
+        "sha": "89239e550443dc11c1ca2f2d0c1aced5600b6abc",
+        "base": "main"
+      },
+      {
+        "pr": 109,
+        "sha": "6f918d5e0c6d477f8a86c9af14935bb179b6857c",
+        "base": "main"
+      },
+      {
+        "pr": 110,
+        "sha": "817dffa80573691454cc0e0a4e291797fc320a35",
+        "base": "main"
+      },
+      {
+        "pr": 111,
+        "sha": "f58007622f99bebfc41770b2c8e5164498b2d7e3",
+        "base": "main"
+      },
+      {
+        "pr": 112,
+        "sha": "74779bff5fd5be07304ef16be1fba2734305358b",
+        "base": "main"
+      },
+      {
+        "pr": 113,
+        "sha": "77061313ee2fffbdcb37bdef8b283690f994115f",
+        "base": "main"
+      },
+      {
+        "pr": 114,
+        "sha": "3f13fe7c2360efe6024457e67a2f6f350b3a0de6",
+        "base": "main"
+      }
+    ]
+  },
+  "results": [
+    {
+      "label": "clone",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "fetch-draft-heads",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "baseline",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "merge-pr-90",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "merge-pr-89",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "merge-pr-91",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "merge-pr-92",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "merge-pr-93",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "merge-pr-94",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "merge-pr-95",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "merge-pr-98",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "merge-pr-103",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "merge-pr-104",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "merge-pr-96",
+      "exit": 1,
+      "signal": null
+    },
+    {
+      "label": "conflicts-pr-96",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "abort-pr-96",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "merge-pr-97",
+      "exit": 1,
+      "signal": null
+    },
+    {
+      "label": "conflicts-pr-97",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "abort-pr-97",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "merge-pr-99",
+      "exit": 1,
+      "signal": null
+    },
+    {
+      "label": "conflicts-pr-99",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "abort-pr-99",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "merge-pr-100",
+      "exit": 1,
+      "signal": null
+    },
+    {
+      "label": "conflicts-pr-100",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "abort-pr-100",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "merge-pr-101",
+      "exit": 1,
+      "signal": null
+    },
+    {
+      "label": "conflicts-pr-101",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "abort-pr-101",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "merge-pr-102",
+      "exit": 1,
+      "signal": null
+    },
+    {
+      "label": "conflicts-pr-102",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "abort-pr-102",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "merge-pr-105",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "merge-pr-106",
+      "exit": 1,
+      "signal": null
+    },
+    {
+      "label": "conflicts-pr-106",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "abort-pr-106",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "merge-pr-107",
+      "exit": 1,
+      "signal": null
+    },
+    {
+      "label": "conflicts-pr-107",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "abort-pr-107",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "merge-pr-108",
+      "exit": 1,
+      "signal": null
+    },
+    {
+      "label": "conflicts-pr-108",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "abort-pr-108",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "merge-pr-109",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "merge-pr-110",
+      "exit": 1,
+      "signal": null
+    },
+    {
+      "label": "conflicts-pr-110",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "abort-pr-110",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "merge-pr-111",
+      "exit": 1,
+      "signal": null
+    },
+    {
+      "label": "conflicts-pr-111",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "abort-pr-111",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "merge-pr-112",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "merge-pr-113",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "merge-pr-114",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "combined-head",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "worktree-pr-90",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "remove-worktree-pr-90",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "worktree-pr-89",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "remove-worktree-pr-89",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "worktree-pr-91",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "remove-worktree-pr-91",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "worktree-pr-92",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "remove-worktree-pr-92",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "worktree-pr-93",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "remove-worktree-pr-93",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "worktree-pr-94",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "remove-worktree-pr-94",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "worktree-pr-95",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "remove-worktree-pr-95",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "worktree-pr-98",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "fixture-pr-98-archive-media-recovery.test.ts",
+      "exit": 1,
+      "signal": null
+    },
+    {
+      "label": "remove-worktree-pr-98",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "worktree-pr-103",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "fixture-pr-103-auth-state-durability.test.ts",
+      "exit": 1,
+      "signal": null
+    },
+    {
+      "label": "remove-worktree-pr-103",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "worktree-pr-104",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "remove-worktree-pr-104",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "worktree-pr-96",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "fixture-pr-96-baileys-stable-preparation.test.mjs",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "remove-worktree-pr-96",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "worktree-pr-97",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "fixture-pr-97-call-event-context.test.ts",
+      "exit": 1,
+      "signal": null
+    },
+    {
+      "label": "remove-worktree-pr-97",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "worktree-pr-99",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "fixture-pr-99-native-send-gate.test.ts",
+      "exit": 1,
+      "signal": null
+    },
+    {
+      "label": "remove-worktree-pr-99",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "worktree-pr-100",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "fixture-pr-100-native-socket-lifecycle.test.ts",
+      "exit": 1,
+      "signal": null
+    },
+    {
+      "label": "remove-worktree-pr-100",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "worktree-pr-101",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "fixture-pr-101-app-state-cache-delta.test.ts",
+      "exit": 1,
+      "signal": null
+    },
+    {
+      "label": "remove-worktree-pr-101",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "worktree-pr-102",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "fixture-pr-102-inbound-replay-guard.test.ts",
+      "exit": 1,
+      "signal": null
+    },
+    {
+      "label": "remove-worktree-pr-102",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "worktree-pr-105",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "fixture-pr-105-baileys-retry-cache.test.ts",
+      "exit": 1,
+      "signal": null
+    },
+    {
+      "label": "remove-worktree-pr-105",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "worktree-pr-106",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "fixture-pr-106-baileys-status.test.ts",
+      "exit": 1,
+      "signal": null
+    },
+    {
+      "label": "remove-worktree-pr-106",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "worktree-pr-107",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "fixture-pr-107-native-interactive.test.ts",
+      "exit": 1,
+      "signal": null
+    },
+    {
+      "label": "remove-worktree-pr-107",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "worktree-pr-108",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "fixture-pr-108-group-history-selection.test.ts",
+      "exit": 1,
+      "signal": null
+    },
+    {
+      "label": "remove-worktree-pr-108",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "worktree-pr-109",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "fixture-pr-109-optional-voip.test.ts",
+      "exit": 1,
+      "signal": null
+    },
+    {
+      "label": "remove-worktree-pr-109",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "worktree-pr-110",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "fixture-pr-110-linked-media.test.ts",
+      "exit": 1,
+      "signal": null
+    },
+    {
+      "label": "remove-worktree-pr-110",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "worktree-pr-111",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "fixture-pr-111-newsletter-send.test.ts",
+      "exit": 1,
+      "signal": null
+    },
+    {
+      "label": "remove-worktree-pr-111",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "worktree-pr-112",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "remove-worktree-pr-112",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "worktree-pr-113",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "remove-worktree-pr-113",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "worktree-pr-114",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "remove-worktree-pr-114",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "stable-worktree",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "stable-registry-version",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "stable-lock-resolution",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "stable-npm-ci",
+      "exit": 0,
+      "signal": null
+    }
+  ],
+  "limitations": [
+    "14 TypeScript fixture executions failed before assertions: CommonJS/ESM loader mismatch.",
+    "11 merges conflicted and were aborted; partial merge tree was not built.",
+    "Successful npm ci tested PR 96 only."
+  ]
+}
