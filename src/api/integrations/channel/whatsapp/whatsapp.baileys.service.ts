@@ -125,6 +125,7 @@ import {
   validateOutboundIdentifier,
 } from '@utils/whatsappIdentity';
 import axios from 'axios';
+import { retryCacheOptions } from '../../../../utils/baileys-retry-cache';
 import makeWASocket, {
   AnyMessageContent,
   bindWaitForEvent,
@@ -1201,6 +1202,7 @@ export class BaileysStartupService extends ChannelStartupService {
         keys: makeCacheableSignalKeyStore(this.instance.authState.state.keys, P({ level: 'error' }) as any),
       },
       msgRetryCounterCache: this.msgRetryCounterCache,
+      ...{ recentMessageCache: retryCacheOptions() },
       generateHighQualityLinkPreview: true,
       getMessage: async (key) => (await this.getMessage(key)) as Promise<proto.IMessage>,
       ...browserOptions,
