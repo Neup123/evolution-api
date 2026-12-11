@@ -125,6 +125,7 @@ import {
   validateOutboundIdentifier,
 } from '@utils/whatsappIdentity';
 import axios from 'axios';
+import { nativeButtons, nativeList } from '../../../../utils/native-interactive';
 import makeWASocket, {
   AnyMessageContent,
   bindWaitForEvent,
@@ -2143,7 +2144,9 @@ export class BaileysStartupService extends ChannelStartupService {
           }
           console.log(messageRaw);
 
-          this.sendDataWebhook(Events.MESSAGES_UPSERT, messageRaw);
+          const normalizeInteractive = require('baileys').getInteractiveResponse;
+          const interactiveResponse = typeof normalizeInteractive === 'function' ? normalizeInteractive(received) : undefined;
+          this.sendDataWebhook(Events.MESSAGES_UPSERT, interactiveResponse ? { ...messageRaw, interactiveResponse } : messageRaw);
 
           await chatbotController.emit({
             instance: { instanceName: this.instance.name, instanceId: this.instanceId },
@@ -3015,6 +3018,11 @@ export class BaileysStartupService extends ChannelStartupService {
 
     // Do not generate messageId here. Use it only when supplied by the caller; generating it here prevents WhatsApp from identifying the source.
     if (messageId) option.messageId = messageId;
+
+    if (message.interactive || message.list) {
+      if (process.env.EVOLUTION_NATIVE_INTERACTIVE !== 'true' || require('baileys/package.json').version !== '7.2.0') throw new BadRequestException('Native interactive is disabled');
+      return this.sendBaileysMessage(sender, message, { ...option, linkPreview });
+    }
 
     if (message['viewOnceMessage']) {
       const m = generateWAMessageFromContent(sender, message, {
@@ -4393,6 +4401,10 @@ export class BaileysStartupService extends ChannelStartupService {
   ]);
 
   public async buttonMessage(data: SendButtonsDto) {
+    if (process.env.EVOLUTION_NATIVE_INTERACTIVE === 'true') {
+      const message = nativeButtons(data);
+      return this.sendMessageWithTyping(data.number, message, { delay: data.delay, presence: 'composing', quoted: data.quoted, mentioned: data.mentioned, mentionsEveryOne: data.mentionsEveryOne, settingsTemplateId: data.settingsTemplateId });
+    }
     if (data.buttons.length === 0) {
       throw new BadRequestException('At least one button is required');
     }
@@ -4519,6 +4531,10 @@ export class BaileysStartupService extends ChannelStartupService {
   }
 
   public async listMessage(data: SendListDto) {
+    if (process.env.EVOLUTION_NATIVE_INTERACTIVE === 'true') {
+      const message = nativeList(data);
+      return this.sendMessageWithTyping(data.number, message, { delay: data.delay, presence: 'composing', quoted: data.quoted, mentioned: data.mentioned, mentionsEveryOne: data.mentionsEveryOne, settingsTemplateId: data.settingsTemplateId });
+    }
     return await this.sendMessageWithTyping(
       data.number,
       {
