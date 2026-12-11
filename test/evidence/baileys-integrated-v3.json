@@ -1,0 +1,348 @@
+{
+  "sha": "73487818cd096c0bae6c29ee4581b56cd1be70e4",
+  "lockHash": "c3545b9556b51b96c546583150d8631761e76598f111d69c387e1e322dd344fa",
+  "node": "v24.24.0",
+  "results": [
+    {
+      "label": "commit",
+      "exit": 0,
+      "signal": null,
+      "ms": 5
+    },
+    {
+      "label": "npm-ci",
+      "exit": 0,
+      "signal": null,
+      "ms": 23070
+    },
+    {
+      "label": "audit",
+      "exit": 1,
+      "signal": null,
+      "ms": 11669
+    },
+    {
+      "label": "prisma-generate",
+      "exit": 0,
+      "signal": null,
+      "ms": 1611
+    },
+    {
+      "label": "postgres-init",
+      "exit": 0,
+      "signal": null,
+      "ms": 1229
+    },
+    {
+      "label": "postgres-start",
+      "exit": 0,
+      "signal": null,
+      "ms": 108
+    },
+    {
+      "label": "postgres-create",
+      "exit": 0,
+      "signal": null,
+      "ms": 76
+    },
+    {
+      "label": "postgres-migrate",
+      "exit": 0,
+      "signal": null,
+      "ms": 1844
+    },
+    {
+      "label": "fixture-app-state-cache-delta.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 361
+    },
+    {
+      "label": "fixture-archive-media-recovery.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 307
+    },
+    {
+      "label": "fixture-archive-message-key-resolution.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 310
+    },
+    {
+      "label": "fixture-archive.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 696
+    },
+    {
+      "label": "fixture-auth-message-secret-store.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 316
+    },
+    {
+      "label": "fixture-auth-state-durability.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 316
+    },
+    {
+      "label": "fixture-baileys-retry-cache.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 318
+    },
+    {
+      "label": "fixture-baileys-stable-preparation.test.mjs",
+      "exit": 0,
+      "signal": null,
+      "ms": 99
+    },
+    {
+      "label": "fixture-baileys-status-ack.test.mjs",
+      "exit": 0,
+      "signal": null,
+      "ms": 96
+    },
+    {
+      "label": "fixture-baileys-status.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 338
+    },
+    {
+      "label": "fixture-call-event-context.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 320
+    },
+    {
+      "label": "fixture-connection-recovery.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 3540
+    },
+    {
+      "label": "fixture-direct-receipt-evidence.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 304
+    },
+    {
+      "label": "fixture-disconnection-fields.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 2011
+    },
+    {
+      "label": "fixture-group-history-selection.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 315
+    },
+    {
+      "label": "fixture-inbound-replay-guard.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 300
+    },
+    {
+      "label": "fixture-linked-media.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 313
+    },
+    {
+      "label": "fixture-local-read.test.ts",
+      "exit": 1,
+      "signal": null,
+      "ms": 349
+    },
+    {
+      "label": "fixture-log-redaction.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 444
+    },
+    {
+      "label": "fixture-media-gif-options.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 304
+    },
+    {
+      "label": "fixture-message-archive.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 296
+    },
+    {
+      "label": "fixture-message-key.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 293
+    },
+    {
+      "label": "fixture-mistakes-generator.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 296
+    },
+    {
+      "label": "fixture-native-interactive.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 327
+    },
+    {
+      "label": "fixture-native-send-gate.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 297
+    },
+    {
+      "label": "fixture-native-socket-lifecycle.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 307
+    },
+    {
+      "label": "fixture-newsletter-send.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 300
+    },
+    {
+      "label": "fixture-optional-voip.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 316
+    },
+    {
+      "label": "fixture-outbound-message-queue.postgres.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 472
+    },
+    {
+      "label": "fixture-outbound-message-queue.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 361
+    },
+    {
+      "label": "fixture-outbound-safety.postgres.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 495
+    },
+    {
+      "label": "fixture-outbound-safety.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 315
+    },
+    {
+      "label": "fixture-review-surfaces.test.ts",
+      "exit": 1,
+      "signal": null,
+      "ms": 283
+    },
+    {
+      "label": "fixture-settings-template-hierarchy.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 279
+    },
+    {
+      "label": "fixture-socket-watchdog.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 1845
+    },
+    {
+      "label": "fixture-upstream-release-watch.test.mjs",
+      "exit": 0,
+      "signal": null,
+      "ms": 103
+    },
+    {
+      "label": "fixture-wa-web-version.test.ts",
+      "exit": 0,
+      "signal": null,
+      "ms": 391
+    },
+    {
+      "label": "typecheck-and-build",
+      "exit": 0,
+      "signal": null,
+      "ms": 14255
+    },
+    {
+      "label": "lint",
+      "exit": 1,
+      "signal": null,
+      "ms": 9074
+    },
+    {
+      "label": "generate-contracts",
+      "exit": 0,
+      "signal": null,
+      "ms": 7556
+    },
+    {
+      "label": "postgres-backup",
+      "exit": 0,
+      "signal": null,
+      "ms": 128
+    },
+    {
+      "label": "postgres-create-restore",
+      "exit": 0,
+      "signal": null,
+      "ms": 43
+    },
+    {
+      "label": "postgres-restore",
+      "exit": 0,
+      "signal": null,
+      "ms": 423
+    },
+    {
+      "label": "postgres-restore-check",
+      "exit": 0,
+      "signal": null,
+      "ms": 8
+    },
+    {
+      "label": "mysql-generate",
+      "exit": 0,
+      "signal": null,
+      "ms": 1812
+    },
+    {
+      "label": "mysql-typecheck",
+      "exit": 2,
+      "signal": null,
+      "ms": 5812
+    },
+    {
+      "label": "postgres-stop",
+      "exit": 0,
+      "signal": null,
+      "ms": 703
+    }
+  ],
+  "unverified": [
+    "actual WhatsApp pairing and delivery",
+    "phone rendering",
+    "real account reconnect",
+    "native VoIP hardware and media",
+    "MySQL actual migration",
+    "n8n end-to-end",
+    "RC14 installed ACK artifact test"
+  ],
+  "contractFingerprint": "5d8a0d95ca2d530cbe010f552bb7aa79bb7e4c9148aaeab00de2eed44d9f1ed2",
+  "postgresRestoredCount": 70
+}
