@@ -125,6 +125,7 @@ import {
   validateOutboundIdentifier,
 } from '@utils/whatsappIdentity';
 import axios from 'axios';
+import { newsletterMutationKey, canonicalNewsletterKey, validateNewsletterPublication } from '../../../../utils/newsletter-send';
 import makeWASocket, {
   AnyMessageContent,
   bindWaitForEvent,
@@ -3465,6 +3466,23 @@ export class BaileysStartupService extends ChannelStartupService {
   private async sendRawBaileysMessageWithSafety(sender: string, message: AnyMessageContent, options?: any) {
     if (typeof sender !== 'string' || sender.length === 0) throw new BadRequestException('A recipient JID is required');
     const recipient = sender.toLowerCase();
+    const newsletter = isJidNewsletter(recipient);
+    let channelMutation = false;
+    if(newsletter){
+      if(process.env.EVOLUTION_NATIVE_NEWSLETTER !== 'true' || require('baileys/package.json').version !== '7.2.0') throw new BadRequestException('Experimental native channel sending disabled');
+      validateNewsletterPublication(message,options);
+      const metadata:any=await this.client.newsletterMetadata('jid',recipient);
+      const role=metadata?.viewer_metadata?.role;
+      const self=[this.client.user?.id,(this.client.user as any)?.lid].filter(Boolean).map(jidNormalizedUser);
+      if(metadata?.id!==recipient || (!['OWNER','ADMIN'].includes(role) && !(metadata.owner && self.includes(jidNormalizedUser(metadata.owner)))))throw new BadRequestException('Channel publishing authority could not be verified');
+      const mutation=newsletterMutationKey(recipient,message);
+      if(mutation){
+        const row=await this.prismaRepository.message.findUnique({where:{instanceId_waMessageId:{instanceId:this.instanceId,waMessageId:mutation.id}}});
+        const key=canonicalNewsletterKey(row,this.instanceId,recipient,mutation.id);
+        message={...message,...((message as any).delete?{delete:key}:{edit:key})} as AnyMessageContent;
+        channelMutation=true;
+      }
+    }
     const safety = await this.outboundSafety.begin(
       this.instanceId,
       recipient,
@@ -3481,13 +3499,22 @@ export class BaileysStartupService extends ChannelStartupService {
 
     let delivered = false;
     try {
-      await this.applyOutboundPresence(recipient, safety.delayMs, safety.presence);
+      if(newsletter) { if(safety.delayMs>0) await delay(safety.delayMs); }
+      else await this.applyOutboundPresence(recipient, safety.delayMs, safety.presence);
       const result = await this.sendBaileysMessage(recipient, message, options);
       delivered = true;
       try {
         await this.outboundSafety.sent(this.instanceId, safety.auditId);
       } catch (auditError) {
         this.logger.warn(['Could not update raw Baileys delivery audit', auditError?.message]);
+      }
+      if(newsletter && !channelMutation && result?.key?.id){
+        const raw=this.prepareMessage(result);
+        if(this.configService.get<Database>('DATABASE').SAVE_DATA.NEW_MESSAGE){
+          try {await this.persistArchivedMessage(raw,'LOCAL_OUTBOUND');}
+          catch {this.logger.warn('Channel post sent but local archive write failed; do not retry automatically');}
+        }
+        this.sendDataWebhook(Events.SEND_MESSAGE,raw);
       }
       return result;
     } catch (error) {
