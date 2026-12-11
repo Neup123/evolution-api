@@ -42,10 +42,11 @@ export const settingsSchema: JSONSchema7 = {
       additionalProperties: false,
       properties: {
         enabled: { type: 'boolean' },
-        lettersPerMistake: { type: 'number', minimum: 1 },
+        minLetters: { type: 'integer', minimum: 0, maximum: 1000 },
+        maxLetters: { type: 'integer', minimum: 0, maximum: 1000 },
         probability: { type: 'integer', minimum: 0, maximum: 100 },
       },
-      required: ['enabled', 'lettersPerMistake', 'probability'],
+      required: ['enabled', 'minLetters', 'maxLetters', 'probability'],
     },
     automationSafety: {
       type: ['object', 'null'],

@@ -107,8 +107,9 @@ import {
 import ffmpegPath from '@ffmpeg-installer/ffmpeg';
 import { Boom } from '@hapi/boom';
 import { createId as cuid } from '@paralleldrive/cuid2';
-import { Instance, Prisma } from '@prisma/client';
+import { Instance } from '@prisma/client';
 import { createJid } from '@utils/createJid';
+import { fetchLatestWaWebVersion } from '@utils/fetchLatestWaWebVersion';
 import { makeProxyAgent, makeProxyAgentUndici } from '@utils/makeProxyAgent';
 import { getOnWhatsappCache, saveOnWhatsappCache } from '@utils/onWhatsappCache';
 import { status } from '@utils/renderStatus';
@@ -160,7 +161,6 @@ import makeWASocket, {
   prepareWAMessageMedia,
   Product,
   proto,
-  resolveWaWebVersion,
   UserFacingSocketConfig,
   WABrowserDescription,
   WAMediaUpload,
@@ -182,6 +182,7 @@ import Long from 'long';
 import mimeTypes from 'mime-types';
 import NodeCache from 'node-cache';
 import cron from 'node-cron';
+import { release } from 'os';
 import { join } from 'path';
 import P from 'pino';
 import qrcode, { QRCodeToDataURLOptions } from 'qrcode';
@@ -308,38 +309,7 @@ export class BaileysStartupService extends ChannelStartupService {
     return this.stateConnection;
   }
 
-  // A stuck Baileys per-account key mutex must not park API send requests forever.
-  // This bounds the caller's wait; it does not cancel an operation already inside Baileys.
-  private async withSendTimeout<T>(operation: () => Promise<T>): Promise<T> {
-    const parsed = Number(process.env.EVOLUTION_SEND_TIMEOUT_MS);
-    const timeoutMs = Number.isFinite(parsed) && parsed > 0 ? parsed : 60_000;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      return await Promise.race([
-        operation(),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error(`WhatsApp send timed out after ${timeoutMs}ms`)), timeoutMs);
-          timer.unref?.();
-        }),
-      ]);
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
-  }
-
-  private sendBaileysMessage(...args: Parameters<WASocket['sendMessage']>) {
-    return this.withSendTimeout(() => this.client.sendMessage(...args));
-  }
-
-  private relayBaileysMessage(...args: Parameters<WASocket['relayMessage']>) {
-    return this.withSendTimeout(() => this.client.relayMessage(...args));
-  }
-
   public async logoutInstance() {
-    clearInterval(this.connectionSupervisor);
-    clearInterval(this.socketWatchdog);
-    clearTimeout(this.reconnectTimer);
-    this.reconnectTimer = undefined;
     this.stopOutboundQueueWorker();
     this.messageProcessor.onDestroy();
     await this.client?.logout('Log out instance: ' + this.instanceName);
@@ -407,480 +377,7 @@ export class BaileysStartupService extends ChannelStartupService {
     };
   }
 
-  private reconnectTimer?: ReturnType<typeof setTimeout>;
-  private reconnectAttempts = 0;
-  // A 515 restart handshake may produce a trailing 401 on the same session.
-  private lastStream515At = 0;
-  private readonly stream515GraceMs = 30_000;
-  private reconnectInFlight = false;
-  private readonly reconnectAttemptTimeoutMs = 30_000;
-  private readonly reconnectBackoffBaseMs = 1_000;
-  private pendingReconnect?: {
-    settle: (kind: 'opened' | 'closed' | 'terminal', code?: number) => void;
-  };
-  private connectionRevision = 0;
-  private statusWriteQueue: Promise<void> = Promise.resolve();
-  private socketBuildRevision = 0;
-  private activeSocketBuildRevision = 0;
-  private socketWatchdog?: ReturnType<typeof setInterval>;
-  private connectionSupervisor?: ReturnType<typeof setInterval>;
-  private openObservedAt = 0;
-  private socketClosedObservedAt = 0;
-  private readonly openReconcileDelayMs = 120_000;
-
-  // Independent of Baileys events and reconnect attempt promises. An orphaned
-  // open or a lost reconnect timer must never leave an HTTP-healthy process idle.
-  private startConnectionSupervisor() {
-    clearInterval(this.connectionSupervisor);
-    this.connectionSupervisor = setInterval(() => {
-      void this.superviseConnection().catch((error) =>
-        this.logger.error(`Connection supervisor failed instance=${this.instanceName}: ${String(error)}`),
-      );
-    }, 60_000);
-    this.connectionSupervisor.unref?.();
-  }
-
-  private async superviseConnection(): Promise<void> {
-    if (this.endSession || !this.client) return;
-    const socket = this.client;
-    if (this.stateConnection.state === 'close') {
-      const code = this.stateConnection.statusReason;
-      if (!this.reconnectTimer && !this.reconnectInFlight && this.shouldReconnectAfterClose(code)) {
-        this.logger.warn(`Connection supervisor instance=${this.instanceName} result=rearm-reconnect code=${code}`);
-        this.scheduleReconnect(code);
-      }
-      return;
-    }
-    if (this.stateConnection.state !== 'open') return;
-
-    if ((socket.ws as any)?.isOpen === false) {
-      if (!this.socketClosedObservedAt) this.socketClosedObservedAt = Date.now();
-      // Two independent observations are required; a transient WS transition
-      // must not be treated as evidence that a paired session is lost.
-      if (Date.now() - this.socketClosedObservedAt >= 60_000) {
-        this.logger.warn(`Connection supervisor instance=${this.instanceName} result=socket-closed`);
-        await this.connectionUpdate(
-          {
-            connection: 'close',
-            lastDisconnect: {
-              error: new Boom('WhatsApp WebSocket stayed closed', { statusCode: DisconnectReason.connectionLost }),
-              date: new Date(),
-            },
-          },
-          socket,
-        );
-      }
-      return;
-    }
-    this.socketClosedObservedAt = 0;
-    if (
-      (socket.ws as any)?.isOpen !== true ||
-      !this.openObservedAt ||
-      Date.now() - this.openObservedAt < this.openReconcileDelayMs
-    )
-      return;
-
-    const stored = await this.prismaRepository.instance.findUnique({
-      where: { id: this.instanceId },
-      select: { connectionStatus: true },
-    });
-    if (socket !== this.client || this.stateConnection.state !== 'open') return;
-    if (stored?.connectionStatus !== 'open') {
-      this.logger.warn(
-        `Connection supervisor instance=${this.instanceName} result=orphan-open db=${stored?.connectionStatus ?? 'missing'}; reconciling`,
-      );
-      await this.completeOpenConnection(
-        socket,
-        (socket.user?.name ?? socket.user?.verifiedName ?? this.instance.name) as string,
-      );
-    }
-  }
-
-  // Serialize status writes and reject stale transitions before they enter the database.
-  // A close queued behind an in-flight open write is always applied last.
-  private async persistConnectionTransition(revision: number, data: Prisma.InstanceUpdateInput): Promise<boolean> {
-    // A service wrapping an existing socket may not have a queued write yet.
-    const previousWrite = this.statusWriteQueue ?? Promise.resolve();
-    const write = previousWrite
-      .catch(() => undefined)
-      .then(async () => {
-        if (revision !== this.connectionRevision) return false;
-        await this.prismaRepository.instance.update({ where: { id: this.instanceId }, data });
-        return true;
-      });
-    this.statusWriteQueue = write.then(
-      () => undefined,
-      (error) => this.logger.error(error),
-    );
-    return await write;
-  }
-
-  private watchdogRecoveryInFlight = false;
-  private readonly socketProbeIntervalMs = 60_000;
-  private readonly socketProbeTimeoutMs = 10_000;
-
-  // Detection is bounded by one 60-second interval plus a 10-second probe.
-  // The first reconnect is scheduled within a further 1 second; issue #42's
-  // 30-second attempt deadline bounds that attempt, not total recovery when
-  // WhatsApp remains unavailable.
-  private watchSocket(socket: WASocket) {
-    clearInterval(this.socketWatchdog);
-    let checking = false;
-    this.socketWatchdog = setInterval(async () => {
-      if (checking || socket !== this.client || this.stateConnection.state !== 'open') return;
-      checking = true;
-      try {
-        await this.checkSocketHealth(socket);
-      } catch (error) {
-        this.logger.error(`Socket watchdog unexpected failure: ${String(error)}`);
-      } finally {
-        checking = false;
-      }
-    }, this.socketProbeIntervalMs);
-    this.socketWatchdog.unref?.();
-  }
-
-  private async checkSocketHealth(socket: WASocket): Promise<void> {
-    if (
-      socket !== this.client ||
-      this.stateConnection.state !== 'open' ||
-      this.reconnectTimer ||
-      this.watchdogRecoveryInFlight
-    )
-      return;
-
-    // Only probe instances that are genuinely exposed as 'open' to API consumers.
-    const stored = await this.prismaRepository.instance.findUnique({
-      where: { id: this.instanceId },
-      select: { connectionStatus: true },
-    });
-    if (stored?.connectionStatus !== 'open' || socket !== this.client || this.stateConnection.state !== 'open') return;
-
-    const started = Date.now();
-    let deadline: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await Promise.race([
-        socket.query(
-          {
-            tag: 'iq',
-            attrs: { to: 's.whatsapp.net', type: 'get', xmlns: 'w:p' },
-            content: [{ tag: 'ping', attrs: {} }],
-          },
-          this.socketProbeTimeoutMs,
-        ),
-        new Promise<never>((_, reject) => {
-          deadline = setTimeout(() => reject(new Error('Baileys ping timed out')), this.socketProbeTimeoutMs);
-          deadline.unref?.();
-        }),
-      ]);
-      this.logger.info(
-        `Socket watchdog instance=${this.instanceName} result=healthy durationMs=${Date.now() - started}`,
-      );
-    } catch (error) {
-      if (
-        socket !== this.client ||
-        this.stateConnection.state !== 'open' ||
-        this.reconnectTimer ||
-        this.watchdogRecoveryInFlight
-      )
-        return;
-      this.watchdogRecoveryInFlight = true;
-      const reason = error instanceof Error ? error.message : String(error);
-      // A failed IQ ping is not proof of a dead transport: delayed WA replies
-      // and server-side throttling must not terminate an otherwise open socket.
-      if ((socket.ws as any)?.isOpen !== false) {
-        this.watchdogRecoveryInFlight = false;
-        this.logger.warn(
-          `Socket watchdog instance=${this.instanceName} result=degraded durationMs=${Date.now() - started} reason=${reason}; socket retained`,
-        );
-        return;
-      }
-      this.logger.warn(
-        `Socket watchdog instance=${this.instanceName} result=socket-closed durationMs=${Date.now() - started} reason=${reason}; reconnect triggered`,
-      );
-
-      const disconnectError = new Boom('WhatsApp socket health probe failed', {
-        statusCode: DisconnectReason.connectionLost,
-      });
-      try {
-        // Use the ordinary close transition, even if Baileys never emits close.
-        // It persists a truthful non-open state and schedules the same backoff path.
-        await this.connectionUpdate({
-          connection: 'close',
-          lastDisconnect: { error: disconnectError, date: new Date() },
-        });
-      } catch (transitionError) {
-        this.logger.error(`Socket watchdog close transition failed: ${String(transitionError)}`);
-        this.stateConnection = { state: 'close', statusReason: DisconnectReason.connectionLost };
-        this.scheduleReconnect(DisconnectReason.connectionLost);
-      } finally {
-        try {
-          socket.end(disconnectError);
-        } catch (endError) {
-          this.logger.error(`Socket watchdog socket end failed: ${String(endError)}`);
-        }
-        this.watchdogRecoveryInFlight = false;
-      }
-    } finally {
-      if (deadline) clearTimeout(deadline);
-    }
-  }
-
-  private shouldReconnectAfterClose(statusCode?: number): boolean {
-    // Baileys 7.0.0-rc14 has exactly one confirmed non-retryable session
-    // close: loggedOut (401), which requires re-pairing. In particular, 408
-    // (connectionLost/timedOut), 403, 411, 440, 500 and unknown status codes
-    // must not be interpreted as proof of logout or gated on possibly stale
-    // authState.creds.registered. Retry them using capped backoff.
-    if (statusCode !== DisconnectReason.loggedOut) return true;
-    // A 515 restart handshake can be followed by a stale 401 emitted by the
-    // old socket. Preserve the existing short guard against false logout.
-    return this.lastStream515At > 0 && Date.now() - this.lastStream515At <= this.stream515GraceMs;
-  }
-
-  private scheduleReconnect(statusCode?: number) {
-    if (this.reconnectTimer || this.reconnectInFlight || this.stateConnection.state !== 'close') return;
-    const ceilingMs = Math.min(60_000, this.reconnectBackoffBaseMs * 2 ** Math.min(this.reconnectAttempts, 16));
-    // Full jitter spreads 428 storms across accounts; restartRequired (515)
-    // must reconnect immediately instead of using the backoff window.
-    const delay = statusCode === 515 ? 0 : Math.floor(Math.random() * ceilingMs);
-    this.logger.warn(
-      `Reconnect attempt ${this.reconnectAttempts + 1} scheduled instance=${this.instanceName} ` +
-        `code=${statusCode ?? 'unknown'} nextRetrySeconds=${(delay / 1000).toFixed(3)} ` +
-        `backoffCeilingSeconds=${(ceilingMs / 1000).toFixed(3)}`,
-    );
-    this.reconnectTimer = setTimeout(() => {
-      this.reconnectTimer = undefined;
-      void this.runReconnectAttempt(statusCode).catch((error) => {
-        this.logger.error(`Reconnect supervisor unexpected failure instance=${this.instanceName}: ${String(error)}`);
-        // An exception outside the normal outcome path must never strand
-        // reconnectInFlight=true and permanently suppress later attempts.
-        this.reconnectInFlight = false;
-        if (this.stateConnection.state === 'close') this.scheduleReconnect(statusCode);
-      });
-    }, delay);
-    this.reconnectTimer.unref?.();
-  }
-
-  private async runReconnectAttempt(statusCode?: number): Promise<void> {
-    if (this.reconnectInFlight || this.stateConnection.state !== 'close') return;
-    this.reconnectInFlight = true;
-    const attempt = ++this.reconnectAttempts;
-    this.logger.info(
-      `Reconnect attempt ${attempt} started after close code ${statusCode ?? 'unknown'} instance=${this.instanceName}`,
-    );
-
-    // connectToWhatsapp resolves when a socket is constructed, not when it opens.
-    // The attempt succeeds only on an actual 'open' event, with a 30-second deadline.
-    const outcome = await new Promise<{
-      kind: 'opened' | 'closed' | 'terminal' | 'threw' | 'timed_out';
-      code?: number;
-      error?: unknown;
-    }>((resolve) => {
-      let completed = false;
-      const finish = (result: {
-        kind: 'opened' | 'closed' | 'terminal' | 'threw' | 'timed_out';
-        code?: number;
-        error?: unknown;
-      }) => {
-        if (completed) return;
-        completed = true;
-        clearTimeout(deadline);
-        this.pendingReconnect = undefined;
-        resolve(result);
-      };
-      this.pendingReconnect = { settle: (kind, code) => finish({ kind, code }) };
-      const deadline = setTimeout(() => finish({ kind: 'timed_out' }), this.reconnectAttemptTimeoutMs);
-      deadline.unref?.();
-      void this.connectToWhatsapp(this.phoneNumber).catch((error) => finish({ kind: 'threw', error }));
-    });
-
-    this.logger.info(
-      `Reconnect attempt ${attempt} outcome=${outcome.kind} code=${outcome.code ?? statusCode ?? 'unknown'}`,
-    );
-    if (outcome.kind === 'threw') this.logger.error(outcome.error);
-
-    // A live WS may have delivered open while a profile lookup was blocked.
-    // Reconcile it before treating the 30-second deadline as socket death.
-    // The connectionUpdate callback can switch state across the await above.
-    // Read it through the getter so TS does not retain the earlier 'close' narrowing.
-    if (
-      outcome.kind === 'timed_out' &&
-      this.connectionStatus.state === 'open' &&
-      (this.client?.ws as any)?.isOpen === true
-    ) {
-      const liveSocket = this.client;
-      this.logger.warn(`Reconnect attempt ${attempt} outcome=timeout-with-open-socket; attempting DB reconciliation`);
-      const reconciled = await this.completeOpenConnection(
-        liveSocket,
-        (liveSocket.user?.name ?? liveSocket.user?.verifiedName ?? this.instance.name) as string,
-      );
-      if (reconciled) {
-        this.logger.info(`Reconnect attempt ${attempt} outcome=late_open_reconciled`);
-        this.reconnectInFlight = false;
-        return;
-      }
-    }
-
-    if (outcome.kind === 'timed_out' || outcome.kind === 'threw') {
-      // Invalidate late events and socket construction from the failed attempt.
-      // A thrown initialization may already have emitted 'connecting'.
-      this.socketBuildRevision++;
-      this.stateConnection = { state: 'close', statusReason: DisconnectReason.connectionLost };
-      const revision = ++this.connectionRevision;
-      try {
-        await this.persistConnectionTransition(revision, { connectionStatus: 'close' });
-      } catch (error) {
-        this.logger.error(error);
-      }
-      try {
-        this.client?.end(
-          new Boom('WhatsApp reconnect attempt failed', { statusCode: DisconnectReason.connectionLost }),
-        );
-      } catch (error) {
-        this.logger.error(error);
-      }
-    }
-
-    this.reconnectInFlight = false;
-    if (outcome.kind === 'opened') {
-      this.logger.info(
-        `Reconnect loop stopped instance=${this.instanceName} reason=recovered code=${outcome.code ?? statusCode ?? 'unknown'} attempts=${attempt}`,
-      );
-    } else if (outcome.kind !== 'terminal' && this.stateConnection.state === 'close') {
-      // The close handler may already have tried to schedule while
-      // reconnectInFlight was true. Always re-arm after releasing that latch.
-      this.scheduleReconnect(outcome.code ?? statusCode);
-    } else if (outcome.kind !== 'terminal') {
-      this.logger.warn(
-        `Reconnect loop paused instance=${this.instanceName} state=${this.stateConnection.state} code=${outcome.code ?? statusCode ?? 'unknown'} attempt=${attempt}; supervisor will re-evaluate`,
-      );
-    }
-    // The terminal close handler emits the single explicit stopped line.
-  }
-
-  // The only successful open completion path: status write, settle, watchdog
-  // and background worker are committed together. A skipped stale write is
-  // never acknowledged; the independent supervisor can repair it later.
-  private async completeOpenConnection(socket: WASocket, profileName: string): Promise<boolean> {
-    if (
-      socket !== this.client ||
-      this.stateConnection.state !== 'open' ||
-      (socket.ws as any)?.isOpen !== true ||
-      (this.activeSocketBuildRevision !== undefined && this.activeSocketBuildRevision !== this.socketBuildRevision)
-    ) {
-      this.logger.warn(
-        `Open completion ignored instance=${this.instanceName} guard=socket-state-transport-or-generation`,
-      );
-      return false;
-    }
-    const revision = this.connectionRevision;
-    let persisted = false;
-    try {
-      persisted = await this.persistConnectionTransition(revision, {
-        ownerJid: this.instance.wuid,
-        profileName,
-        profilePicUrl: this.instance.profilePictureUrl,
-        connectionStatus: 'open',
-        disconnectionAt: null,
-        disconnectionReasonCode: null,
-        disconnectionObject: null,
-      });
-    } catch (error) {
-      this.logger.error(`Could not persist WhatsApp open transition: ${String(error)}`);
-      if (revision === this.connectionRevision && socket === this.client) {
-        this.stateConnection = { state: 'close', statusReason: DisconnectReason.connectionLost };
-        clearInterval(this.socketWatchdog);
-        this.stopOutboundQueueWorker();
-        this.pendingReconnect?.settle('closed', DisconnectReason.connectionLost);
-        this.scheduleReconnect(DisconnectReason.connectionLost);
-      }
-      return false;
-    }
-    if (!persisted) {
-      this.logger.warn(
-        `Open completion ignored instance=${this.instanceName} guard=queued-write-stale revision=${revision} current=${this.connectionRevision}`,
-      );
-      return false;
-    }
-    if (this.stateConnection.state !== 'open' || revision !== this.connectionRevision || socket !== this.client) {
-      this.logger.warn(
-        `Open completion after persist instance=${this.instanceName} guard=state-revision-or-socket revision=${revision} current=${this.connectionRevision}`,
-      );
-      return false;
-    }
-
-    this.pendingReconnect?.settle('opened');
-    this.watchSocket(socket);
-    clearTimeout(this.reconnectTimer);
-    this.reconnectTimer = undefined;
-    this.reconnectAttempts = 0;
-    this.startOutboundQueueWorker();
-
-    if (this.configService.get<Chatwoot>('CHATWOOT').ENABLED && this.localChatwoot?.enabled) {
-      this.chatwootService.eventWhatsapp(
-        Events.CONNECTION_UPDATE,
-        { instanceName: this.instance.name, instanceId: this.instanceId },
-        { instance: this.instance.name, status: 'open' },
-      );
-      this.syncChatwootLostMessages();
-    }
-
-    this.sendDataWebhook(Events.CONNECTION_UPDATE, {
-      instance: this.instance.name,
-      wuid: this.instance.wuid,
-      profileName,
-      profilePictureUrl: this.instance.profilePictureUrl,
-      ...this.stateConnection,
-    });
-    return true;
-  }
-
-  private async connectionUpdate(
-    { qr, connection, lastDisconnect }: Partial<ConnectionState>,
-    socket: WASocket = this.client,
-  ) {
-    if (socket !== this.client) {
-      this.logger.warn(
-        `Connection update ignored instance=${this.instanceName} guard=stale-socket connection=${connection ?? 'none'}`,
-      );
-      return;
-    }
-    // Built sockets must match the active generation. An adopted socket without
-    // a generation marker is still the current socket and must report transitions.
-    if (this.activeSocketBuildRevision !== undefined && this.activeSocketBuildRevision !== this.socketBuildRevision) {
-      this.logger.warn(
-        `Connection update ignored instance=${this.instanceName} guard=build-revision active=${this.activeSocketBuildRevision} current=${this.socketBuildRevision} connection=${connection ?? 'none'}`,
-      );
-      return;
-    }
-    // A delayed 'connecting' or QR-only event is not allowed to demote a
-    // socket which is already demonstrably open. Otherwise the subsequent
-    // profile await can leave in-memory 'connecting' and DB 'close' forever.
-    if (
-      this.stateConnection.state === 'open' &&
-      (socket.ws as any)?.isOpen === true &&
-      (connection === 'connecting' || (qr && !connection))
-    ) {
-      this.logger.warn(`Connection update ignored instance=${this.instanceName} guard=late-connecting-on-open`);
-      return;
-    }
-    const revision =
-      qr || connection
-        ? (this.connectionRevision = (this.connectionRevision ?? 0) + 1)
-        : (this.connectionRevision ??= 0);
-    if (connection) {
-      this.stateConnection = {
-        state: connection,
-        statusReason: (lastDisconnect?.error as Boom)?.output?.statusCode ?? 200,
-      };
-    }
-    if (connection === 'close') {
-      const code = (lastDisconnect?.error as Boom)?.output?.statusCode;
-      const terminal = !this.shouldReconnectAfterClose(code);
-      this.pendingReconnect?.settle(terminal ? 'terminal' : 'closed', code);
-    }
-
+  private async connectionUpdate({ qr, connection, lastDisconnect }: Partial<ConnectionState>) {
     if (qr) {
       if (this.instance.qrcode.count === this.configService.get<QrCode>('QRCODE').LIMIT) {
         this.sendDataWebhook(Events.QRCODE_UPDATED, {
@@ -959,52 +456,43 @@ export class BaileysStartupService extends ChannelStartupService {
         ),
       );
 
-      await this.persistConnectionTransition(revision, { connectionStatus: 'connecting' });
+      await this.prismaRepository.instance.update({
+        where: { id: this.instanceId },
+        data: { connectionStatus: 'connecting' },
+      });
+    }
+
+    if (connection) {
+      this.stateConnection = {
+        state: connection,
+        statusReason: (lastDisconnect?.error as Boom)?.output?.statusCode ?? 200,
+      };
     }
 
     if (connection === 'close') {
-      this.openObservedAt = 0;
-      this.socketClosedObservedAt = 0;
-      clearInterval(this.socketWatchdog);
       this.stopOutboundQueueWorker();
       const statusCode = (lastDisconnect?.error as Boom)?.output?.statusCode;
-      const shouldReconnect = this.shouldReconnectAfterClose(statusCode);
-      // Invalidate generation-managed sockets after terminal closes. An
-      // externally supplied socket has no build generation to invalidate.
-      if (!shouldReconnect && this.activeSocketBuildRevision !== undefined) this.socketBuildRevision++;
-      // Persist only the diagnostic fields, not the raw Boom/socket object.
-      const disconnectionObject = lastDisconnect
-        ? JSON.stringify({
-            statusCode: statusCode ?? null,
-            message: (lastDisconnect.error as Error)?.message ?? 'Unknown disconnect',
-          })
-        : null;
-      try {
-        await this.persistConnectionTransition(revision, {
-          connectionStatus: 'close',
-          disconnectionAt: new Date(),
-          disconnectionReasonCode: statusCode ?? null,
-          disconnectionObject,
-        });
-      } catch (error) {
-        // Database errors must not swallow the native close's reconnect.
-        this.logger.error(`Could not persist WhatsApp close transition: ${String(error)}`);
-      }
+      const codesToNotReconnect = [DisconnectReason.loggedOut, DisconnectReason.forbidden, 402, 406];
+      const shouldReconnect = !codesToNotReconnect.includes(statusCode);
       if (shouldReconnect) {
-        this.scheduleReconnect(statusCode);
-        this.sendDataWebhook(Events.CONNECTION_UPDATE, { instance: this.instance.name, ...this.stateConnection });
+        await this.connectToWhatsapp(this.phoneNumber);
       } else {
-        clearTimeout(this.reconnectTimer);
-        this.reconnectTimer = undefined;
-        this.logger.warn(
-          `Reconnect loop stopped instance=${this.instanceName} reason=logged-out code=${statusCode ?? 'unknown'} attempt=${this.reconnectAttempts}; re-pairing required`,
-        );
         this.sendDataWebhook(Events.STATUS_INSTANCE, {
           instance: this.instance.name,
           status: 'closed',
           disconnectionAt: new Date(),
           disconnectionReasonCode: statusCode,
-          disconnectionObject,
+          disconnectionObject: JSON.stringify(lastDisconnect),
+        });
+
+        await this.prismaRepository.instance.update({
+          where: { id: this.instanceId },
+          data: {
+            connectionStatus: 'close',
+            disconnectionAt: new Date(),
+            disconnectionReasonCode: statusCode,
+            disconnectionObject: JSON.stringify(lastDisconnect),
+          },
         });
 
         if (this.configService.get<Chatwoot>('CHATWOOT').ENABLED && this.localChatwoot?.enabled) {
@@ -1024,8 +512,7 @@ export class BaileysStartupService extends ChannelStartupService {
     }
 
     if (connection === 'open') {
-      this.openObservedAt = Date.now();
-      this.socketClosedObservedAt = 0;
+      this.startOutboundQueueWorker();
       this.instance.wuid = this.client.user.id.replace(/:\d+/, '');
       try {
         const profilePic = await this.profilePicture(this.instance.wuid);
@@ -1048,23 +535,35 @@ export class BaileysStartupService extends ChannelStartupService {
       `,
       );
 
-      const profileName = (await this.getProfileName()) as string;
-      if (this.stateConnection.state !== 'open' || socket !== this.client) {
-        this.logger.warn(
-          `Connection open ignored instance=${this.instanceName} guard=state-or-socket revision=${revision} current=${this.connectionRevision}`,
+      await this.prismaRepository.instance.update({
+        where: { id: this.instanceId },
+        data: {
+          ownerJid: this.instance.wuid,
+          profileName: (await this.getProfileName()) as string,
+          profilePicUrl: this.instance.profilePictureUrl,
+          connectionStatus: 'open',
+        },
+      });
+
+      if (this.configService.get<Chatwoot>('CHATWOOT').ENABLED && this.localChatwoot?.enabled) {
+        this.chatwootService.eventWhatsapp(
+          Events.CONNECTION_UPDATE,
+          { instanceName: this.instance.name, instanceId: this.instanceId },
+          { instance: this.instance.name, status: 'open' },
         );
-        return;
+        this.syncChatwootLostMessages();
       }
-      if (revision !== this.connectionRevision) {
-        this.logger.warn(
-          `Connection open revision advanced instance=${this.instanceName} guard=profile-await old=${revision} current=${this.connectionRevision}; reconciling`,
-        );
-      }
-      await this.completeOpenConnection(socket, profileName);
+
+      this.sendDataWebhook(Events.CONNECTION_UPDATE, {
+        instance: this.instance.name,
+        wuid: this.instance.wuid,
+        profileName: await this.getProfileName(),
+        profilePictureUrl: this.instance.profilePictureUrl,
+        ...this.stateConnection,
+      });
     }
 
     if (connection === 'connecting') {
-      await this.persistConnectionTransition(revision, { connectionStatus: 'connecting' });
       this.sendDataWebhook(Events.CONNECTION_UPDATE, { instance: this.instance.name, ...this.stateConnection });
     }
   }
@@ -1122,10 +621,8 @@ export class BaileysStartupService extends ChannelStartupService {
     }
   }
 
-  private async createClient(number?: string, buildRevision = this.socketBuildRevision): Promise<WASocket> {
-    const authState = await this.defineAuthState();
-    if (buildRevision !== this.socketBuildRevision) throw new Error('Superseded WhatsApp socket build');
-    this.instance.authState = authState;
+  private async createClient(number?: string): Promise<WASocket> {
+    this.instance.authState = await this.defineAuthState();
 
     const session = this.configService.get<ConfigSessionPhone>('CONFIG_SESSION_PHONE');
 
@@ -1136,18 +633,13 @@ export class BaileysStartupService extends ChannelStartupService {
 
       this.logger.info(`Phone number: ${number}`);
     } else {
-      const browser: WABrowserDescription = [session.CLIENT, session.NAME, session.VERSION];
+      const browser: WABrowserDescription = [session.CLIENT, session.NAME, release()];
       browserOptions = { browser };
 
       this.logger.info(`Browser: ${browser}`);
     }
 
-    // #2777: persist the last good WA Web revision on the existing
-    // /evolution/instances Docker volume, not in a disposable process cache.
-    const baileysVersion = await resolveWaWebVersion({
-      cachePath: process.env.EVOLUTION_WA_VERSION_CACHE_PATH || join(process.cwd(), 'instances', 'wa-web-version.json'),
-    });
-    if (buildRevision !== this.socketBuildRevision) throw new Error('Superseded WhatsApp socket build');
+    const baileysVersion = await fetchLatestWaWebVersion({});
     const version = baileysVersion.version;
     const log = `Baileys version: ${version.join('.')}`;
 
@@ -1249,38 +741,9 @@ export class BaileysStartupService extends ChannelStartupService {
       },
     };
 
-    // A slow proxy lookup may have been superseded after the earlier revision check.
-    if (buildRevision !== this.socketBuildRevision) throw new Error('Superseded WhatsApp socket build');
     this.endSession = false;
 
-    // Never allow two sockets to use the same credential state. Do not call
-    // logout(): this is a reconnect, and logout would revoke paired creds.
-    const previousSocket = this.client;
-    if (previousSocket) {
-      try {
-        (previousSocket.ev as any)?.removeAllListeners?.();
-        (previousSocket.ws as any)?.removeAllListeners?.();
-      } catch (error) {
-        this.logger.warn({ message: 'Could not remove superseded socket listeners', error });
-      }
-      try {
-        previousSocket.end(new Error('Superseded WhatsApp socket'));
-      } catch (error) {
-        this.logger.warn({ message: 'Could not end superseded socket', error });
-      }
-      try {
-        previousSocket.ws?.close();
-      } catch (error) {
-        this.logger.warn({ message: 'Could not close superseded WebSocket', error });
-      }
-    }
-
     this.client = makeWASocket(socketConfig);
-    this.startConnectionSupervisor();
-    this.client.ws.on('CB:stream:error', (node: { attrs?: { code?: string | number } }) => {
-      if (String(node?.attrs?.code) === '515') this.lastStream515At = Date.now();
-    });
-    this.activeSocketBuildRevision = buildRevision;
 
     if (this.localSettings.wavoipToken && this.localSettings.wavoipToken.length > 0) {
       useVoiceCallsBaileys(this.localSettings.wavoipToken, this.client, this.connectionStatus.state as any, true);
@@ -1306,7 +769,6 @@ export class BaileysStartupService extends ChannelStartupService {
   }
 
   public async connectToWhatsapp(number?: string): Promise<WASocket> {
-    const buildRevision = ++this.socketBuildRevision;
     try {
       this.loadChatwoot();
       this.loadSettings();
@@ -1318,8 +780,7 @@ export class BaileysStartupService extends ChannelStartupService {
         onMessageReceive: this.messageHandle['messages.upsert'].bind(this),
       });
 
-      if (buildRevision !== this.socketBuildRevision) throw new Error('Superseded WhatsApp socket build');
-      return await this.createClient(number, buildRevision);
+      return await this.createClient(number);
     } catch (error) {
       this.logger.error(error);
       throw new InternalServerErrorException(error?.toString());
@@ -1328,7 +789,7 @@ export class BaileysStartupService extends ChannelStartupService {
 
   public async reloadConnection(): Promise<WASocket> {
     try {
-      return await this.createClient(this.phoneNumber, ++this.socketBuildRevision);
+      return await this.createClient(this.phoneNumber);
     } catch (error) {
       this.logger.error(error);
       throw new InternalServerErrorException(error?.toString());
@@ -2634,240 +2095,232 @@ export class BaileysStartupService extends ChannelStartupService {
   };
 
   private eventHandler() {
-    const socket = this.client;
-    socket.ev.process(async (events) => {
-      // Never queue connection state behind slow settings/database/message work.
-      // A native close must be handled even when the general queue is blocked.
-      if (events['connection.update']) {
-        void this.connectionUpdate(events['connection.update'], socket).catch((error) =>
-          this.logger.error(`WhatsApp connection update failed: ${String(error)}`),
-        );
-      }
-      this.eventProcessingQueue = this.eventProcessingQueue
-        .catch((error) => {
-          this.logger.error(`WhatsApp event processing queue recovered: ${String(error)}`);
-        })
-        .then(async () => {
-          try {
-            if (!this.endSession) {
-              const database = this.configService.get<Database>('DATABASE');
-              const settings = await this.findSettings();
+    this.client.ev.process(async (events) => {
+      this.eventProcessingQueue = this.eventProcessingQueue.then(async () => {
+        try {
+          if (!this.endSession) {
+            const database = this.configService.get<Database>('DATABASE');
+            const settings = await this.findSettings();
 
-              if (events.call) {
-                const call = events.call[0];
+            if (events.call) {
+              const call = events.call[0];
 
-                if (settings?.rejectCall && call.status == 'offer') {
-                  this.client.rejectCall(call.id, call.from);
+              if (settings?.rejectCall && call.status == 'offer') {
+                this.client.rejectCall(call.id, call.from);
+              }
+
+              if (settings?.msgCall?.trim().length > 0 && call.status == 'offer') {
+                if (call.from.endsWith('@lid')) {
+                  call.from = await this.client.signalRepository.lidMapping.getPNForLID(call.from as string);
                 }
+                const msg = await this.client.sendMessage(call.from, { text: settings.msgCall });
 
-                if (settings?.msgCall?.trim().length > 0 && call.status == 'offer') {
-                  if (call.from.endsWith('@lid')) {
-                    call.from = await this.client.signalRepository.lidMapping.getPNForLID(call.from as string);
-                  }
-                  const msg = await this.sendBaileysMessage(call.from, { text: settings.msgCall });
-
-                  this.client.ev.emit('messages.upsert', { messages: [msg], type: 'notify' });
-                }
-
-                this.sendDataWebhook(Events.CALL, call);
+                this.client.ev.emit('messages.upsert', { messages: [msg], type: 'notify' });
               }
 
-              if (events['creds.update']) {
-                this.instance.authState.saveCreds();
-                this.sendDataWebhook(Events.CREDS_UPDATE, { instance: this.instance.name });
-              }
+              this.sendDataWebhook(Events.CALL, call);
+            }
 
-              if (events['messaging-history.set']) {
-                const payload = events['messaging-history.set'];
-                this.sendDataWebhook(Events.MESSAGING_HISTORY_SET, payload);
-                await this.messageHandle['messaging-history.set'](payload);
-              }
+            if (events['connection.update']) {
+              this.connectionUpdate(events['connection.update']);
+            }
 
-              if (events['messaging-history.status']) {
-                this.sendDataWebhook(Events.MESSAGING_HISTORY_STATUS, events['messaging-history.status']);
-              }
+            if (events['creds.update']) {
+              this.instance.authState.saveCreds();
+              this.sendDataWebhook(Events.CREDS_UPDATE, { instance: this.instance.name });
+            }
 
-              if (events['lid-mapping.update']) {
-                const mapping = events['lid-mapping.update'];
-                this.sendDataWebhook(Events.LID_MAPPING_UPDATE, mapping);
-                await saveOnWhatsappCache(
-                  [{ remoteJid: mapping.pn, remoteJidAlt: mapping.lid, lid: mapping.lid, exists: true }],
-                  this.instanceId,
-                );
-                await localReadService.invalidate(this.instanceId, [
-                  'onWhatsapp',
-                  'chat.whatsappNumbers',
-                  'chat.fetchProfile',
-                ]);
-              }
+            if (events['messaging-history.set']) {
+              const payload = events['messaging-history.set'];
+              this.sendDataWebhook(Events.MESSAGING_HISTORY_SET, payload);
+              await this.messageHandle['messaging-history.set'](payload);
+            }
 
-              if (events['messages.upsert']) {
-                const payload = events['messages.upsert'];
+            if (events['messaging-history.status']) {
+              this.sendDataWebhook(Events.MESSAGING_HISTORY_STATUS, events['messaging-history.status']);
+            }
 
-                // this.messageProcessor.processMessage(payload, settings);
-                await this.messageHandle['messages.upsert'](payload, settings);
-              }
+            if (events['lid-mapping.update']) {
+              const mapping = events['lid-mapping.update'];
+              this.sendDataWebhook(Events.LID_MAPPING_UPDATE, mapping);
+              await saveOnWhatsappCache(
+                [{ remoteJid: mapping.pn, remoteJidAlt: mapping.lid, lid: mapping.lid, exists: true }],
+                this.instanceId,
+              );
+              await localReadService.invalidate(this.instanceId, [
+                'onWhatsapp',
+                'chat.whatsappNumbers',
+                'chat.fetchProfile',
+              ]);
+            }
 
-              if (events['messages.update']) {
-                const payload = events['messages.update'];
-                await this.messageHandle['messages.update'](payload, settings);
-              }
+            if (events['messages.upsert']) {
+              const payload = events['messages.upsert'];
 
-              if (events['messages.media-update']) {
-                this.sendDataWebhook(Events.MESSAGES_MEDIA_UPDATE, events['messages.media-update']);
-              }
+              // this.messageProcessor.processMessage(payload, settings);
+              await this.messageHandle['messages.upsert'](payload, settings);
+            }
 
-              if (events['messages.reaction']) {
-                this.sendDataWebhook(Events.MESSAGES_REACTION, events['messages.reaction']);
-              }
+            if (events['messages.update']) {
+              const payload = events['messages.update'];
+              await this.messageHandle['messages.update'](payload, settings);
+            }
 
-              if (events['message-receipt.update']) {
-                const payload = events['message-receipt.update'] as MessageUserReceiptUpdate[];
-                this.sendDataWebhook(Events.MESSAGE_RECEIPT_UPDATE, payload);
-                const remotesJidMap: Record<string, number> = {};
+            if (events['messages.media-update']) {
+              this.sendDataWebhook(Events.MESSAGES_MEDIA_UPDATE, events['messages.media-update']);
+            }
 
-                for (const event of payload) {
-                  if (typeof event.key.remoteJid === 'string' && typeof event.receipt.readTimestamp === 'number') {
-                    remotesJidMap[event.key.remoteJid] = event.receipt.readTimestamp;
-                  }
-                }
+            if (events['messages.reaction']) {
+              this.sendDataWebhook(Events.MESSAGES_REACTION, events['messages.reaction']);
+            }
 
-                await Promise.all(
-                  Object.keys(remotesJidMap).map(async (remoteJid) =>
-                    this.updateMessagesReadedByTimestamp(remoteJid, remotesJidMap[remoteJid]),
-                  ),
-                );
-              }
+            if (events['message-receipt.update']) {
+              const payload = events['message-receipt.update'] as MessageUserReceiptUpdate[];
+              this.sendDataWebhook(Events.MESSAGE_RECEIPT_UPDATE, payload);
+              const remotesJidMap: Record<string, number> = {};
 
-              if (events['presence.update']) {
-                const payload = events['presence.update'];
-
-                if (settings?.groupsIgnore && payload.id.includes('@g.us')) {
-                  return;
-                }
-
-                this.sendDataWebhook(Events.PRESENCE_UPDATE, payload);
-              }
-
-              if (!settings?.groupsIgnore) {
-                if (events['groups.upsert']) {
-                  const payload = events['groups.upsert'];
-                  await this.groupHandler['groups.upsert'](payload);
-                }
-
-                if (events['groups.update']) {
-                  const payload = events['groups.update'];
-                  await this.groupHandler['groups.update'](payload);
-                }
-
-                if (events['group-participants.update']) {
-                  const payload = events['group-participants.update'] as any;
-                  await this.groupHandler['group-participants.update'](payload);
-                }
-
-                if (events['group.join-request']) {
-                  this.sendDataWebhook(Events.GROUP_JOIN_REQUEST, events['group.join-request']);
-                }
-
-                if (events['group.member-tag.update']) {
-                  this.sendDataWebhook(Events.GROUP_MEMBER_TAG_UPDATE, events['group.member-tag.update']);
+              for (const event of payload) {
+                if (typeof event.key.remoteJid === 'string' && typeof event.receipt.readTimestamp === 'number') {
+                  remotesJidMap[event.key.remoteJid] = event.receipt.readTimestamp;
                 }
               }
 
-              if (events['chats.upsert']) {
-                const payload = events['chats.upsert'];
-                this.chatHandle['chats.upsert'](payload);
-              }
+              await Promise.all(
+                Object.keys(remotesJidMap).map(async (remoteJid) =>
+                  this.updateMessagesReadedByTimestamp(remoteJid, remotesJidMap[remoteJid]),
+                ),
+              );
+            }
 
-              if (events['chats.update']) {
-                const payload = events['chats.update'];
-                this.chatHandle['chats.update'](payload);
-              }
+            if (events['presence.update']) {
+              const payload = events['presence.update'];
 
-              if (events['chats.delete']) {
-                const payload = events['chats.delete'];
-                this.chatHandle['chats.delete'](payload);
-              }
-
-              if (events['contacts.upsert']) {
-                const payload = events['contacts.upsert'];
-                await this.contactHandle['contacts.upsert'](payload);
-              }
-
-              if (events['contacts.update']) {
-                const payload = events['contacts.update'];
-                await this.contactHandle['contacts.update'](payload);
-              }
-
-              if (events['blocklist.set']) {
-                this.sendDataWebhook(Events.BLOCKLIST_SET, events['blocklist.set']);
-                await localReadService.store(this.instanceId, 'fetchBlocklist', [], {
-                  method: 'fetchBlocklist',
-                  result: events['blocklist.set'].blocklist,
-                });
-              }
-
-              if (events['blocklist.update']) {
-                this.sendDataWebhook(Events.BLOCKLIST_UPDATE, events['blocklist.update']);
-                await localReadService.invalidate(this.instanceId, ['fetchBlocklist']);
-              }
-
-              if (events['newsletter.reaction']) {
-                this.sendDataWebhook(Events.NEWSLETTER_REACTION, events['newsletter.reaction']);
-              }
-
-              if (events['newsletter.view']) {
-                this.sendDataWebhook(Events.NEWSLETTER_VIEW, events['newsletter.view']);
-              }
-
-              if (events['newsletter-participants.update']) {
-                this.sendDataWebhook(Events.NEWSLETTER_PARTICIPANTS_UPDATE, events['newsletter-participants.update']);
-                await localReadService.invalidate(this.instanceId, [
-                  'newsletterSubscribers',
-                  'newsletterMetadata',
-                  'newsletterAdminCount',
-                ]);
-              }
-
-              if (events['newsletter-settings.update']) {
-                this.sendDataWebhook(Events.NEWSLETTER_SETTINGS_UPDATE, events['newsletter-settings.update']);
-                await localReadService.invalidate(this.instanceId, ['newsletterMetadata']);
-              }
-
-              if (events['message-capping.update']) {
-                this.sendDataWebhook(Events.MESSAGE_CAPPING_UPDATE, events['message-capping.update']);
-                await localReadService.invalidate(this.instanceId, ['fetchNewChatMessageCap']);
-              }
-
-              if (events['chats.lock']) {
-                this.sendDataWebhook(Events.CHATS_LOCK, events['chats.lock']);
-              }
-
-              if (events['settings.update']) {
-                this.sendDataWebhook(Events.SETTINGS_UPDATE, events['settings.update']);
-                await localReadService.invalidate(this.instanceId, [
-                  'fetchPrivacySettings',
-                  'fetchDisappearingDuration',
-                  'chat.fetchPrivacySettings',
-                ]);
-              }
-
-              if (events[Events.LABELS_ASSOCIATION]) {
-                const payload = events[Events.LABELS_ASSOCIATION];
-                this.labelHandle[Events.LABELS_ASSOCIATION](payload, database);
+              if (settings?.groupsIgnore && payload.id.includes('@g.us')) {
                 return;
               }
 
-              if (events[Events.LABELS_EDIT]) {
-                const payload = events[Events.LABELS_EDIT];
-                this.labelHandle[Events.LABELS_EDIT](payload);
-                return;
+              this.sendDataWebhook(Events.PRESENCE_UPDATE, payload);
+            }
+
+            if (!settings?.groupsIgnore) {
+              if (events['groups.upsert']) {
+                const payload = events['groups.upsert'];
+                await this.groupHandler['groups.upsert'](payload);
+              }
+
+              if (events['groups.update']) {
+                const payload = events['groups.update'];
+                await this.groupHandler['groups.update'](payload);
+              }
+
+              if (events['group-participants.update']) {
+                const payload = events['group-participants.update'] as any;
+                await this.groupHandler['group-participants.update'](payload);
+              }
+
+              if (events['group.join-request']) {
+                this.sendDataWebhook(Events.GROUP_JOIN_REQUEST, events['group.join-request']);
+              }
+
+              if (events['group.member-tag.update']) {
+                this.sendDataWebhook(Events.GROUP_MEMBER_TAG_UPDATE, events['group.member-tag.update']);
               }
             }
-          } catch (error) {
-            this.logger.error(error);
+
+            if (events['chats.upsert']) {
+              const payload = events['chats.upsert'];
+              this.chatHandle['chats.upsert'](payload);
+            }
+
+            if (events['chats.update']) {
+              const payload = events['chats.update'];
+              this.chatHandle['chats.update'](payload);
+            }
+
+            if (events['chats.delete']) {
+              const payload = events['chats.delete'];
+              this.chatHandle['chats.delete'](payload);
+            }
+
+            if (events['contacts.upsert']) {
+              const payload = events['contacts.upsert'];
+              await this.contactHandle['contacts.upsert'](payload);
+            }
+
+            if (events['contacts.update']) {
+              const payload = events['contacts.update'];
+              await this.contactHandle['contacts.update'](payload);
+            }
+
+            if (events['blocklist.set']) {
+              this.sendDataWebhook(Events.BLOCKLIST_SET, events['blocklist.set']);
+              await localReadService.store(this.instanceId, 'fetchBlocklist', [], {
+                method: 'fetchBlocklist',
+                result: events['blocklist.set'].blocklist,
+              });
+            }
+
+            if (events['blocklist.update']) {
+              this.sendDataWebhook(Events.BLOCKLIST_UPDATE, events['blocklist.update']);
+              await localReadService.invalidate(this.instanceId, ['fetchBlocklist']);
+            }
+
+            if (events['newsletter.reaction']) {
+              this.sendDataWebhook(Events.NEWSLETTER_REACTION, events['newsletter.reaction']);
+            }
+
+            if (events['newsletter.view']) {
+              this.sendDataWebhook(Events.NEWSLETTER_VIEW, events['newsletter.view']);
+            }
+
+            if (events['newsletter-participants.update']) {
+              this.sendDataWebhook(Events.NEWSLETTER_PARTICIPANTS_UPDATE, events['newsletter-participants.update']);
+              await localReadService.invalidate(this.instanceId, [
+                'newsletterSubscribers',
+                'newsletterMetadata',
+                'newsletterAdminCount',
+              ]);
+            }
+
+            if (events['newsletter-settings.update']) {
+              this.sendDataWebhook(Events.NEWSLETTER_SETTINGS_UPDATE, events['newsletter-settings.update']);
+              await localReadService.invalidate(this.instanceId, ['newsletterMetadata']);
+            }
+
+            if (events['message-capping.update']) {
+              this.sendDataWebhook(Events.MESSAGE_CAPPING_UPDATE, events['message-capping.update']);
+              await localReadService.invalidate(this.instanceId, ['fetchNewChatMessageCap']);
+            }
+
+            if (events['chats.lock']) {
+              this.sendDataWebhook(Events.CHATS_LOCK, events['chats.lock']);
+            }
+
+            if (events['settings.update']) {
+              this.sendDataWebhook(Events.SETTINGS_UPDATE, events['settings.update']);
+              await localReadService.invalidate(this.instanceId, [
+                'fetchPrivacySettings',
+                'fetchDisappearingDuration',
+                'chat.fetchPrivacySettings',
+              ]);
+            }
+
+            if (events[Events.LABELS_ASSOCIATION]) {
+              const payload = events[Events.LABELS_ASSOCIATION];
+              this.labelHandle[Events.LABELS_ASSOCIATION](payload, database);
+              return;
+            }
+
+            if (events[Events.LABELS_EDIT]) {
+              const payload = events[Events.LABELS_EDIT];
+              this.labelHandle[Events.LABELS_EDIT](payload);
+              return;
+            }
           }
-        });
+        } catch (error) {
+          this.logger.error(error);
+        }
+      });
     });
   }
 
@@ -3023,7 +2476,7 @@ export class BaileysStartupService extends ChannelStartupService {
         messageId,
         quoted,
       });
-      const id = await this.relayBaileysMessage(sender, message, { messageId });
+      const id = await this.client.relayMessage(sender, message, { messageId });
       m.key = { id: id, remoteJid: sender, participant: isPnUser(sender) ? sender : undefined, fromMe: true };
       for (const [key, value] of Object.entries(m)) {
         if (!value || (isArray(value) && value.length) === 0) {
@@ -3041,7 +2494,7 @@ export class BaileysStartupService extends ChannelStartupService {
       sender !== 'status@broadcast'
     ) {
       if (message['reactionMessage']) {
-        return await this.sendBaileysMessage(
+        return await this.client.sendMessage(
           sender,
           {
             react: {
@@ -3059,7 +2512,7 @@ export class BaileysStartupService extends ChannelStartupService {
     }
 
     if (message['conversation']) {
-      return await this.sendBaileysMessage(
+      return await this.client.sendMessage(
         sender,
         {
           text: message['conversation'],
@@ -3072,7 +2525,7 @@ export class BaileysStartupService extends ChannelStartupService {
     }
 
     if (!message['audio'] && !message['poll'] && !message['sticker'] && sender != 'status@broadcast') {
-      return await this.sendBaileysMessage(
+      return await this.client.sendMessage(
         sender,
         {
           forward: { key: { remoteJid: this.instance.wuid, fromMe: true }, message },
@@ -3108,7 +2561,7 @@ export class BaileysStartupService extends ChannelStartupService {
       const firstBatch = batches.shift();
 
       if (firstBatch) {
-        firstMessage = await this.sendBaileysMessage(
+        firstMessage = await this.client.sendMessage(
           sender,
           message['status'].content as unknown as AnyMessageContent,
           {
@@ -3125,7 +2578,7 @@ export class BaileysStartupService extends ChannelStartupService {
 
       await Promise.allSettled(
         batches.map(async (batch) => {
-          const messageSent = await this.sendBaileysMessage(
+          const messageSent = await this.client.sendMessage(
             sender,
             message['status'].content as unknown as AnyMessageContent,
             {
@@ -3143,7 +2596,7 @@ export class BaileysStartupService extends ChannelStartupService {
       return firstMessage;
     }
 
-    return await this.sendBaileysMessage(
+    return await this.client.sendMessage(
       sender,
       message as unknown as AnyMessageContent,
       option as unknown as MiscMessageGenerationOptions,
@@ -3482,7 +2935,7 @@ export class BaileysStartupService extends ChannelStartupService {
     let delivered = false;
     try {
       await this.applyOutboundPresence(recipient, safety.delayMs, safety.presence);
-      const result = await this.sendBaileysMessage(recipient, message, options);
+      const result = await this.client.sendMessage(recipient, message, options);
       delivered = true;
       try {
         await this.outboundSafety.sent(this.instanceId, safety.auditId);
@@ -5090,7 +4543,7 @@ export class BaileysStartupService extends ChannelStartupService {
 
       let response;
       try {
-        response = await this.sendBaileysMessage(
+        response = await this.client.sendMessage(
           deleteKey.remoteJid,
           { delete: deleteKey },
           { messageId: revokeMessageId },
@@ -5487,7 +4940,7 @@ export class BaileysStartupService extends ChannelStartupService {
         }
       }
 
-      const messageSent = await this.sendBaileysMessage(jid, { ...(options as any), edit: data.key });
+      const messageSent = await this.client.sendMessage(jid, { ...(options as any), edit: data.key });
       if (messageSent) {
         const editedMessage =
           messageSent?.message?.protocolMessage || messageSent?.message?.editedMessage?.message?.protocolMessage;
@@ -6368,8 +5821,6 @@ export class BaileysStartupService extends ChannelStartupService {
           normalizedArgs[1] as AnyMessageContent,
           normalizedArgs[2],
         );
-      } else if (method === 'relayMessage') {
-        result = await this.withSendTimeout(() => socketMethod.apply(this.client, normalizedArgs));
       } else {
         result = await socketMethod.apply(this.client, normalizedArgs);
       }
