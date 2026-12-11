@@ -1,0 +1,349 @@
+{
+  "application": "vf1w6rvji6j9mto6smnzv3ax",
+  "deployment": "jcfl7spfq4kp1bi79ghe7nku",
+  "sha": "490e463a60a97c3b3a7863652c020d279af44cb3",
+  "results": [
+    {
+      "label": "postgres-init",
+      "exit": 0,
+      "signal": null,
+      "ms": 1076
+    },
+    {
+      "label": "postgres-start",
+      "exit": 0,
+      "signal": null,
+      "ms": 109
+    },
+    {
+      "label": "postgres-create",
+      "exit": 0,
+      "signal": null,
+      "ms": 30
+    },
+    {
+      "label": "prisma-generate",
+      "exit": 0,
+      "signal": null,
+      "ms": 2659
+    },
+    {
+      "label": "postgres-migrate",
+      "exit": 0,
+      "signal": null,
+      "ms": 1446
+    },
+    {
+      "label": "fixture-local-read",
+      "exit": 0,
+      "signal": null,
+      "ms": 359
+    },
+    {
+      "label": "fixture-log-redaction",
+      "exit": 0,
+      "signal": null,
+      "ms": 410
+    },
+    {
+      "label": "fixture-archive",
+      "exit": 1,
+      "signal": null,
+      "ms": 493
+    },
+    {
+      "label": "fixture-message-archive",
+      "exit": 0,
+      "signal": null,
+      "ms": 308
+    },
+    {
+      "label": "fixture-outbound-safety",
+      "exit": 0,
+      "signal": null,
+      "ms": 372
+    },
+    {
+      "label": "fixture-outbound-queue",
+      "exit": 0,
+      "signal": null,
+      "ms": 350
+    },
+    {
+      "label": "fixture-outbound-queue:postgres",
+      "exit": 0,
+      "signal": null,
+      "ms": 448
+    },
+    {
+      "label": "fixture-outbound-safety:postgres",
+      "exit": 0,
+      "signal": null,
+      "ms": 441
+    },
+    {
+      "label": "fixture-delete-message",
+      "exit": 0,
+      "signal": null,
+      "ms": 307
+    },
+    {
+      "label": "fixture-settings-templates",
+      "exit": 0,
+      "signal": null,
+      "ms": 310
+    },
+    {
+      "label": "fixture-review-surfaces",
+      "exit": 1,
+      "signal": null,
+      "ms": 307
+    },
+    {
+      "label": "fixture-mistakes-generator",
+      "exit": 0,
+      "signal": null,
+      "ms": 327
+    },
+    {
+      "label": "fixture-connection-recovery",
+      "exit": 0,
+      "signal": null,
+      "ms": 2813
+    },
+    {
+      "label": "fixture-socket-watchdog",
+      "exit": 0,
+      "signal": null,
+      "ms": 1562
+    },
+    {
+      "label": "fixture-disconnection-fields",
+      "exit": 0,
+      "signal": null,
+      "ms": 1403
+    },
+    {
+      "label": "fixture-app-state-cache-delta",
+      "exit": 0,
+      "signal": null,
+      "ms": 241
+    },
+    {
+      "label": "fixture-archive-media-recovery",
+      "exit": 0,
+      "signal": null,
+      "ms": 243
+    },
+    {
+      "label": "fixture-archive-message-key-resolution",
+      "exit": 0,
+      "signal": null,
+      "ms": 239
+    },
+    {
+      "label": "fixture-auth-message-secret-store",
+      "exit": 0,
+      "signal": null,
+      "ms": 257
+    },
+    {
+      "label": "fixture-auth-state-durability",
+      "exit": 0,
+      "signal": null,
+      "ms": 238
+    },
+    {
+      "label": "fixture-baileys-retry-cache",
+      "exit": 0,
+      "signal": null,
+      "ms": 239
+    },
+    {
+      "label": "fixture-baileys-status",
+      "exit": 0,
+      "signal": null,
+      "ms": 264
+    },
+    {
+      "label": "fixture-call-event-context",
+      "exit": 0,
+      "signal": null,
+      "ms": 235
+    },
+    {
+      "label": "fixture-direct-receipt-evidence",
+      "exit": 0,
+      "signal": null,
+      "ms": 235
+    },
+    {
+      "label": "fixture-group-history-selection",
+      "exit": 0,
+      "signal": null,
+      "ms": 250
+    },
+    {
+      "label": "fixture-inbound-replay-guard",
+      "exit": 0,
+      "signal": null,
+      "ms": 224
+    },
+    {
+      "label": "fixture-linked-media",
+      "exit": 0,
+      "signal": null,
+      "ms": 245
+    },
+    {
+      "label": "fixture-media-gif-options",
+      "exit": 0,
+      "signal": null,
+      "ms": 265
+    },
+    {
+      "label": "fixture-native-interactive",
+      "exit": 0,
+      "signal": null,
+      "ms": 227
+    },
+    {
+      "label": "fixture-native-send-gate",
+      "exit": 0,
+      "signal": null,
+      "ms": 244
+    },
+    {
+      "label": "fixture-native-socket-lifecycle",
+      "exit": 0,
+      "signal": null,
+      "ms": 244
+    },
+    {
+      "label": "fixture-newsletter-send",
+      "exit": 0,
+      "signal": null,
+      "ms": 229
+    },
+    {
+      "label": "fixture-optional-voip",
+      "exit": 0,
+      "signal": null,
+      "ms": 242
+    },
+    {
+      "label": "fixture-wa-web-version",
+      "exit": 0,
+      "signal": null,
+      "ms": 286
+    },
+    {
+      "label": "fixture-rc14-ack-source-only",
+      "exit": 0,
+      "signal": null,
+      "ms": 70
+    },
+    {
+      "label": "fixture-stable-preparation",
+      "exit": 0,
+      "signal": null,
+      "ms": 71
+    },
+    {
+      "label": "fixture-upstream-release-watch",
+      "exit": 0,
+      "signal": null,
+      "ms": 68
+    },
+    {
+      "label": "lint-check",
+      "exit": 0,
+      "signal": null,
+      "ms": 7329
+    },
+    {
+      "label": "postgres-typecheck-and-build",
+      "exit": 0,
+      "signal": null,
+      "ms": 30644
+    },
+    {
+      "label": "contracts-repeatability",
+      "exit": 0,
+      "signal": null,
+      "ms": 6856
+    },
+    {
+      "label": "contracts-clean-diff",
+      "exit": 0,
+      "signal": null,
+      "ms": 78
+    },
+    {
+      "label": "postgres-backup",
+      "exit": 0,
+      "signal": null,
+      "ms": 116
+    },
+    {
+      "label": "postgres-create-restore",
+      "exit": 0,
+      "signal": null,
+      "ms": 115
+    },
+    {
+      "label": "postgres-restore",
+      "exit": 0,
+      "signal": null,
+      "ms": 2737
+    },
+    {
+      "label": "postgres-restore-check",
+      "exit": 0,
+      "signal": null,
+      "ms": 11
+    },
+    {
+      "label": "mysql-generate",
+      "exit": 0,
+      "signal": null,
+      "ms": 1614
+    },
+    {
+      "label": "mysql-typecheck",
+      "exit": 2,
+      "signal": null,
+      "ms": 6182
+    },
+    {
+      "label": "postgres-stop",
+      "exit": 0,
+      "signal": null,
+      "ms": 804
+    }
+  ],
+  "releaseApproved": false,
+  "unverified": [
+    "actual WhatsApp pairing, delivery, reconnect and device rendering",
+    "hardware VoIP",
+    "MySQL actual migration",
+    "dependency security advisory fixtures and audit exceptions",
+    "live-read audit requiring connected instance"
+  ],
+  "terminal": "SYNTHETIC_PROCESS_EXIT=1",
+  "errors": [
+    {
+      "label": "fixture-archive",
+      "output": "\n> evolution-api@5.5.7 test:archive\n> tsx ./test/archive.test.ts\n\n{\n  status: 403,\n  error: 'Forbidden',\n  message: [ 'Invalid archive API key' ]\n}\n"
+    },
+    {
+      "label": "fixture-review-surfaces",
+      "output": "\n> evolution-api@5.5.7 test:review-surfaces\n> tsx ./test/review-surfaces.test.ts\n\nnode:internal/modules/run_main:107\n    triggerUncaughtException(\n    ^\n\nAssertionError [ERR_ASSERTION]: embedded Manager contains Mistakes generator\n    at assert (/work/test/review-surfaces.test.ts:8:3)\n    at Object.<anonymous> (/work/test/review-surfaces.test.ts:26:53)\n    at Module._compile (node:internal/modules/cjs/loader:1941:14)\n    at Object.transformer (/work/node_modules/tsx/dist/register-D46fvsV_.cjs:3:1104)\n    at Module.load (node:internal/modules/cjs/loader:1663:32)\n    at Module._load (node:internal/modules/cjs/loader:1453:12)\n    at wrapModuleLoad (node:internal/modules/cjs/loader:261:19)\n    at loadCJSModuleWithModuleLoad (node:internal/modules/esm/translators:372:15)\n    at ModuleWrap.<anonymous> (node:internal/modules/esm/translators:244:9)\n    at ModuleJob.run (node:internal/modules/esm/module_job:561:25) {\n  generatedMessage: false,\n  code: 'ERR_ASSERTION',\n  actual: false,\n  expected: true,\n  operator: '==',\n  diff: 'simple'\n}\n\nNode.js v24.24.0\n"
+    },
+    {
+      "label": "mysql-typecheck",
+      "output": "src/api/integrations/channel/meta/whatsapp.business.service.ts(761,19): error TS2322: Type 'string[]' is not assignable to type 'string'.\nsrc/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts(2649,20): error TS2353: Object literal may only specify known properties, and 'labelId_instanceId' does not exist in type 'LabelWhereUniqueInput'.\nsrc/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts(2666,22): error TS2353: Object literal may only specify known properties, and 'labelId_instanceId' does not exist in type 'LabelWhereUniqueInput'.\nsrc/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts(5686,31): error TS2322: Type 'string[]' is not assignable to type 'string'.\nsrc/api/integrations/chatbot/chatwoot/services/chatwoot.service.ts(1549,17): error TS2322: Type 'string[]' is not assignable to type 'string'.\nsrc/api/integrations/chatbot/chatwoot/services/chatwoot.service.ts(1579,19): error TS2322: Type 'string[]' is not assignable to type 'string'.\nsrc/api/integrations/chatbot/chatwoot/services/chatwoot.service.ts(2028,17): error TS2322: Type 'string[]' is not assignable to type 'string'.\nsrc/api/integrations/chatbot/chatwoot/services/chatwoot.service.ts(2340,19): error TS2322: Type 'string[]' is not assignable to type 'string'.\nsrc/api/services/archive.service.ts(143,19): error TS2339: Property 'archiveAccessLog' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(183,39): error TS2339: Property 'archiveAccount' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(205,35): error TS2339: Property 'archiveAccount' does not exist on type 'Omit<PrismaClient<PrismaClientOptions, LogLevel, DefaultArgs>, \"$on\" | \"$connect\" | \"$disconnect\" | \"$transaction\" | \"$extends\">'.\nsrc/api/services/archive.service.ts(223,16): error TS2339: Property 'archiveEvent' does not exist on type 'Omit<PrismaClient<PrismaClientOptions, LogLevel, DefaultArgs>, \"$on\" | \"$connect\" | \"$disconnect\" | \"$transaction\" | \"$extends\">'.\nsrc/api/services/archive.service.ts(244,16): error TS2339: Property 'archiveAccount' does not exist on type 'Omit<PrismaClient<PrismaClientOptions, LogLevel, DefaultArgs>, \"$on\" | \"$connect\" | \"$disconnect\" | \"$transaction\" | \"$extends\">'.\nsrc/api/services/archive.service.ts(267,40): error TS2339: Property 'archiveAccount' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(271,23): error TS2339: Property 'archiveEvent' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(272,23): error TS2339: Property 'archiveMedia' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(273,23): error TS2339: Property 'archiveEvent' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(290,25): error TS2694: Namespace '\"/work/node_modules/.prisma/client/index\".Prisma' has no exported member 'ArchiveEventWhereInput'.\nsrc/api/services/archive.service.ts(300,36): error TS2339: Property 'archiveEvent' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(314,36): error TS2339: Property 'archiveMedia' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(330,39): error TS2339: Property 'archiveMessage' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(334,41): error TS2339: Property 'archiveMessageRevision' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(343,24): error TS2339: Property 'archiveReceipt' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(356,24): error TS2339: Property 'archiveReaction' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(369,24): error TS2339: Property 'archiveGroupMembership' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(382,24): error TS2339: Property 'archiveCall' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(391,24): error TS2339: Property 'archiveSyncGap' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(400,24): error TS2339: Property 'archivePurgeTombstone' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(456,24): error TS2339: Property 'archivePolicy' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(469,50): error TS2339: Property 'archivePolicy' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(471,24): error TS2339: Property 'archivePolicy' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(488,28): error TS2339: Property 'archiveEvent' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(491,61): error TS2339: Property 'archiveEvent' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(492,19): error TS2339: Property 'archiveMedia' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(499,39): error TS2339: Property 'archivePurgePreview' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(519,39): error TS2339: Property 'archivePurgePreview' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(524,40): error TS2339: Property 'archivePurgeJob' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(529,29): error TS2339: Property 'archiveEvent' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(535,30): error TS2724: '\"/work/node_modules/.prisma/client/index\".Prisma' has no exported member named 'ArchiveMediaWhereInput'. Did you mean 'MediaWhereInput'?\nsrc/api/services/archive.service.ts(538,37): error TS2339: Property 'archiveMedia' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(553,28): error TS2339: Property 'archivePurgeJob' does not exist on type 'Omit<PrismaClient<PrismaClientOptions, LogLevel, DefaultArgs>, \"$on\" | \"$connect\" | \"$disconnect\" | \"$transaction\" | \"$extends\">'.\nsrc/api/services/archive.service.ts(563,37): error TS2339: Property 'archiveMedia' does not exist on type 'Omit<PrismaClient<PrismaClientOptions, LogLevel, DefaultArgs>, \"$on\" | \"$connect\" | \"$disconnect\" | \"$transaction\" | \"$extends\">'.\nsrc/api/services/archive.service.ts(568,20): error TS2339: Property 'archiveEvent' does not exist on type 'Omit<PrismaClient<PrismaClientOptions, LogLevel, DefaultArgs>, \"$on\" | \"$connect\" | \"$disconnect\" | \"$transaction\" | \"$extends\">'.\nsrc/api/services/archive.service.ts(575,20): error TS2339: Property 'archiveMessageRevision' does not exist on type 'Omit<PrismaClient<PrismaClientOptions, LogLevel, DefaultArgs>, \"$on\" | \"$connect\" | \"$disconnect\" | \"$transaction\" | \"$extends\">'.\nsrc/api/services/archive.service.ts(582,20): error TS2339: Property 'archiveMessageRevision' does not exist on type 'Omit<PrismaClient<PrismaClientOptions, LogLevel, DefaultArgs>, \"$on\" | \"$connect\" | \"$disconnect\" | \"$transaction\" | \"$extends\">'.\nsrc/api/services/archive.service.ts(588,23): error TS2339: Property 'archiveMessageRevision' does not exist on type 'Omit<PrismaClient<PrismaClientOptions, LogLevel, DefaultArgs>, \"$on\" | \"$connect\" | \"$disconnect\" | \"$transaction\" | \"$extends\">'.\nsrc/api/services/archive.service.ts(589,33): error TS2345: Argument of type 'unknown' is not assignable to parameter of type 'string'.\nsrc/api/services/archive.service.ts(592,20): error TS2339: Property 'archiveMessage' does not exist on type 'Omit<PrismaClient<PrismaClientOptions, LogLevel, DefaultArgs>, \"$on\" | \"$connect\" | \"$disconnect\" | \"$transaction\" | \"$extends\">'.\nsrc/api/services/archive.service.ts(595,20): error TS2339: Property 'archiveReceipt' does not exist on type 'Omit<PrismaClient<PrismaClientOptions, LogLevel, DefaultArgs>, \"$on\" | \"$connect\" | \"$disconnect\" | \"$transaction\" | \"$extends\">'.\nsrc/api/services/archive.service.ts(598,20): error TS2339: Property 'archiveReaction' does not exist on type 'Omit<PrismaClient<PrismaClientOptions, LogLevel, DefaultArgs>, \"$on\" | \"$connect\" | \"$disconnect\" | \"$transaction\" | \"$extends\">'.\nsrc/api/services/archive.service.ts(601,20): error TS2339: Property 'archiveEntityRevision' does not exist on type 'Omit<PrismaClient<PrismaClientOptions, LogLevel, DefaultArgs>, \"$on\" | \"$connect\" | \"$disconnect\" | \"$transaction\" | \"$extends\">'.\nsrc/api/services/archive.service.ts(606,20): error TS2339: Property 'archiveGroupMembership' does not exist on type 'Omit<PrismaClient<PrismaClientOptions, LogLevel, DefaultArgs>, \"$on\" | \"$connect\" | \"$disconnect\" | \"$transaction\" | \"$extends\">'.\nsrc/api/services/archive.service.ts(611,20): error TS2339: Property 'archiveCall' does not exist on type 'Omit<PrismaClient<PrismaClientOptions, LogLevel, DefaultArgs>, \"$on\" | \"$connect\" | \"$disconnect\" | \"$transaction\" | \"$extends\">'.\nsrc/api/services/archive.service.ts(614,20): error TS2339: Property 'archiveSyncGap' does not exist on type 'Omit<PrismaClient<PrismaClientOptions, LogLevel, DefaultArgs>, \"$on\" | \"$connect\" | \"$disconnect\" | \"$transaction\" | \"$extends\">'.\nsrc/api/services/archive.service.ts(618,20): error TS2339: Property 'archiveEvent' does not exist on type 'Omit<PrismaClient<PrismaClientOptions, LogLevel, DefaultArgs>, \"$on\" | \"$connect\" | \"$disconnect\" | \"$transaction\" | \"$extends\">'.\nsrc/api/services/archive.service.ts(619,33): error TS2339: Property 'archivePurgeTombstone' does not exist on type 'Omit<PrismaClient<PrismaClientOptions, LogLevel, DefaultArgs>, \"$on\" | \"$connect\" | \"$disconnect\" | \"$transaction\" | \"$extends\">'.\nsrc/api/services/archive.service.ts(641,34): error TS2339: Property 'archivePurgeTombstone' does not exist on type 'Omit<PrismaClient<PrismaClientOptions, LogLevel, DefaultArgs>, \"$on\" | \"$connect\" | \"$disconnect\" | \"$transaction\" | \"$extends\">'.\nsrc/api/services/archive.service.ts(652,16): error TS2339: Property 'archivePurgeJob' does not exist on type 'Omit<PrismaClient<PrismaClientOptions, LogLevel, DefaultArgs>, \"$on\" | \"$connect\" | \"$disconnect\" | \"$transaction\" | \"$extends\">'.\nsrc/api/services/archive.service.ts(662,38): error TS2339: Property 'archiveEvent' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(666,42): error TS2339: Property 'archivePurgeTombstone' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(791,40): error TS2339: Property 'archivePolicy' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(830,33): error TS2339: Property 'archiveMessage' does not exist on type 'TransactionClient'.\nsrc/api/services/archive.service.ts(834,39): error TS2339: Property 'archiveMessage' does not exist on type 'TransactionClient'.\nsrc/api/services/archive.service.ts(851,16): error TS2339: Property 'archiveMessageRevision' does not exist on type 'TransactionClient'.\nsrc/api/services/archive.service.ts(864,16): error TS2339: Property 'archiveReceipt' does not exist on type 'TransactionClient'.\nsrc/api/services/archive.service.ts(879,16): error TS2339: Property 'archiveReaction' does not exist on type 'TransactionClient'.\nsrc/api/services/archive.service.ts(894,16): error TS2339: Property 'archiveEntityRevision' does not exist on type 'TransactionClient'.\nsrc/api/services/archive.service.ts(903,18): error TS2339: Property 'archiveGroupMembership' does not exist on type 'TransactionClient'.\nsrc/api/services/archive.service.ts(918,16): error TS2339: Property 'archiveCall' does not exist on type 'TransactionClient'.\nsrc/api/services/archive.service.ts(937,16): error TS2339: Property 'archiveSyncGap' does not exist on type 'TransactionClient'.\nsrc/api/services/archive.service.ts(950,16): error TS2339: Property 'archiveIdentityMapping' does not exist on type 'TransactionClient'.\nsrc/api/services/archive.service.ts(973,14): error TS2339: Property 'archiveMedia' does not exist on type 'TransactionClient'.\nsrc/api/services/archive.service.ts(1082,39): error TS2339: Property 'archiveAccount' does not exist on type 'PrismaRepository'.\nsrc/api/services/archive.service.ts(1099,74): error TS2694: Namespace '\"/work/node_modules/.prisma/client/index\".Prisma' has no exported member 'ArchiveEventWhereInput'.\nsrc/api/services/archive.service.ts(1108,79): error TS2724: '\"/work/node_modules/.prisma/client/index\".Prisma' has no exported member named 'ArchiveMediaWhereInput'. Did you mean 'MediaWhereInput'?\nsrc/api/services/channel.service.ts(671,11): error TS2322: Type '{ key: { path: string[]; equals: string; }; } | {}' is not assignable to type 'MessageWhereInput'.\n  Types of property 'key' are incompatible.\n    Type '{ path: string[]; equals: string; }' is not assignable to type 'JsonFilter<\"Message\">'.\n      Types of property 'path' are incompatible.\n        Type 'string[]' is not assignable to type 'string'.\nsrc/api/services/channel.service.ts(672,11): error TS2322: Type '{ key: { path: string[]; equals: boolean; }; } | {}' is not assignable to type 'MessageWhereInput'.\n  Types of property 'key' are incompatible.\n    Type '{ path: string[]; equals: boolean; }' is not assignable to type 'JsonFilter<\"Message\">'.\n      Types of property 'path' are incompatible.\n        Type 'string[]' is not assignable to type 'string'.\nsrc/api/services/channel.service.ts(673,11): error TS2322: Type '{ key: { path: string[]; equals: string; }; } | {}' is not assignable to type 'MessageWhereInput'.\n  Types of property 'key' are incompatible.\n    Type '{ path: string[]; equals: string; }' is not assignable to type 'JsonFilter<\"Message\">'.\n      Types of property 'path' are incompatible.\n        Type 'string[]' is not assignable to type 'string'.\nsrc/api/services/channel.service.ts(674,11): error TS2322: Type '{ OR: ({ key: { path: string[]; equals: string; }; } | { remoteJid: string; } | { remoteJidAlt: string; })[]; }' is not assignable to type 'MessageWhereInput'.\n  Types of property 'OR' are incompatible.\n    Type '({ key: { path: string[]; equals: string; }; } | { remoteJid: string; } | { remoteJidAlt: string; })[]' is not assignable to type 'MessageWhereInput[]'.\n      Type '{ key: { path: string[]; equals: string; }; } | { remoteJid: string; } | { remoteJidAlt: string; }' is not assignable to type 'MessageWhereInput'.\n        Types of property 'key' are incompatible.\n          Type '{ path: string[]; equals: string; }' is not assignable to type 'JsonFilter<\"Message\">'.\n            Types of property 'path' are incompatible.\n              Type 'string[]' is not assignable to type 'string'.\nsrc/api/services/channel.service.ts(718,11): error TS2322: Type '{ key: { path: string[]; equals: string; }; } | {}' is not assignable to type 'MessageWhereInput'.\n  Types of property 'key' are incompatible.\n    Type '{ path: string[]; equals: string; }' is not assignable to type 'JsonFilter<\"Message\">'.\n      Types of property 'path' are incompatible.\n        Type 'string[]' is not assignable to type 'string'.\nsrc/api/services/channel.service.ts(719,11): error TS2322: Type '{ key: { path: string[]; equals: boolean; }; } | {}' is not assignable to type 'MessageWhereInput'.\n  Types of property 'key' are incompatible.\n    Type '{ path: string[]; equals: boolean; }' is not assignable to type 'JsonFilter<\"Message\">'.\n      Types of property 'path' are incompatible.\n        Type 'string[]' is not assignable to type 'string'.\nsrc/api/services/channel.service.ts(720,11): error TS2322: Type '{ key: { path: string[]; equals: string; }; } | {}' is not assignable to type 'MessageWhereInput'.\n  Types of property 'key' are incompatible.\n    Type '{ path: string[]; equals: string; }' is not assignable to type 'JsonFilter<\"Message\">'.\n      Types of property 'path' are incompatible.\n        Type 'string[]' is not assignable to type 'string'.\nsrc/api/services/channel.service.ts(721,11): error TS2322: Type '{ OR: ({ key: { path: string[]; equals: string; }; } | { remoteJid: string; } | { remoteJidAlt: string; })[]; }' is not assignable to type 'MessageWhereInput'.\n  Types of property 'OR' are incompatible.\n    Type '({ key: { path: string[]; equals: string; }; } | { remoteJid: string; } | { remoteJidAlt: string; })[]' is not assignable to type 'MessageWhereInput[]'.\n      Type '{ key: { path: string[]; equals: string; }; } | { remoteJid: string; } | { remoteJidAlt: string; }' is not assignable to type 'MessageWhereInput'.\n        Types of property 'key' are incompatible.\n          Type '{ path: string[]; equals: string; }' is not assignable to type 'JsonFilter<\"Message\">'.\n            Types of property 'path' are incompatible.\n              Type 'string[]' is not assignable to type 'string'.\n"
+    }
+  ],
+  "postgresRestoreMigrationCount": 70
+}
