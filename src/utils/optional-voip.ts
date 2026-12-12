@@ -14,6 +14,7 @@ type Offer = {
   id: string;
   isGroup: boolean;
   isVideo: boolean;
+  caller?: string;
   accept(options?: { video: boolean }): Promise<Call>;
   reject(): Promise<void>;
 };
@@ -41,7 +42,25 @@ type Plugin = {
 export const MAX_VOICE_PLAYBACK_MS = 10 * 60_000;
 export const MAX_VOICE_PLAYBACK_BYTES = (MAX_VOICE_PLAYBACK_MS / 1000) * 32_000;
 
-/** Internal adapter: do not expose until instance authorization and native runtime have been verified. */
+function abortable<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const aborted = () => reject(signal.reason);
+    work.then(
+      (value) => {
+        signal.removeEventListener('abort', aborted);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener('abort', aborted);
+        reject(error);
+      },
+    );
+    if (signal.aborted) aborted();
+    else signal.addEventListener('abort', aborted, { once: true });
+  });
+}
+
+/** Per-socket voice adapter. No auto-answer, network source or recording. */
 export class OptionalVoiceCalls {
   private manager?: Manager;
   private active?: Call;
@@ -82,6 +101,17 @@ export class OptionalVoiceCalls {
     this.answerAbort?.abort(new Error('Voice connection closed'));
     if (this.active) this.release(this.active);
   }
+  listOffers() {
+    if (!this.manager || this.disposed) throw new Error('Voice integration unavailable');
+    return [...this.manager.ringing.values()].map(({ id, caller, isGroup, isVideo }) => ({
+      id,
+      caller,
+      isGroup,
+      isVideo,
+      supported: !isGroup && !isVideo,
+    }));
+  }
+
   async answer(id: string) {
     if (!this.manager || this.disposed || this.busy || this.active || this.manager.active.size)
       throw new Error('Voice integration unavailable or busy');
@@ -93,13 +123,19 @@ export class OptionalVoiceCalls {
     const controller = new AbortController();
     this.answerAbort = controller;
     const stillCurrent = () => !this.disposed && generation === this.connectionGeneration;
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timer = setTimeout(() => controller.abort(new Error('Voice answer timed out')), 30_000);
+    const pending = Promise.resolve().then(() => offer.accept({ video: false }));
+    const finish = () => {
+      clearTimeout(timer);
+      if (this.answerAbort === controller) this.answerAbort = undefined;
+      this.busy = false;
+    };
+    let deferred = false;
     let call: Call | undefined;
     try {
-      call = await offer.accept({ video: false });
+      call = await abortable(pending, controller.signal);
       if (!stillCurrent()) throw new Error('Socket disposed or connection closed');
-      timer = setTimeout(() => controller.abort(new Error('Voice answer timed out')), 30_000);
-      await this.plugin.entersState(call, this.plugin.CallStatus.Active, controller.signal);
+      await abortable(this.plugin.entersState(call, this.plugin.CallStatus.Active, controller.signal), controller.signal);
       if (!stillCurrent() || call.status !== this.plugin.CallStatus.Active || !this.manager.active.has(call.id))
         throw new Error('Socket disposed, connection closed or call ended');
       this.active = call;
@@ -108,12 +144,17 @@ export class OptionalVoiceCalls {
       call.once(this.plugin.CallStatus.Ended, this.endListener);
       return { id: call.id, peer: call.peer };
     } catch (error) {
-      await call?.hangup().catch(() => this.reportError());
+      // A native accept cannot be cancelled. Keep ownership fenced until it settles,
+      // and terminate any call that appears after the caller's deadline/disconnect.
+      deferred = true;
+      clearTimeout(timer);
+      const cleanup = call ? Promise.resolve(call) : pending;
+      void cleanup
+        .then((late) => late.hangup().catch(() => this.reportError()), () => undefined)
+        .finally(finish);
       throw error;
     } finally {
-      clearTimeout(timer);
-      if (this.answerAbort === controller) this.answerAbort = undefined;
-      this.busy = false;
+      if (!deferred) finish();
     }
   }
   async reject(id: string) {
@@ -184,11 +225,27 @@ export class OptionalVoiceCalls {
     if (consent !== true) throw new Error('Explicit media consent required');
     const call = this.requireCall(id);
     if (this.receiver && !this.receiver.destroyed) throw new Error('An audio receiver is already attached');
-    const stream = call.receiver.subscribe();
+    const source = call.receiver.subscribe();
+    let bytes = 0;
+    const stream = new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        bytes += chunk.length;
+        if (bytes > MAX_VOICE_PLAYBACK_BYTES) callback(new Error('Voice receive exceeds byte limit'));
+        else callback(null, chunk);
+      },
+    });
+    const timer = setTimeout(() => stream.destroy(), MAX_VOICE_PLAYBACK_MS);
+    timer.unref();
     this.receiver = stream;
+    source.on('error', (error) => stream.destroy(error));
+    stream.on('error', () => this.reportError());
     stream.once('close', () => {
+      clearTimeout(timer);
+      source.unpipe(stream);
+      source.destroy();
       if (this.receiver === stream) this.receiver = undefined;
     });
+    source.pipe(stream);
     return stream;
   }
   private requireCall(id: string) {
