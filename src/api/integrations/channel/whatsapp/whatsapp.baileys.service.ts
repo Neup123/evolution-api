@@ -135,7 +135,6 @@ import { canonicalMediaParent, isLinkedMedia, validateLinkedMedia } from '@utils
 import { makeProxyAgent, makeProxyAgentUndici } from '@utils/makeProxyAgent';
 import { normalizeVideoGifOptions } from '@utils/media-gif-options';
 import { nativeButtons, nativeList } from '@utils/native-interactive';
-import { voiceCallId, voiceCommand } from '@utils/native-voice-command';
 import {
   DELIVERY_UNKNOWN,
   DeliveryUnknownError,
@@ -151,6 +150,7 @@ import {
   NativeStopGate,
   restartNativeSocket,
 } from '@utils/native-socket-lifecycle';
+import { voiceCallId, voiceCommand } from '@utils/native-voice-command';
 import { canonicalNewsletterKey, newsletterMutationKey, validateNewsletterPublication } from '@utils/newsletter-send';
 import { getOnWhatsappCache, saveOnWhatsappCache } from '@utils/onWhatsappCache';
 import { OptionalVoiceSocketOwner } from '@utils/optional-voip-owner';
@@ -384,8 +384,7 @@ export class BaileysStartupService extends ChannelStartupService {
 
   private async prepareNativeVoice() {
     if (!this.nativeVoiceRequested()) return undefined;
-    if (!this.nativeLifecycleEnabled())
-      throw new BadRequestException('Native voice requires native socket lifecycle');
+    if (!this.nativeLifecycleEnabled()) throw new BadRequestException('Native voice requires native socket lifecycle');
     try {
       assertNativeVoicePolicy(this.localSettings);
       this.nativeVoiceOwner ??= await loadNativeVoiceOwner(() => this.logger.warn('Native voice operation failed'));
@@ -2717,8 +2716,7 @@ export class BaileysStartupService extends ChannelStartupService {
       throw new BadRequestException('Native voice unavailable for this instance');
     try {
       assertNativeVoicePolicy((await this.findSettings()) ?? {});
-      if (socket !== this.client || this.nativeStopping || this.endSession)
-        throw new Error('Voice connection changed');
+      if (socket !== this.client || this.nativeStopping || this.endSession) throw new Error('Voice connection changed');
       return owner.get(socket);
     } catch {
       throw new BadRequestException('Native voice unavailable for this instance');
