@@ -353,6 +353,7 @@ export class BaileysStartupService extends ChannelStartupService {
   private readonly nativeConstruction = new NativeConstructionGate<WASocket>();
   private readonly nativeStop = new NativeStopGate();
   private nativeStopping = false;
+  private nativeLogoutCleanupPending = false;
   public nativeLifecycleEnabled() {
     return process.env.EVOLUTION_NATIVE_SOCKET_LIFECYCLE === 'true' && BAILEYS_VERSION === '7.2.0';
   }
@@ -366,12 +367,21 @@ export class BaileysStartupService extends ChannelStartupService {
     return this.nativeStop.run('logout', () => this.performLogoutInstance());
   }
 
-  private async recordNativeClosed() {
+  public canRetryNativeLogoutCleanup() {
+    return this.nativeLifecycleEnabled() && this.nativeLogoutCleanupPending;
+  }
+
+  private async recordNativeClosed(reason: DisconnectReason) {
     this.instance.qrcode = { count: 0 };
-    this.stateConnection = { state: 'close', statusReason: DisconnectReason.connectionClosed };
+    this.stateConnection = { state: 'close', statusReason: reason };
     await this.prismaRepository.instance.update({
       where: { id: this.instanceId },
-      data: { connectionStatus: 'close', disconnectionAt: new Date() },
+      data: {
+        connectionStatus: 'close',
+        disconnectionAt: new Date(),
+        disconnectionReasonCode: reason,
+        disconnectionObject: JSON.stringify({ statusCode: reason, initiatedBy: 'local' }),
+      },
     });
   }
 
@@ -380,16 +390,22 @@ export class BaileysStartupService extends ChannelStartupService {
       this.nativeStopping = true;
       this.endSession = true;
       await this.nativeConstruction.settle();
+      this.endSession = true;
       this.stopOutboundQueueWorker();
       await this.client?.destroy();
       this.messageProcessor.onDestroy();
-      await this.recordNativeClosed();
-      this.nativeStopping = false;
+      try {
+        await this.recordNativeClosed(DisconnectReason.connectionClosed);
+      } finally {
+        // A refusal never removes persisted auth; allow explicit re-pair after local disposal.
+        this.nativeStopping = false;
+      }
     });
   }
 
   public async expireNativePairing() {
-    if (this.client?.authState?.creds?.registered === false) await this.refuseNativePairing();
+    if (!this.nativeStopping && !this.endSession && this.client?.authState?.creds?.registered === false)
+      await this.refuseNativePairing();
   }
 
   public async retireNativeInstance() {
@@ -397,6 +413,7 @@ export class BaileysStartupService extends ChannelStartupService {
       this.nativeStopping = true;
       this.endSession = true;
       await this.nativeConstruction.settle();
+      this.endSession = true;
       await this.eventProcessingQueue;
       this.stopOutboundQueueWorker();
       await this.client?.destroy();
@@ -410,14 +427,17 @@ export class BaileysStartupService extends ChannelStartupService {
       await this.nativeConstruction.settle();
       this.endSession = true;
       await this.eventProcessingQueue;
-      try {
-        if (this.client && this.client.getStatus() !== 'destroyed')
+      if (!this.nativeLogoutCleanupPending) {
+        try {
+          if (!this.client || this.client.getStatus() === 'destroyed') throw new Error('Socket unavailable');
           await this.client.logout('Explicit instance logout');
-      } catch {
-        // Explicit logout must not discard credentials on a failed native logout.
-        this.nativeStopping = false;
-        this.endSession = false;
-        throw new InternalServerErrorException('Native logout failed; credentials retained');
+        } catch {
+          // Explicit logout must not discard credentials on a failed native logout.
+          this.nativeStopping = false;
+          this.endSession = false;
+          throw new InternalServerErrorException('Native logout failed; credentials retained');
+        }
+        this.nativeLogoutCleanupPending = true;
       }
       await this.client?.destroy();
     }
@@ -455,8 +475,10 @@ export class BaileysStartupService extends ChannelStartupService {
       await this.prismaRepository.session.delete({ where: { sessionId: this.instanceId } });
     }
     if (this.nativeLifecycleEnabled()) {
-      await this.recordNativeClosed();
+      await this.recordNativeClosed(DisconnectReason.loggedOut);
+      this.nativeLogoutCleanupPending = false;
       this.nativeStopping = false;
+      await this.sendDataWebhook(Events.LOGOUT_INSTANCE, null).catch(() => this.logger.warn('Native logout webhook failed'));
     }
   }
 
@@ -895,6 +917,7 @@ export class BaileysStartupService extends ChannelStartupService {
       },
     };
 
+    if (this.nativeLifecycleEnabled() && this.nativeStopping) throw new Error('Instance is stopping');
     this.endSession = false;
 
     if (this.nativeLifecycleEnabled() && this.localSettings.wavoipToken)
