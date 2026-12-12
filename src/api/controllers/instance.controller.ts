@@ -379,6 +379,14 @@ export class InstanceController {
         };
       }
 
+      if (typeof instance.nativeLifecycleEnabled === 'function' && instance.nativeLifecycleEnabled()) {
+        await instance.restartNativeConnection();
+        return {
+          instance: { instanceName, status: instance.connectionStatus?.state || 'connecting' },
+          action: 'reconnect_started',
+        };
+      }
+
       // Fallback for Baileys (uses different mechanism)
       if (state === 'open' || state === 'connecting') {
         if (this.configService.get<Chatwoot>('CHATWOOT').ENABLED) instance.clearCacheChatwoot();
