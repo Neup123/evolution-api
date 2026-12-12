@@ -30,7 +30,7 @@ type Player = {
 };
 type Plugin = {
   createCallManager(socket: unknown): Manager;
-  entersState(call: Call, status: unknown, timeout: number): Promise<unknown>;
+  entersState(call: Call, status: unknown, timeout: AbortSignal): Promise<unknown>;
   CallStatus: { Active: string; Ended: string };
   createAudioPlayer(): Player;
   createAudioResource(source: Readable, options: unknown): unknown;
@@ -47,6 +47,8 @@ export class OptionalVoiceCalls {
   private active?: Call;
   private busy = false;
   private disposed = false;
+  private connectionGeneration = 0;
+  private answerAbort?: AbortController;
   private destruction?: Promise<void>;
   private endListener?: () => void;
   private audioCleanup?: () => void;
@@ -74,6 +76,12 @@ export class OptionalVoiceCalls {
     this.receiver?.destroy();
     this.receiver = undefined;
   }
+  /** Transport close invalidates only this connection, not the native socket owner. */
+  connectionLost() {
+    this.connectionGeneration++;
+    this.answerAbort?.abort(new Error('Voice connection closed'));
+    if (this.active) this.release(this.active);
+  }
   async answer(id: string) {
     if (!this.manager || this.disposed || this.busy || this.active || this.manager.active.size)
       throw new Error('Voice integration unavailable or busy');
@@ -81,13 +89,19 @@ export class OptionalVoiceCalls {
     if (!offer || offer.isGroup || offer.isVideo)
       throw new Error('Only explicit incoming direct audio calls supported');
     this.busy = true;
+    const generation = this.connectionGeneration;
+    const controller = new AbortController();
+    this.answerAbort = controller;
+    const stillCurrent = () => !this.disposed && generation === this.connectionGeneration;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     let call: Call | undefined;
     try {
       call = await offer.accept({ video: false });
-      if (this.disposed) throw new Error('Socket disposed');
-      await this.plugin.entersState(call, this.plugin.CallStatus.Active, 30000);
-      if (this.disposed || call.status !== this.plugin.CallStatus.Active || !this.manager.active.has(call.id))
-        throw new Error('Socket disposed or call ended');
+      if (!stillCurrent()) throw new Error('Socket disposed or connection closed');
+      timer = setTimeout(() => controller.abort(new Error('Voice answer timed out')), 30_000);
+      await this.plugin.entersState(call, this.plugin.CallStatus.Active, controller.signal);
+      if (!stillCurrent() || call.status !== this.plugin.CallStatus.Active || !this.manager.active.has(call.id))
+        throw new Error('Socket disposed, connection closed or call ended');
       this.active = call;
       const current = call;
       this.endListener = () => this.release(current);
@@ -97,6 +111,8 @@ export class OptionalVoiceCalls {
       await call?.hangup().catch(() => this.reportError());
       throw error;
     } finally {
+      clearTimeout(timer);
+      if (this.answerAbort === controller) this.answerAbort = undefined;
       this.busy = false;
     }
   }
@@ -114,6 +130,7 @@ export class OptionalVoiceCalls {
   /** Accept only an explicitly supplied raw PCM stream, never a path or remote URL. */
   playPcm(id: string, source: Readable) {
     const call = this.requireCall(id);
+    if (source.destroyed || source.readableEnded) throw new Error('Audio source is no longer readable');
     this.audioCleanup?.();
     const player = this.plugin.createAudioPlayer();
     let bytes = 0;
@@ -126,6 +143,7 @@ export class OptionalVoiceCalls {
     });
     let subscription: { unsubscribe(): void } | undefined;
     let cleaned = false;
+    let reported = false;
     const cleanup = () => {
       if (cleaned) return;
       cleaned = true;
@@ -141,7 +159,8 @@ export class OptionalVoiceCalls {
       }
     };
     const failed = () => {
-      if (cleaned) return;
+      if (reported) return;
+      reported = true;
       cleanup();
       this.reportError();
     };
@@ -198,7 +217,7 @@ export class OptionalVoiceCalls {
   destroy() {
     if (this.destruction) return this.destruction;
     this.disposed = true;
-    if (this.active) this.release(this.active);
+    this.connectionLost();
     const manager = this.manager;
     this.manager = undefined;
     this.destruction = Promise.resolve().then(async () => manager?.destroy());
