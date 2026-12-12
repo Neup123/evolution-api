@@ -1,0 +1,60 @@
+{
+  "commit": "ee86161ad0ae4ce7396b047a2869b67e29c3ba2c",
+  "runtime": {
+    "node": "22.16.0",
+    "typescript": "5.8.3"
+  },
+  "targeted": {
+    "pass": 19,
+    "fail": 0,
+    "helperLifecycle": {
+      "sourceBlob": "0978962bb4aad832ae2a7512a7c9bc8cc9527697",
+      "testBlob": "a4f5fad532b1276327f1e3da8a374ae48b14ea22",
+      "pass": 8
+    },
+    "serviceStop": {
+      "sourceBlob": "5bd460f6ca2d5b93ae845b4d2b1fa8437b0d5923",
+      "serviceExcerpt": {
+        "length": 4714,
+        "fnv64": "83e1098c609db34d"
+      },
+      "monitorBlob": "1f138a00d896d09dacbc392f33dfb921dafb7bad",
+      "monitorExcerpt": {
+        "length": 1357,
+        "fnv64": "f2525a865ab5cf2b"
+      },
+      "testBlob": "d0d60bb367ddfb0826387eb46def4219b21e1610",
+      "pass": 6
+    },
+    "sendGate": {
+      "sourceBlob": "392192ab68a33e1f59e02c45742bf58715c58d39",
+      "testBlob": "e7bf068284a97303c68c99e3a7586ee62f9a383d",
+      "pass": 5
+    },
+    "strictHelperTypecheck": "PASS",
+    "method": "Local Node runs using exact helper and test blobs, and checksummed selected method excerpts. No full checkout or service import."
+  },
+  "manager": {
+    "sourceRepo": "Neup123/evolution-manager-v2",
+    "sourcePR": 7,
+    "sourceCommit": "67dedd328fa0281041583c2d0c8fbc6ad318c912",
+    "sourceBlob": "08a2cf7aca6f1e57d6bd410e5d8ba8024fa09373",
+    "oldEmbeddedBlob": "f1172034ae9220add0eb2487d201f0fed7caff2a",
+    "embeddedBlob": "dff7b489901584e44da414f0630121f6278837ca",
+    "asset": "/assets/index-BO6uiHOD-serial.js",
+    "exactTransformVerified": true,
+    "staticChecks": "PASS",
+    "sourceBuild": "NOT_RUN",
+    "browser": "NOT_RUN",
+    "notes": "Interim five-anchor transform of existing embedded asset; replace with normal source build after Manager PR acceptance."
+  },
+  "exclusions": [
+    "full candidate build/lint",
+    "provider/runtime validation on this revision",
+    "actual QR event dispatch or connected account",
+    "raw transport service integration",
+    "Manager browser and generated JS runtime",
+    "production image digest"
+  ],
+  "releaseApproved": false
+}
