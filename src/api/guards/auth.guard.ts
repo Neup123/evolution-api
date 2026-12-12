@@ -2,7 +2,8 @@ import { InstanceDto } from '@api/dto/instance.dto';
 import { prismaRepository } from '@api/server.module';
 import { Auth, configService, Database } from '@config/env.config';
 import { Logger } from '@config/logger.config';
-import { ForbiddenException, UnauthorizedException } from '@exceptions';
+import { UnauthorizedException } from '@exceptions';
+import { instanceCollectionOperation } from '@utils/instance-route-context';
 import { NextFunction, Request, Response } from 'express';
 
 const logger = new Logger('GUARD');
@@ -20,9 +21,7 @@ async function apikey(req: Request, _: Response, next: NextFunction) {
     return next();
   }
 
-  if ((req.originalUrl.includes('/instance/create') || req.originalUrl.includes('/instance/fetchInstances')) && !key) {
-    throw new ForbiddenException('Missing global api key', 'The global api key must be set');
-  }
+  const operation = instanceCollectionOperation(req);
   const param = req.params as unknown as InstanceDto;
 
   try {
@@ -30,11 +29,11 @@ async function apikey(req: Request, _: Response, next: NextFunction) {
       const instance = await prismaRepository.instance.findUnique({
         where: { name: param.instanceName },
       });
-      if (instance.token === key) {
+      if (instance?.token === key) {
         return next();
       }
     } else {
-      if (req.originalUrl.includes('/instance/fetchInstances') && db.SAVE_DATA.INSTANCE) {
+      if (operation === 'fetch' && db.SAVE_DATA.INSTANCE) {
         const instanceByKey = await prismaRepository.instance.findFirst({
           where: { token: key },
         });
