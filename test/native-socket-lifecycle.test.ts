@@ -18,7 +18,7 @@ test('reuse only registered closed native socket of the active generation', () =
   assert.equal(canReuseNativeSocket(socket, true, true, 1, 1), false);
 });
 
-import { createNativeReconnectPolicy, NativeConstructionGate, restartNativeSocket } from '../src/utils/native-socket-lifecycle.ts';
+import { createNativeReconnectPolicy, NativeConstructionGate, NativeStopGate, restartNativeSocket } from '../src/utils/native-socket-lifecycle.ts';
 test('single native reconnect policy handles transient, terminal and restart grace cases', () => {
   let now = 100000;
   const policy = createNativeReconnectPolicy(() => now, () => 0);
@@ -54,4 +54,27 @@ test('native restart cannot resurrect a socket whose owner stopped during discon
   let owned = true;
   const socket = { disconnect: async () => { owned = false; }, getStatus: () => 'closed' };
   await assert.rejects(restartNativeSocket(socket, () => owned, () => assert.fail('stale restart')), /owner changed/);
+});
+
+test('native stop coalesces identical requests and rejects competing operations', async () => {
+  const gate = new NativeStopGate();
+  let release!: () => void;
+  let count = 0;
+  const first = gate.run('logout', async () => {
+    count++;
+    await new Promise<void>((resolve) => { release = resolve; });
+  });
+  const second = gate.run('logout', async () => { assert.fail('duplicate logout'); });
+  assert.equal(first, second);
+  await assert.rejects(gate.run('remove', async () => { assert.fail('competing removal'); }), /in progress/);
+  assert.equal(count, 1);
+  release();
+  await first;
+  await gate.run('remove', async () => { count++; });
+  assert.equal(count, 2);
+});
+test('native stop releases its operation after a failure for explicit retry', async () => {
+  const gate = new NativeStopGate();
+  await assert.rejects(gate.run('refuse', async () => { throw Error('failed to persist close'); }), /persist/);
+  await gate.run('refuse', async () => {});
 });
