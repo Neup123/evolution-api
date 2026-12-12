@@ -900,7 +900,8 @@ export class BaileysStartupService extends ChannelStartupService {
   }
 
   public async restartNativeConnection(): Promise<WASocket> {
-    if (!this.nativeLifecycleEnabled() || this.nativeStopping) throw new BadRequestException('Native restart unavailable');
+    if (!this.nativeLifecycleEnabled() || this.nativeStopping)
+      throw new BadRequestException('Native restart unavailable');
     return this.nativeConstruction.run(async () => {
       if (this.nativeStopping) throw new BadRequestException('Instance is stopping');
       const socket = this.client;
