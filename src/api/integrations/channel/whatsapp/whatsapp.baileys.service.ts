@@ -423,6 +423,7 @@ export class BaileysStartupService extends ChannelStartupService {
       this.stopOutboundQueueWorker();
       await this.client?.destroy();
       this.messageProcessor.onDestroy();
+      await this.recordNativeClosed(DisconnectReason.connectionClosed);
     });
   }
 
@@ -697,6 +698,7 @@ export class BaileysStartupService extends ChannelStartupService {
     }
 
     if (connection === 'open') {
+      if (this.nativeLifecycleEnabled()) this.instance.qrcode = { count: 0 };
       this.startOutboundQueueWorker();
       this.instance.wuid = this.client.user.id.replace(/:\d+/, '');
       try {
