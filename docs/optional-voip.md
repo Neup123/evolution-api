@@ -29,3 +29,19 @@ Before wiring a per-instance socket owner, verify exact published baileys-voip a
 Sources: [v7.2.0 call documentation](https://github.com/WhiskeySockets/Baileys/blob/v7.2.0/docs/calls/overview.mdx), [package manifest](https://github.com/WhiskeySockets/Baileys/blob/v7.2.0/packages/voip/package.json), [Call](https://github.com/WhiskeySockets/Baileys/blob/v7.2.0/packages/voip/src/call.ts), [receiver](https://github.com/WhiskeySockets/Baileys/blob/v7.2.0/packages/voip/src/receiver.ts).
 
 Coolify [probe evidence](../test/evidence/clean-v5.5.2-provider-parity-fifth.json): `npm view` returned 0.1.1 and 0.33.6, install of the two pinned packages with Baileys 7.2.0 completed, native imports loaded, FFmpeg reported its version, and `VOIP_PROBE_EXIT=0`. No manager, WASM call engine, account or media call was exercised; the root lock and production image still need deliberate integration.
+
+## Transport lifetime and per-socket owner
+
+The upstream manager owns call stanzas and already handles connection-close events. Its native socket-end hook can own final disposal. The Evolution adapter must additionally abort any pending answer state wait on a connection end, release locally owned media immediately, and not treat late answers as current. A reconnect keeps the manager only while it belongs to the same socket; terminal destruction is irreversible.
+
+| Owner state | Event | Next state | Side effects |
+|---|---|---|---|
+| empty | attach explicitly permitted socket | attached | create one adapter; register connection and socket end hooks once |
+| attached | repeated attach for same socket | attached | reuse; no duplicate hooks or stanza owner |
+| attached | transport close | attached | abort pending answer, release media, invalidate old connection generation |
+| attached | terminal socket end | disposing | reject new operations, await adapter destruction |
+| disposing | destruction succeeds | empty | a new socket may attach |
+| disposing | destruction fails | blocked | do not install competing stanza owner |
+| any | disabled or conflicting legacy call ownership | unchanged | reject attachment; no silent takeover |
+
+Native runtime must be explicitly installed and the exact versions verified in a disposable build before service/route wiring is accepted. No runtime exposure is added by the owner helper alone.
