@@ -5,8 +5,7 @@ export const NATIVE_VOICE_ACTIONS = ['offers', 'answer', 'reject', 'hangup', 'pl
 export type NativeVoiceAction = (typeof NATIVE_VOICE_ACTIONS)[number];
 
 export function voiceCallId(value: unknown): string {
-  if (typeof value !== 'string' || !/^[a-zA-Z0-9._:-]{1,128}$/.test(value))
-    throw new Error('Valid call id required');
+  if (typeof value !== 'string' || !/^[a-zA-Z0-9._:-]{1,128}$/.test(value)) throw new Error('Valid call id required');
   return value;
 }
 
@@ -15,12 +14,23 @@ export function voicePcm(value: unknown, consent: unknown): Buffer {
   if (typeof value !== 'string' || !value.length || value.length > MAX_VOICE_BASE64_LENGTH || value.length % 4)
     throw new Error('Bounded canonical PCM base64 required');
   const bytes = Buffer.from(value, 'base64');
-  if (!bytes.length || bytes.length > MAX_VOICE_PLAYBACK_BYTES || bytes.length % 2 || bytes.toString('base64') !== value)
+  if (
+    !bytes.length ||
+    bytes.length > MAX_VOICE_PLAYBACK_BYTES ||
+    bytes.length % 2 ||
+    bytes.toString('base64') !== value
+  )
     throw new Error('Bounded canonical s16le PCM base64 required');
   return bytes;
 }
 
-export function voiceCommand(data: { action?: unknown; id?: unknown; confirm?: unknown; consent?: unknown; pcmBase64?: unknown }) {
+export function voiceCommand(data: {
+  action?: unknown;
+  id?: unknown;
+  confirm?: unknown;
+  consent?: unknown;
+  pcmBase64?: unknown;
+}) {
   if (data.action === 'offers') return { action: 'offers' as const };
   if (data.confirm !== true) throw new Error('Explicit call operation confirmation required');
   const id = voiceCallId(data.id);
