@@ -18,7 +18,7 @@ test('reuse only registered closed native socket of the active generation', () =
   assert.equal(canReuseNativeSocket(socket, true, true, 1, 1), false);
 });
 
-import { createNativeReconnectPolicy, NativeConstructionGate } from '../src/utils/native-socket-lifecycle.ts';
+import { createNativeReconnectPolicy, NativeConstructionGate, restartNativeSocket } from '../src/utils/native-socket-lifecycle.ts';
 test('single native reconnect policy handles transient, terminal and restart grace cases', () => {
   let now = 100000;
   const policy = createNativeReconnectPolicy(() => now, () => 0);
@@ -41,4 +41,17 @@ test('simultaneous initial construction shares one promise and failures release 
   assert.equal(count,1);
   assert.equal(await gate.run(async()=>{count++;return 3}),3);
   assert.equal(count,2);
+});
+
+
+test('native restart disconnects then starts the same socket, never destroys or logs out', async () => {
+  const actions: string[] = [];
+  const socket = { disconnect: async () => { actions.push('disconnect'); }, getStatus: () => 'closed' };
+  assert.equal(await restartNativeSocket(socket, () => true, (s) => { assert.equal(s, socket); actions.push('start'); }), socket);
+  assert.deepEqual(actions, ['disconnect', 'start']);
+});
+test('native restart cannot resurrect a socket whose owner stopped during disconnect', async () => {
+  let owned = true;
+  const socket = { disconnect: async () => { owned = false; }, getStatus: () => 'closed' };
+  await assert.rejects(restartNativeSocket(socket, () => owned, () => assert.fail('stale restart')), /owner changed/);
 });
