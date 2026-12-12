@@ -424,7 +424,7 @@ export class OutboundSafetyService {
         recipientCategory,
       );
     }
-    if (lastSent?.sentAt) {
+    if (lastSent?.sentAt && policy.rateLimit.minimumIntervalMs > 0) {
       const remaining = policy.rateLimit.minimumIntervalMs - (now.getTime() - lastSent.sentAt.getTime());
       if (remaining > 0) {
         return this.block(
@@ -556,7 +556,7 @@ export class OutboundSafetyService {
 
   private retryAfterWindow(oldest: Date | null | undefined, windowMs: number, now: Date): number {
     if (!oldest) return Math.ceil(windowMs / 1000);
-    return Math.max(1, Math.ceil((oldest.getTime() + windowMs - now.getTime()) / 1000));
+    return Math.max(1, Math.min(Math.ceil(windowMs / 1000), Math.ceil((oldest.getTime() + windowMs - now.getTime()) / 1000)));
   }
 
   private async block(
