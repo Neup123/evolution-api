@@ -468,12 +468,15 @@ export class InstanceController {
   public async logout({ instanceName }: InstanceDto) {
     const { instance } = await this.connectionState({ instanceName });
 
-    if (instance.state === 'close') {
+    const current = this.waMonitor.waInstances[instanceName];
+    const retryCleanup =
+      typeof current?.canRetryNativeLogoutCleanup === 'function' && current.canRetryNativeLogoutCleanup();
+    if (instance.state === 'close' && !retryCleanup) {
       throw new BadRequestException('The "' + instanceName + '" instance is not connected');
     }
 
     try {
-      await this.waMonitor.waInstances[instanceName]?.logoutInstance();
+      await current?.logoutInstance();
 
       return { status: 'SUCCESS', error: false, response: { message: 'Instance logged out' } };
     } catch (error) {
