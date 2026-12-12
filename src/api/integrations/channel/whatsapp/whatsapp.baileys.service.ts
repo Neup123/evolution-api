@@ -144,6 +144,7 @@ import {
 import {
   createNativeReconnectPolicy,
   NativeConstructionGate,
+  NativeStopGate,
   restartNativeSocket,
 } from '@utils/native-socket-lifecycle';
 import { canonicalNewsletterKey, newsletterMutationKey, validateNewsletterPublication } from '@utils/newsletter-send';
@@ -350,6 +351,7 @@ export class BaileysStartupService extends ChannelStartupService {
   }
 
   private readonly nativeConstruction = new NativeConstructionGate<WASocket>();
+  private readonly nativeStop = new NativeStopGate();
   private nativeStopping = false;
   public nativeLifecycleEnabled() {
     return process.env.EVOLUTION_NATIVE_SOCKET_LIFECYCLE === 'true' && BAILEYS_VERSION === '7.2.0';
@@ -359,13 +361,54 @@ export class BaileysStartupService extends ChannelStartupService {
     void socket.connect().catch(() => this.logger.warn('Native connection ended without opening'));
   }
 
-  public async logoutInstance() {
+  public logoutInstance() {
+    if (!this.nativeLifecycleEnabled()) return this.performLogoutInstance();
+    return this.nativeStop.run('logout', () => this.performLogoutInstance());
+  }
+
+  private async recordNativeClosed() {
+    this.instance.qrcode = { count: 0 };
+    this.stateConnection = { state: 'close', statusReason: DisconnectReason.connectionClosed };
+    await this.prismaRepository.instance.update({
+      where: { id: this.instanceId },
+      data: { connectionStatus: 'close', disconnectionAt: new Date() },
+    });
+  }
+
+  private async refuseNativePairing() {
+    return this.nativeStop.run('refuse', async () => {
+      this.nativeStopping = true;
+      this.endSession = true;
+      await this.nativeConstruction.settle();
+      this.stopOutboundQueueWorker();
+      await this.client?.destroy();
+      this.messageProcessor.onDestroy();
+      await this.recordNativeClosed();
+      this.nativeStopping = false;
+    });
+  }
+
+  public async retireNativeInstance() {
+    return this.nativeStop.run('remove', async () => {
+      this.nativeStopping = true;
+      this.endSession = true;
+      await this.nativeConstruction.settle();
+      await this.eventProcessingQueue;
+      this.stopOutboundQueueWorker();
+      await this.client?.destroy();
+      this.messageProcessor.onDestroy();
+    });
+  }
+
+  private async performLogoutInstance() {
     if (this.nativeLifecycleEnabled()) {
       this.nativeStopping = true;
       await this.nativeConstruction.settle();
       this.endSession = true;
+      await this.eventProcessingQueue;
       try {
-        await this.client?.logout('Explicit instance logout');
+        if (this.client && this.client.getStatus() !== 'destroyed')
+          await this.client.logout('Explicit instance logout');
       } catch {
         // Explicit logout must not discard credentials on a failed native logout.
         this.nativeStopping = false;
@@ -406,6 +449,10 @@ export class BaileysStartupService extends ChannelStartupService {
     const sessionExists = await this.prismaRepository.session.findFirst({ where: { sessionId: this.instanceId } });
     if (sessionExists) {
       await this.prismaRepository.session.delete({ where: { sessionId: this.instanceId } });
+    }
+    if (this.nativeLifecycleEnabled()) {
+      await this.recordNativeClosed();
+      this.nativeStopping = false;
     }
   }
 
@@ -466,6 +513,11 @@ export class BaileysStartupService extends ChannelStartupService {
           profileName: await this.getProfileName(),
           profilePictureUrl: this.instance.profilePictureUrl,
         });
+
+        if (this.nativeLifecycleEnabled()) {
+          await this.refuseNativePairing();
+          return;
+        }
 
         this.endSession = true;
 
