@@ -75,7 +75,6 @@ export class NativeConstructionGate<T> {
   }
 }
 
-
 /** An explicit restart keeps the socket owner and its persisted authentication. */
 export async function restartNativeSocket<T extends { disconnect(): Promise<void>; getStatus(): string }>(
   socket: T,
