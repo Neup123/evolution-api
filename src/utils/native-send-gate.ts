@@ -57,3 +57,18 @@ export function queryFailureCode(error: unknown): string | undefined {
   const status = (error as { output?: { statusCode?: number } })?.output?.statusCode;
   return status === 408 ? 'baileys_query_timeout' : status === 409 ? 'baileys_query_conflict' : undefined;
 }
+
+/** Explicit API transports that may carry a user-visible send. Internal protocol ACKs
+ * and receipts must not wait behind a send that depends on those acknowledgements. */
+const GATED_API_TRANSPORTS = new Set([
+  'relayMessage',
+  'sendRawMessage',
+  'sendNode',
+  'query',
+  'newsletterReactMessage',
+  'sendPeerDataOperationMessage',
+]);
+
+export function isGatedApiTransport(method: string): boolean {
+  return GATED_API_TRANSPORTS.has(method);
+}
