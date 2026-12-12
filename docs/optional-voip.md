@@ -1,2 +1,29 @@
 # Optional VoIP (#80)
-Internal adapter only, not loaded by production or exposed via routes. Uses v7.2.0 upstream createCallManager, IncomingCall.accept/reject, entersState, call.hangup, manager.destroy and raw PCM player/receiver API. One explicitly accepted direct audio call; no auto-answer, recording, group/video/outbound calling or URLs. A caller must bound PCM streams and authorize/confirm consent. Before wiring a per-instance socket owner, verify exact published baileys-voip and node-datachannel versions, native Docker/FFmpeg support, cleanup on disconnect and interaction with existing rejectCall. Test 16 kHz mono s16le audio on disposable consenting devices. Manager owns stanzas; do not attach alongside conflicting reject handlers. Native resource and authorization gates block route exposure. No dependency added before registry verification.
+
+Internal adapter only, not loaded by production or exposed via routes. Uses Baileys v7.2.0 upstream createCallManager, IncomingCall.accept/reject, entersState, call.hangup, manager.destroy and raw PCM player/receiver API. Upstream tag declares baileys-voip 0.1.1 and node-datachannel >=0.33.6; published registry/native runtime remains to be verified.
+
+## Adapter contract
+
+One explicitly accepted incoming direct audio call; no auto-answer, recording, group/video/outbound calling or URLs. A caller must authorize the operation and confirm media consent. PCM is s16le, mono, 16 kHz. Outgoing playback is capped at 10 minutes and 19,200,000 bytes; a second incoming audio subscriber is rejected. Media errors stop playback without automatically hanging up the call. Remote end, local hangup and socket disposal release both media streams and unsubscribe the player.
+
+| Current state | Event | Next state | Owner and side effects |
+|---|---|---|---|
+| unattached | explicit attach when enabled | idle | adapter creates one manager |
+| idle | explicit valid offer answer | accepting | adapter reserves operation |
+| accepting | native active and still owned | active | adapter registers native ended listener |
+| accepting | timeout/failure/disposal | idle or disposed | native hangup attempted, no late active call |
+| active | native ended | idle | release matching call and media |
+| active | explicit hangup | hanging up | block new media, stop streams |
+| hanging up | native ended / hangup succeeds | idle | release matching call |
+| hanging up | hangup fails without native end | active | allow explicit recovery, do not claim remote end |
+| any | destroy | disposed (terminal) | idempotent manager destruction, no reuse |
+
+The native CallStatus values are authoritative; adapter ownership is `active`, operation serialization is `busy`, and `disposed` is terminal. `release` is the single ownership cleanup path. Reuses the native ended event and player/receiver APIs from the v7.2.0 tag, not a second socket or a recording service.
+
+## Evidence and exclusions
+
+Five synthetic Node 22.16.0 tests passed with exact source blob `70215869c4ca35dfba835ec8acb7500f026a33fc` and test blob `b2bcd3b1288ff28e38b5b72cb741e736c84bf705`. Covered explicit answer/reject, group/video refusal, consent, remote end, cleanup, disposal race and byte limit/source errors. This is not a native package build or live call.
+
+Before wiring a per-instance socket owner, verify exact published baileys-voip and node-datachannel versions, native Docker/FFmpeg support, cleanup on disconnect and interaction with existing rejectCall. Test audio on disposable consenting devices. Manager owns stanzas; do not attach alongside conflicting reject handlers. Native resource and authorization gates block route exposure. No dependency added before registry verification.
+
+Sources: [v7.2.0 call documentation](https://github.com/WhiskeySockets/Baileys/blob/v7.2.0/docs/calls/overview.mdx), [package manifest](https://github.com/WhiskeySockets/Baileys/blob/v7.2.0/packages/voip/package.json), [Call](https://github.com/WhiskeySockets/Baileys/blob/v7.2.0/packages/voip/src/call.ts), [receiver](https://github.com/WhiskeySockets/Baileys/blob/v7.2.0/packages/voip/src/receiver.ts).
