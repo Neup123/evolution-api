@@ -556,7 +556,8 @@ export class OutboundSafetyService {
 
   private retryAfterWindow(oldest: Date | null | undefined, windowMs: number, now: Date): number {
     if (!oldest) return Math.ceil(windowMs / 1000);
-    return Math.max(1, Math.min(Math.ceil(windowMs / 1000), Math.ceil((oldest.getTime() + windowMs - now.getTime()) / 1000)));
+    const remaining = Math.ceil((oldest.getTime() + windowMs - now.getTime()) / 1000);
+    return Math.max(1, Math.min(Math.ceil(windowMs / 1000), remaining));
   }
 
   private async block(
