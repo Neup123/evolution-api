@@ -138,7 +138,10 @@ export class OptionalVoiceCalls {
     try {
       call = await abortable(pending, controller.signal);
       if (!stillCurrent()) throw new Error('Socket disposed or connection closed');
-      await abortable(this.plugin.entersState(call, this.plugin.CallStatus.Active, controller.signal), controller.signal);
+      await abortable(
+        this.plugin.entersState(call, this.plugin.CallStatus.Active, controller.signal),
+        controller.signal,
+      );
       if (!stillCurrent() || call.status !== this.plugin.CallStatus.Active || !this.manager.active.has(call.id))
         throw new Error('Socket disposed, connection closed or call ended');
       this.active = call;
@@ -153,7 +156,10 @@ export class OptionalVoiceCalls {
       clearTimeout(timer);
       const cleanup = call ? Promise.resolve(call) : pending;
       void cleanup
-        .then((late) => late.hangup(), () => undefined)
+        .then(
+          (late) => late.hangup(),
+          () => undefined,
+        )
         .catch(() => this.reportError())
         .finally(finish);
       throw error;
