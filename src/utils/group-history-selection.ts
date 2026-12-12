@@ -1,7 +1,10 @@
 const groupJidPattern = /^\d+(?:-\d+)?@g\.us$/;
 const memberJidPattern = /^\d+(?::\d+)?@(lid|s\.whatsapp\.net)$/;
 const validId = (id: unknown): id is string =>
-  typeof id === 'string' && id.length > 0 && id.length <= 100 && !/\s/.test(id) &&
+  typeof id === 'string' &&
+  id.length > 0 &&
+  id.length <= 100 &&
+  !/\s/.test(id) &&
   ![...id].some((char) => char.charCodeAt(0) < 32);
 
 export function validateHistorySelection(data: any) {
@@ -85,7 +88,8 @@ export function selectGroupHistoryRows(
     const participant = row.key.participant ?? row.participant;
     if (
       (!row.key.fromMe && !participant) ||
-      (participant !== undefined && participant !== null &&
+      (participant !== undefined &&
+        participant !== null &&
         (typeof participant !== 'string' || participant.length > 100 || !memberJidPattern.test(participant)))
     )
       throw new Error('Archived group message author unavailable');
