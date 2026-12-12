@@ -363,8 +363,8 @@ model OutboundMessageAudit {
   reason             String?   @db.VarChar(100)
   recipientCategory  String?   @db.VarChar(20)
   delayMs            Int?      @db.Int
-  requestedAt        DateTime  @default(dbgenerated("CURRENT_TIMESTAMP")) @db.Timestamp
-  sentAt             DateTime? @db.Timestamp
+  requestedAt        DateTime  @default(dbgenerated("CURRENT_TIMESTAMP(3)")) @db.Timestamp(3)
+  sentAt             DateTime? @db.Timestamp(3)
   Instance           Instance  @relation(fields: [instanceId], references: [id], onDelete: Cascade)
 
   @@index([instanceId, requestedAt])
