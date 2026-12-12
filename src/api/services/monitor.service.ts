@@ -39,6 +39,7 @@ export class WAMonitoringService {
   private readonly logger = new Logger('WAMonitoringService');
   public readonly waInstances: Record<string, any> = {};
   private readonly delInstanceTimeouts: Record<string, NodeJS.Timeout> = {};
+  private readonly nativeRemovals = new Map<string, Promise<void>>();
 
   private readonly providerSession: ProviderSession;
 
@@ -54,6 +55,12 @@ export class WAMonitoringService {
       this.delInstanceTimeouts[instance] = setTimeout(
         async () => {
           try {
+            const current = this.waInstances[instance];
+            if (typeof current?.nativeLifecycleEnabled === 'function' && current.nativeLifecycleEnabled()) {
+              // Expiry is local-only in native mode; a registered or reconnecting instance is never deleted by a timer.
+              if (current.connectionStatus?.state !== 'open') await current.expireNativePairing();
+              return;
+            }
             if (this.waInstances[instance]?.connectionStatus?.state !== 'open') {
               if (this.waInstances[instance]?.connectionStatus?.state === 'connecting') {
                 if ((await this.waInstances[instance].integration) === Integration.WHATSAPP_BAILEYS) {
@@ -66,6 +73,8 @@ export class WAMonitoringService {
                 this.eventEmitter.emit('remove.instance', instance, 'inner');
               }
             }
+          } catch (error) {
+            this.logger.error(error);
           } finally {
             // Clean up timeout reference
             delete this.delInstanceTimeouts[instance];
@@ -389,8 +398,46 @@ export class WAMonitoringService {
     );
   }
 
+  public removeNativeInstance(instanceName: string): Promise<void> {
+    const pending = this.nativeRemovals.get(instanceName);
+    if (pending) return pending;
+    const instance = this.waInstances[instanceName];
+    if (typeof instance?.nativeLifecycleEnabled !== 'function' || !instance.nativeLifecycleEnabled())
+      return Promise.reject(new Error('Native instance unavailable'));
+
+    const removal = Promise.resolve().then(async () => {
+      await instance.retireNativeInstance();
+      if (this.waInstances[instanceName] !== instance) throw new Error('Instance owner changed during removal');
+      this.clearDelInstanceTime(instanceName);
+      try {
+        await instance.sendDataWebhook(Events.REMOVE_INSTANCE, null);
+      } catch {
+        this.logger.warn('Native instance removal webhook failed');
+      }
+      await this.cleaningUp(instanceName);
+      await this.cleaningStoreData(instanceName);
+      if (this.waInstances[instanceName] === instance) delete this.waInstances[instanceName];
+      this.logger.warn(`Instance "${instanceName}" - REMOVED`);
+    });
+    this.nativeRemovals.set(instanceName, removal);
+    const clear = () => {
+      if (this.nativeRemovals.get(instanceName) === removal) this.nativeRemovals.delete(instanceName);
+    };
+    removal.then(clear, clear);
+    return removal;
+  }
+
   private removeInstance() {
     this.eventEmitter.on('remove.instance', async (instanceName: string) => {
+      const current = this.waInstances[instanceName];
+      if (typeof current?.nativeLifecycleEnabled === 'function' && current.nativeLifecycleEnabled()) {
+        try {
+          await this.removeNativeInstance(instanceName);
+        } catch {
+          this.logger.warn('Native instance removal failed; retry explicit cleanup');
+        }
+        return;
+      }
       try {
         await this.waInstances[instanceName]?.sendDataWebhook(Events.REMOVE_INSTANCE, null);
 
