@@ -1,4 +1,4 @@
-import { OptionalVoiceCalls } from './optional-voip';
+import type { OptionalVoiceCalls } from './optional-voip';
 
 export type VoiceSocket = {
   getStatus(): string;
@@ -35,8 +35,7 @@ export class OptionalVoiceSocketOwner {
       policy.installedBaileysVersion !== '7.2.0'
     )
       throw new Error('Native voice requires explicit opt-in and exclusive Baileys 7.2.0 socket ownership');
-    if (this.retired.has(socket) || socket.getStatus() === 'destroyed')
-      throw new Error('Voice socket already retired');
+    if (this.retired.has(socket) || socket.getStatus() === 'destroyed') throw new Error('Voice socket already retired');
     if (this.entry) {
       if (this.entry.socket === socket && this.entry.phase === 'attached') return;
       throw new Error('Existing voice socket must finish disposal before replacement');
@@ -70,9 +69,11 @@ export class OptionalVoiceSocketOwner {
     if (entry.disposal) return entry.disposal;
     entry.phase = 'disposing';
     this.retired.add(socket);
-    entry.disposal = Promise.resolve().then(() => entry.adapter.destroy()).then(() => {
-      if (this.entry === entry) this.entry = undefined;
-    });
+    entry.disposal = Promise.resolve()
+      .then(() => entry.adapter.destroy())
+      .then(() => {
+        if (this.entry === entry) this.entry = undefined;
+      });
     // Retain a rejected disposal and block replacement when cleanup is unproven.
     return entry.disposal;
   }
