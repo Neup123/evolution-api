@@ -94,10 +94,12 @@ test('destroy during answer prevents late call and cleans it up', async () => {
   let release!: () => void;
   f.plugin.entersState = () => new Promise<void>((resolve) => { release = resolve; });
   const answer = f.adapter.answer('a');
+  const rejected = assert.rejects(answer, /disposed/);
   await new Promise<void>((resolve) => setImmediate(resolve));
   await f.adapter.destroy();
   release();
-  await assert.rejects(answer, /disposed/);
+  await rejected;
+  await new Promise<void>((resolve) => setImmediate(resolve));
   assert.equal(f.counts().hung, 1);
   assert.throws(() => f.adapter.receivePcm('a', true));
 });
@@ -131,6 +133,7 @@ test('transport close aborts the upstream state wait and releases the pending an
   await new Promise<void>((resolve) => setImmediate(resolve));
   f.adapter.connectionLost();
   await rejected;
+  await new Promise<void>((resolve) => setImmediate(resolve));
   assert.equal(f.counts().hung, 1);
   f.plugin.entersState = async () => {};
   assert.deepEqual(await f.adapter.answer('a'), { id: 'a', peer: '1@lid' });
@@ -251,4 +254,40 @@ test('owner waits for disposal and does not replace a failed native cleanup', as
   reject(new Error('cleanup failed'));
   await rejected;
   assert.throws(() => owner.attach(second.socket, policy), /disposal/);
+});
+
+test('transport close rejects an unsettled native accept promptly and fences any late call', async () => {
+  const f = fixture();
+  const original = f.offer.accept;
+  let release!: () => void;
+  f.offer.accept = async () => {
+    await new Promise<void>((resolve) => { release = resolve; });
+    return original();
+  };
+  const answer = f.adapter.answer('a');
+  const rejected = assert.rejects(answer, /connection closed/);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  f.adapter.connectionLost();
+  await rejected;
+  await assert.rejects(f.adapter.answer('a'), /busy/);
+  assert.equal(f.counts().accepted, 0);
+  release();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(f.counts().hung, 1);
+  f.offer.accept = original;
+  assert.deepEqual(await f.adapter.answer('a'), { id: 'a', peer: '1@lid' });
+  await f.adapter.destroy();
+});
+
+test('offer list does not expose native objects and receive close destroys native source', async () => {
+  const f = fixture();
+  assert.deepEqual(f.adapter.listOffers(), [{ id: 'a', caller: undefined, isGroup: false, isVideo: false, supported: true }]);
+  await f.adapter.answer('a');
+  const native = new PassThrough();
+  f.call.receiver.subscribe = () => native;
+  const pcm = f.adapter.receivePcm('a', true);
+  pcm.destroy();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(native.destroyed, true);
+  await f.adapter.destroy();
 });
