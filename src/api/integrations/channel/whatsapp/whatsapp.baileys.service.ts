@@ -388,6 +388,10 @@ export class BaileysStartupService extends ChannelStartupService {
     });
   }
 
+  public async expireNativePairing() {
+    if (this.client?.authState?.creds?.registered === false) await this.refuseNativePairing();
+  }
+
   public async retireNativeInstance() {
     return this.nativeStop.run('remove', async () => {
       this.nativeStopping = true;
@@ -491,6 +495,7 @@ export class BaileysStartupService extends ChannelStartupService {
 
   private async connectionUpdate({ qr, connection, lastDisconnect }: Partial<ConnectionState>) {
     if (qr) {
+      const qrSocket = this.client;
       if (this.instance.qrcode.count === this.configService.get<QrCode>('QRCODE').LIMIT) {
         this.sendDataWebhook(Events.QRCODE_UPDATED, {
           message: 'QR code limit reached, please login again',
@@ -525,6 +530,10 @@ export class BaileysStartupService extends ChannelStartupService {
       }
 
       this.instance.qrcode.count++;
+      const qrCount = this.instance.qrcode.count;
+      const currentQr = () =>
+        !this.nativeLifecycleEnabled() ||
+        (qrSocket === this.client && !this.endSession && this.instance.qrcode.count === qrCount);
 
       const color = this.configService.get<QrCode>('QRCODE').COLOR;
 
@@ -537,9 +546,12 @@ export class BaileysStartupService extends ChannelStartupService {
 
       if (this.phoneNumber) {
         await delay(1000);
+        if (!currentQr()) return;
         this.instance.qrcode.pairingCode = null;
         try {
-          this.instance.qrcode.pairingCode = await this.client.requestPairingCode(this.phoneNumber);
+          const pairingCode = await qrSocket.requestPairingCode(this.phoneNumber);
+          if (!currentQr()) return;
+          this.instance.qrcode.pairingCode = pairingCode;
         } catch {
           this.logger.warn('WhatsApp pairing code request failed; QR pairing remains available');
         }
@@ -547,7 +559,9 @@ export class BaileysStartupService extends ChannelStartupService {
         this.instance.qrcode.pairingCode = null;
       }
 
+      if (!currentQr()) return;
       qrcode.toDataURL(qr, optsQrcode, (error, base64) => {
+        if (!currentQr()) return;
         if (error) {
           this.logger.error('Qrcode generate failed:' + error.toString());
           return;
