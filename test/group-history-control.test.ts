@@ -55,3 +55,12 @@ test('partial failure and process crash preserve uncertain claim without retry',
   const crashed={...importKey,bundleId:'crashed'};await ledger.claim(crashed);
   await assert.rejects(dispatchHistoryOnce(ledger,crashed,async()=>{calls++;return 1;}));assert.equal(calls,1);
 });
+
+test('share membership is scoped to a current recipient and rejects self or domain confusion', () => {
+  const members = [{ id: '123:4@lid', admin: 'admin' }, { id: '456:2@lid' }];
+  assert.deepEqual(requireHistoryMembership(members, self, true, '456@lid'), self);
+  assert.throws(() => requireHistoryMembership(members, self, true, '123@lid'), /another current group member/);
+  assert.throws(() => requireHistoryMembership(members, self, true, '456@s.whatsapp.net'), /another current group member/);
+  assert.throws(() => requireHistoryMembership(members, self, true, '789@lid'), /another current group member/);
+  assert.throws(() => requireHistoryMembership(members, ['456@lid'], true, '123@lid'), /administrator/);
+});
