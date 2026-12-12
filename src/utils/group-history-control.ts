@@ -44,6 +44,7 @@ export function requireHistoryMembership(
   participants: readonly { id: string; admin?: string | null }[],
   selfIds: readonly string[],
   adminRequired: boolean,
+  recipient?: string,
 ): string[] {
   const self = selfIds.flatMap((value) => {
     try {
@@ -61,6 +62,20 @@ export function requireHistoryMembership(
   });
   if (!current)
     throw new Error(adminRequired ? 'Current group administrator required' : 'Current group membership required');
+  if (recipient !== undefined) {
+    const target = member(recipient);
+    if (
+      self.includes(target) ||
+      !participants.some((participant) => {
+        try {
+          return member(participant.id) === target;
+        } catch {
+          return false;
+        }
+      })
+    )
+      throw new Error('Recipient must be another current group member');
+  }
   return self;
 }
 export function prepareHistoryImport(
