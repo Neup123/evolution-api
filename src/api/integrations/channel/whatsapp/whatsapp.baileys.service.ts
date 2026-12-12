@@ -128,6 +128,7 @@ import {
   validateHistoryPolicy,
 } from '@utils/group-history-control';
 import { selectGroupHistoryRows, validateHistorySelection } from '@utils/group-history-selection';
+import { httpContentType } from '@utils/http-content-type';
 import { inboundReplayKey, RecentInboundReplayGuard } from '@utils/inbound-replay-guard';
 import { canonicalMediaParent, isLinkedMedia, validateLinkedMedia } from '@utils/linked-media';
 import { makeProxyAgent, makeProxyAgentUndici } from '@utils/makeProxyAgent';
@@ -3698,7 +3699,7 @@ export class BaileysStartupService extends ChannelStartupService {
 
           const response = await axios.get(mediaMessage.media, config);
 
-          mimetype = response.headers['content-type'];
+          mimetype = httpContentType(response.headers['content-type']);
         }
       }
 
@@ -3737,14 +3738,14 @@ export class BaileysStartupService extends ChannelStartupService {
       }
 
       if (mediaMessage?.fileName) {
-        mimetype = mimeTypes.lookup(mediaMessage.fileName).toString();
+        mimetype = mimeTypes.lookup(mediaMessage.fileName) || mimetype;
         if (mimetype === 'application/mp4') {
           mimetype = 'video/mp4';
         }
       }
 
       prepareMedia[mediaType].caption = mediaMessage?.caption;
-      prepareMedia[mediaType].mimetype = mimetype;
+      prepareMedia[mediaType].mimetype = mimetype || 'application/octet-stream';
       prepareMedia[mediaType].fileName = mediaMessage.fileName;
 
       if (gifOptions) Object.assign(prepareMedia[mediaType], gifOptions);
