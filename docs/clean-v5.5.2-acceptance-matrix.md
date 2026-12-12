@@ -17,6 +17,7 @@
 - [Provider parity run 5](../test/evidence/clean-v5.5.2-provider-parity-fifth.json): 35/37 at aac19b6; MySQL migrations/identity/archive/queue passed, safety timestamp rounding and lint failed. Actual Alpine VoIP native import and upstream watch dry-run passed; generator syntax failure and dependency audit retained.
 - [Provider parity run 6](../test/evidence/clean-v5.5.2-provider-parity-sixth.json): **37/37 at 24498ff**, including both provider migrations and all database fixtures, PostgreSQL build, lint, Redis, native and pure feature tests. All three generators ran twice, fingerprint stable, working tree unchanged, five audits passed. Live-read gate not run (no account variables).
 - [Provider parity run 7](../test/evidence/clean-v5.5.2-provider-parity-seventh.json): 36/37 at 32060f3; both providers, build, 63 pure features (including restart ownership/race) and native gates passed. Only lint failed (two whitespace findings, subsequently corrected). Offline contract repeatability passed, unchanged working tree; live reads intentionally excluded.
+- [Native stop, transport and Manager targeted evidence](../test/evidence/clean-v5.5.2-native-stop-transport-manager.json): 19/19 selected tests at ee86161; exact helper/test blobs and verified selected method excerpts. Manager source and embedded asset static verified; no full build, browser or connected account.
 - [Group history control unit evidence](../test/evidence/clean-v5.5.2-group-history-control.json): local exact-blob tests and standalone strict TypeScript; full provider/service/contract gate pending.
 - [Paired benchmark](../test/evidence/clean-v5.5.2-benchmark.json) (5 samples of 1,000 crypto iterations; 812 synthetic file keys; not live throughput).
 - n8n: Neup123/n8n-nodes-evolution-api#25; exact method metadata matched the stable candidate. Prior synthetic n8n runtime results are not a live-server verification.
@@ -27,14 +28,14 @@ All entries remain open pending their acceptance criteria. Passing a unit fixtur
 
 | Issue | Candidate work/evidence | Still required before closure |
 |---|---|---|
-| #61 | One in-process native send lease, instance-wide cooldown, safety concurrency pinned to one, timeout uncertainty retained | Audit every send path, Manager setting removal, concurrent service/process and restart coverage |
+| #61 | One in-process native send lease; raw API transport paths gated; instance-wide cooldown; Manager source and embedded selector removed; targeted helpers passed | Full service/contract and browser verification, normal Manager source build, cross-process/restart coverage; opaque raw transports do not prove content-policy enforcement |
 | #62 | Stable native ACK/offline source guard and installed native fixtures instead of porting obsolete rc14 patch | Live/ignored/pre-pair status ACK and failure parity through connected service |
 | #63 | Exact stable dependency lock, clean npm ci, PostgreSQL build/lint, 35-step suite, both provider typechecks at c3245521, 17 archive models and scoped MySQL query paths | Final HEAD retest, historical migration checksum review for existing DBs, production-equivalent image build/digest, release security gate |
 | #64 | Auth persistence and durability fixtures, real Redis 812 keys, isolated PostgreSQL migrations | Full old serialized-session compatibility and rollback, failure injection, actual reconnect/encrypt/decrypt |
 | #65 | Stable native QR/pairing patch guard and refusal handling, native fixtures | Successful disposable QR and code pairing and registered-session preservation |
 | #66 | Local monotonic version resolver with opt-in flag and fixture coverage | Confirm live compatibility with protocol revision, production cache migration and real network timeout |
 | #67 | Redaction tests; scoped critical fixes; 0 critical, 59 high and 26 moderate reported; installed-native Noise root/issuer/signature, malformed certificate, TLS rejection/trust and FFmpeg argv tests passed at 2eecadfa; removed raw on-demand history log | Final redaction/full gate, remaining advisory and retry risk disposition, clean production image |
-| #68 | Independent opt-in native lifecycle with bounded upstream-owned reconnect policy, construction gate, same-owner explicit restart/reload, captured auth-state events, terminal close/explicit logout paths | Helper restart/stop race tests passed at 32060f3; full service/DB state, QR refusal and logout/delete/monitor cleanup races, live reconnect/QR and legacy fallback remain; no old reconnect commits imported |
+| #68 | Opt-in stop ownership, logout cleanup retry, local unregistered pairing expiry, terminal removal fence, persisted close, stale QR fencing; 14 selected lifecycle tests passed | Full service import/build, real provider/auth persistence, event dispatch, process-restart behavior and disposable connected-account tests |
 | #69 | Native offline pagination fixture plus inbound replay guard and archive tests | Mixed backlog end-to-end canonical IDs, interrupt/resume, live-after-backlog and webhook count |
 | #70 | App-state cache delta and local-read fixtures, instance scope | Mixed malformed/valid native sync and prompt ACK at service level |
 | #71 | Native send gate, bounded deadlines, unknown-delivery failure handling, queue suite | Multi-host media/proxy/cancellation and durable restart/unknown-outcome scenario |
@@ -69,3 +70,7 @@ The new local helper suite passed 5/5 on Node 22.16.0 and strict standalone Type
 ## Security and rollback
 
 Do not deploy until security and provider requirements are resolved. No unapproved upstream merge or re-adoption of the old reconnect implementation. Do not close issues merely because code is in the draft. Actual WhatsApp verification is postponed until offline blockers are resolved, with an explicit disposable account and no concurrent use of production credentials.
+
+## Current gate limitation
+
+The 19/19 targeted results do not replace full checkout compilation, lint, provider parity or deployment verification. Manager embedded asset is an interim deterministic transform, not a fresh source build. The native stop and send lease are process-local. No production rollout or real account was attempted.
