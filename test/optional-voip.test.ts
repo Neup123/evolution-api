@@ -1,18 +1,120 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import {OptionalVoiceCalls} from '../src/utils/optional-voip.ts';
-test('disabled adapter cannot attach',()=>assert.throws(()=>new OptionalVoiceCalls({} as any,{},false,()=>{}).attach()));
-test('only explicit answer and instance-local call; destroy manager',async()=>{
-  let accepted=0,destroyed=0,hung=0;
-  const call={id:'a',peer:'1@lid',hangup:async()=>{hung++}};
-  const active=new Map();
-  const offer={id:'a',isGroup:false,isVideo:false,accept:async()=>{accepted++;active.set('a',call);return call;}};
-  const manager={ringing:new Map([['a',offer]]),active,on:()=>{},destroy:async()=>{destroyed++}};
-  const plugin={createCallManager:()=>manager,entersState:async()=>{},CallStatus:{Active:'active'}};
-  const adapter=new OptionalVoiceCalls(plugin as any,{},true,()=>{});adapter.attach();
-  assert.equal(accepted,0);await assert.rejects(adapter.answer('other'));
-  assert.deepEqual(await adapter.answer('a'),{id:'a',peer:'1@lid'});
-  assert.throws(()=>adapter.receivePcm('a',false));await assert.rejects(adapter.answer('a'));
-  await adapter.hangup('a');assert.equal(hung,1);
-  await adapter.destroy();assert.equal(destroyed,1);
+import { EventEmitter } from 'node:events';
+import { PassThrough, Readable } from 'node:stream';
+import { test } from 'node:test';
+import { MAX_VOICE_PLAYBACK_BYTES, OptionalVoiceCalls } from '../src/utils/optional-voip.ts';
+
+function fixture() {
+  let accepted = 0;
+  let destroyed = 0;
+  let hung = 0;
+  let rejected = 0;
+  let stopped = 0;
+  let unsubscribed = 0;
+  let errors = 0;
+  const active = new Map();
+  let input: Readable | undefined;
+  const call = Object.assign(new EventEmitter(), {
+    id: 'a',
+    peer: '1@lid',
+    status: 'active',
+    receiver: { subscribe: () => new PassThrough() },
+    subscribe: () => ({ unsubscribe: () => { unsubscribed++; } }),
+    hangup: async () => { hung++; end(); },
+  });
+  const end = () => { call.status = 'ended'; active.delete('a'); call.emit('ended'); };
+  const offer = {
+    id: 'a', isGroup: false, isVideo: false,
+    accept: async () => { accepted++; call.status = 'active'; active.set('a', call); return call; },
+    reject: async () => { rejected++; },
+  };
+  const manager = Object.assign(new EventEmitter(), {
+    ringing: new Map([['a', offer]]), active,
+    destroy: async () => { destroyed++; end(); },
+  });
+  const plugin = {
+    createCallManager: () => manager,
+    entersState: async () => {},
+    CallStatus: { Active: 'active', Ended: 'ended' },
+    StreamType: { Raw: 'raw' },
+    createAudioPlayer: () => Object.assign(new EventEmitter(), {
+      play: (stream: Readable) => { input = stream; stream.resume(); },
+      stop: () => { stopped++; },
+    }),
+    createAudioResource: (stream: Readable) => stream,
+  };
+  const adapter = new OptionalVoiceCalls(plugin as any, {}, true, () => { errors++; });
+  adapter.attach();
+  return { adapter, plugin, manager, call, offer, end, get input() { return input; },
+    counts: () => ({ accepted, destroyed, hung, rejected, stopped, unsubscribed, errors }) };
+}
+
+test('disabled adapter cannot attach', () => {
+  assert.throws(() => new OptionalVoiceCalls({} as any, {}, false, () => {}).attach());
+});
+test('explicit answer/reject, group and video refusal, one call, idempotent destroy', async () => {
+  const f = fixture();
+  assert.equal(f.counts().accepted, 0);
+  await assert.rejects(f.adapter.answer('other'));
+  f.offer.isGroup = true;
+  await assert.rejects(f.adapter.answer('a'));
+  f.offer.isGroup = false;
+  f.offer.isVideo = true;
+  await assert.rejects(f.adapter.answer('a'));
+  f.offer.isVideo = false;
+  await f.adapter.reject('a');
+  assert.equal(f.counts().rejected, 1);
+  assert.deepEqual(await f.adapter.answer('a'), { id: 'a', peer: '1@lid' });
+  assert.throws(() => f.adapter.receivePcm('a', false));
+  await assert.rejects(f.adapter.answer('a'));
+  await f.adapter.hangup('a');
+  assert.equal(f.counts().hung, 1);
+  await Promise.all([f.adapter.destroy(), f.adapter.destroy()]);
+  assert.equal(f.counts().destroyed, 1);
+  assert.throws(() => f.adapter.attach());
+});
+test('remote hangup frees both media streams and permits the next call', async () => {
+  const f = fixture();
+  await f.adapter.answer('a');
+  const outgoing = new PassThrough();
+  f.adapter.playPcm('a', outgoing);
+  const incoming = f.adapter.receivePcm('a', true);
+  assert.throws(() => f.adapter.receivePcm('a', true), /already attached/);
+  f.end();
+  assert.equal(outgoing.destroyed, true);
+  assert.equal(incoming.destroyed, true);
+  assert.equal(f.counts().stopped, 1);
+  assert.equal(f.counts().unsubscribed, 1);
+  assert.deepEqual(await f.adapter.answer('a'), { id: 'a', peer: '1@lid' });
+  await f.adapter.destroy();
+});
+test('destroy during answer prevents late call and cleans it up', async () => {
+  const f = fixture();
+  let release!: () => void;
+  f.plugin.entersState = () => new Promise<void>((resolve) => { release = resolve; });
+  const answer = f.adapter.answer('a');
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  await f.adapter.destroy();
+  release();
+  await assert.rejects(answer, /disposed/);
+  assert.equal(f.counts().hung, 1);
+  assert.throws(() => f.adapter.receivePcm('a', true));
+});
+test('byte limit and source errors terminate media without releasing the call', async () => {
+  const f = fixture();
+  await f.adapter.answer('a');
+  const source = new PassThrough();
+  f.adapter.playPcm('a', source);
+  source.write(Buffer.alloc(MAX_VOICE_PLAYBACK_BYTES + 1));
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(source.destroyed, true);
+  assert.equal(f.counts().errors, 1);
+  const next = new PassThrough();
+  f.adapter.playPcm('a', next);
+  next.destroy(new Error('synthetic source failure'));
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(f.counts().errors, 2);
+  await f.adapter.hangup('a');
+  assert.equal(f.counts().hung, 1);
+  await f.adapter.destroy();
 });
