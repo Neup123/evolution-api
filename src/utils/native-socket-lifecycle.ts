@@ -87,3 +87,24 @@ export async function restartNativeSocket<T extends { disconnect(): Promise<void
   start(socket);
   return socket;
 }
+
+type StopOperation = 'refuse' | 'logout' | 'remove';
+
+/** A stop owns the socket until its persistence work completes. */
+export class NativeStopGate {
+  private pending?: { operation: StopOperation; promise: Promise<void> };
+
+  run(operation: StopOperation, stop: () => Promise<void>): Promise<void> {
+    if (this.pending) {
+      if (this.pending.operation === operation) return this.pending.promise;
+      return Promise.reject(new Error('Another native stop operation is in progress'));
+    }
+    const promise = Promise.resolve().then(stop);
+    this.pending = { operation, promise };
+    const clear = () => {
+      if (this.pending?.promise === promise) this.pending = undefined;
+    };
+    promise.then(clear, clear);
+    return promise;
+  }
+}
