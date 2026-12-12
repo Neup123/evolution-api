@@ -136,6 +136,7 @@ import { nativeButtons, nativeList } from '@utils/native-interactive';
 import {
   DELIVERY_UNKNOWN,
   DeliveryUnknownError,
+  isGatedApiTransport,
   nativeMediaIdleTimeout,
   NativeSendGate,
   queryFailureCode,
@@ -2673,28 +2674,26 @@ export class BaileysStartupService extends ChannelStartupService {
     return Number.isFinite(value) && value >= 0 ? Math.min(value, 300_000) : 750;
   }
 
-  private sendBaileysMessage(...args: Parameters<WASocket['sendMessage']>) {
-    const socket = this.client;
+  private runNativeTransport<T>(socket: WASocket, operation: () => Promise<T>) {
     return this.nativeSendGate.run(
       () => {
-        if (socket !== this.client || this.endSession) throw new Error('Socket changed before send');
-        return socket.sendMessage(...args);
+        if (!socket || socket !== this.client || this.endSession || this.nativeStopping)
+          throw new Error('Socket changed or stopping before send');
+        return operation();
       },
       this.sendDeadlineMs(),
       this.instanceMinimumGapMs(),
     );
   }
 
+  private sendBaileysMessage(...args: Parameters<WASocket['sendMessage']>) {
+    const socket = this.client;
+    return this.runNativeTransport(socket, () => socket.sendMessage(...args));
+  }
+
   private relayBaileysMessage(...args: Parameters<WASocket['relayMessage']>) {
     const socket = this.client;
-    return this.nativeSendGate.run(
-      () => {
-        if (socket !== this.client || this.endSession) throw new Error('Socket changed before relay');
-        return socket.relayMessage(...args);
-      },
-      this.sendDeadlineMs(),
-      this.instanceMinimumGapMs(),
-    );
+    return this.runNativeTransport(socket, () => socket.relayMessage(...args));
   }
 
   private async sendMessage(
@@ -6045,10 +6044,16 @@ export class BaileysStartupService extends ChannelStartupService {
   }
 
   public async baileysSendNode(stanza: any) {
-    console.log('stanza', JSON.stringify(stanza));
-    const response = await this.client.sendNode(stanza);
-
-    return response;
+    const socket = this.client;
+    try {
+      return await this.runNativeTransport(socket, () => socket.sendNode(stanza));
+    } catch (error) {
+      if (error instanceof DeliveryUnknownError)
+        throw new BadRequestException({ code: DELIVERY_UNKNOWN, message: error.message, retryable: false });
+      if (error instanceof SendBusyError)
+        throw new TooManyRequestsException({ code: error.code, retryAfterSeconds: 1, message: error.message });
+      throw error;
+    }
   }
 
   public async baileysGetUSyncDevices(jids: string[], useCache: boolean, ignoreZeroDevices: boolean) {
@@ -6306,7 +6311,8 @@ export class BaileysStartupService extends ChannelStartupService {
       throw new BadRequestException(`Unsupported Baileys API method: ${method}`);
     }
 
-    const socketMethod = this.client?.[method] as unknown;
+    const socket = this.client;
+    const socketMethod = socket?.[method] as unknown;
     if (typeof socketMethod !== 'function') {
       throw new BadRequestException(`Baileys method is unavailable on this connection: ${method}`);
     }
@@ -6384,8 +6390,10 @@ export class BaileysStartupService extends ChannelStartupService {
           normalizedArgs[1] as AnyMessageContent,
           normalizedArgs[2],
         );
+      } else if (isGatedApiTransport(method)) {
+        result = await this.runNativeTransport(socket, () => socketMethod.apply(socket, normalizedArgs));
       } else {
-        result = await socketMethod.apply(this.client, normalizedArgs);
+        result = await socketMethod.apply(socket, normalizedArgs);
       }
 
       if (method === 'groupRequestParticipantsList' && Array.isArray(result)) {
