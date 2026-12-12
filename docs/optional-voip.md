@@ -1,49 +1,54 @@
-# Optional VoIP (#80)
+# Optional native VoIP (#80)
 
-Internal adapter only, not loaded by production or exposed via routes. Uses Baileys v7.2.0 upstream createCallManager, IncomingCall.accept/reject, entersState, call.hangup, manager.destroy and raw PCM player/receiver API. Upstream tag declares baileys-voip 0.1.1 and node-datachannel >=0.33.6; both exact published packages and their native imports were verified in disposable Node 24 Alpine.
+Experimental incoming direct audio calling via the existing Baileys 7.2.0 socket. Disabled by default; do not activate on production until disposable connected-device acceptance passes. Exact optional dependencies: baileys-voip 0.1.1 and node-datachannel 0.33.6. No second socket, auto-answer, recording, remote media URL, group/video answer or outbound dialing.
 
-## Adapter contract
+## Installation and enablement
 
-One explicitly accepted incoming direct audio call; no auto-answer, recording, group/video/outbound calling or URLs. A caller must authorize the operation and confirm media consent. PCM is s16le, mono, 16 kHz. Outgoing playback is capped at 10 minutes and 19,200,000 bytes; a second incoming audio subscriber is rejected. Media errors stop playback without automatically hanging up the call. Remote end, local hangup and socket disposal release both media streams and unsubscribe the player.
+1. Build the pinned package lock on the target platform. Verify native package imports, WASM initialization and native owner teardown using `test/native-voice-runtime.test.ts`. Optional installation can omit platform-incompatible packages; explicit activation then fails closed rather than falling back.
+2. For a disposable Baileys instance only, configure `EVOLUTION_NATIVE_SOCKET_LIFECYCLE=true`, `EVOLUTION_NATIVE_VOIP=true`, and `EVOLUTION_NATIVE_VOIP_INSTANCES` as a comma-separated list of exact instance names. No wildcard matching. Restart/recreate the candidate process to apply environment changes.
+3. Disable legacy rejectCall, msgCall and wavoipToken on the selected instance. Conflicting settings are rejected rather than silently changed. Nonselected instances keep their existing call behavior. The native manager owns the call stanza hook before the socket connects; generic raw rejectCall cannot compete with it.
+4. To disable: remove the instance from the list or turn off the flag and restart the candidate process, then restore legacy settings if required. No database migration or recording store is added.
+
+## Operator API
+
+Authenticate with the existing instance or global API key. The path instance is authoritative; a query parameter cannot switch the target. All actions are scoped to that instance.
+
+POST `/call/native/{instanceName}` with JSON:
+
+| Action | Body | Result |
+|---|---|---|
+| List ringing offers | `{"action":"offers"}` | Sanitized offer IDs, caller JID when provided, group/video flags and supported flag |
+| Answer incoming direct audio | `{"action":"answer","id":"CALL_ID","confirm":true}` | Native active call ID and peer |
+| Reject | `{"action":"reject","id":"CALL_ID","confirm":true}` | Accepted operation; remote state not independently verified |
+| Hang up | `{"action":"hangup","id":"CALL_ID","confirm":true}` | Accepted operation; remote state not independently verified |
+| Play PCM | `{"action":"playPcm","id":"CALL_ID","confirm":true,"consent":true,"pcmBase64":"BASE64_PCM"}` | Accepted playback, not proof of completed playback |
+
+For live audio receive, POST `/call/nativeReceive/{instanceName}` with `{"id":"CALL_ID","consent":true}`. The response is a live `application/octet-stream` body containing raw PCM s16le, mono, 16 kHz. Both directions are limited to 10 minutes and 19,200,000 bytes. One receiving subscriber per call. The stream closes on call end, disconnect, client closure or limit. No server-side audio recording, persisted file or remote download. Do not call media operations without the participants' permission.
+
+Only a direct incoming audio offer can be answered. Group and video offers are visible but unsupported for answer; explicit reject remains possible. Outbound native call attempts are rejected rather than returning a simulated ID. The existing legacy offer endpoint behavior on nonselected instances is unchanged.
+
+## Ownership and transitions
 
 | Current state | Event | Next state | Owner and side effects |
 |---|---|---|---|
-| unattached | explicit attach when enabled | idle | adapter creates one manager |
-| idle | explicit valid offer answer | accepting | adapter reserves operation |
-| accepting | native active and still owned | active | adapter registers native ended listener |
-| accepting | timeout/failure/disposal | idle or disposed | native hangup attempted, no late active call |
-| active | native ended | idle | release matching call and media |
-| active | explicit hangup | hanging up | block new media, stop streams |
-| hanging up | native ended / hangup succeeds | idle | release matching call |
-| hanging up | hangup fails without native end | active | allow explicit recovery, do not claim remote end |
-| any | destroy | disposed (terminal) | idempotent manager destruction, no reuse |
+| unattached | explicitly permitted socket attached | idle | one manager and native socket hook |
+| idle | explicit valid offer answer | accepting | reserve operation; 30-second deadline covers native accept and active wait |
+| accepting | native active and generation still owned | active | register native ended listener |
+| accepting | deadline/failure/transport close | cleanup pending | reject caller promptly; fence new operations until unresolved native accept settles; hang up any late call |
+| cleanup pending | native operation and cleanup settle | idle | release operation fence; native active map still prevents a second call if cleanup failed |
+| active | remote end or transport close | idle | release matching call and both media streams |
+| active | explicit hangup | hanging up | stop streams and block new operations |
+| hanging up | native end or hangup returns | idle | release matching call |
+| hanging up | hangup fails without native end | active | allow recovery; no claim of remote end |
+| any | terminal socket destroy | disposed | abort pending answer, destroy manager, never reuse socket |
+| disposed | disposal rejected | blocked | owner refuses replacement until process recovery |
 
-The native CallStatus values are authoritative; adapter ownership is `active`, operation serialization is `busy`, and `disposed` is terminal. `release` is the single ownership cleanup path. Reuses the native ended event and player/receiver APIs from the v7.2.0 tag, not a second socket or a recording service.
+`OptionalVoiceCalls.release` owns media cleanup; `OptionalVoiceSocketOwner` owns manager attachment and terminal disposal. One manager per instance, same socket on native reconnect, no competing stanza consumer. Native status is authoritative, in-process ownership only. If an upstream accept promise never settles, the call adapter stays fenced; a process restart can recover a stuck native runtime without claiming that remote state is known.
 
-## Evidence and exclusions
+## Evidence and limitations
 
-Five synthetic Node 22.16.0 tests passed with exact source blob `70215869c4ca35dfba835ec8acb7500f026a33fc` and test blob `b2bcd3b1288ff28e38b5b72cb741e736c84bf705`. Covered explicit answer/reject, group/video refusal, consent, remote end, cleanup, disposal race and byte limit/source errors. This is not a native package build or live call.
+- [Synthetic adapter and owner evidence](../test/evidence/clean-v5.5.2-voip-owner.json): prior 11/11 tests; newer service/route fixtures require their own exact-commit results.
+- [Alpine native engine evidence](../test/evidence/clean-v5.5.2-voip-native-runtime.json): pinned packages installed; actual WASM manager initialized, native PeerConnection export loaded, transport close and destruction removed listeners and stanza hook; zero network operations. This is not a call, relay connection or device rendering test.
+- Require full candidate build/contract, API authorization and disposable consenting-device tests before enabling. Verify ringing, answer, reject, hangup, audio send/receive, timeout/disconnect/reconnect and cleanup. Group/video/outbound are explicitly unsupported. No release or live account certification.
 
-Before wiring a per-instance socket owner, verify exact published baileys-voip and node-datachannel versions, native Docker/FFmpeg support, cleanup on disconnect and interaction with existing rejectCall. Test audio on disposable consenting devices. Manager owns stanzas; do not attach alongside conflicting reject handlers. Native resource and authorization gates block route exposure. No dependency added before registry verification.
-
-Sources: [v7.2.0 call documentation](https://github.com/WhiskeySockets/Baileys/blob/v7.2.0/docs/calls/overview.mdx), [package manifest](https://github.com/WhiskeySockets/Baileys/blob/v7.2.0/packages/voip/package.json), [Call](https://github.com/WhiskeySockets/Baileys/blob/v7.2.0/packages/voip/src/call.ts), [receiver](https://github.com/WhiskeySockets/Baileys/blob/v7.2.0/packages/voip/src/receiver.ts).
-
-Coolify [probe evidence](../test/evidence/clean-v5.5.2-provider-parity-fifth.json): `npm view` returned 0.1.1 and 0.33.6, install of the two pinned packages with Baileys 7.2.0 completed, native imports loaded, FFmpeg reported its version, and `VOIP_PROBE_EXIT=0`. No manager, WASM call engine, account or media call was exercised; the root lock and production image still need deliberate integration.
-
-## Transport lifetime and per-socket owner
-
-The upstream manager owns call stanzas and already handles connection-close events. Its native socket-end hook can own final disposal. The Evolution adapter must additionally abort any pending answer state wait on a connection end, release locally owned media immediately, and not treat late answers as current. A reconnect keeps the manager only while it belongs to the same socket; terminal destruction is irreversible.
-
-| Owner state | Event | Next state | Side effects |
-|---|---|---|---|
-| empty | attach explicitly permitted socket | attached | create one adapter; register connection and socket end hooks once |
-| attached | repeated attach for same socket | attached | reuse; no duplicate hooks or stanza owner |
-| attached | transport close | attached | abort pending answer, release media, invalidate old connection generation |
-| attached | terminal socket end | disposing | reject new operations, await adapter destruction |
-| disposing | destruction succeeds | empty | a new socket may attach |
-| disposing | destruction fails | blocked | do not install competing stanza owner |
-| any | disabled or conflicting legacy call ownership | unchanged | reject attachment; no silent takeover |
-
-Native runtime must be explicitly installed and the exact versions verified in a disposable build before service/route wiring is accepted. No runtime exposure is added by the owner helper alone.
-
-The owner helper is implemented in `src/utils/optional-voip-owner.ts`; 11 local synthetic tests passed with exact blob hashes and standalone strict TypeScript ([evidence](../test/evidence/clean-v5.5.2-voip-owner.json)). The state wait is abortable on connection close, but the upstream accept promise itself is still awaited. No service integration, route exposure, recording or live call is verified. Full native lock/image and service lifecycle checks remain mandatory.
+Sources: [v7.2.0 call documentation](https://github.com/WhiskeySockets/Baileys/blob/v7.2.0/docs/calls/overview.mdx), [package manifest](https://github.com/WhiskeySockets/Baileys/blob/v7.2.0/packages/voip/package.json), [CallManager](https://github.com/WhiskeySockets/Baileys/blob/v7.2.0/packages/voip/src/manager.ts), [receiver](https://github.com/WhiskeySockets/Baileys/blob/v7.2.0/packages/voip/src/receiver.ts).
