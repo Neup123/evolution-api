@@ -23,9 +23,16 @@ const env = Object.fromEntries(
   ),
 );
 Object.assign(env, { ARCHIVE_ENABLED: 'true', ARCHIVE_MASTER_KEY: archiveKey, ARCHIVE_API_KEY: 'archive-test-key' });
+const loopback = process.argv.includes('--loopback');
+const mysqlOnly = process.argv.includes('--mysql-only');
+const postgresOnly = process.argv.includes('--postgresql-only');
+assert(!(mysqlOnly && postgresOnly), 'Select at most one provider');
+const mysqlHost = loopback ? '127.0.0.1' : 'mysql-test';
+const postgresHost = loopback ? '127.0.0.1' : 'postgres-test';
+const redisHost = loopback ? '127.0.0.1' : 'redis-test';
 const providers = {
-  mysql: 'mysql://root@mysql-test:3306/evolution_test',
-  postgresql: 'postgresql://postgres@postgres-test:5432/evolution_test?schema=public',
+  mysql: `mysql://root@${mysqlHost}:3306/evolution_test`,
+  postgresql: `postgresql://postgres@${postgresHost}:5432/evolution_test?schema=public`,
 };
 const results = [];
 function step(label, command, args, extra = {}) {
@@ -43,11 +50,11 @@ const tsx = './node_modules/.bin/tsx';
 const tsc = './node_modules/.bin/tsc';
 const installed = JSON.parse(fs.readFileSync('node_modules/baileys/package.json', 'utf8'));
 console.log('TEST_SOURCE ' + JSON.stringify({ sha, source: imageSource ? 'deployment-runtime' : 'git', node: process.version, baileys: installed.version }));
-const mysqlOnly = process.argv.includes('--mysql-only');
 for (const [provider, uri] of Object.entries(providers)) {
   if (mysqlOnly && provider !== 'mysql') continue;
+  if (postgresOnly && provider !== 'postgresql') continue;
   const e = { DATABASE_PROVIDER: provider, DATABASE_CONNECTION_URI: uri };
-  const host = provider === 'mysql' ? 'mysql-test' : 'postgres-test';
+  const host = provider === 'mysql' ? mysqlHost : postgresHost;
   const port = provider === 'mysql' ? 3306 : 5432;
   const net = await import('node:net');
   let reachable = false;
@@ -84,12 +91,12 @@ for (const [provider, uri] of Object.entries(providers)) {
     step('fixture-native', process.execPath, ['--experimental-test-module-mocks','--test','test/baileys-native-offline-query-lifecycle.test.mjs','test/baileys-stable-pairing.test.mjs'], e);
     step('fixture-critical-dependencies', process.execPath, ['--test','test/critical-dependency-regression.test.mjs'], e);
     step('fixture-watch', process.execPath, ['--test','test/upstream-release-watch.test.mjs'], e);
-    step('fixture-redis-auth', tsx, ['test/auth-state-redis.integration.test.ts','--disposable-compose'], { ...e, CACHE_REDIS_ENABLED: 'true', CACHE_REDIS_PREFIX_KEY: 'synthetic-baileys-auth', CACHE_REDIS_URI: 'redis://redis-test:6379' });
+    step('fixture-redis-auth', tsx, ['test/auth-state-redis.integration.test.ts','--disposable-compose'], { ...e, CACHE_REDIS_ENABLED: 'true', CACHE_REDIS_PREFIX_KEY: 'synthetic-baileys-auth', CACHE_REDIS_URI: `redis://${redisHost}:6379` });
     for (const name of ['audit:archive-docs','audit:runtime-openapi','audit:chat-docs','audit:baileys-docs','audit:webhook-docs' ]) step(name, 'npm', ['run',name], e);
     step('lint', 'npm', ['run','lint:check'], e);
   }
 }
 step('fixture-native-security', process.execPath, ['--test','test/baileys-security-native.test.mjs']);
 step('fixture-thumbnail-argv', process.execPath, ['--experimental-test-module-mocks','--test','test/baileys-thumbnail-argv.test.mjs']);
-console.log('PROVIDER_GATE_RESULT ' + JSON.stringify({ sha, results, mysqlOnly, excluded: ['live WhatsApp account','live-read API audit','production image'], releaseApproved: false }));
+console.log('PROVIDER_GATE_RESULT ' + JSON.stringify({ sha, results, mysqlOnly, postgresOnly, loopback, excluded: ['live WhatsApp account','live-read API audit','production image'], releaseApproved: false }));
 if (results.some((r) => r.exit !== 0)) process.exitCode = 1;
