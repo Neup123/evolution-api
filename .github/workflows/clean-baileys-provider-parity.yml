@@ -1,0 +1,77 @@
+name: Clean Baileys provider parity
+
+# Draft recovery candidate only. Never publish, deploy or contact WhatsApp.
+on:
+  pull_request:
+    branches:
+      - recovery/v5.5.2-baseline
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: clean-baileys-provider-parity-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  provider-parity:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'integration/baileys-clean-v5.5.2'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container:
+      image: node:24-bookworm
+    defaults:
+      run:
+        shell: bash
+    services:
+      mysql-test:
+        image: mysql:8.4
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
+          MYSQL_ROOT_HOST: "%"
+          MYSQL_DATABASE: evolution_test
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1"
+          --health-interval=5s --health-timeout=5s --health-retries=30
+      postgres-test:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: evolution_test
+        options: >-
+          --health-cmd="pg_isready -h 127.0.0.1 -U postgres -d evolution_test"
+          --health-interval=5s --health-timeout=5s --health-retries=30
+      redis-test:
+        image: redis:7
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s --health-timeout=5s --health-retries=30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify exact source and install test tools
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test ! -e .env
+          apt-get update -qq
+          apt-get install -y --no-install-recommends ffmpeg openssl
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Run existing provider parity gate
+        run: |
+          set -euo pipefail
+          node scripts/test-provider-parity.mjs --disposable-compose | tee provider-parity.log
+      - name: Retain gate evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: clean-provider-parity-${{ github.event.pull_request.head.sha }}
+          path: provider-parity.log
+          if-no-files-found: warn
+          retention-days: 14
