@@ -19,6 +19,9 @@
 - [Provider parity run 7](../test/evidence/clean-v5.5.2-provider-parity-seventh.json): 36/37 at 32060f3; both providers, build, 63 pure features (including restart ownership/race) and native gates passed. Only lint failed (two whitespace findings, subsequently corrected). Offline contract repeatability passed, unchanged working tree; live reads intentionally excluded.
 - [Native stop, transport and Manager targeted evidence](../test/evidence/clean-v5.5.2-native-stop-transport-manager.json): 19/19 selected tests at ee86161; exact helper/test blobs and verified selected method excerpts. Manager source and embedded asset static verified; no full build, browser or connected account.
 - [Group history control unit evidence](../test/evidence/clean-v5.5.2-group-history-control.json): local exact-blob tests and standalone strict TypeScript; full provider/service/contract gate pending.
+- [VoIP owner and transport lifetime](../test/evidence/clean-v5.5.2-voip-owner.json): 11/11 local synthetic tests and standalone strict TypeScript; no native service wiring or live calls.
+- [Group history retention and service authorization](../test/evidence/clean-v5.5.2-history-retention-service.json): 10 helper and 5 selected production-method tests passed; actual DB/HTTP/WhatsApp integration not verified.
+- [Historical security inventory](../test/evidence/clean-v5.5.2-security-inventory.json): 59 high-severity package records, exact historical lock versions and 129 distinct advisory URLs across severities. No fresh scan or accepted exceptions.
 - [Paired benchmark](../test/evidence/clean-v5.5.2-benchmark.json) (5 samples of 1,000 crypto iterations; 812 synthetic file keys; not live throughput).
 - n8n: Neup123/n8n-nodes-evolution-api#25; exact method metadata matched the stable candidate. Prior synthetic n8n runtime results are not a live-server verification.
 
@@ -46,8 +49,8 @@ All entries remain open pending their acceptance criteria. Passing a unit fixtur
 | #76 | Bounded retry cache, 812 real Redis synthetic keys | Full concurrent prekey refill/restart and representative DB performance |
 | #77 | Native status classification, mentions validation, read separation, opt-in adapter | Group status mutation/reply and all native delivery scenarios on disposable client |
 | #78 | Opt-in interactive mapping and response normalization, validated buttons/list | Supported type rendering, full inbound duplicate/capability integration; unsupported variants remain excluded |
-| #79 | Default-off explicit same-group text sharing; additional double-gated import from stored received bundle and admin policy routes, durable unique claim migrations, five local helper tests including duplicate/uncertain states | Service-level retention and authorization, actual history persistence and disposable client rendering; both provider migrations, ledger fixture and offline contract/lint passed at 24498ff |
-| #80 | Optional VoIP adapter design/fixture; no real calls or recordings | Root lock/production image integration, socket owner, authorized routes and consenting-device tests; exact published module imports passed in disposable Alpine |
+| #79 | Default-off explicit same-group text sharing; double-gated stored-bundle import/admin policy; durable unique claims; recheck archive rows and socket membership before dispatch; reject known disappearing/failed messages; 15 local tests including 5 selected production-method fixtures | Full service/DB/HTTP integration, actual history persistence and disposable client rendering; rechecks are not atomic with remote dispatch |
+| #80 | Optional VoIP adapter and exclusive per-socket owner helper, connection-close cleanup and terminal disposal; 11 local tests passed | Root lock/production image integration, service wiring, authorized routes and consenting-device tests; exact published module imports passed in disposable Alpine |
 | #81 | Opt-in linked media parent association validation | Full HD/album/image-poll parent ACK and partial failure scenarios |
 | #82 | Opt-in channel send/mutation validation and role checks | Full channel media/poll/subscriber/server ACK semantics and owned-channel tests |
 | #83 | Call context and replay/order helpers | Full interleaved event persistence/reconnect/webhook integration |
@@ -74,3 +77,7 @@ Do not deploy until security and provider requirements are resolved. No unapprov
 ## Current gate limitation
 
 The 19/19 targeted results do not replace full checkout compilation, lint, provider parity or deployment verification. Manager embedded asset is an interim deterministic transform, not a fresh source build. The native stop and send lease are process-local. No production rollout or real account was attempted.
+
+## Subsequent targeted verification
+
+26 local tests passed across the VoIP and group history suites. The exact blobs and selected method excerpt are recorded in evidence. The revised shared fixture harness is not a full service import, and the original lifecycle suite must be rerun after harness extraction. A minimal isolated Coolify Node echo/sleep probe remained exited even without a repository clone or dependencies; logs unavailable (`not_running`). It was removed, with no production changes. Full checkout/build/provider/lint and native dependency retest remain blocked. Security inventory records the historical audit only; prioritize HTTP/SSRF/credential handling, multipart parser and media decoder exposure, then transitive/build risks; no blind major dependency upgrade or exception approval. Release gate requires a fresh audit against final lock/image and documented disposition of every residual high/critical finding.
