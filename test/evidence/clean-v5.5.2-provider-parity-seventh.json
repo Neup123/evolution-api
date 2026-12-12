@@ -1,0 +1,377 @@
+{
+  "commit": "32060f3872f7eff65935b9101d76cd03f0078d2a",
+  "environment": "isolated Coolify MySQL 8.4 / PostgreSQL 17 / Redis 7 / Node24",
+  "result": {
+    "sha": "32060f3872f7eff65935b9101d76cd03f0078d2a",
+    "results": [
+      {
+        "label": "mysql-generate",
+        "exit": 0,
+        "signal": null,
+        "ms": 1235
+      },
+      {
+        "label": "mysql-typecheck",
+        "exit": 0,
+        "signal": null,
+        "ms": 5577
+      },
+      {
+        "label": "mysql-migration",
+        "exit": 0,
+        "signal": null,
+        "ms": 6781
+      },
+      {
+        "label": "mysql-fixture-original-key",
+        "exit": 0,
+        "signal": null,
+        "ms": 498
+      },
+      {
+        "label": "mysql-fixture-archive",
+        "exit": 0,
+        "signal": null,
+        "ms": 719
+      },
+      {
+        "label": "mysql-fixture-queue",
+        "exit": 0,
+        "signal": null,
+        "ms": 415
+      },
+      {
+        "label": "mysql-fixture-safety",
+        "exit": 0,
+        "signal": null,
+        "ms": 500
+      },
+      {
+        "label": "postgresql-generate",
+        "exit": 0,
+        "signal": null,
+        "ms": 1299
+      },
+      {
+        "label": "postgresql-typecheck",
+        "exit": 0,
+        "signal": null,
+        "ms": 3964
+      },
+      {
+        "label": "postgresql-migration",
+        "exit": 0,
+        "signal": null,
+        "ms": 1370
+      },
+      {
+        "label": "postgresql-fixture-original-key",
+        "exit": 0,
+        "signal": null,
+        "ms": 466
+      },
+      {
+        "label": "postgresql-fixture-archive",
+        "exit": 0,
+        "signal": null,
+        "ms": 652
+      },
+      {
+        "label": "postgresql-fixture-queue",
+        "exit": 0,
+        "signal": null,
+        "ms": 391
+      },
+      {
+        "label": "postgresql-fixture-safety",
+        "exit": 0,
+        "signal": null,
+        "ms": 413
+      },
+      {
+        "label": "postgresql-build",
+        "exit": 0,
+        "signal": null,
+        "ms": 7468
+      },
+      {
+        "label": "fixture-local-read",
+        "exit": 0,
+        "signal": null,
+        "ms": 379
+      },
+      {
+        "label": "fixture-log-redaction",
+        "exit": 0,
+        "signal": null,
+        "ms": 500
+      },
+      {
+        "label": "fixture-message-archive",
+        "exit": 0,
+        "signal": null,
+        "ms": 334
+      },
+      {
+        "label": "fixture-outbound-safety",
+        "exit": 0,
+        "signal": null,
+        "ms": 372
+      },
+      {
+        "label": "fixture-outbound-queue",
+        "exit": 0,
+        "signal": null,
+        "ms": 372
+      },
+      {
+        "label": "fixture-delete-message",
+        "exit": 0,
+        "signal": null,
+        "ms": 329
+      },
+      {
+        "label": "fixture-settings-templates",
+        "exit": 0,
+        "signal": null,
+        "ms": 329
+      },
+      {
+        "label": "fixture-review-surfaces",
+        "exit": 0,
+        "signal": null,
+        "ms": 342
+      },
+      {
+        "label": "fixture-mistakes-generator",
+        "exit": 0,
+        "signal": null,
+        "ms": 361
+      },
+      {
+        "label": "fixture-pure-features",
+        "exit": 0,
+        "signal": null,
+        "ms": 1018
+      },
+      {
+        "label": "fixture-native",
+        "exit": 0,
+        "signal": null,
+        "ms": 4414
+      },
+      {
+        "label": "fixture-critical-dependencies",
+        "exit": 0,
+        "signal": null,
+        "ms": 304
+      },
+      {
+        "label": "fixture-watch",
+        "exit": 0,
+        "signal": null,
+        "ms": 119
+      },
+      {
+        "label": "fixture-redis-auth",
+        "exit": 0,
+        "signal": null,
+        "ms": 2297
+      },
+      {
+        "label": "audit:archive-docs",
+        "exit": 0,
+        "signal": null,
+        "ms": 423
+      },
+      {
+        "label": "audit:runtime-openapi",
+        "exit": 0,
+        "signal": null,
+        "ms": 1259
+      },
+      {
+        "label": "audit:chat-docs",
+        "exit": 0,
+        "signal": null,
+        "ms": 149
+      },
+      {
+        "label": "audit:baileys-docs",
+        "exit": 0,
+        "signal": null,
+        "ms": 401
+      },
+      {
+        "label": "audit:webhook-docs",
+        "exit": 0,
+        "signal": null,
+        "ms": 302
+      },
+      {
+        "label": "lint",
+        "exit": 1,
+        "signal": null,
+        "ms": 8175
+      },
+      {
+        "label": "fixture-native-security",
+        "exit": 0,
+        "signal": null,
+        "ms": 372
+      },
+      {
+        "label": "fixture-thumbnail-argv",
+        "exit": 0,
+        "signal": null,
+        "ms": 198
+      }
+    ],
+    "mysqlOnly": false,
+    "excluded": [
+      "live WhatsApp account",
+      "live-read API audit",
+      "production image"
+    ],
+    "releaseApproved": false
+  },
+  "contract": {
+    "repeatExit": 0,
+    "cleanTreeExit": 0,
+    "fingerprint": "Contract fingerprint: 4bf159ed81b78dcba1ce53b9d2f6c4811d2db0d65a97a3731d8e16b6c029c8e4",
+    "liveReads": "NOT_RUN intentionally"
+  },
+  "logs": [
+    "debconf: delaying package configuration, since apt-utils is not installed",
+    "INSTALL_OK",
+    "TEST_SOURCE {\"sha\":\"32060f3872f7eff65935b9101d76cd03f0078d2a\",\"source\":\"git\",\"node\":\"v24.24.0\",\"baileys\":\"7.2.0\"}",
+    "STEP {\"label\":\"mysql-generate\",\"exit\":0,\"signal\":null,\"ms\":1235}",
+    "STEP {\"label\":\"mysql-typecheck\",\"exit\":0,\"signal\":null,\"ms\":5577}",
+    "STEP {\"label\":\"mysql-migration\",\"exit\":0,\"signal\":null,\"ms\":6781}",
+    "PASS {\"label\":\"mysql-migration\",\"output\":\" └─ 20260916020000_fuzzy_duplicate_similarity/\\n    └─ migration.sql\\n  └─ 20260920010000_settings_template_hierarchy/\\n    └─ migration.sql\\n  └─ 20260922010000_mistakes_generator/\\n    └─ migration.sql\\n  └─ 20260923010000_outbound_message_queue/\\n    └─ migration.sql\\n  └─ 20261211010000_direct_receipt_played_at/\\n    └─ migration.sql\\n  └─ 20261211020000_archive_provider_parity/\\n    └─ migration.sql\\n  └─ 20261211030000_group_history_import_ledger/\\n    └─ migration.sql\\n  └─ 20261212010000_outbound_audit_millisecond_precision/\\n    └─ migration.sql\\n      \\nAll migrations have been successfully applied.\\n┌─────────────────────────────────────────────────────────┐\\n│  Update available 6.19.0 -> 8.0.0-rc.43                 │\\n│                                                         │\\n│  This is a major update - please follow the guide at    │\\n│  https://pris.ly/d/major-version-upgrade                │\\n│                                                         │\\n│  Run the following to update                            │\\n│    npm i --save-dev prisma@latest                       │\\n│    npm i @prisma/client@latest                          │\\n└─────────────────────────────────────────────────────────┘\\n\"}",
+    "STEP {\"label\":\"mysql-fixture-original-key\",\"exit\":0,\"signal\":null,\"ms\":498}",
+    "PASS {\"label\":\"mysql-fixture-original-key\",\"output\":\"provider-parity: original JSON key type/case, tenant isolation, labels, chat uniqueness and durable history claim passed\\n\"}",
+    "STEP {\"label\":\"mysql-fixture-archive\",\"exit\":0,\"signal\":null,\"ms\":719}",
+    "PASS {\"label\":\"mysql-fixture-archive\",\"output\":\"\\n> evolution-api@5.5.2 test:archive\\n> tsx ./test/archive.test.ts\\n\\nArchive capture, encryption, policy, purge, tamper detection, and integrity tests passed.\\n\"}",
+    "STEP {\"label\":\"mysql-fixture-queue\",\"exit\":0,\"signal\":null,\"ms\":415}",
+    "PASS {\"label\":\"mysql-fixture-queue\",\"output\":\"\\n> evolution-api@5.5.2 test:outbound-queue:postgres\\n> tsx ./test/outbound-message-queue.postgres.test.ts\\n\\noutbound-message-queue-postgres-tests-pass\\n\"}",
+    "STEP {\"label\":\"mysql-fixture-safety\",\"exit\":0,\"signal\":null,\"ms\":500}",
+    "PASS {\"label\":\"mysql-fixture-safety\",\"output\":\"\\n> evolution-api@5.5.2 test:outbound-safety:postgres\\n> tsx ./test/outbound-safety.postgres.test.ts\\n\\noutbound-safety-postgres-tests-pass\\n\"}",
+    "STEP {\"label\":\"postgresql-generate\",\"exit\":0,\"signal\":null,\"ms\":1299}",
+    "STEP {\"label\":\"postgresql-typecheck\",\"exit\":0,\"signal\":null,\"ms\":3964}",
+    "STEP {\"label\":\"postgresql-migration\",\"exit\":0,\"signal\":null,\"ms\":1370}",
+    "PASS {\"label\":\"postgresql-migration\",\"output\":\"ql\\n  └─ 20250613143000_add_lid_column_to_is_onwhatsapp/\\n    └─ migration.sql\\n  └─ 20250918182355_add_kafka_integration/\\n    └─ migration.sql\\n  └─ 20251122003044_add_chat_instance_remotejid_unique/\\n    └─ migration.sql\\n  └─ 20260906030000_add_webhook_endpoints/\\n    └─ migration.sql\\n  └─ 20260907010000_add_webhook_endpoint_name/\\n    └─ migration.sql\\n  └─ 20260909010000_add_local_read_through/\\n    └─ migration.sql\\n  └─ 20260909020000_add_whatsapp_archive/\\n    └─ migration.sql\\n  └─ 20260910010000_instance_local_read_ttl/\\n    └─ migration.sql\\n  └─ 20260914010000_outbound_automation_safety/\\n    └─ migration.sql\\n  └─ 20260914020000_recipient_engagement/\\n    └─ migration.sql\\n  └─ 20260916010000_message_archive_integrity/\\n    └─ migration.sql\\n  └─ 20260916020000_fuzzy_duplicate_similarity/\\n    └─ migration.sql\\n  └─ 20260920010000_settings_template_hierarchy/\\n    └─ migration.sql\\n  └─ 20260922010000_mistakes_generator/\\n    └─ migration.sql\\n  └─ 20260923010000_outbound_message_queue/\\n    └─ migration.sql\\n  └─ 20261211010000_direct_receipt_played_at/\\n    └─ migration.sql\\n  └─ 20261211030000_group_history_import_ledger/\\n    └─ migration.sql\\n      \\nAll migrations have been successfully applied.\\n\"}",
+    "STEP {\"label\":\"postgresql-fixture-original-key\",\"exit\":0,\"signal\":null,\"ms\":466}",
+    "PASS {\"label\":\"postgresql-fixture-original-key\",\"output\":\"provider-parity: original JSON key type/case, tenant isolation, labels, chat uniqueness and durable history claim passed\\n\"}",
+    "STEP {\"label\":\"postgresql-fixture-archive\",\"exit\":0,\"signal\":null,\"ms\":652}",
+    "PASS {\"label\":\"postgresql-fixture-archive\",\"output\":\"\\n> evolution-api@5.5.2 test:archive\\n> tsx ./test/archive.test.ts\\n\\nArchive capture, encryption, policy, purge, tamper detection, and integrity tests passed.\\n\"}",
+    "STEP {\"label\":\"postgresql-fixture-queue\",\"exit\":0,\"signal\":null,\"ms\":391}",
+    "PASS {\"label\":\"postgresql-fixture-queue\",\"output\":\"\\n> evolution-api@5.5.2 test:outbound-queue:postgres\\n> tsx ./test/outbound-message-queue.postgres.test.ts\\n\\noutbound-message-queue-postgres-tests-pass\\n\"}",
+    "STEP {\"label\":\"postgresql-fixture-safety\",\"exit\":0,\"signal\":null,\"ms\":413}",
+    "PASS {\"label\":\"postgresql-fixture-safety\",\"output\":\"\\n> evolution-api@5.5.2 test:outbound-safety:postgres\\n> tsx ./test/outbound-safety.postgres.test.ts\\n\\noutbound-safety-postgres-tests-pass\\n\"}",
+    "STEP {\"label\":\"postgresql-build\",\"exit\":0,\"signal\":null,\"ms\":7468}",
+    "PASS {\"label\":\"postgresql-build\",\"output\":\"32m1.89 MB\\u001b[39m\\n\\u001b[32mCJS\\u001b[39m \\u001b[1mdist/api/integrations/chatbot/chatwoot/routes/chatwoot.router.js.map                  \\u001b[22m\\u001b[32m2.69 MB\\u001b[39m\\n\\u001b[32mCJS\\u001b[39m \\u001b[1mdist/api/integrations/chatbot/evoai/routes/evoai.router.js.map                        \\u001b[22m\\u001b[32m2.69 MB\\u001b[39m\\n\\u001b[32mCJS\\u001b[39m \\u001b[1mdist/api/integrations/chatbot/openai/routes/openai.router.js.map                      \\u001b[22m\\u001b[32m2.69 MB\\u001b[39m\\n\\u001b[32mCJS\\u001b[39m \\u001b[1mdist/api/integrations/chatbot/n8n/routes/n8n.router.js.map                            \\u001b[22m\\u001b[32m2.69 MB\\u001b[39m\\n\\u001b[32mCJS\\u001b[39m \\u001b[1mdist/api/integrations/chatbot/evolutionBot/routes/evolutionBot.router.js.map          \\u001b[22m\\u001b[32m2.69 MB\\u001b[39m\\n\\u001b[32mCJS\\u001b[39m \\u001b[1mdist/api/integrations/chatbot/dify/routes/dify.router.js.map                          \\u001b[22m\\u001b[32m2.69 MB\\u001b[39m\\n\\u001b[32mCJS\\u001b[39m \\u001b[1mdist/api/integrations/chatbot/typebot/routes/typebot.router.js.map                    \\u001b[22m\\u001b[32m2.69 MB\\u001b[39m\\n\\u001b[32mCJS\\u001b[39m \\u001b[1mdist/api/integrations/chatbot/flowise/routes/flowise.router.js.map                    \\u001b[22m\\u001b[32m2.69 MB\\u001b[39m\\n\\u001b[32mCJS\\u001b[39m \\u001b[1mdist/api/integrations/storage/s3/routes/s3.router.js.map                              \\u001b[22m\\u001b[32m2.69 MB\\u001b[39m\\n\\u001b[32mCJS\\u001b[39m ⚡️ Build success in 5057ms\\n\"}",
+    "STEP {\"label\":\"fixture-local-read\",\"exit\":0,\"signal\":null,\"ms\":379}",
+    "PASS {\"label\":\"fixture-local-read\",\"output\":\"\\n> evolution-api@5.5.2 test:local-read\\n> tsx ./test/local-read.test.ts\\n\\nlocal read-through tests passed\\n\"}",
+    "STEP {\"label\":\"fixture-log-redaction\",\"exit\":0,\"signal\":null,\"ms\":500}",
+    "PASS {\"label\":\"fixture-log-redaction\",\"output\":\"\\n> evolution-api@5.5.2 test:log-redaction\\n> tsx ./test/log-redaction.test.ts\\n\\nlog redaction tests passed\\n\"}",
+    "STEP {\"label\":\"fixture-message-archive\",\"exit\":0,\"signal\":null,\"ms\":334}",
+    "PASS {\"label\":\"fixture-message-archive\",\"output\":\"\\n> evolution-api@5.5.2 test:message-archive\\n> tsx ./test/message-archive.test.ts\\n\\nmessage archive tests passed\\n\"}",
+    "STEP {\"label\":\"fixture-outbound-safety\",\"exit\":0,\"signal\":null,\"ms\":372}",
+    "PASS {\"label\":\"fixture-outbound-safety\",\"output\":\"\\n> evolution-api@5.5.2 test:outbound-safety\\n> tsx ./test/outbound-safety.test.ts\\n\\noutbound-safety-tests-pass\\n\"}",
+    "STEP {\"label\":\"fixture-outbound-queue\",\"exit\":0,\"signal\":null,\"ms\":372}",
+    "PASS {\"label\":\"fixture-outbound-queue\",\"output\":\"\\n> evolution-api@5.5.2 test:outbound-queue\\n> tsx ./test/outbound-message-queue.test.ts\\n\\noutbound-message-queue-tests-pass\\n\"}",
+    "STEP {\"label\":\"fixture-delete-message\",\"exit\":0,\"signal\":null,\"ms\":329}",
+    "PASS {\"label\":\"fixture-delete-message\",\"output\":\"\\n> evolution-api@5.5.2 test:delete-message\\n> tsx ./test/message-key.test.ts\\n\\nmessage deletion and guided form tests passed\\n\"}",
+    "STEP {\"label\":\"fixture-settings-templates\",\"exit\":0,\"signal\":null,\"ms\":329}",
+    "PASS {\"label\":\"fixture-settings-templates\",\"output\":\"\\n> evolution-api@5.5.2 test:settings-templates\\n> tsx ./test/settings-template-hierarchy.test.ts\\n\\nsettings template hierarchy tests passed\\n\"}",
+    "STEP {\"label\":\"fixture-review-surfaces\",\"exit\":0,\"signal\":null,\"ms\":342}",
+    "PASS {\"label\":\"fixture-review-surfaces\",\"output\":\"\\n> evolution-api@5.5.2 test:review-surfaces\\n> tsx ./test/review-surfaces.test.ts\\n\\nreview surface regression tests passed\\n\"}",
+    "STEP {\"label\":\"fixture-mistakes-generator\",\"exit\":0,\"signal\":null,\"ms\":361}",
+    "PASS {\"label\":\"fixture-mistakes-generator\",\"output\":\"\\n> evolution-api@5.5.2 test:mistakes-generator\\n> tsx ./test/mistakes-generator.test.ts\\n\\nmistakes generator tests passed\\n\"}",
+    "STEP {\"label\":\"fixture-pure-features\",\"exit\":0,\"signal\":null,\"ms\":1018}",
+    "PASS {\"label\":\"fixture-pure-features\",\"output\":\"ys or logs out (1.693099ms)\\n✔ native restart cannot resurrect a socket whose owner stopped during disconnect (0.423242ms)\\n✔ channel mutation requires original confirmed same-instance key (1.203206ms)\\n✔ reject invalid combinations (0.415671ms)\\n✔ disabled adapter cannot attach (1.720094ms)\\n✔ explicit answer/reject, group and video refusal, one call, idempotent destroy (2.220915ms)\\n✔ remote hangup frees both media streams and permits the next call (1.84542ms)\\n✔ destroy during answer prevents late call and cleans it up (6.18484ms)\\n✔ byte limit and source errors terminate media without releasing the call (9.697411ms)\\n✔ cold start, offline fallback, persisted restart and server rollback (12.312759ms)\\n✔ concurrent calls serialize and use a single fresh fetch (7.092772ms)\\n✔ malformed cache and unsupported protocol are not accepted (4.140529ms)\\n✔ fetch timeout and retry budget are enforced even if fetch ignores abort (13.389703ms)\\n✔ write failure is observable and never prevents version resolution (2.706988ms)\\n✔ failed upstream fallback is not mistaken for a verified live fetch (2.729866ms)\\nℹ tests 63\\nℹ suites 0\\nℹ pass 63\\nℹ fail 0\\nℹ cancelled 0\\nℹ skipped 0\\nℹ todo 0\\nℹ duration_ms 922.150455\\n\"}",
+    "STEP {\"label\":\"fixture-native\",\"exit\":0,\"signal\":null,\"ms\":4414}",
+    "PASS {\"label\":\"fixture-native\",\"output\":\"re and might change at any time\\n(Use `node --trace-warnings ...` to show where the warning was created)\\n(node:4222) DeprecationWarning: mock.module(): options.namedExports is deprecated. Use options.exports instead.\\n✔ installed native offline pagination 0 stanzas (610.02891ms)\\n✔ installed native offline pagination 100 stanzas (603.867849ms)\\n✔ installed native offline pagination 101 stanzas (803.472852ms)\\n✔ installed native offline pagination 250 stanzas (1005.230665ms)\\n✔ installed socket retries failed offline request and stops on close (804.548279ms)\\n✔ installed query rejects duplicate and timeout instead of ambiguous undefined (203.159693ms)\\n✔ installed manual socket lifecycle closes/reopens and terminal destroy rejects reuse (22.666877ms)\\n✔ stable patch only adds the missing guard and is idempotent (0.897564ms)\\n✔ missing native fixes or unexpected artifact fail closed (0.549867ms)\\nStable Baileys native status and pairing guards verified\\nStable Baileys native status and pairing guards verified\\n✔ installed 7.2.0 artifact is compatible and install guard is idempotent (10.151546ms)\\nℹ tests 10\\nℹ suites 0\\nℹ pass 10\\nℹ fail 0\\nℹ cancelled 0\\nℹ skipped 0\\nℹ todo 0\\nℹ duration_ms 4382.762984\\n\"}",
+    "STEP {\"label\":\"fixture-critical-dependencies\",\"exit\":0,\"signal\":null,\"ms\":304}",
+    "PASS {\"label\":\"fixture-critical-dependencies\",\"output\":\"✔ patched proxy trust preserves correct IPv4 CIDR and rejects unrelated addresses (2.212527ms)\\n✔ both scoped parser releases preserve ordinary XML and escaped entity round trips (102.128755ms)\\nℹ tests 2\\nℹ suites 0\\nℹ pass 2\\nℹ fail 0\\nℹ cancelled 0\\nℹ skipped 0\\nℹ todo 0\\nℹ duration_ms 273.152036\\n\"}",
+    "STEP {\"label\":\"fixture-watch\",\"exit\":0,\"signal\":null,\"ms\":119}",
+    "PASS {\"label\":\"fixture-watch\",\"output\":\"✔ stable selection excludes RCs even when GitHub marks them stable, old releases and drafts (1.906006ms)\\n✔ deduplication is exact, upstream-specific, and includes closed reviews (0.299644ms)\\n✔ registry metadata must match exact version, integrity and upstream repository (0.551444ms)\\n✔ review reports license and activation signals and never asserts a clean scan from absent evidence (0.730798ms)\\n✔ public dry-run API paginates without auth and fails closed on upstream errors (21.321486ms)\\n✔ dry-run handles simultaneous release candidates, no change, and closed duplicate (8.243682ms)\\n✔ dry-run rejects registry failure and incomplete issue or release scans (6.154175ms)\\nℹ tests 7\\nℹ suites 0\\nℹ pass 7\\nℹ fail 0\\nℹ cancelled 0\\nℹ skipped 0\\nℹ todo 0\\nℹ duration_ms 90.632418\\n\"}",
+    "STEP {\"label\":\"fixture-redis-auth\",\"exit\":0,\"signal\":null,\"ms\":2297}",
+    "PASS {\"label\":\"fixture-redis-auth\",\"output\":\"[Evolution API]  4280 - Sat Dec 12 2026 20:44:48   VERBOSE  [CacheService] [string] cacheservice created using cache engine: RedisCache\\n[Evolution API]  4280 - Sat Dec 12 2026 20:44:48   VERBOSE  [Redis] [string] redis connecting\\n[Evolution API]  4280 - Sat Dec 12 2026 20:44:48   VERBOSE  [Redis] [string] redis ready\\n[Evolution API]  4280 - Sat Dec 12 2026 20:44:48   WARN  [useMultiFileAuthStateRedisDb] [object] {\\n  action: 'redis.delete',\\n  instanceName: 'fixture-b-427b3a13-cdc0-4fff-9717-3d358867f3c1'\\n}\\nREDIS_AUTH_FIXTURE_PASS {\\\"legacyDoubleEncoding\\\":true,\\\"prekeys\\\":812,\\\"restart\\\":true,\\\"separateInstances\\\":true,\\\"retention\\\":true,\\\"corruptCredsRejected\\\":true,\\\"elapsed\\\":{\\\"prekeysWriteMs\\\":21.38,\\\"prekeysReadMs\\\":16.17}}\\n[Evolution API]  4280 - Sat Dec 12 2026 20:44:48   VERBOSE  [Redis] [string] redis connection ended\\n\"}",
+    "STEP {\"label\":\"audit:archive-docs\",\"exit\":0,\"signal\":null,\"ms\":423}",
+    "STEP {\"label\":\"audit:runtime-openapi\",\"exit\":0,\"signal\":null,\"ms\":1259}",
+    "STEP {\"label\":\"audit:chat-docs\",\"exit\":0,\"signal\":null,\"ms\":149}",
+    "STEP {\"label\":\"audit:baileys-docs\",\"exit\":0,\"signal\":null,\"ms\":401}",
+    "STEP {\"label\":\"audit:webhook-docs\",\"exit\":0,\"signal\":null,\"ms\":302}",
+    "STEP {\"label\":\"lint\",\"exit\":1,\"signal\":null,\"ms\":8175}",
+    "FAIL {\"label\":\"lint\",\"output\":\"\\n> evolution-api@5.5.2 lint:check\\n> eslint --ext .ts src\\n\\n\\n/tmp/evo/src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts\\n  144:9  error  Replace `·createNativeReconnectPolicy,·NativeConstructionGate,·restartNativeSocket·` with `⏎··createNativeReconnectPolicy,⏎··NativeConstructionGate,⏎··restartNativeSocket,⏎`  prettier/prettier\\n\\n/tmp/evo/src/utils/native-socket-lifecycle.ts\\n  78:1  error  Delete `⏎`  prettier/prettier\\n\\n✖ 2 problems (2 errors, 0 warnings)\\n  2 errors and 0 warnings potentially fixable with the `--fix` option.\\n\\n\"}",
+    "STEP {\"label\":\"fixture-native-security\",\"exit\":0,\"signal\":null,\"ms\":372}",
+    "PASS {\"label\":\"fixture-native-security\",\"output\":\"✔ installed Noise chain validates root, issuer, signature, static key and malformed certificates (7.803483ms)\\n✔ installed WebSocket client rejects untrusted TLS and accepts an explicitly trusted fixture certificate (108.814633ms)\\nℹ tests 2\\nℹ suites 0\\nℹ pass 2\\nℹ fail 0\\nℹ cancelled 0\\nℹ skipped 0\\nℹ todo 0\\nℹ duration_ms 342.409554\\n\"}",
+    "STEP {\"label\":\"fixture-thumbnail-argv\",\"exit\":0,\"signal\":null,\"ms\":198}",
+    "PASS {\"label\":\"fixture-thumbnail-argv\",\"output\":\"(node:4522) ExperimentalWarning: Module mocking is an experimental feature and might change at any time\\n(Use `node --trace-warnings ...` to show where the warning was created)\\n(node:4522) DeprecationWarning: mock.module(): options.namedExports is deprecated. Use options.exports instead.\\n✔ installed thumbnail passes special characters as one argument without shell execution (3.600151ms)\\nℹ tests 1\\nℹ suites 0\\nℹ pass 1\\nℹ fail 0\\nℹ cancelled 0\\nℹ skipped 0\\nℹ todo 0\\nℹ duration_ms 170.721807\\n\"}",
+    "PROVIDER_GATE_RESULT {\"sha\":\"32060f3872f7eff65935b9101d76cd03f0078d2a\",\"results\":[{\"label\":\"mysql-generate\",\"exit\":0,\"signal\":null,\"ms\":1235},{\"label\":\"mysql-typecheck\",\"exit\":0,\"signal\":null,\"ms\":5577},{\"label\":\"mysql-migration\",\"exit\":0,\"signal\":null,\"ms\":6781},{\"label\":\"mysql-fixture-original-key\",\"exit\":0,\"signal\":null,\"ms\":498},{\"label\":\"mysql-fixture-archive\",\"exit\":0,\"signal\":null,\"ms\":719},{\"label\":\"mysql-fixture-queue\",\"exit\":0,\"signal\":null,\"ms\":415},{\"label\":\"mysql-fixture-safety\",\"exit\":0,\"signal\":null,\"ms\":500},{\"label\":\"postgresql-generate\",\"exit\":0,\"signal\":null,\"ms\":1299},{\"label\":\"postgresql-typecheck\",\"exit\":0,\"signal\":null,\"ms\":3964},{\"label\":\"postgresql-migration\",\"exit\":0,\"signal\":null,\"ms\":1370},{\"label\":\"postgresql-fixture-original-key\",\"exit\":0,\"signal\":null,\"ms\":466},{\"label\":\"postgresql-fixture-archive\",\"exit\":0,\"signal\":null,\"ms\":652},{\"label\":\"postgresql-fixture-queue\",\"exit\":0,\"signal\":null,\"ms\":391},{\"label\":\"postgresql-fixture-safety\",\"exit\":0,\"signal\":null,\"ms\":413},{\"label\":\"postgresql-build\",\"exit\":0,\"signal\":null,\"ms\":7468},{\"label\":\"fixture-local-read\",\"exit\":0,\"signal\":null,\"ms\":379},{\"label\":\"fixture-log-redaction\",\"exit\":0,\"signal\":null,\"ms\":500},{\"label\":\"fixture-message-archive\",\"exit\":0,\"signal\":null,\"ms\":334},{\"label\":\"fixture-outbound-safety\",\"exit\":0,\"signal\":null,\"ms\":372},{\"label\":\"fixture-outbound-queue\",\"exit\":0,\"signal\":null,\"ms\":372},{\"label\":\"fixture-delete-message\",\"exit\":0,\"signal\":null,\"ms\":329},{\"label\":\"fixture-settings-templates\",\"exit\":0,\"signal\":null,\"ms\":329},{\"label\":\"fixture-review-surfaces\",\"exit\":0,\"signal\":null,\"ms\":342},{\"label\":\"fixture-mistakes-generator\",\"exit\":0,\"signal\":null,\"ms\":361},{\"label\":\"fixture-pure-features\",\"exit\":0,\"signal\":null,\"ms\":1018},{\"label\":\"fixture-native\",\"exit\":0,\"signal\":null,\"ms\":4414},{\"label\":\"fixture-critical-dependencies\",\"exit\":0,\"signal\":null,\"ms\":304},{\"label\":\"fixture-watch\",\"exit\":0,\"signal\":null,\"ms\":119},{\"label\":\"fixture-redis-auth\",\"exit\":0,\"signal\":null,\"ms\":2297},{\"label\":\"audit:archive-docs\",\"exit\":0,\"signal\":null,\"ms\":423},{\"label\":\"audit:runtime-openapi\",\"exit\":0,\"signal\":null,\"ms\":1259},{\"label\":\"audit:chat-docs\",\"exit\":0,\"signal\":null,\"ms\":149},{\"label\":\"audit:baileys-docs\",\"exit\":0,\"signal\":null,\"ms\":401},{\"label\":\"audit:webhook-docs\",\"exit\":0,\"signal\":null,\"ms\":302},{\"label\":\"lint\",\"exit\":1,\"signal\":null,\"ms\":8175},{\"label\":\"fixture-native-security\",\"exit\":0,\"signal\":null,\"ms\":372},{\"label\":\"fixture-thumbnail-argv\",\"exit\":0,\"signal\":null,\"ms\":198}],\"mysqlOnly\":false,\"excluded\":[\"live WhatsApp account\",\"live-read API audit\",\"production image\"],\"releaseApproved\":false}",
+    "PARITY_RUN_EXIT=1",
+    "",
+    "> evolution-api@5.5.2 generate:baileys-api",
+    "> node scripts/generate-baileys-openapi.mjs",
+    "",
+    "Generated 135 typed Baileys operations from 7.2.0.",
+    "",
+    "> evolution-api@5.5.2 generate:runtime-openapi",
+    "> node scripts/generate-runtime-openapi.mjs",
+    "",
+    "Generated 204 runtime route operations.",
+    "",
+    "> evolution-api@5.5.2 generate:webhook-docs",
+    "> node scripts/generate-webhook-asyncapi.mjs",
+    "",
+    "Generated AsyncAPI documentation for 49 webhook events.",
+    "",
+    "> evolution-api@5.5.2 generate:baileys-api",
+    "> node scripts/generate-baileys-openapi.mjs",
+    "",
+    "Generated 135 typed Baileys operations from 7.2.0.",
+    "",
+    "> evolution-api@5.5.2 generate:runtime-openapi",
+    "> node scripts/generate-runtime-openapi.mjs",
+    "",
+    "Generated 204 runtime route operations.",
+    "",
+    "> evolution-api@5.5.2 generate:webhook-docs",
+    "> node scripts/generate-webhook-asyncapi.mjs",
+    "",
+    "Generated AsyncAPI documentation for 49 webhook events.",
+    "",
+    "> evolution-api@5.5.2 audit:baileys-docs",
+    "> node scripts/audit-baileys-contract.mjs",
+    "",
+    "Audited 135 Baileys request/response documentation sections successfully.",
+    "",
+    "> evolution-api@5.5.2 audit:webhook-docs",
+    "> node scripts/audit-webhook-docs.mjs",
+    "",
+    "Audited 49 webhook event contracts successfully.",
+    "",
+    "> evolution-api@5.5.2 audit:archive-docs",
+    "> node scripts/audit-archive-contract.mjs",
+    "",
+    "Audited 20 archive operations and their response contracts successfully.",
+    "",
+    "> evolution-api@5.5.2 audit:runtime-openapi",
+    "> node scripts/generate-runtime-openapi.mjs --check && node scripts/audit-runtime-openapi.mjs",
+    "",
+    "Audited 204 runtime operations and presentation conventions successfully.",
+    "Audited exact validator fields for 122 runtime operations and response/error contracts for 204.",
+    "",
+    "> evolution-api@5.5.2 audit:chat-docs",
+    "> node scripts/audit-chat-openapi.mjs",
+    "",
+    "Audited 23 chat operations against runtime schemas successfully.",
+    "Contract fingerprint: 4bf159ed81b78dcba1ce53b9d2f6c4811d2db0d65a97a3731d8e16b6c029c8e4",
+    "NOT_RUN: live-read audit requires a disposable connected instance",
+    "CONTRACT_REPEAT_EXIT=0",
+    "CONTRACT_CLEAN_TREE_EXIT=0",
+    "ALL_GATE_RUN_FINISHED"
+  ]
+}
