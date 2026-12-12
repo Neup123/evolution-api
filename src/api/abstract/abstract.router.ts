@@ -5,6 +5,7 @@ import { InstanceDto } from '@api/dto/instance.dto';
 import { Logger } from '@config/logger.config';
 import { BadRequestException } from '@exceptions';
 import { coerceFormValue } from '@utils/coerceFormBody';
+import { instanceCollectionOperation } from '@utils/instance-route-context';
 import { Request } from 'express';
 import { JSONSchema7 } from 'json-schema';
 import { validate } from 'jsonschema';
@@ -36,7 +37,7 @@ export abstract class RouterBroker {
     // parameters may supply options, but must never replace that identity.
     const instance = { ...request.query, ...request.params } as unknown as InstanceDto;
 
-    if (request.originalUrl.includes('/instance/create')) {
+    if (instanceCollectionOperation(request) === 'create') {
       Object.assign(instance, body);
     }
 
