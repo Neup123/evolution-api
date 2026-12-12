@@ -1,0 +1,14 @@
+{
+  "base": "ddc6e9c65d429bf53adffff6866916cabc06925d",
+  "candidate": "821574fe30580bb944ec5f54fec1524bfcf10ac2",
+  "provider": "PostgreSQL 17",
+  "app": "6oah6mpeazl8selwojpe6fks",
+  "checks": [
+    "BASELINE_MIGRATION_OK",
+    "CANDIDATE_MIGRATION_OK",
+    "BASELINE_CHECKSUMS_AND_SENTINEL_PRESERVED",
+    "provider-parity: original JSON key type/case, tenant isolation, labels, chat uniqueness and durable history claim passed",
+    "UPGRADE_GATE_OK"
+  ],
+  "scope": "Disposable database migrated with exact baseline migration files using candidate Prisma CLI; sentinel instance and baseline checksum entries retained; candidate provider fixture passed. Not a copy of actual production data."
+}
