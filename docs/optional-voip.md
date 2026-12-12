@@ -45,3 +45,5 @@ The upstream manager owns call stanzas and already handles connection-close even
 | any | disabled or conflicting legacy call ownership | unchanged | reject attachment; no silent takeover |
 
 Native runtime must be explicitly installed and the exact versions verified in a disposable build before service/route wiring is accepted. No runtime exposure is added by the owner helper alone.
+
+The owner helper is implemented in `src/utils/optional-voip-owner.ts`; 11 local synthetic tests passed with exact blob hashes and standalone strict TypeScript ([evidence](../test/evidence/clean-v5.5.2-voip-owner.json)). The state wait is abortable on connection close, but the upstream accept promise itself is still awaited. No service integration, route exposure, recording or live call is verified. Full native lock/image and service lifecycle checks remain mandatory.
