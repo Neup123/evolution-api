@@ -1,5 +1,5 @@
 import { getCollectionsDto } from '@api/dto/business.dto';
-import { OfferCallDto } from '@api/dto/call.dto';
+import { NativeVoiceCommandDto, NativeVoiceReceiveDto, OfferCallDto } from '@api/dto/call.dto';
 import {
   ArchiveChatDto,
   BlockUserDto,
@@ -135,6 +135,7 @@ import { canonicalMediaParent, isLinkedMedia, validateLinkedMedia } from '@utils
 import { makeProxyAgent, makeProxyAgentUndici } from '@utils/makeProxyAgent';
 import { normalizeVideoGifOptions } from '@utils/media-gif-options';
 import { nativeButtons, nativeList } from '@utils/native-interactive';
+import { voiceCallId, voiceCommand } from '@utils/native-voice-command';
 import {
   DELIVERY_UNKNOWN,
   DeliveryUnknownError,
@@ -2702,7 +2703,69 @@ export class BaileysStartupService extends ChannelStartupService {
     }
   }
 
+  private async requireNativeVoice() {
+    const socket = this.client;
+    const owner = this.nativeVoiceOwner;
+    if (
+      !this.nativeVoiceRequested() ||
+      !this.nativeLifecycleEnabled() ||
+      !owner ||
+      !socket ||
+      this.endSession ||
+      this.nativeStopping
+    )
+      throw new BadRequestException('Native voice unavailable for this instance');
+    try {
+      assertNativeVoicePolicy((await this.findSettings()) ?? {});
+      if (socket !== this.client || this.nativeStopping || this.endSession)
+        throw new Error('Voice connection changed');
+      return owner.get(socket);
+    } catch {
+      throw new BadRequestException('Native voice unavailable for this instance');
+    }
+  }
+
+  public async nativeVoiceControl(data: NativeVoiceCommandDto) {
+    let command: ReturnType<typeof voiceCommand>;
+    try {
+      command = voiceCommand(data);
+    } catch (error) {
+      throw new BadRequestException(error.message);
+    }
+    const adapter = await this.requireNativeVoice();
+    try {
+      switch (command.action) {
+        case 'offers':
+          return { offers: adapter.listOffers() };
+        case 'answer':
+          return { ...(await adapter.answer(command.id)), active: true };
+        case 'reject':
+          await adapter.reject(command.id);
+          return { accepted: true, remoteStateVerified: false };
+        case 'hangup':
+          await adapter.hangup(command.id);
+          return { accepted: true, remoteStateVerified: false };
+        case 'playPcm':
+          adapter.playPcm(command.id, Readable.from([command.pcm]));
+          return { accepted: true, playbackCompleted: false };
+      }
+    } catch {
+      throw new BadRequestException('Native call operation failed or call is unavailable');
+    }
+  }
+
+  public async nativeVoiceReceive(data: NativeVoiceReceiveDto) {
+    try {
+      const id = voiceCallId(data.id);
+      if (data.consent !== true) throw new Error('Explicit media consent required');
+      return (await this.requireNativeVoice()).receivePcm(id, data.consent);
+    } catch {
+      throw new BadRequestException('Native audio unavailable or consent missing');
+    }
+  }
+
   public async offerCall({ number, isVideo, callDuration }: OfferCallDto) {
+    if (this.nativeVoiceRequested()) throw new BadRequestException('Outbound native voice calls are not supported');
     const jid = createJid(number);
 
     try {
