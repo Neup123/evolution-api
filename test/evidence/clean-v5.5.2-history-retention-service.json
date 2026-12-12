@@ -1,0 +1,43 @@
+{
+  "commit": "0d2ed5e9fe04efaa861cbd66aaf3a0a3321b8a5b",
+  "node": "22.16.0",
+  "sourceBlobs": {
+    "src/utils/group-history-control.ts": "f4b0b42c3808b0f56d3a21cb0565bf480016b9a5",
+    "src/utils/group-history-selection.ts": "c38fe66a9ee4b7c6743769666e1794ef7ab796f7",
+    "test/group-history-control.test.ts": "6c5b76a17f8c069c67cb32f95cb2dd4bd36d8524",
+    "test/group-history-selection.test.ts": "64921e6045939f6c93fd4e76bf0bb3adacd875ed",
+    "test/group-history-service.test.ts": "8050816bcdde9836954fb48924e8a7fd3a0b2f84",
+    "test/helpers/production-method-fixture.ts": "151c6a5e849797b9da931b72a1f8c98dc8d31245"
+  },
+  "serviceBlob": "746114d0feade4139a3abc040dbeb4d5f07b96de",
+  "serviceExcerpt": {
+    "length": 7552,
+    "fnv64": "ca9580650974152a"
+  },
+  "commands": [
+    "node --experimental-transform-types --test test/group-history-control.test.ts test/group-history-selection.test.ts",
+    "node --experimental-transform-types --test test/group-history-service.test.ts",
+    "tsc --noEmit --strict --noImplicitAny false --target ES2022 --module commonjs src/utils/group-history-control.ts src/utils/group-history-selection.ts"
+  ],
+  "result": {
+    "helpers": {
+      "pass": 10,
+      "fail": 0,
+      "durationMs": 659.79674
+    },
+    "selectedProductionMethods": {
+      "pass": 5,
+      "fail": 0,
+      "durationMs": 1326.550453
+    },
+    "helperTypecheckExit": 0
+  },
+  "exclusions": [
+    "full service import and compile",
+    "actual Prisma queries, actual archive retention workers",
+    "native socket, cryptographic import and ACK behavior",
+    "HTTP authorization guard and live client",
+    "full repo lint"
+  ],
+  "releaseApproved": false
+}
