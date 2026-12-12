@@ -74,3 +74,17 @@ export class NativeConstructionGate<T> {
     if (this.pending) await this.pending.catch(() => undefined);
   }
 }
+
+
+/** An explicit restart keeps the socket owner and its persisted authentication. */
+export async function restartNativeSocket<T extends { disconnect(): Promise<void>; getStatus(): string }>(
+  socket: T,
+  stillOwned: () => boolean,
+  start: (socket: T) => void,
+): Promise<T> {
+  if (!stillOwned() || socket.getStatus() === 'destroyed') throw new Error('Socket owner changed before restart');
+  await socket.disconnect();
+  if (!stillOwned() || socket.getStatus() === 'destroyed') throw new Error('Socket owner changed during restart');
+  start(socket);
+  return socket;
+}
