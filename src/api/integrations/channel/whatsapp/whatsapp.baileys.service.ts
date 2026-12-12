@@ -52,6 +52,7 @@ import {
   StatusMessage,
   TypeButton,
 } from '@api/dto/sendMessage.dto';
+import { SettingsDto } from '@api/dto/settings.dto';
 import { BAILEYS_METHOD_METADATA } from '@api/integrations/channel/whatsapp/baileys.generated';
 import { chatwootImport } from '@api/integrations/chatbot/chatwoot/utils/chatwoot-import-helper';
 import * as s3Service from '@api/integrations/storage/s3/libs/minio.server';
@@ -151,6 +152,8 @@ import {
 } from '@utils/native-socket-lifecycle';
 import { canonicalNewsletterKey, newsletterMutationKey, validateNewsletterPublication } from '@utils/newsletter-send';
 import { getOnWhatsappCache, saveOnWhatsappCache } from '@utils/onWhatsappCache';
+import { OptionalVoiceSocketOwner } from '@utils/optional-voip-owner';
+import { assertNativeVoicePolicy, loadNativeVoiceOwner, nativeVoiceRequested } from '@utils/optional-voip-runtime';
 import { status } from '@utils/renderStatus';
 import { sendTelemetry } from '@utils/sendTelemetry';
 import useMultiFileAuthStatePrisma from '@utils/use-multi-file-auth-state-prisma';
@@ -354,12 +357,43 @@ export class BaileysStartupService extends ChannelStartupService {
 
   private readonly nativeConstruction = new NativeConstructionGate<WASocket>();
   private readonly nativeStop = new NativeStopGate();
+  private nativeVoiceOwner?: OptionalVoiceSocketOwner;
   private nativeStopping = false;
   private nativeLogoutCleanupPending = false;
   private nativeRetired = false;
   public nativeLifecycleEnabled() {
     return process.env.EVOLUTION_NATIVE_SOCKET_LIFECYCLE === 'true' && BAILEYS_VERSION === '7.2.0';
   }
+  private nativeVoiceRequested() {
+    return nativeVoiceRequested(this.instanceName);
+  }
+
+  public async setSettings(data: SettingsDto) {
+    if (this.nativeLifecycleEnabled() && data.wavoipToken?.trim())
+      throw new BadRequestException('Native socket lifecycle cannot share ownership with legacy WA VoIP');
+    if (this.nativeVoiceRequested()) {
+      try {
+        assertNativeVoicePolicy(data);
+      } catch (error) {
+        throw new BadRequestException(error.message);
+      }
+    }
+    return super.setSettings(data);
+  }
+
+  private async prepareNativeVoice() {
+    if (!this.nativeVoiceRequested()) return undefined;
+    if (!this.nativeLifecycleEnabled())
+      throw new BadRequestException('Native voice requires native socket lifecycle');
+    try {
+      assertNativeVoicePolicy(this.localSettings);
+      this.nativeVoiceOwner ??= await loadNativeVoiceOwner(() => this.logger.warn('Native voice operation failed'));
+      return this.nativeVoiceOwner;
+    } catch {
+      throw new BadRequestException('Native voice runtime or call ownership configuration unavailable');
+    }
+  }
+
   private startNativeConnection(socket: WASocket) {
     if (['open', 'connecting', 'reconnecting'].includes(socket.getStatus())) return;
     void socket.connect().catch(() => this.logger.warn('Native connection ended without opening'));
@@ -932,6 +966,8 @@ export class BaileysStartupService extends ChannelStartupService {
 
     if (this.nativeLifecycleEnabled() && this.localSettings.wavoipToken)
       throw new BadRequestException('Native socket lifecycle cannot share ownership with legacy WA VoIP');
+    const voiceOwner = await this.prepareNativeVoice();
+    if (this.nativeLifecycleEnabled() && this.nativeStopping) throw new Error('Instance is stopping');
     this.client = makeWASocket(
       this.nativeLifecycleEnabled()
         ? {
@@ -942,6 +978,21 @@ export class BaileysStartupService extends ChannelStartupService {
         : socketConfig,
     );
 
+    if (voiceOwner) {
+      const socket = this.client;
+      try {
+        voiceOwner.attach(socket, {
+          enabled: true,
+          installedBaileysVersion: BAILEYS_VERSION,
+          nativeLifecycle: this.nativeLifecycleEnabled(),
+          legacyCallOwner: Boolean(this.localSettings.wavoipToken || this.localSettings.rejectCall),
+        });
+      } catch {
+        this.endSession = true;
+        await socket.destroy();
+        throw new BadRequestException('Native voice attachment failed');
+      }
+    }
     if (this.localSettings.wavoipToken && this.localSettings.wavoipToken.length > 0) {
       useVoiceCallsBaileys(this.localSettings.wavoipToken, this.client, this.connectionStatus.state as any, true);
     }
@@ -986,7 +1037,7 @@ export class BaileysStartupService extends ChannelStartupService {
   private async createLegacyConnection(number?: string): Promise<WASocket> {
     try {
       this.loadChatwoot();
-      this.loadSettings();
+      await this.loadSettings();
       await this.loadWebhook();
       this.loadProxy();
 
@@ -2318,7 +2369,7 @@ export class BaileysStartupService extends ChannelStartupService {
               for (const call of events.call) {
                 if (socket !== this.client || this.endSession) break;
                 await this.sendDataWebhook(Events.CALL, { ...call });
-                if (!this.callOffers.take(call)) continue;
+                if (!this.callOffers.take(call) || this.nativeVoiceRequested()) continue;
                 if (settings?.rejectCall) {
                   try {
                     await socket.rejectCall(call.id, call.from);
@@ -6319,6 +6370,8 @@ export class BaileysStartupService extends ChannelStartupService {
       throw new BadRequestException(`Unsupported Baileys API method: ${method}`);
     }
 
+    if (method === 'rejectCall' && this.nativeVoiceRequested())
+      throw new BadRequestException('Native voice owns call rejection for this instance');
     const socket = this.client;
     const socketMethod = socket?.[method] as unknown;
     if (typeof socketMethod !== 'function') {
