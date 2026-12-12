@@ -500,7 +500,11 @@ export class InstanceController {
         this.logger.error(error);
       }
 
-      this.eventEmitter.emit('remove.instance', instanceName, 'inner');
+      if (typeof waInstances?.nativeLifecycleEnabled === 'function' && waInstances.nativeLifecycleEnabled()) {
+        await this.waMonitor.removeNativeInstance(instanceName);
+      } else {
+        this.eventEmitter.emit('remove.instance', instanceName, 'inner');
+      }
       return { status: 'SUCCESS', error: false, response: { message: 'Instance deleted' } };
     } catch (error) {
       throw new BadRequestException(error.toString());
