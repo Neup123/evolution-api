@@ -9,6 +9,7 @@ function fixture() {
   const calls: string[] = [];
   const socket = {};
   let settings: any = {};
+  let playback: Readable | undefined;
   let duringSettings: (() => void) | undefined;
   const adapter = {
     listOffers: () => [{ id: 'one', supported: true }],
@@ -17,8 +18,7 @@ function fixture() {
     hangup: async (id: string) => { calls.push('hangup:' + id); },
     playPcm: (id: string, source: Readable) => {
       calls.push('play:' + id);
-      assert.deepEqual(source.read(), null); // Readable.from emits asynchronously.
-      source.destroy();
+      playback = source;
     },
     receivePcm: (id: string, consent: boolean) => {
       assert.equal(consent, true); calls.push('receive:' + id); return Readable.from([Buffer.alloc(2)]);
@@ -32,7 +32,7 @@ function fixture() {
     nativeVoiceOwner: { get: (current: unknown) => { assert.equal(current, socket); return adapter; } },
     findSettings: async () => { duringSettings?.(); return settings; },
   });
-  return { service, calls, settings: (value: unknown) => { settings = value; }, duringSettings: (fn: () => void) => { duringSettings = fn; } };
+  return { service, calls, get playback() { return playback; }, settings: (value: unknown) => { settings = value; }, duringSettings: (fn: () => void) => { duringSettings = fn; } };
 }
 
 test('selected current instance can list, answer, reject, hang up and receive consented audio', async () => {
@@ -41,9 +41,13 @@ test('selected current instance can list, answer, reject, hang up and receive co
   assert.deepEqual(await f.service.nativeVoiceControl({ action: 'answer', id: 'one', confirm: true }), { id: 'one', peer: '1@lid', active: true });
   for (const action of ['reject', 'hangup'])
     assert.deepEqual(await f.service.nativeVoiceControl({ action, id: 'one', confirm: true }), { accepted: true, remoteStateVerified: false });
+  assert.deepEqual(await f.service.nativeVoiceControl({ action: 'playPcm', id: 'one', confirm: true, consent: true, pcmBase64: 'AAE=' }), { accepted: true, playbackCompleted: false });
+  const chunks: Buffer[] = [];
+  for await (const chunk of f.playback!) chunks.push(chunk);
+  assert.deepEqual(Buffer.concat(chunks), Buffer.from([0, 1]));
   const source = await f.service.nativeVoiceReceive({ id: 'one', consent: true });
   source.destroy();
-  assert.deepEqual(f.calls, ['answer:one', 'reject:one', 'hangup:one', 'receive:one']);
+  assert.deepEqual(f.calls, ['answer:one', 'reject:one', 'hangup:one', 'play:one', 'receive:one']);
 });
 
 test('invalid operations, disabled flags, settings conflicts and socket replacement cannot reach adapter', async () => {
