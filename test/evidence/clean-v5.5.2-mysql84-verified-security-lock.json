@@ -1,0 +1,106 @@
+{
+  "testedCommit": "7e0813c548dc3b7a0bcf3b0fe85e634b43c4c308",
+  "lockHash": "52cb25d250f91d430b8339b71f1a8c87d9acabc3457d5238faef64be02539092",
+  "environment": "Disposable official MySQL 8.4.13 Oracle Linux image, Node 24.24.0, local synthetic database",
+  "result": {
+    "sha": "7e0813c548dc3b7a0bcf3b0fe85e634b43c4c308",
+    "results": [
+      {
+        "label": "mysql-generate",
+        "exit": 0,
+        "signal": null,
+        "ms": 1374
+      },
+      {
+        "label": "mysql-typecheck",
+        "exit": 0,
+        "signal": null,
+        "ms": 5619
+      },
+      {
+        "label": "mysql-migration",
+        "exit": 0,
+        "signal": null,
+        "ms": 6391
+      },
+      {
+        "label": "mysql-fixture-original-key",
+        "exit": 0,
+        "signal": null,
+        "ms": 566
+      },
+      {
+        "label": "mysql-fixture-archive",
+        "exit": 0,
+        "signal": null,
+        "ms": 651
+      },
+      {
+        "label": "mysql-fixture-queue",
+        "exit": 0,
+        "signal": null,
+        "ms": 401
+      },
+      {
+        "label": "mysql-fixture-safety",
+        "exit": 0,
+        "signal": null,
+        "ms": 435
+      },
+      {
+        "label": "fixture-native-security",
+        "exit": 0,
+        "signal": null,
+        "ms": 379
+      },
+      {
+        "label": "fixture-thumbnail-argv",
+        "exit": 0,
+        "signal": null,
+        "ms": 197
+      }
+    ],
+    "mysqlOnly": true,
+    "postgresOnly": false,
+    "loopback": true,
+    "excluded": [
+      "live WhatsApp account",
+      "live-read API audit",
+      "production image"
+    ],
+    "releaseApproved": false
+  },
+  "logs": [
+    "TEST_SOURCE=7e0813c548dc3b7a0bcf3b0fe85e634b43c4c308",
+    "LOCK_HASH=52cb25d250f91d430b8339b71f1a8c87d9acabc3457d5238faef64be02539092",
+    "2026-12-12T22:19:37.569081Z 0 [System] [MY-015017] [Server] MySQL Server Initialization - start.",
+    "2026-12-12T22:19:37.570167Z 0 [System] [MY-013169] [Server] /usr/sbin/mysqld (mysqld 8.4.13) initializing of server in progress as process 12",
+    "2026-12-12T22:19:37.570168Z 0 [System] [MY-015150] [Server] Server version with update: '8.4.13.1'",
+    "2026-12-12T22:19:37.583038Z 1 [System] [MY-013576] [InnoDB] InnoDB initialization has started.",
+    "2026-12-12T22:19:37.749358Z 1 [System] [MY-013577] [InnoDB] InnoDB initialization has ended.",
+    "2026-12-12T22:19:38.525100Z 5 [Warning] [MY-010453] [Server] root@localhost is created with an empty password ! Please consider switching off the --initialize-insecure option.",
+    "2026-12-12T22:19:40.433700Z 0 [System] [MY-015018] [Server] MySQL Server Initialization - end.",
+    "8.4.13",
+    "TEST_SOURCE {\"sha\":\"7e0813c548dc3b7a0bcf3b0fe85e634b43c4c308\",\"source\":\"git\",\"node\":\"v24.24.0\",\"baileys\":\"7.2.0\"}",
+    "STEP {\"label\":\"mysql-generate\",\"exit\":0,\"signal\":null,\"ms\":1374}",
+    "STEP {\"label\":\"mysql-typecheck\",\"exit\":0,\"signal\":null,\"ms\":5619}",
+    "STEP {\"label\":\"mysql-migration\",\"exit\":0,\"signal\":null,\"ms\":6391}",
+    "PASS {\"label\":\"mysql-migration\",\"output\":\" └─ 20260916020000_fuzzy_duplicate_similarity/\\n    └─ migration.sql\\n  └─ 20260920010000_settings_template_hierarchy/\\n    └─ migration.sql\\n  └─ 20260922010000_mistakes_generator/\\n    └─ migration.sql\\n  └─ 20260923010000_outbound_message_queue/\\n    └─ migration.sql\\n  └─ 20261211010000_direct_receipt_played_at/\\n    └─ migration.sql\\n  └─ 20261211020000_archive_provider_parity/\\n    └─ migration.sql\\n  └─ 20261211030000_group_history_import_ledger/\\n    └─ migration.sql\\n  └─ 20261212010000_outbound_audit_millisecond_precision/\\n    └─ migration.sql\\n      \\nAll migrations have been successfully applied.\\n┌─────────────────────────────────────────────────────────┐\\n│  Update available 6.19.0 -> 8.0.0-rc.43                 │\\n│                                                         │\\n│  This is a major update - please follow the guide at    │\\n│  https://pris.ly/d/major-version-upgrade                │\\n│                                                         │\\n│  Run the following to update                            │\\n│    npm i --save-dev prisma@latest                       │\\n│    npm i @prisma/client@latest                          │\\n└─────────────────────────────────────────────────────────┘\\n\"}",
+    "STEP {\"label\":\"mysql-fixture-original-key\",\"exit\":0,\"signal\":null,\"ms\":566}",
+    "PASS {\"label\":\"mysql-fixture-original-key\",\"output\":\"provider-parity: original JSON key type/case, tenant isolation, labels, chat uniqueness and durable history claim passed\\n\"}",
+    "STEP {\"label\":\"mysql-fixture-archive\",\"exit\":0,\"signal\":null,\"ms\":651}",
+    "PASS {\"label\":\"mysql-fixture-archive\",\"output\":\"\\n> evolution-api@5.5.2 test:archive\\n> tsx ./test/archive.test.ts\\n\\nArchive capture, encryption, policy, purge, tamper detection, and integrity tests passed.\\n\"}",
+    "STEP {\"label\":\"mysql-fixture-queue\",\"exit\":0,\"signal\":null,\"ms\":401}",
+    "PASS {\"label\":\"mysql-fixture-queue\",\"output\":\"\\n> evolution-api@5.5.2 test:outbound-queue:postgres\\n> tsx ./test/outbound-message-queue.postgres.test.ts\\n\\noutbound-message-queue-postgres-tests-pass\\n\"}",
+    "STEP {\"label\":\"mysql-fixture-safety\",\"exit\":0,\"signal\":null,\"ms\":435}",
+    "PASS {\"label\":\"mysql-fixture-safety\",\"output\":\"\\n> evolution-api@5.5.2 test:outbound-safety:postgres\\n> tsx ./test/outbound-safety.postgres.test.ts\\n\\noutbound-safety-postgres-tests-pass\\n\"}",
+    "STEP {\"label\":\"fixture-native-security\",\"exit\":0,\"signal\":null,\"ms\":379}",
+    "PASS {\"label\":\"fixture-native-security\",\"output\":\"✔ installed Noise chain validates root, issuer, signature, static key and malformed certificates (8.011796ms)\\n✔ installed WebSocket client rejects untrusted TLS and accepts an explicitly trusted fixture certificate (68.333765ms)\\nℹ tests 2\\nℹ suites 0\\nℹ pass 2\\nℹ fail 0\\nℹ cancelled 0\\nℹ skipped 0\\nℹ todo 0\\nℹ duration_ms 352.413614\\n\"}",
+    "STEP {\"label\":\"fixture-thumbnail-argv\",\"exit\":0,\"signal\":null,\"ms\":197}",
+    "PASS {\"label\":\"fixture-thumbnail-argv\",\"output\":\"(node:763) ExperimentalWarning: Module mocking is an experimental feature and might change at any time\\n(Use `node --trace-warnings ...` to show where the warning was created)\\n(node:763) DeprecationWarning: mock.module(): options.namedExports is deprecated. Use options.exports instead.\\n✔ installed thumbnail passes special characters as one argument without shell execution (3.265413ms)\\nℹ tests 1\\nℹ suites 0\\nℹ pass 1\\nℹ fail 0\\nℹ cancelled 0\\nℹ skipped 0\\nℹ todo 0\\nℹ duration_ms 168.610364\\n\"}",
+    "PROVIDER_GATE_RESULT {\"sha\":\"7e0813c548dc3b7a0bcf3b0fe85e634b43c4c308\",\"results\":[{\"label\":\"mysql-generate\",\"exit\":0,\"signal\":null,\"ms\":1374},{\"label\":\"mysql-typecheck\",\"exit\":0,\"signal\":null,\"ms\":5619},{\"label\":\"mysql-migration\",\"exit\":0,\"signal\":null,\"ms\":6391},{\"label\":\"mysql-fixture-original-key\",\"exit\":0,\"signal\":null,\"ms\":566},{\"label\":\"mysql-fixture-archive\",\"exit\":0,\"signal\":null,\"ms\":651},{\"label\":\"mysql-fixture-queue\",\"exit\":0,\"signal\":null,\"ms\":401},{\"label\":\"mysql-fixture-safety\",\"exit\":0,\"signal\":null,\"ms\":435},{\"label\":\"fixture-native-security\",\"exit\":0,\"signal\":null,\"ms\":379},{\"label\":\"fixture-thumbnail-argv\",\"exit\":0,\"signal\":null,\"ms\":197}],\"mysqlOnly\":true,\"postgresOnly\":false,\"loopback\":true,\"excluded\":[\"live WhatsApp account\",\"live-read API audit\",\"production image\"],\"releaseApproved\":false}",
+    "PARITY_EXIT=0",
+    "RUNNER_DONE"
+  ],
+  "releaseApproved": false
+}
