@@ -1,6 +1,6 @@
 # Optional VoIP (#80)
 
-Internal adapter only, not loaded by production or exposed via routes. Uses Baileys v7.2.0 upstream createCallManager, IncomingCall.accept/reject, entersState, call.hangup, manager.destroy and raw PCM player/receiver API. Upstream tag declares baileys-voip 0.1.1 and node-datachannel >=0.33.6; published registry/native runtime remains to be verified.
+Internal adapter only, not loaded by production or exposed via routes. Uses Baileys v7.2.0 upstream createCallManager, IncomingCall.accept/reject, entersState, call.hangup, manager.destroy and raw PCM player/receiver API. Upstream tag declares baileys-voip 0.1.1 and node-datachannel >=0.33.6; both exact published packages and their native imports were verified in disposable Node 24 Alpine.
 
 ## Adapter contract
 
@@ -27,3 +27,5 @@ Five synthetic Node 22.16.0 tests passed with exact source blob `70215869c4ca35d
 Before wiring a per-instance socket owner, verify exact published baileys-voip and node-datachannel versions, native Docker/FFmpeg support, cleanup on disconnect and interaction with existing rejectCall. Test audio on disposable consenting devices. Manager owns stanzas; do not attach alongside conflicting reject handlers. Native resource and authorization gates block route exposure. No dependency added before registry verification.
 
 Sources: [v7.2.0 call documentation](https://github.com/WhiskeySockets/Baileys/blob/v7.2.0/docs/calls/overview.mdx), [package manifest](https://github.com/WhiskeySockets/Baileys/blob/v7.2.0/packages/voip/package.json), [Call](https://github.com/WhiskeySockets/Baileys/blob/v7.2.0/packages/voip/src/call.ts), [receiver](https://github.com/WhiskeySockets/Baileys/blob/v7.2.0/packages/voip/src/receiver.ts).
+
+Coolify [probe evidence](../test/evidence/clean-v5.5.2-provider-parity-fifth.json): `npm view` returned 0.1.1 and 0.33.6, install of the two pinned packages with Baileys 7.2.0 completed, native imports loaded, FFmpeg reported its version, and `VOIP_PROBE_EXIT=0`. No manager, WASM call engine, account or media call was exercised; the root lock and production image still need deliberate integration.
