@@ -96,9 +96,9 @@ export class OptionalVoiceCalls {
     this.receiver = undefined;
   }
   /** Transport close invalidates only this connection, not the native socket owner. */
-  connectionLost() {
+  connectionLost(reason = new Error('Voice connection closed')) {
     this.connectionGeneration++;
-    this.answerAbort?.abort(new Error('Voice connection closed'));
+    this.answerAbort?.abort(reason);
     if (this.active) this.release(this.active);
   }
   listOffers() {
@@ -124,7 +124,10 @@ export class OptionalVoiceCalls {
     this.answerAbort = controller;
     const stillCurrent = () => !this.disposed && generation === this.connectionGeneration;
     const timer = setTimeout(() => controller.abort(new Error('Voice answer timed out')), 30_000);
-    const pending = Promise.resolve().then(() => offer.accept({ video: false }));
+    const pending = Promise.resolve().then(() => {
+      controller.signal.throwIfAborted();
+      return offer.accept({ video: false });
+    });
     const finish = () => {
       clearTimeout(timer);
       if (this.answerAbort === controller) this.answerAbort = undefined;
@@ -150,7 +153,8 @@ export class OptionalVoiceCalls {
       clearTimeout(timer);
       const cleanup = call ? Promise.resolve(call) : pending;
       void cleanup
-        .then((late) => late.hangup().catch(() => this.reportError()), () => undefined)
+        .then((late) => late.hangup(), () => undefined)
+        .catch(() => this.reportError())
         .finally(finish);
       throw error;
     } finally {
@@ -274,7 +278,7 @@ export class OptionalVoiceCalls {
   destroy() {
     if (this.destruction) return this.destruction;
     this.disposed = true;
-    this.connectionLost();
+    this.connectionLost(new Error('Socket disposed'));
     const manager = this.manager;
     this.manager = undefined;
     this.destruction = Promise.resolve().then(async () => manager?.destroy());
