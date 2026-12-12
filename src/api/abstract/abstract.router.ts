@@ -32,11 +32,9 @@ export abstract class RouterBroker {
 
     const ref = new ClassRef();
     const body = request.is('application/x-www-form-urlencoded') ? coerceFormValue(request.body, schema) : request.body;
-    const instance = request.params as unknown as InstanceDto;
-
-    if (request?.query && Object.keys(request.query).length > 0) {
-      Object.assign(instance, request.query);
-    }
+    // The API-key guard authorizes the path instance before validation. Query
+    // parameters may supply options, but must never replace that identity.
+    const instance = { ...request.query, ...request.params } as unknown as InstanceDto;
 
     if (request.originalUrl.includes('/instance/create')) {
       Object.assign(instance, body);
