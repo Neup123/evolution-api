@@ -6175,16 +6175,21 @@ export class BaileysStartupService extends ChannelStartupService {
       throw new BadRequestException('Experimental group history control disabled');
   }
 
-  private async historyMembership(socket: WASocket, groupJid: string, adminRequired: boolean) {
-    if (!socket?.user?.id || socket !== this.client || this.endSession)
-      throw new Error('Current connected account required');
+  private async historyMembership(socket: WASocket, groupJid: string, adminRequired: boolean, recipient?: string) {
+    const current = () =>
+      !!socket?.user?.id &&
+      socket === this.client &&
+      !this.endSession &&
+      !this.nativeStopping &&
+      socket.getStatus() === 'open';
+    if (!current()) throw new Error('Current connected account required');
     const group = await socket.groupMetadata(groupJid);
-    if (socket !== this.client || this.endSession || group.id !== groupJid)
-      throw new Error('Group or connection changed');
+    if (!current() || group.id !== groupJid) throw new Error('Group or connection changed');
     return requireHistoryMembership(
       group.participants ?? [],
       [socket.user.id, (socket.user as { lid?: string }).lid].filter(Boolean),
       adminRequired,
+      recipient,
     );
   }
 
@@ -6204,8 +6209,14 @@ export class BaileysStartupService extends ChannelStartupService {
       const prepared = prepareHistoryImport(row, selection, this.instanceId, self, hydrateMediaBytes);
       const key = { instanceId: this.instanceId, groupJid: selection.groupJid, bundleId: prepared.bundleId };
       return await dispatchHistoryOnce(groupHistoryImportLedger(this.prismaRepository), key, async () => {
+        const currentRow = await this.prismaRepository.message.findFirst({
+          where: { instanceId: this.instanceId, id: selection.messageId },
+        });
+        if (!this.configService.get<Database>('DATABASE').SAVE_DATA.HISTORIC || this.localSettings.groupsIgnore)
+          throw new Error('Group history storage disabled');
         const current = await this.historyMembership(socket, selection.groupJid, false);
-        const currentBundle = prepareHistoryImport(row, selection, this.instanceId, current, hydrateMediaBytes);
+        const currentBundle = prepareHistoryImport(currentRow, selection, this.instanceId, current, hydrateMediaBytes);
+        if (currentBundle.bundleId !== prepared.bundleId) throw new Error('Stored history bundle changed');
         // Keep the original received message identity; native Baileys validates its recipient and hashes again.
         const message = proto.WebMessageInfo.fromObject(currentBundle.message) as WAMessage;
         const imported = await boundedMediaRead(() => socket.importGroupHistoryBundle(message), this.sendDeadlineMs());
@@ -6248,19 +6259,14 @@ export class BaileysStartupService extends ChannelStartupService {
       throw new BadRequestException('Experimental group history disabled');
     const selection = validateHistorySelection(data);
     const socket = this.client;
-    const method = (socket as any).sendGroupHistory;
-    if (typeof method !== 'function') throw new BadRequestException('Group history unavailable');
-    const group = await socket.groupMetadata(selection.groupJid);
-    const participants = group.participants ?? [];
-    const self = [socket.user?.id, (socket.user as any)?.lid].filter(Boolean).map(jidNormalizedUser);
-    if (!participants.some((p) => self.includes(jidNormalizedUser(p.id)) && ['admin', 'superadmin'].includes(p.admin)))
-      throw new BadRequestException('Group administrator required');
-    if (!participants.some((p) => p.id === selection.recipient) || self.includes(selection.recipient))
-      throw new BadRequestException('Recipient must be another current group member');
+    const method = socket?.sendGroupHistory;
+    if (typeof method !== 'function' || this.localSettings.groupsIgnore)
+      throw new BadRequestException('Group history unavailable');
+    await this.historyMembership(socket, selection.groupJid, true, selection.recipient);
     const rows = await this.prismaRepository.message.findMany({
       where: { instanceId: this.instanceId, id: { in: selection.messageIds } },
     });
-    const messages = selectGroupHistoryRows(rows, selection, this.instanceId);
+    selectGroupHistoryRows(rows, selection, this.instanceId);
     const settings = await this.settingsTemplates.resolve(this.instanceId, selection.recipient);
     const safety = await this.outboundSafety.begin(
       this.instanceId,
@@ -6279,16 +6285,15 @@ export class BaileysStartupService extends ChannelStartupService {
       await this.applyOutboundPresence(selection.recipient, safety.delayMs, safety.presence);
       const result = await this.nativeSendGate.run(
         async () => {
-          if (socket !== this.client || this.endSession) throw new Error('Socket changed before history share');
-          // Reconfirm membership immediately before native transmission.
-          const current = await socket.groupMetadata(selection.groupJid);
-          if (
-            !current.participants.some(
-              (p) => self.includes(jidNormalizedUser(p.id)) && ['admin', 'superadmin'].includes(p.admin),
-            ) ||
-            !current.participants.some((p) => p.id === selection.recipient)
-          )
-            throw new Error('Group membership changed');
+          const started = performance.now();
+          // Re-read after the pacing delay: deleted/expired messages must not leave the archive.
+          const currentRows = await this.prismaRepository.message.findMany({
+            where: { instanceId: this.instanceId, id: { in: selection.messageIds } },
+          });
+          const messages = selectGroupHistoryRows(currentRows, selection, this.instanceId);
+          await this.historyMembership(socket, selection.groupJid, true, selection.recipient);
+          if (this.localSettings.groupsIgnore || performance.now() - started >= this.sendDeadlineMs())
+            throw new Error('History sharing disabled or deadline expired');
           return method.call(socket, selection.groupJid, [selection.recipient], messages, {
             sendNotice: false,
             limit: messages.length,
