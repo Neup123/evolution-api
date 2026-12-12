@@ -30,6 +30,7 @@ assert(!(mysqlOnly && postgresOnly), 'Select at most one provider');
 const mysqlHost = loopback ? '127.0.0.1' : 'mysql-test';
 const postgresHost = loopback ? '127.0.0.1' : 'postgres-test';
 const redisHost = loopback ? '127.0.0.1' : 'redis-test';
+const redisPort = loopback ? 56379 : 6379;
 const providers = {
   mysql: `mysql://root@${mysqlHost}:3306/evolution_test`,
   postgresql: `postgresql://postgres@${postgresHost}:5432/evolution_test?schema=public`,
@@ -91,7 +92,7 @@ for (const [provider, uri] of Object.entries(providers)) {
     step('fixture-native', process.execPath, ['--experimental-test-module-mocks','--test','test/baileys-native-offline-query-lifecycle.test.mjs','test/baileys-stable-pairing.test.mjs'], e);
     step('fixture-critical-dependencies', process.execPath, ['--test','test/critical-dependency-regression.test.mjs'], e);
     step('fixture-watch', process.execPath, ['--test','test/upstream-release-watch.test.mjs'], e);
-    step('fixture-redis-auth', tsx, ['test/auth-state-redis.integration.test.ts','--disposable-compose'], { ...e, CACHE_REDIS_ENABLED: 'true', CACHE_REDIS_PREFIX_KEY: 'synthetic-baileys-auth', CACHE_REDIS_URI: `redis://${redisHost}:6379` });
+    step('fixture-redis-auth', tsx, ['test/auth-state-redis.integration.test.ts','--disposable-compose'], { ...e, CACHE_REDIS_ENABLED: 'true', CACHE_REDIS_PREFIX_KEY: 'synthetic-baileys-auth', CACHE_REDIS_URI: `redis://${redisHost}:${redisPort}` });
     for (const name of ['audit:archive-docs','audit:runtime-openapi','audit:chat-docs','audit:baileys-docs','audit:webhook-docs' ]) step(name, 'npm', ['run',name], e);
     step('lint', 'npm', ['run','lint:check'], e);
   }
