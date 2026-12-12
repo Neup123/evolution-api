@@ -6,7 +6,7 @@
 
 With the opt-in flag, the controller sends an explicit restart to the native owner. The construction gate coalesces overlapping requests. Restart disconnects the same socket, checks ownership after the await, then starts it without waiting for QR/open. Profile/privacy refresh reuses the existing connection rather than constructing another socket; async refresh failures are handled. Native credential events save through the auth state captured by their socket, after checking ownership. These changes do not activate the flag, remove credentials or alter production. Full application state/DB race tests and live pairing remain required.
 
-## Stop ownership and credential retention (implementation plan)
+## Stop ownership and credential retention
 
 | State | Request | Outcome | Credential action |
 |---|---|---|---|
@@ -18,3 +18,9 @@ With the opt-in flag, the controller sends an explicit restart to the native own
 | Any stop in progress | different stop operation | reject instead of racing | none |
 
 The native stop gate coalesces identical operations and excludes different stop operations. The native construction gate remains the single construction/restart owner. QR refusal must not call the legacy monitor logout handler. The legacy mode is unchanged. No live account is used by these tests.
+
+### Native stop implementation and verification
+
+For the opt-in native lifecycle, QR expiry and the DEL_INSTANCE timer retire only a confirmed unregistered pairing locally, without remote logout or credential deletion. Registered or unknown registration state is not auto-deleted. The legacy lifecycle retains its existing auto-delete behavior. Explicit removal fences further socket creation, awaits retirement and records the closed state before cleanup. Explicit logout coalesces concurrent requests; after the native logout call returns, cleanup can be retried without repeating that call while the process remains alive. This pending cleanup state is in-memory, not durable across process restart. A returned native logout call is not independent proof of server-side acknowledgement. Stale QR callbacks are fenced by socket and QR generation and QR state is reset on open.
+
+Selected lifecycle helper and actual service/monitor method tests passed with synthetic dependencies; see `test/evidence/clean-v5.5.2-native-stop-transport-manager.json`. Full service import, controller/event dispatch, real auth stores, provider integration and connected-account behavior are not certified by these tests.
