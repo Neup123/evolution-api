@@ -141,7 +141,7 @@ import {
   queryFailureCode,
   SendBusyError,
 } from '@utils/native-send-gate';
-import { createNativeReconnectPolicy, NativeConstructionGate } from '@utils/native-socket-lifecycle';
+import { createNativeReconnectPolicy, NativeConstructionGate, restartNativeSocket } from '@utils/native-socket-lifecycle';
 import { canonicalNewsletterKey, newsletterMutationKey, validateNewsletterPublication } from '@utils/newsletter-send';
 import { getOnWhatsappCache, saveOnWhatsappCache } from '@utils/onWhatsappCache';
 import { status } from '@utils/renderStatus';
@@ -347,7 +347,7 @@ export class BaileysStartupService extends ChannelStartupService {
 
   private readonly nativeConstruction = new NativeConstructionGate<WASocket>();
   private nativeStopping = false;
-  private nativeLifecycleEnabled() {
+  public nativeLifecycleEnabled() {
     return process.env.EVOLUTION_NATIVE_SOCKET_LIFECYCLE === 'true' && BAILEYS_VERSION === '7.2.0';
   }
   private startNativeConnection(socket: WASocket) {
@@ -899,7 +899,22 @@ export class BaileysStartupService extends ChannelStartupService {
     }
   }
 
+  public async restartNativeConnection(): Promise<WASocket> {
+    if (!this.nativeLifecycleEnabled() || this.nativeStopping) throw new BadRequestException('Native restart unavailable');
+    return this.nativeConstruction.run(async () => {
+      if (this.nativeStopping) throw new BadRequestException('Instance is stopping');
+      const socket = this.client;
+      if (!socket || socket.getStatus() === 'destroyed') return this.createLegacyConnection(this.phoneNumber);
+      return restartNativeSocket(
+        socket,
+        () => socket === this.client && !this.nativeStopping && !this.endSession,
+        (owned) => this.startNativeConnection(owned),
+      );
+    });
+  }
+
   public async reloadConnection(): Promise<WASocket> {
+    if (this.nativeLifecycleEnabled()) return this.connectToWhatsapp(this.phoneNumber);
     try {
       return await this.createClient(this.phoneNumber);
     } catch (error) {
@@ -2186,6 +2201,7 @@ export class BaileysStartupService extends ChannelStartupService {
 
   private eventHandler() {
     const socket = this.client;
+    const authState = this.instance.authState;
     socket.ev.process(async (events) => {
       this.eventProcessingQueue = this.eventProcessingQueue.then(async () => {
         try {
@@ -2222,8 +2238,11 @@ export class BaileysStartupService extends ChannelStartupService {
               else this.connectionUpdate(events['connection.update']);
             }
 
+            if (socket !== this.client || this.endSession) return;
+
             if (events['creds.update']) {
-              this.instance.authState.saveCreds();
+              if (this.nativeLifecycleEnabled()) await authState.saveCreds();
+              else this.instance.authState.saveCreds();
               this.sendDataWebhook(Events.CREDS_UPDATE, { instance: this.instance.name });
             }
 
@@ -4987,7 +5006,7 @@ export class BaileysStartupService extends ChannelStartupService {
       await this.client.updateLastSeenPrivacy(settings.last);
       await this.client.updateGroupsAddPrivacy(settings.groupadd);
 
-      this.reloadConnection();
+      void this.reloadConnection().catch(() => this.logger.warn('Profile or privacy reload failed'));
 
       return {
         update: 'success',
@@ -5076,7 +5095,7 @@ export class BaileysStartupService extends ChannelStartupService {
 
       await this.client.updateProfilePicture(this.instance.wuid, pic);
 
-      this.reloadConnection();
+      void this.reloadConnection().catch(() => this.logger.warn('Profile or privacy reload failed'));
 
       return { update: 'success' };
     } catch (error) {
@@ -5088,7 +5107,7 @@ export class BaileysStartupService extends ChannelStartupService {
     try {
       await this.client.removeProfilePicture(this.instance.wuid);
 
-      this.reloadConnection();
+      void this.reloadConnection().catch(() => this.logger.warn('Profile or privacy reload failed'));
 
       return { update: 'success' };
     } catch (error) {
