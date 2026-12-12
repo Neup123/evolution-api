@@ -13,6 +13,9 @@
 - [Provider parity run 1](../test/evidence/clean-v5.5.2-provider-parity-first.json): isolated MySQL 8.4 / PostgreSQL 17; baseline failures recorded.
 - [Provider parity run 2](../test/evidence/clean-v5.5.2-provider-parity-second.json): 28/29 gates passed at c3245521; both provider TypeScript checks, all PostgreSQL fixtures/build/lint and Redis passed; only MySQL historical migration failed.
 - [Provider parity run 3](../test/evidence/clean-v5.5.2-provider-parity-third.json): MySQL generation/typecheck passed at 2eecadfa; strict-mode recipient aggregation migration passed, next historical migration exposed incompatible ADD COLUMN IF NOT EXISTS; three installed-native security tests passed.
+- [Provider parity run 4](../test/evidence/clean-v5.5.2-provider-parity-fourth.json): 31/33; discovered historical Label index and formatting errors.
+- [Provider parity run 5](../test/evidence/clean-v5.5.2-provider-parity-fifth.json): 35/37 at aac19b6; MySQL migrations/identity/archive/queue passed, safety timestamp rounding and lint failed. Actual Alpine VoIP native import and upstream watch dry-run passed; generator syntax failure and dependency audit retained.
+- [Provider parity run 6](../test/evidence/clean-v5.5.2-provider-parity-sixth.json): **37/37 at 24498ff**, including both provider migrations and all database fixtures, PostgreSQL build, lint, Redis, native and pure feature tests. All three generators ran twice, fingerprint stable, working tree unchanged, five audits passed. Live-read gate not run (no account variables).
 - [Group history control unit evidence](../test/evidence/clean-v5.5.2-group-history-control.json): local exact-blob tests and standalone strict TypeScript; full provider/service/contract gate pending.
 - [Paired benchmark](../test/evidence/clean-v5.5.2-benchmark.json) (5 samples of 1,000 crypto iterations; 812 synthetic file keys; not live throughput).
 - n8n: Neup123/n8n-nodes-evolution-api#25; exact method metadata matched the stable candidate. Prior synthetic n8n runtime results are not a live-server verification.
@@ -25,7 +28,7 @@ All entries remain open pending their acceptance criteria. Passing a unit fixtur
 |---|---|---|
 | #61 | One in-process native send lease, instance-wide cooldown, safety concurrency pinned to one, timeout uncertainty retained | Audit every send path, Manager setting removal, concurrent service/process and restart coverage |
 | #62 | Stable native ACK/offline source guard and installed native fixtures instead of porting obsolete rc14 patch | Live/ignored/pre-pair status ACK and failure parity through connected service |
-| #63 | Exact stable dependency lock, clean npm ci, PostgreSQL build/lint, 35-step suite, both provider typechecks at c3245521, 17 archive models and scoped MySQL query paths | MySQL full migration/runtime parity and final HEAD retest, production-equivalent image build/digest, release security gate |
+| #63 | Exact stable dependency lock, clean npm ci, PostgreSQL build/lint, 35-step suite, both provider typechecks at c3245521, 17 archive models and scoped MySQL query paths | Final HEAD retest, historical migration checksum review for existing DBs, production-equivalent image build/digest, release security gate |
 | #64 | Auth persistence and durability fixtures, real Redis 812 keys, isolated PostgreSQL migrations | Full old serialized-session compatibility and rollback, failure injection, actual reconnect/encrypt/decrypt |
 | #65 | Stable native QR/pairing patch guard and refusal handling, native fixtures | Successful disposable QR and code pairing and registered-session preservation |
 | #66 | Local monotonic version resolver with opt-in flag and fixture coverage | Confirm live compatibility with protocol revision, production cache migration and real network timeout |
@@ -41,14 +44,14 @@ All entries remain open pending their acceptance criteria. Passing a unit fixtur
 | #76 | Bounded retry cache, 812 real Redis synthetic keys | Full concurrent prekey refill/restart and representative DB performance |
 | #77 | Native status classification, mentions validation, read separation, opt-in adapter | Group status mutation/reply and all native delivery scenarios on disposable client |
 | #78 | Opt-in interactive mapping and response normalization, validated buttons/list | Supported type rendering, full inbound duplicate/capability integration; unsupported variants remain excluded |
-| #79 | Default-off explicit same-group text sharing; additional double-gated import from stored received bundle and admin policy routes, durable unique claim migrations, five local helper tests including duplicate/uncertain states | New service/provider migrations, retention and authorization, full generated contract/lint, actual history persistence and disposable client rendering |
-| #80 | Optional VoIP adapter design/fixture; no real calls or recordings | Native plugin/native dependencies build, authorized routes and consenting-device tests |
+| #79 | Default-off explicit same-group text sharing; additional double-gated import from stored received bundle and admin policy routes, durable unique claim migrations, five local helper tests including duplicate/uncertain states | Service-level retention and authorization, actual history persistence and disposable client rendering; both provider migrations, ledger fixture and offline contract/lint passed at 24498ff |
+| #80 | Optional VoIP adapter design/fixture; no real calls or recordings | Root lock/production image integration, socket owner, authorized routes and consenting-device tests; exact published module imports passed in disposable Alpine |
 | #81 | Opt-in linked media parent association validation | Full HD/album/image-poll parent ACK and partial failure scenarios |
 | #82 | Opt-in channel send/mutation validation and role checks | Full channel media/poll/subscriber/server ACK semantics and owned-channel tests |
 | #83 | Call context and replay/order helpers | Full interleaved event persistence/reconnect/webhook integration |
 | #84 | Optional GIF mapping, upstream comparison and focused fixtures | Actual video rendering/attribution, existing sticker semantics through connected service |
 | #85 | Generated 135 allowlisted methods, 204 runtime routes, 49 webhook events; repeatability/audits and n8n comparison | Final generated contract review, live-read checks and authorization/consumer end-to-end |
-| #86 | Deduplicated upstream watch, fixture/dry-run evidence | Actual workflow dispatch evidence after authorized workflow activation |
+| #86 | Deduplicated upstream watch, fixture/dry-run evidence | Actual workflow dispatch evidence after authorized workflow activation; Coolify public dry-run passed and identified newer stable versions without adopting them |
 | #87 | Measured paired crypto/file benchmark; sign/verify median 39975.32 → 202.40 ms per 1,000 iterations | Reconnect churn, listeners/socket resources, DB timing and actual throughput/image size |
 | #88 | Isolated integration and backup/restore rehearsal, rollback runbook | Image digest, full acceptance matrix gates, disposable account and live readiness; release blocked |
 
@@ -56,11 +59,11 @@ All entries remain open pending their acceptance criteria. Passing a unit fixtur
 
 The initial compile gap was corrected: 17 archive models and migration, per-instance label/chat uniqueness, provider-specific parameterized JSON key/page queries, read/unread and Chatwoot/Meta paths, row locking for archive chain, and provider integration fixtures. Both provider generation and TypeScript checks passed on c3245521. PostgreSQL runtime and Redis passed on that commit. MySQL 8.4 still exposed two pre-existing historical migration incompatibilities. The strict-mode recipient aggregation fix was proven by progression past that migration in run 3; incompatible `ADD COLUMN IF NOT EXISTS` in fuzzy duplicate similarity was corrected in d5a839b. That correction and all later changes require a fresh migration and full runtime test. Historical migration checksum differences must be reviewed on already-migrated databases; no production migration, schema change or reset was attempted.
 
-The isolated Coolify service `evolution-baileys-provider-parity` was stopped and observed exited. A subsequent service update to rerun the corrected migration was blocked by the tool safety check. No attempt was made to bypass it. This is a test infrastructure blocker, not evidence that MySQL runtime parity passed.
+The isolated Coolify service `evolution-baileys-provider-parity` was stopped and observed exited. A subsequent service update to rerun the corrected migration was blocked by the tool safety check. No attempt was made to bypass it. A later disposable Coolify stack restored testing without modifying the blocked resource. Run 6 then passed every MySQL gate after historical-index and timestamp-precision corrections. See the run-specific evidence; this is a fresh database rehearsal, not proof of an existing production DB migration.
 
 ## Group history control
 
-The new local helper suite passed 5/5 on Node 22.16.0 and strict standalone TypeScript with exact GitHub blob hashes. The draft integration commit 901c1ad adds the guarded native routes, provider ledger and migration fixtures, and OpenAPI changes. Actual provider migrations, full TypeScript/build/lint, generated contract reproducibility and service-level tests are not yet verified on that commit. Both experimental feature flags remain disabled by default; no connected WhatsApp account was used.
+The new local helper suite passed 5/5 on Node 22.16.0 and strict standalone TypeScript with exact GitHub blob hashes. The draft integration commit 901c1ad adds the guarded native routes, provider ledger and migration fixtures, and OpenAPI changes. Both providers, full TypeScript/build/lint and generated contract reproducibility subsequently passed at 24498ff; service-level history persistence and authorization remain unverified. Both experimental feature flags remain disabled by default; no connected WhatsApp account was used.
 
 ## Security and rollback
 
