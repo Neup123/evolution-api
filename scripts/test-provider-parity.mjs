@@ -6,12 +6,22 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 assert(process.argv.includes('--disposable-compose'), 'Disposable compose environment only');
 assert(!fs.existsSync('.env'), 'Refusing checkout containing .env');
-const sha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+// The normal checkout proves its revision from Git. An isolated image built
+// from a Git-based Coolify application has no .git directory; its selected
+// revision is supplied by Coolify at runtime and must be cross-checked against
+// the deployment record before treating the result as source evidence.
+const imageSource = process.argv.includes('--container-source');
+const sha = imageSource
+  ? process.env.SOURCE_COMMIT
+  : execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+assert(typeof sha === 'string' && /^[a-f0-9]{40}$/.test(sha), 'Exact source revision required');
 const archiveKey = randomBytes(32).toString('base64');
-const env = { ...process.env };
-for (const name of Object.keys(env)) {
-  if (/^(DATABASE_|ARCHIVE_|CACHE_|REDIS_|AUTHENTICATION_|EVOLUTION_|WEBHOOK_|PROVIDER_|S3_|OPENAI_|CHATWOOT_)/.test(name)) delete env[name];
-}
+// Do not inherit application/project/team secrets into fixture subprocesses.
+const env = Object.fromEntries(
+  Object.entries(process.env).filter(([name]) =>
+    ['PATH', 'HOME', 'USER', 'LOGNAME', 'LANG', 'LC_ALL', 'TZ', 'TMPDIR', 'TERM', 'CI', 'HUSKY'].includes(name),
+  ),
+);
 Object.assign(env, { ARCHIVE_ENABLED: 'true', ARCHIVE_MASTER_KEY: archiveKey, ARCHIVE_API_KEY: 'archive-test-key' });
 const providers = {
   mysql: 'mysql://root@mysql-test:3306/evolution_test',
@@ -32,7 +42,7 @@ function step(label, command, args, extra = {}) {
 const tsx = './node_modules/.bin/tsx';
 const tsc = './node_modules/.bin/tsc';
 const installed = JSON.parse(fs.readFileSync('node_modules/baileys/package.json', 'utf8'));
-console.log('TEST_SOURCE ' + JSON.stringify({ sha, node: process.version, baileys: installed.version }));
+console.log('TEST_SOURCE ' + JSON.stringify({ sha, source: imageSource ? 'deployment-runtime' : 'git', node: process.version, baileys: installed.version }));
 const mysqlOnly = process.argv.includes('--mysql-only');
 for (const [provider, uri] of Object.entries(providers)) {
   if (mysqlOnly && provider !== 'mysql') continue;
