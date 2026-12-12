@@ -59,7 +59,8 @@ export function requireHistoryMembership(
       return false;
     }
   });
-  if (!current) throw new Error(adminRequired ? 'Current group administrator required' : 'Current group membership required');
+  if (!current)
+    throw new Error(adminRequired ? 'Current group administrator required' : 'Current group membership required');
   return self;
 }
 export function prepareHistoryImport(
@@ -79,23 +80,45 @@ export function prepareHistoryImport(
   const participant = key.participant ?? record.participant;
   if (self.includes(member(participant))) throw new Error('Cannot import an own bundle');
   const timestamp = record.messageTimestamp;
-  if (typeof timestamp !== 'number' || !Number.isSafeInteger(timestamp) || timestamp <= 0 || timestamp > now || now - timestamp > 14 * 86400)
+  if (
+    typeof timestamp !== 'number' ||
+    !Number.isSafeInteger(timestamp) ||
+    timestamp <= 0 ||
+    timestamp > now ||
+    now - timestamp > 14 * 86400
+  )
     throw new Error('History bundle expired or invalid timestamp');
   const bundle = object(object(record.message).messageHistoryBundle);
   const metadata = object(bundle.messageHistoryMetadata);
   const receivers = metadata.historyReceivers;
-  if (!Array.isArray(receivers) || !receivers.some((receiver) => {
-    try {
-      return self.includes(member(receiver));
-    } catch {
-      return false;
-    }
-  })) throw new Error('Bundle not addressed to this account');
-  if (typeof metadata.messageCount !== 'number' || !Number.isSafeInteger(metadata.messageCount) || metadata.messageCount < 1 || metadata.messageCount > 100)
+  if (
+    !Array.isArray(receivers) ||
+    !receivers.some((receiver) => {
+      try {
+        return self.includes(member(receiver));
+      } catch {
+        return false;
+      }
+    })
+  )
+    throw new Error('Bundle not addressed to this account');
+  if (
+    typeof metadata.messageCount !== 'number' ||
+    !Number.isSafeInteger(metadata.messageCount) ||
+    metadata.messageCount < 1 ||
+    metadata.messageCount > 100
+  )
     throw new Error('Unsupported history bundle size');
   // Native downloader selects the media host. No stored URL/host is forwarded.
   const directPath = bundle.directPath;
-  if (typeof directPath !== 'string' || directPath.length > 4096 || !directPath.startsWith('/') || directPath.startsWith('//') || directPath.includes('\\') || hasControlOrWhitespace(directPath))
+  if (
+    typeof directPath !== 'string' ||
+    directPath.length > 4096 ||
+    !directPath.startsWith('/') ||
+    directPath.startsWith('//') ||
+    directPath.includes('\\') ||
+    hasControlOrWhitespace(directPath)
+  )
     throw new Error('Invalid native media path');
   const nativeBundle = { ...bundle };
   delete nativeBundle.url;
@@ -104,7 +127,14 @@ export function prepareHistoryImport(
     message: {
       key: { remoteJid: selection.groupJid, id: bundleId, fromMe: false, participant },
       messageTimestamp: timestamp,
-      message: { messageHistoryBundle: { ...nativeBundle, mediaKey: hydrate(bundle.mediaKey), fileSha256: hydrate(bundle.fileSha256), fileEncSha256: hydrate(bundle.fileEncSha256) } },
+      message: {
+        messageHistoryBundle: {
+          ...nativeBundle,
+          mediaKey: hydrate(bundle.mediaKey),
+          fileSha256: hydrate(bundle.fileSha256),
+          fileEncSha256: hydrate(bundle.fileEncSha256),
+        },
+      },
     },
   };
 }
@@ -119,14 +149,11 @@ export interface HistoryImportLedger {
 }
 
 /** A durable unique claim must be written before the native event can be emitted. */
-export async function dispatchHistoryOnce(
-  ledger: HistoryImportLedger,
-  key: ImportKey,
-  invoke: () => Promise<number>,
-) {
+export async function dispatchHistoryOnce(ledger: HistoryImportLedger, key: ImportKey, invoke: () => Promise<number>) {
   if (!(await ledger.claim(key))) {
     const record = await ledger.read(key);
-    if (record?.state === 'DISPATCHED') return { state: 'DISPATCHED', repeated: true, count: record.count, persistenceVerified: false } as const;
+    if (record?.state === 'DISPATCHED')
+      return { state: 'DISPATCHED', repeated: true, count: record.count, persistenceVerified: false } as const;
     throw new Error('Prior import in progress or outcome unknown; reconcile without automatic retry');
   }
   try {
