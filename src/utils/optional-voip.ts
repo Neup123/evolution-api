@@ -126,7 +126,6 @@ export class OptionalVoiceCalls {
     });
     let subscription: { unsubscribe(): void } | undefined;
     let cleaned = false;
-    let timer: ReturnType<typeof setTimeout>;
     const cleanup = () => {
       if (cleaned) return;
       cleaned = true;
@@ -151,7 +150,7 @@ export class OptionalVoiceCalls {
     player.on('error', failed);
     player.on('idle', cleanup);
     this.audioCleanup = cleanup;
-    timer = setTimeout(failed, MAX_VOICE_PLAYBACK_MS);
+    const timer = setTimeout(failed, MAX_VOICE_PLAYBACK_MS);
     timer.unref();
     try {
       subscription = call.subscribe(player);
