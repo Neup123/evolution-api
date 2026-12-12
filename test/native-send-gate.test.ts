@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { DeliveryUnknownError, NativeSendGate, nativeMediaIdleTimeout, queryFailureCode, SendBusyError } from '../src/utils/native-send-gate.ts';
+import { DeliveryUnknownError, isGatedApiTransport, NativeSendGate, nativeMediaIdleTimeout, queryFailureCode, SendBusyError } from '../src/utils/native-send-gate.ts';
 test('deadline does not release the native lease or start a duplicate', async () => {
   const gate = new NativeSendGate();
   let resolve!: (value: string) => void;
@@ -41,4 +41,15 @@ test('different instance gates do not block one another', async () => {
   assert.equal(await b.run(async () => 42, 100), 42);
   resolve();
   await pending;
+});
+
+test('all explicit raw transports share the instance send lease, protocol ACKs do not', () => {
+  for (const method of ['relayMessage', 'sendRawMessage', 'sendNode', 'query', 'newsletterReactMessage', 'sendPeerDataOperationMessage']) {
+    assert.equal(isGatedApiTransport(method), true, method);
+  }
+  for (const method of ['sendMessageAck', 'sendReceipt', 'sendReceipts', 'readMessages', 'sendRetryRequest', 'groupMetadata']) {
+    assert.equal(isGatedApiTransport(method), false, method);
+  }
+  // sendMessage has a separate content-policy path which calls the same lease.
+  assert.equal(isGatedApiTransport('sendMessage'), false);
 });
