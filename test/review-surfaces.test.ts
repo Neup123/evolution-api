@@ -6,6 +6,9 @@ assert(asset, 'Manager JavaScript asset is referenced');
 const js = fs.readFileSync(`manager/dist${asset.startsWith('/') ? asset : `/${asset}`}`, 'utf8');
 for (const text of ['Settings templates', 'New template', 'Automation safety & pacing', 'Mistakes generator', 'Minimum letters', 'Chance (%)'])
   assert(js.includes(text), `embedded Manager contains ${text}`);
+assert(!js.includes('label:"Concurrent sends"'), 'Manager must not expose the fixed concurrency selector');
+assert(js.includes('The server allows one send at a time per instance.'), 'Manager explains fixed concurrency');
+assert(!js.includes('maxConcurrentSends:4'), 'Manager must not default to legacy concurrency');
 const routes = JSON.parse(fs.readFileSync('docs/runtime-routes.json', 'utf8'));
 assert.equal(routes.length, 204);
 const sendText = routes.find((route: any) => route.path === '/message/sendText/{instanceName}');
