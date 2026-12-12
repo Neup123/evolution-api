@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PassThrough, Readable } from 'node:stream';
 import { test } from 'node:test';
+import { OptionalVoiceSocketOwner, type VoiceSocket, type VoiceSocketPolicy } from '../src/utils/optional-voip-owner.ts';
 import { MAX_VOICE_PLAYBACK_BYTES, OptionalVoiceCalls } from '../src/utils/optional-voip.ts';
 
-function fixture() {
+function fixture(autoAttach = true) {
   let accepted = 0;
   let destroyed = 0;
   let hung = 0;
@@ -44,7 +45,7 @@ function fixture() {
     createAudioResource: (stream: Readable) => stream,
   };
   const adapter = new OptionalVoiceCalls(plugin as any, {}, true, () => { errors++; });
-  adapter.attach();
+  if (autoAttach) adapter.attach();
   return { adapter, plugin, manager, call, offer, end, get input() { return input; },
     counts: () => ({ accepted, destroyed, hung, rejected, stopped, unsubscribed, errors }) };
 }
@@ -170,4 +171,84 @@ test('upstream player can emit idle before error and the failure is still report
   assert.equal(f.counts().unsubscribed, 1);
   assert.throws(() => f.adapter.playPcm('a', source), /no longer readable/);
   await f.adapter.destroy();
+});
+
+function socketFixture() {
+  let status = 'open';
+  const connections: (() => void)[] = [];
+  const terminal: (() => Promise<void>)[] = [];
+  const socket: VoiceSocket = {
+    getStatus: () => status,
+    registerConnectionEndHandler: (handler) => { connections.push(handler); },
+    registerSocketEndHandler: (handler) => { terminal.push(handler); },
+  };
+  return {
+    socket, connections, terminal,
+    close: () => { status = 'closed'; connections.forEach((handler) => handler()); },
+    open: () => { status = 'open'; },
+    destroy: async () => {
+      status = 'destroyed';
+      await Promise.all(terminal.map((handler) => handler()));
+    },
+  };
+}
+const policy: VoiceSocketPolicy = {
+  enabled: true, installedBaileysVersion: '7.2.0', nativeLifecycle: true, legacyCallOwner: false,
+};
+
+test('owner refuses disabled, incompatible and conflicting configurations before installing hooks', () => {
+  const s = socketFixture();
+  const owner = new OptionalVoiceSocketOwner(() => assert.fail('must not create adapter'));
+  for (const override of [
+    { enabled: false }, { nativeLifecycle: false }, { legacyCallOwner: true }, { installedBaileysVersion: '7.0.0-rc14' },
+  ]) assert.throws(() => owner.attach(s.socket, { ...policy, ...override }), /exclusive/);
+  assert.equal(s.connections.length, 0);
+  assert.equal(s.terminal.length, 0);
+});
+
+test('owner attaches exactly once, fences closed transport and ignores old socket callbacks', async () => {
+  const first = socketFixture();
+  const second = socketFixture();
+  const fixtures = new Map([[first.socket, fixture(false)], [second.socket, fixture(false)]]);
+  const owner = new OptionalVoiceSocketOwner((socket) => fixtures.get(socket)!.adapter);
+  owner.attach(first.socket, policy);
+  owner.attach(first.socket, policy);
+  assert.equal(first.connections.length, 1);
+  assert.equal(first.terminal.length, 1);
+  assert.throws(() => owner.attach(second.socket, policy), /disposal/);
+  const old = owner.get(first.socket);
+  await old.answer('a');
+  const media = old.receivePcm('a', true);
+  first.close();
+  assert.equal(media.destroyed, true);
+  assert.throws(() => owner.get(first.socket), /unavailable/);
+  first.open();
+  assert.equal(owner.get(first.socket), old);
+  await first.destroy();
+  assert.equal(fixtures.get(first.socket)!.counts().destroyed, 1);
+  assert.throws(() => owner.attach(first.socket, policy), /retired/);
+  owner.attach(second.socket, policy);
+  first.connections[0]();
+  await first.terminal[0]();
+  assert.equal(owner.get(second.socket), fixtures.get(second.socket)!.adapter);
+  await second.destroy();
+});
+
+test('owner waits for disposal and does not replace a failed native cleanup', async () => {
+  const first = socketFixture();
+  const second = socketFixture();
+  const f = fixture(false);
+  let reject!: (error: Error) => void;
+  f.manager.destroy = () => new Promise<void>((_resolve, fail) => { reject = fail; });
+  const owner = new OptionalVoiceSocketOwner(() => f.adapter);
+  owner.attach(first.socket, policy);
+  const disposal = owner.dispose(first.socket);
+  const rejected = assert.rejects(disposal, /cleanup failed/);
+  assert.equal(disposal, owner.dispose(first.socket));
+  assert.throws(() => owner.get(first.socket), /unavailable/);
+  assert.throws(() => owner.attach(second.socket, policy), /disposal/);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  reject(new Error('cleanup failed'));
+  await rejected;
+  assert.throws(() => owner.attach(second.socket, policy), /disposal/);
 });
