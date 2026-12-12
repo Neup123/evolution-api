@@ -1,0 +1,15 @@
+{
+  "source": "0b5f2ab7c2e14c5f193b742cf09797c8e89641d1",
+  "originalDockerfileBlob": "45387b780583ef72181ee17506d8460ad5c25bcc",
+  "app": "uoz6fl7qlmumvarofkyoacsk",
+  "deployment": "nqc0oh4e2b3vtyl9usrilqxj",
+  "status": "finished",
+  "logs": "NATIVE_IMPORT_OK\nffmpeg version 9.1 Copyright (c) 2000-2026 the FFmpeg developers\n1.3G\t/evolution\nIMAGE_SMOKE_OK",
+  "adaptations": [
+    "source stage clones exact git commit instead of build context",
+    "COPY paths sourced from that stage",
+    "candidate version and source revision label",
+    "offline smoke replaces runtime entrypoint; no DB or WhatsApp account used"
+  ],
+  "scope": "Production-equivalent build and final stage offline imports, not published image digest or production startup."
+}
