@@ -354,6 +354,7 @@ export class BaileysStartupService extends ChannelStartupService {
   private readonly nativeStop = new NativeStopGate();
   private nativeStopping = false;
   private nativeLogoutCleanupPending = false;
+  private nativeRetired = false;
   public nativeLifecycleEnabled() {
     return process.env.EVOLUTION_NATIVE_SOCKET_LIFECYCLE === 'true' && BAILEYS_VERSION === '7.2.0';
   }
@@ -364,6 +365,7 @@ export class BaileysStartupService extends ChannelStartupService {
 
   public logoutInstance() {
     if (!this.nativeLifecycleEnabled()) return this.performLogoutInstance();
+    if (this.nativeRetired) return Promise.reject(new BadRequestException('Instance is being removed'));
     return this.nativeStop.run('logout', () => this.performLogoutInstance());
   }
 
@@ -387,6 +389,7 @@ export class BaileysStartupService extends ChannelStartupService {
 
   private async refuseNativePairing() {
     return this.nativeStop.run('refuse', async () => {
+      if (this.nativeRetired) throw new Error('Instance is being removed');
       this.nativeStopping = true;
       this.endSession = true;
       await this.nativeConstruction.settle();
@@ -410,6 +413,7 @@ export class BaileysStartupService extends ChannelStartupService {
 
   public async retireNativeInstance() {
     return this.nativeStop.run('remove', async () => {
+      this.nativeRetired = true;
       this.nativeStopping = true;
       this.endSession = true;
       await this.nativeConstruction.settle();
@@ -477,8 +481,10 @@ export class BaileysStartupService extends ChannelStartupService {
     if (this.nativeLifecycleEnabled()) {
       await this.recordNativeClosed(DisconnectReason.loggedOut);
       this.nativeLogoutCleanupPending = false;
+      await this.sendDataWebhook(Events.LOGOUT_INSTANCE, null).catch(() =>
+        this.logger.warn('Native logout webhook failed'),
+      );
       this.nativeStopping = false;
-      await this.sendDataWebhook(Events.LOGOUT_INSTANCE, null).catch(() => this.logger.warn('Native logout webhook failed'));
     }
   }
 
