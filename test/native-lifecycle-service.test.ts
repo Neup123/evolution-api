@@ -144,7 +144,8 @@ test('terminal removal stops the socket and refuses later logout without touchin
   assert.equal(service.nativeRetired, true);
   await assert.rejects(service.logoutInstance(), /being removed/);
   await service.expireNativePairing();
-  assert.deepEqual(actions, ['stop-worker', 'destroy', 'stop-processor']);
+  assert.equal(service.stateConnection.state, 'close');
+  assert.deepEqual(actions, ['stop-worker', 'destroy', 'stop-processor', 'persist-close']);
 });
 
 test('monitor waits for native retirement and both cleanup phases; failure retains instance for retry', async () => {
