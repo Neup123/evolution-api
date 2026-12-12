@@ -118,3 +118,56 @@ test('byte limit and source errors terminate media without releasing the call', 
   assert.equal(f.counts().hung, 1);
   await f.adapter.destroy();
 });
+
+test('transport close aborts the upstream state wait and releases the pending answer', async () => {
+  const f = fixture();
+  f.plugin.entersState = ((_call: unknown, _status: unknown, signal: AbortSignal) =>
+    new Promise<void>((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    })) as typeof f.plugin.entersState;
+  const answer = f.adapter.answer('a');
+  const rejected = assert.rejects(answer, /connection closed/);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  f.adapter.connectionLost();
+  await rejected;
+  assert.equal(f.counts().hung, 1);
+  f.plugin.entersState = async () => {};
+  assert.deepEqual(await f.adapter.answer('a'), { id: 'a', peer: '1@lid' });
+  await f.adapter.destroy();
+});
+
+test('transport close releases both media streams before the engine emits ended', async () => {
+  const f = fixture();
+  await f.adapter.answer('a');
+  const outgoing = new PassThrough();
+  f.adapter.playPcm('a', outgoing);
+  const incoming = f.adapter.receivePcm('a', true);
+  f.adapter.connectionLost();
+  assert.equal(outgoing.destroyed, true);
+  assert.equal(incoming.destroyed, true);
+  assert.throws(() => f.adapter.receivePcm('a', true));
+  assert.equal(f.counts().unsubscribed, 1);
+  f.end();
+  await f.adapter.answer('a');
+  await f.adapter.destroy();
+});
+
+test('upstream player can emit idle before error and the failure is still reported once', async () => {
+  const f = fixture();
+  await f.adapter.answer('a');
+  const player = Object.assign(new EventEmitter(), {
+    play: () => {},
+    stop: () => {},
+  });
+  f.plugin.createAudioPlayer = (() => player) as typeof f.plugin.createAudioPlayer;
+  const source = new PassThrough();
+  f.adapter.playPcm('a', source);
+  player.emit('idle');
+  player.emit('error', new Error('synthetic player failure'));
+  player.emit('error', new Error('duplicate error'));
+  assert.equal(source.destroyed, true);
+  assert.equal(f.counts().errors, 1);
+  assert.equal(f.counts().unsubscribed, 1);
+  assert.throws(() => f.adapter.playPcm('a', source), /no longer readable/);
+  await f.adapter.destroy();
+});
