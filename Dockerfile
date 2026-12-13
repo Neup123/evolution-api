@@ -2,10 +2,10 @@
 FROM node:24-bookworm AS manager-builder
 WORKDIR /manager
 RUN git clone --no-checkout https://github.com/Neup123/evolution-manager-v2.git . && \
-    git checkout --detach cade71c4ec2f3ebdc08a894af029c76f2dba157e && \
-    test "$(git rev-parse HEAD)" = "cade71c4ec2f3ebdc08a894af029c76f2dba157e"
+    git checkout --detach c28b43a86952f417765fce9e24db9c4a54e54109 && \
+    test "$(git rev-parse HEAD)" = "c28b43a86952f417765fce9e24db9c4a54e54109"
 RUN npm ci --no-audit --no-fund && \
-    node --test scripts/test-mistakes-settings.mjs && \
+    node --test scripts/test-mistakes-settings.mjs scripts/test-template-targets.mjs && \
     npm run build
 RUN git rev-parse HEAD > /manager/dist/source-revision.txt
 
