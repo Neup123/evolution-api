@@ -6,6 +6,8 @@ import { validateStatusOptions } from '../src/utils/baileys-status';
 import { canonicalMediaParent, isLinkedMedia, validateLinkedMedia } from '../src/utils/linked-media';
 import { canonicalNewsletterKey, newsletterMutationKey, validateNewsletterPublication } from '../src/utils/newsletter-send';
 import { DeliveryUnknownError } from '../src/utils/native-send-gate';
+import { claimLinkedMediaPart, linkedMediaPart } from '../src/utils/linked-media-ledger';
+import { linkedMediaLedger } from '../src/api/services/linked-media-ledger';
 import { fixtureClass } from './helpers/production-method-fixture';
 
 function fixture() {
@@ -14,9 +16,11 @@ function fixture() {
     process: { env }, BAILEYS_VERSION: '7.2.1', TARGET_NATIVE_BAILEYS_VERSION: '7.2.1', BadRequestException: Error, TooManyRequestsException: Error,
     validateStatusOptions, canonicalMediaParent, isLinkedMedia, validateLinkedMedia, canonicalNewsletterKey,
     newsletterMutationKey, validateNewsletterPublication, isJidNewsletter, jidNormalizedUser,
+    claimLinkedMediaPart, linkedMediaPart, linkedMediaLedger,
     DeliveryUnknownError, delay: async () => {}, Events: { SEND_MESSAGE: 'SEND_MESSAGE' },
   });
   const calls: string[] = [];
+  const claims: any[] = [];
   const sent: unknown[] = [];
   const result = { key: { id: 'accepted', remoteJid: '1@newsletter', fromMe: true } };
   const state = { archive: true, role: 'ADMIN', row: null as any, sendError: null as Error | null, webhookFailure: false, projectionFailure: false };
@@ -27,7 +31,22 @@ function fixture() {
     prismaRepository: { message: { findUnique: async ({ where }: any) => {
       assert.equal(where.instanceId_waMessageId.instanceId, 'fixture');
       return state.row;
-    } } },
+    } }, linkedMediaDispatch: {
+      findFirst: async ({ where }: any) => claims.find(row => Object.entries(where).every(([key, value]) => row[key] === value)) ?? null,
+      createMany: async ({ data }: any) => {
+        const row = data[0];
+        if (claims.some(existing => existing.instanceId === row.instanceId && existing.parentHash === row.parentHash &&
+          (existing.requestKey === row.requestKey || existing.slot === row.slot))) return { count: 0 };
+        claims.push({ ...row, messageId: null });
+        return { count: 1 };
+      },
+      updateMany: async ({ where, data }: any) => {
+        const row = claims.find(row => Object.entries(where).every(([key, value]) => row[key] === value));
+        if (!row) return { count: 0 };
+        Object.assign(row, data);
+        return { count: 1 };
+      },
+    } },
     outboundSafety: {
       begin: async () => { calls.push('begin'); return { allowed: true, auditId: 'audit', delayMs: 0 }; },
       sent: async () => { calls.push('sent'); }, uncertain: async () => { calls.push('uncertain'); }, failed: async () => { calls.push('failed'); },
@@ -39,7 +58,7 @@ function fixture() {
     sendDataWebhook: async () => { calls.push('webhook'); if (state.webhookFailure) throw Error('fixture webhook failure'); },
     logger: { warn: () => {} },
   });
-  return { service, env, state, calls, sent, result };
+  return { service, env, state, calls, sent, result, claims };
 }
 
 test('experimental native publication flags fail before the send path', async () => {
@@ -145,7 +164,7 @@ test('album and image poll children require original acknowledged parents; uncer
   const digest = createHash('sha256').update(image).digest('base64');
   const optionHash = createHash('sha256').update(createHash('sha256').update('A').digest('hex') + digest).digest('hex');
   for (const [type, message, content] of [
-    ['MEDIA_ALBUM', { albumMessage: {} }, { video: Buffer.from('fixture') }],
+    ['MEDIA_ALBUM', { albumMessage: { expectedVideoCount: 2 } }, { video: Buffer.from('fixture') }],
     ['MEDIA_POLL', { pollCreationMessageV3: { options: [{ optionName: 'A', optionHash }] } }, { image, caption: 'A' }],
   ] as const) {
     const f = fixture();
@@ -168,4 +187,21 @@ test('native channel acknowledgement timeout is uncertain and cannot be retried 
   f.state.sendError = Object.assign(new Error('ACK timeout'), { output: { statusCode: 408 } });
   await assert.rejects(f.service.sendRawBaileysMessageWithSafety('1@newsletter', { text: 'fixture' }), DeliveryUnknownError);
   assert.deepEqual(f.calls, ['begin', 'send', 'uncertain']);
+});
+
+test('durable child claim prevents redispatch after success or uncertain failure', async () => {
+  for (const uncertain of [false, true]) {
+    const f = fixture();
+    const key = { id: 'parent', fromMe: true, remoteJid: '1@lid' };
+    const content = { image: Buffer.from('fixture'), association: { type: 'HD_IMAGE_DUAL_UPLOAD', parent: key } };
+    f.state.row = { instanceId: 'fixture', key, message: { imageMessage: {} }, serverAcceptedAt: new Date() };
+    if (uncertain) {
+      f.state.sendError = new DeliveryUnknownError();
+      await assert.rejects(f.service.sendRawBaileysMessageWithSafety('1@lid', content), DeliveryUnknownError);
+    } else await f.service.sendRawBaileysMessageWithSafety('1@lid', content);
+    assert.equal(f.claims[0].state, uncertain ? 'UNCERTAIN' : 'DISPATCHED');
+    f.state.sendError = null;
+    await assert.rejects(f.service.sendRawBaileysMessageWithSafety('1@lid', content), /already dispatched|outcome unknown/);
+    assert.equal(f.sent.length, 1);
+  }
 });

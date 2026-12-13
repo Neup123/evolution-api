@@ -62,6 +62,7 @@ import { chatbotController, localReadService, waMonitor } from '@api/server.modu
 import { CacheService } from '@api/services/cache.service';
 import { ChannelStartupService } from '@api/services/channel.service';
 import { groupHistoryImportLedger } from '@api/services/group-history-import-ledger';
+import { linkedMediaLedger } from '@api/services/linked-media-ledger';
 import {
   acknowledgementTimestamps,
   alternateJid,
@@ -134,6 +135,7 @@ import { selectGroupHistoryRows, validateHistorySelection } from '@utils/group-h
 import { httpContentType } from '@utils/http-content-type';
 import { inboundEventReplayKey, inboundReplayKey, RecentInboundReplayGuard } from '@utils/inbound-replay-guard';
 import { canonicalMediaParent, isLinkedMedia, validateLinkedMedia } from '@utils/linked-media';
+import { claimLinkedMediaPart, LinkedMediaClaim, linkedMediaPart } from '@utils/linked-media-ledger';
 import { makeProxyAgent, makeProxyAgentUndici } from '@utils/makeProxyAgent';
 import { normalizeVideoGifOptions } from '@utils/media-gif-options';
 import { nativeButtons, nativeList } from '@utils/native-interactive';
@@ -3276,6 +3278,7 @@ export class BaileysStartupService extends ChannelStartupService {
     const linked = isLinkedMedia(message);
     const newsletter = isJidNewsletter(recipient);
     let channelMutation = false;
+    let part: ReturnType<typeof linkedMediaPart>;
     if (linked) {
       if (process.env.EVOLUTION_NATIVE_LINKED_MEDIA !== 'true' || BAILEYS_VERSION !== TARGET_NATIVE_BAILEYS_VERSION)
         throw new BadRequestException('Experimental linked media disabled');
@@ -3290,6 +3293,7 @@ export class BaileysStartupService extends ChannelStartupService {
           ...message,
           association: canonicalMediaParent(row, this.instanceId, recipient, association, message),
         } as AnyMessageContent;
+        part = linkedMediaPart(this.instanceId, recipient, message, row, options?.messageId);
       }
     }
     if (newsletter) {
@@ -3329,16 +3333,27 @@ export class BaileysStartupService extends ChannelStartupService {
     }
 
     let delivered = false;
+    let claim: LinkedMediaClaim | undefined;
+    const ledger = part ? linkedMediaLedger(this.prismaRepository) : undefined;
     try {
       if (newsletter) {
         if (safety.delayMs > 0) await delay(safety.delayMs);
       } else await this.applyOutboundPresence(recipient, safety.delayMs, safety.presence);
+      if (part && ledger) claim = await claimLinkedMediaPart(ledger, part);
       const result = await this.sendBaileysMessage(
         recipient,
         message,
         newsletter ? { ...options, awaitServerAck: true } : options,
       );
+      if (claim && !result?.key?.id) throw new DeliveryUnknownError();
       delivered = true;
+      if (claim && ledger) {
+        try {
+          await ledger.finish(claim, 'DISPATCHED', result.key.id);
+        } catch {
+          this.logger.warn('Linked media was dispatched but ledger update failed; reconcile without retrying');
+        }
+      }
       try {
         await this.outboundSafety.sent(this.instanceId, safety.auditId);
       } catch (auditError) {
@@ -3367,7 +3382,13 @@ export class BaileysStartupService extends ChannelStartupService {
     } catch (error) {
       // A channel publication waits for the real ACK. A timeout or lost
       // connection can follow a successful wire dispatch; never replay it.
-      const failure = newsletter && [408, 428].includes(error?.output?.statusCode) ? new DeliveryUnknownError() : error;
+      let failure = newsletter && [408, 428].includes(error?.output?.statusCode) ? new DeliveryUnknownError() : error;
+      if (!delivered && claim && ledger) {
+        // The native send may have dispatched before throwing. Never free a
+        // claimed slot, even if the process restarts before recording failure.
+        await ledger.finish(claim, 'UNCERTAIN', null).catch(() => undefined);
+        failure = new DeliveryUnknownError();
+      }
       if (!delivered) {
         try {
           if (failure instanceof DeliveryUnknownError)
