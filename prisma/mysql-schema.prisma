@@ -116,6 +116,7 @@ model Instance {
   IsOnWhatsapp            IsOnWhatsapp[]
   OutboundMessageAudit    OutboundMessageAudit[]
   GroupHistoryImport      GroupHistoryImport[]
+  LinkedMediaDispatch     LinkedMediaDispatch[]
   OutboundMessageQueue    OutboundMessageQueue[]
   RecipientEngagement     RecipientEngagement[]
   SettingsTemplateBinding SettingsTemplateBinding[]
@@ -1165,4 +1166,20 @@ model GroupHistoryImport {
   Instance   Instance @relation(fields: [instanceId], references: [id], onDelete: Cascade)
 
   @@unique([instanceId, groupJid, bundleId])
+}
+
+model LinkedMediaDispatch {
+  id         String   @id @default(cuid())
+  instanceId String
+  parentHash String   @db.VarChar(64)
+  requestKey String   @db.VarChar(64)
+  slot       String   @db.VarChar(80)
+  state      String   @default("CLAIMED") @db.VarChar(20)
+  messageId  String?  @db.VarChar(100)
+  createdAt  DateTime @default(now()) @db.DateTime(3)
+  updatedAt  DateTime @updatedAt @db.DateTime(3)
+  Instance   Instance @relation(fields: [instanceId], references: [id], onDelete: Cascade)
+
+  @@unique([instanceId, parentHash, requestKey], map: "LinkedMediaDispatch_request_key")
+  @@unique([instanceId, parentHash, slot], map: "LinkedMediaDispatch_slot_key")
 }
