@@ -146,3 +146,59 @@ test('installed manual socket lifecycle closes/reopens and terminal destroy reje
     await assert.rejects(f.sock.connect(),/destroyed/);
   }finally{await f.sock.destroy();}
 });
+
+
+// Candidate-only churn with the installed socket implementation and a synthetic
+// transport. No DNS, real handshake, account, or delivery throughput is measured.
+test('installed native reconnect churn releases query listeners and terminal owners', async () => {
+  const cycles = 25;
+  const snapshots = [];
+  const sampleMemory = () => {
+    global.gc?.();
+    const { rss, heapUsed, external } = process.memoryUsage();
+    return { rss, heapUsed, external };
+  };
+  const listenerCounts = (ws) => Object.fromEntries(ws.eventNames().map((name) => [String(name), ws.listenerCount(name)]).sort(([a], [b]) => a.localeCompare(b)));
+  const f = setup(false);
+  const initial = sampleMemory();
+  let steadyCounts;
+  try {
+    for (let i = 0; i < cycles; i++) {
+      const start = performance.now();
+      const pending = f.sock.connect();
+      const rejected = assert.rejects(pending);
+      await sleep(10);
+      assert.equal(f.ws.connects, i + 1);
+      const queryId = 'synthetic-churn-' + i;
+      const response = f.sock.waitForMessage(queryId, 100);
+      f.ws.emit('TAG:' + queryId, { tag: 'iq', attrs: { id: queryId } });
+      assert.equal((await response).attrs.id, queryId);
+      assert.equal(f.ws.listenerCount('TAG:' + queryId), 0);
+      await f.sock.disconnect();
+      await rejected;
+      assert.equal(f.sock.getStatus(), 'closed');
+      const listeners = listenerCounts(f.ws);
+      if (steadyCounts === undefined) steadyCounts = listeners;
+      else assert.deepEqual(listeners, steadyCounts, 'listener counts must not increase across reconnects');
+      snapshots.push({ ms: performance.now() - start, listeners, ...sampleMemory() });
+    }
+  } finally { await f.sock.destroy(); }
+  assert.equal(f.sock.getStatus(), 'destroyed');
+  await assert.rejects(f.sock.connect(), /destroyed/);
+  const retired = [];
+  for (let i = 0; i < cycles; i++) {
+    const current = setup(false);
+    try {
+      const pending = current.sock.connect();
+      const rejected = assert.rejects(pending);
+      await sleep(10);
+      await current.sock.destroy();
+      await rejected;
+      assert.equal(current.sock.getStatus(), 'destroyed');
+      assert.equal(current.ws.isClosed, true);
+      retired.push({ listeners: listenerCounts(current.ws), ...sampleMemory() });
+    } finally { await current.sock.destroy(); }
+  }
+  for (const sample of retired) assert.deepEqual(sample.listeners, retired[0].listeners);
+  console.log('NATIVE_CHURN_RESULT ' + JSON.stringify({ node: process.version, baileys: '7.2.0', cycles, initial, snapshots, retired, final: sampleMemory(), exclusions: ['real handshake', 'connected account', 'RC14 baseline comparison', 'peak allocator memory', 'message throughput'] }));
+});
