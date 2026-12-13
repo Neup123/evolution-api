@@ -75,10 +75,10 @@ import {
   hydrateArchivedMessageSecret,
   MessageKeyLike,
   preserveMessageKey,
+  reconcileArchivedKey,
   resolveDeleteMessageOwnership,
   resolveMaximumDeleteScope,
   selectArchivedMessage,
-  reconcileArchivedKey,
 } from '@api/services/message-key.service';
 import { applyMistakesToMessage } from '@api/services/mistakes-generator.service';
 import {
@@ -1541,11 +1541,16 @@ export class BaileysStartupService extends ChannelStartupService {
                   60 * 60 * 24,
                 );
                 await this.messageHandle['messages.update'](
-                  [{
-                    key: { ...received.key, id: protocol.key.id },
-                    update: { message: { editedMessage: { message: protocol.editedMessage } }, messageTimestamp: timestamp },
-                    protocol,
-                  }],
+                  [
+                    {
+                      key: { ...received.key, id: protocol.key.id },
+                      update: {
+                        message: { editedMessage: { message: protocol.editedMessage } },
+                        messageTimestamp: timestamp,
+                      },
+                      protocol,
+                    },
+                  ],
                   settings,
                 );
               }
@@ -1810,7 +1815,9 @@ export class BaileysStartupService extends ChannelStartupService {
                             mediaType,
                             `${Date.now()}_${fileName}`,
                           );
-                          await s3Service.uploadFile(fullName, buffer, size.fileLength?.low, { 'Content-Type': mimetype });
+                          await s3Service.uploadFile(fullName, buffer, size.fileLength?.low, {
+                            'Content-Type': mimetype,
+                          });
 
                           await this.prismaRepository.media.create({
                             data: {
@@ -1987,9 +1994,7 @@ export class BaileysStartupService extends ChannelStartupService {
           const configDatabaseData = this.configService.get<Database>('DATABASE').SAVE_DATA;
           let findMessage: any;
           if (configDatabaseData.HISTORIC || configDatabaseData.NEW_MESSAGE) {
-            const originalMessageId = (await this.baileysCache.get(
-              `protocol_${this.instanceId}_${key.id}`,
-            )) as string;
+            const originalMessageId = (await this.baileysCache.get(`protocol_${this.instanceId}_${key.id}`)) as string;
             findMessage = await this.getMessage({ ...key, id: originalMessageId || key.id }, true, true);
             if (!findMessage?.id) {
               this.logger.warn('Original message not found for update; skipping');
@@ -2004,7 +2009,9 @@ export class BaileysStartupService extends ChannelStartupService {
           const replayKey = inboundEventReplayKey(
             canonical,
             'message-update',
-            deleted ? ['delete'] : [resolvedStatus, update.messageTimestamp, update.message, update.pollUpdates, update.eventResponses],
+            deleted
+              ? ['delete']
+              : [resolvedStatus, update.messageTimestamp, update.message, update.pollUpdates, update.eventResponses],
           );
           if (replayKey && this.inboundReplay.has(replayKey)) continue;
 
@@ -2031,7 +2038,12 @@ export class BaileysStartupService extends ChannelStartupService {
             }
           }
 
-          const identity = messageUpdateIdentity(canonical.id, resolvedStatus, canonical.remoteJid, canonical.participant);
+          const identity = messageUpdateIdentity(
+            canonical.id,
+            resolvedStatus,
+            canonical.remoteJid,
+            canonical.participant,
+          );
           const message: any = {
             keyId: canonical.id,
             remoteJid: canonical.remoteJid,
@@ -2063,7 +2075,12 @@ export class BaileysStartupService extends ChannelStartupService {
             }
             await this.prismaRepository.message.update({
               where: { id: findMessage.id },
-              data: { message: prepared.message, messageType: prepared.messageType, contextInfo: prepared.contextInfo, status: 'EDITED' },
+              data: {
+                message: prepared.message,
+                messageType: prepared.messageType,
+                contextInfo: prepared.contextInfo,
+                status: 'EDITED',
+              },
             });
           }
 
