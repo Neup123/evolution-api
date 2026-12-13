@@ -1,0 +1,301 @@
+{
+  "deployment": "cqlscsdkvp2wnjcglx1cnvay",
+  "candidate": "0fd719a52e38193e8d411bbee6182887888584e7",
+  "baseline": "ddc6e9c65d429bf53adffff6866916cabc06925d",
+  "sockets": [
+    {
+      "version": "7.0.0-rc14",
+      "revision": "ddc6e9c65d429bf53adffff6866916cabc06925d",
+      "lockSha256": "7e8f6c2d96641d5898a674d21c1655260fb065a380461b038954f5efe4562e2d",
+      "node": "v24.24.0",
+      "arch": "x64",
+      "cpu": "13th Gen Intel(R) Core(TM) i5-13500",
+      "warmup": 10,
+      "cycles": 250,
+      "queries": 10,
+      "medianMs": {
+        "constructMs": 7.3092794999999455,
+        "queryMs": 0.2694020000000137,
+        "closeMs": 0.07517349999989165
+      },
+      "queryResponsesPerSecond": 30994.415017176492,
+      "processPeakRssBytes": 141012992,
+      "peakActiveTransports": 1,
+      "activeTransports": 0,
+      "initial": {
+        "rss": 120369152,
+        "heapUsed": 16546392,
+        "external": 14492935,
+        "arrayBuffers": 3708516
+      },
+      "final": {
+        "rss": 141012992,
+        "heapUsed": 16841416,
+        "external": 10985363,
+        "arrayBuffers": 212955
+      },
+      "memoryCurve": [
+        {
+          "cycle": 1,
+          "rss": 120369152,
+          "heapUsed": 16564288,
+          "external": 12106342,
+          "arrayBuffers": 569885
+        },
+        {
+          "cycle": 25,
+          "rss": 121843712,
+          "heapUsed": 16621552,
+          "external": 10920595,
+          "arrayBuffers": 147419
+        },
+        {
+          "cycle": 50,
+          "rss": 122171392,
+          "heapUsed": 16646576,
+          "external": 12107110,
+          "arrayBuffers": 1303261
+        },
+        {
+          "cycle": 75,
+          "rss": 122335232,
+          "heapUsed": 16677240,
+          "external": 12172646,
+          "arrayBuffers": 1368157
+        },
+        {
+          "cycle": 100,
+          "rss": 122335232,
+          "heapUsed": 16703656,
+          "external": 12172646,
+          "arrayBuffers": 1371485
+        },
+        {
+          "cycle": 125,
+          "rss": 123809792,
+          "heapUsed": 16732984,
+          "external": 12172646,
+          "arrayBuffers": 1353437
+        },
+        {
+          "cycle": 150,
+          "rss": 123809792,
+          "heapUsed": 16754856,
+          "external": 12172646,
+          "arrayBuffers": 1358941
+        },
+        {
+          "cycle": 175,
+          "rss": 123809792,
+          "heapUsed": 16771056,
+          "external": 12238182,
+          "arrayBuffers": 1433309
+        },
+        {
+          "cycle": 200,
+          "rss": 123973632,
+          "heapUsed": 16804336,
+          "external": 12172646,
+          "arrayBuffers": 1372893
+        },
+        {
+          "cycle": 225,
+          "rss": 123973632,
+          "heapUsed": 16817712,
+          "external": 12172646,
+          "arrayBuffers": 1358941
+        },
+        {
+          "cycle": 250,
+          "rss": 141012992,
+          "heapUsed": 16845000,
+          "external": 16918194,
+          "arrayBuffers": 6068649
+        }
+      ],
+      "listenersBeforeClose": 14,
+      "listenersAfterClose": 11,
+      "listenerNamesAfterClose": {
+        "CB:failure": 1,
+        "CB:ib,,downgrade_webclient": 1,
+        "CB:ib,,edge_routing": 1,
+        "CB:ib,,offline": 1,
+        "CB:ib,,offline_preview": 1,
+        "CB:iq,,pair-success": 1,
+        "CB:iq,type:set,pair-device": 1,
+        "CB:stream:error": 1,
+        "CB:success": 1,
+        "CB:xmlstreamend": 1,
+        "error": 1
+      },
+      "exclusions": [
+        "real network/handshake",
+        "message encryption or delivery throughput",
+        "native reconnect reuse (separately tested on candidate)",
+        "native allocator-specific peak memory",
+        "production account"
+      ]
+    },
+    {
+      "version": "7.2.1",
+      "revision": "0fd719a52e38193e8d411bbee6182887888584e7",
+      "lockSha256": "3e6cf6fd2817206970799c87074e031a33ac7f5a4d2aa0922273100192c218fe",
+      "node": "v24.24.0",
+      "arch": "x64",
+      "cpu": "13th Gen Intel(R) Core(TM) i5-13500",
+      "warmup": 10,
+      "cycles": 250,
+      "queries": 10,
+      "medianMs": {
+        "constructMs": 0.2563560000000109,
+        "queryMs": 0.2046955000000139,
+        "closeMs": 0.03828450000000316
+      },
+      "queryResponsesPerSecond": 44039.468453480724,
+      "processPeakRssBytes": 115896320,
+      "peakActiveTransports": 1,
+      "activeTransports": 0,
+      "initial": {
+        "rss": 112750592,
+        "heapUsed": 17957096,
+        "external": 13039626,
+        "arrayBuffers": 212638
+      },
+      "final": {
+        "rss": 115699712,
+        "heapUsed": 18234984,
+        "external": 13235894,
+        "arrayBuffers": 278174
+      },
+      "memoryCurve": [
+        {
+          "cycle": 1,
+          "rss": 112914432,
+          "heapUsed": 17971352,
+          "external": 13039324,
+          "arrayBuffers": 212638
+        },
+        {
+          "cycle": 25,
+          "rss": 113405952,
+          "heapUsed": 18021544,
+          "external": 13171270,
+          "arrayBuffers": 278174
+        },
+        {
+          "cycle": 50,
+          "rss": 114225152,
+          "heapUsed": 18056536,
+          "external": 13236844,
+          "arrayBuffers": 278174
+        },
+        {
+          "cycle": 75,
+          "rss": 114388992,
+          "heapUsed": 18079104,
+          "external": 13236844,
+          "arrayBuffers": 278174
+        },
+        {
+          "cycle": 100,
+          "rss": 115208192,
+          "heapUsed": 18105624,
+          "external": 13236844,
+          "arrayBuffers": 278174
+        },
+        {
+          "cycle": 125,
+          "rss": 115372032,
+          "heapUsed": 18139832,
+          "external": 13236844,
+          "arrayBuffers": 278174
+        },
+        {
+          "cycle": 150,
+          "rss": 115699712,
+          "heapUsed": 18162896,
+          "external": 13236844,
+          "arrayBuffers": 278174
+        },
+        {
+          "cycle": 175,
+          "rss": 115699712,
+          "heapUsed": 18179936,
+          "external": 13302380,
+          "arrayBuffers": 278174
+        },
+        {
+          "cycle": 200,
+          "rss": 115699712,
+          "heapUsed": 18195656,
+          "external": 13236844,
+          "arrayBuffers": 278174
+        },
+        {
+          "cycle": 225,
+          "rss": 115699712,
+          "heapUsed": 18213768,
+          "external": 13236844,
+          "arrayBuffers": 278174
+        },
+        {
+          "cycle": 250,
+          "rss": 115699712,
+          "heapUsed": 18249768,
+          "external": 13236844,
+          "arrayBuffers": 278174
+        }
+      ],
+      "listenersBeforeClose": 15,
+      "listenersAfterClose": 12,
+      "listenerNamesAfterClose": {
+        "CB:failure": 1,
+        "CB:ib,,downgrade_webclient": 1,
+        "CB:ib,,edge_routing": 1,
+        "CB:ib,,offline": 1,
+        "CB:ib,,offline_preview": 1,
+        "CB:iq,,pair-success": 1,
+        "CB:iq,type:set,pair-device": 1,
+        "CB:notification,type:companion_reg_refresh": 1,
+        "CB:stream:error": 1,
+        "CB:success": 1,
+        "CB:xmlstreamend": 1,
+        "error": 1
+      },
+      "exclusions": [
+        "real network/handshake",
+        "message encryption or delivery throughput",
+        "native reconnect reuse (separately tested on candidate)",
+        "native allocator-specific peak memory",
+        "production account"
+      ]
+    }
+  ],
+  "authAttempt": {
+    "result": "failed harness setup; no successful direct auth round trip claimed",
+    "errors": [
+      "RC14 TSX CommonJS loader rejected ESM-only whatsapp-rust-bridge export",
+      "shared /fixture cwd lacked package.json; candidate Redis batch could not find prior failed baseline data"
+    ],
+    "terminal": [
+      "REDIS_BATCH_PHASE=baseline EXIT=1",
+      "AUTH_CATEGORY_PHASE=baseline MODE=prisma EXIT=1",
+      "AUTH_CATEGORY_PHASE=baseline MODE=redis EXIT=1",
+      "PAIRED_REDIS_AUTH_FAILED AssertionError Expected values to be strictly equal:",
+      "REDIS_BATCH_PHASE=candidate EXIT=1",
+      "AUTH_CATEGORY_PHASE=candidate MODE=prisma EXIT=1",
+      "AUTH_CATEGORY_PHASE=candidate MODE=redis EXIT=1",
+      "REDIS_BATCH_PHASE=rollback EXIT=1",
+      "AUTH_CATEGORY_PHASE=rollback MODE=prisma EXIT=1",
+      "AUTH_CATEGORY_PHASE=rollback MODE=redis EXIT=1",
+      "SOCKET_GATE=/baseline EXIT=0",
+      "SOCKET_GATE=/candidate EXIT=0",
+      "PAIRED_END"
+    ]
+  },
+  "limitations": [
+    "synthetic socket benchmark only",
+    "no connected account",
+    "no real encryption or auth rollback established by this attempt"
+  ]
+}
