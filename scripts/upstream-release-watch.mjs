@@ -36,7 +36,7 @@ export function reviewed(issues, key, tag) {
   const version = stableVersion(tag)?.join('.');
   return issues.some(issue => {
     if (issue.pull_request) return false;
-    return (issue.body ?? '').includes(marker(key, tag)) ||
+    return (issue.body ?? '').trimStart().split(/\r?\n/, 1)[0].trim() === marker(key, tag) ||
       (key === 'evolution' && [version, `v${version}`].some(v => issue.title === `Upstream stable release ${v} — review for adoption`));
   });
 }
@@ -121,7 +121,11 @@ async function registry(name, version) {
   return response.json();
 }
 
-export async function main({ dryRun = false, repo = process.env.GITHUB_REPOSITORY, readGitHub, readRegistry = registry, report = console.log } = {}) {
+export async function main({
+  dryRun = false, repo = process.env.GITHUB_REPOSITORY, readGitHub, readRegistry = registry, report = console.log,
+  ensureLabel = (target) => gh(['label', 'create', 'upstream-release', '--repo', target, '--color', '0E8A16', '--description', 'Tracking issue for an upstream stable release', '--force']),
+  writeIssue = ({ target, title, body }) => gh(['issue', 'create', '--repo', target, '--title', title, '--body-file', '-', '--label', 'upstream-release'], body),
+} = {}) {
   if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error('GITHUB_REPOSITORY is required');
   const lock = JSON.parse(readFileSync('package-lock.json', 'utf8'));
   const manifest = JSON.parse(readFileSync('package.json', 'utf8'));
@@ -131,12 +135,12 @@ export async function main({ dryRun = false, repo = process.env.GITHUB_REPOSITOR
     ? publicGitHubRead
     : async (endpoint, { paginate = false } = {}) => paginate ? pages(endpoint) : JSON.parse(gh(['api', endpoint])));
   const issues = await read(`repos/${repo}/issues?state=all&per_page=100`, { paginate: true });
-  if (!dryRun) gh(['label', 'create', 'upstream-release', '--repo', repo, '--color', '0E8A16', '--description', 'Tracking issue for an upstream stable release', '--force']);
+  if (!dryRun) await ensureLabel(repo);
   const errors = [];
-  const create = (key, tag, body) => {
+  const create = async (key, tag, body) => {
     const title = `Upstream stable ${key} ${stableVersion(tag).join('.')} - review for adoption`;
     if (dryRun) report(`DRY RUN: ${title}`);
-    else console.log(gh(['issue', 'create', '--repo', repo, '--title', title, '--body-file', '-', '--label', 'upstream-release'], body));
+    else report(await writeIssue({ target: repo, title, body }));
     issues.push({ title, body });
   };
   for (const upstream of UPSTREAMS) {
@@ -160,7 +164,7 @@ export async function main({ dryRun = false, repo = process.env.GITHUB_REPOSITOR
               if (!compare.files || compare.files.length >= 300) compareError = 'diff absent or potentially truncated';
             } catch { compareError = 'GitHub compare failed'; }
           } else compareError = 'no preceding stable tag';
-          create(upstream.key, tag, reviewBody({ key: upstream.key, tag, release, npm, pinned, changedFiles, compareError }));
+          await create(upstream.key, tag, reviewBody({ key: upstream.key, tag, release, npm, pinned, changedFiles, compareError }));
         } catch (error) { errors.push(`${upstream.key}/${release.tag_name}: ${error.message}`); }
       }
     } catch (error) { errors.push(`${upstream.key}: ${error.message}`); }
@@ -172,7 +176,7 @@ export async function main({ dryRun = false, repo = process.env.GITHUB_REPOSITOR
     const tag = meta.version;
     if (stableVersion(tag) && compareVersions(tag, REVIEW_FLOORS.protococktail) > 0 && !reviewed(issues, 'protococktail', tag)) {
       const npm = inspectRegistry(meta, 'protococktail', tag, 'WhiskeySockets/Baileys');
-      create('protococktail', tag, reviewBody({ key: 'protococktail', tag, npm, pinned: lock.packages?.['node_modules/protococktail']?.version, compareError: 'npm protocol revision; inspect source and Baileys compatible major' }));
+      await create('protococktail', tag, reviewBody({ key: 'protococktail', tag, npm, pinned: lock.packages?.['node_modules/protococktail']?.version, compareError: 'npm protocol revision; inspect source and Baileys compatible major' }));
     }
   } catch (error) { errors.push(`protococktail: ${error.message}`); }
   if (errors.length) throw new Error(errors.join('\n'));
