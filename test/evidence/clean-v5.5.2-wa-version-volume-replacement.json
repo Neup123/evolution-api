@@ -1,0 +1,12 @@
+{
+  "revision": "972e2d3a693b7fabcec9902364ce6da1b27900f3",
+  "sourceModule": "src/utils/wa-web-version.ts",
+  "volumeMount": "/evolution/instances",
+  "firstDeployment": "gmah5lcxjedxjywtvylpzq1j",
+  "secondDeployment": "iooxqvncxiwcpqshiwmykvdv",
+  "seed": "VOLUME_SEEDED {\"host\":\"0c62c3523a67\",\"version\":[2,3000,1046341799]}",
+  "log": "VOLUME_REPLACEMENT_PASS {\"first\":\"0c62c3523a67\",\"second\":\"1cbfb7c9a047\",\"version\":[2,3000,1046341799],\"source\":\"cache\",\"offlineNetworkCalls\":0,\"lowerRejected\":true}\nVOLUME_EXIT=0",
+  "limits": [
+    "Two actual isolated replacement containers, exact resolver module, synthetic fetched version; no real WhatsApp network or production volumes"
+  ]
+}
