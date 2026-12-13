@@ -3373,15 +3373,21 @@ export class BaileysStartupService extends ChannelStartupService {
         this.logger.warn(['Could not update raw Baileys delivery audit', auditError?.message]);
       }
       if ((linked || (newsletter && !channelMutation)) && result?.key?.id) {
-        const raw = this.prepareMessage(result);
-        if (this.configService.get<Database>('DATABASE').SAVE_DATA.NEW_MESSAGE) {
-          try {
-            await this.persistArchivedMessage(raw, 'LOCAL_OUTBOUND');
-          } catch {
-            this.logger.warn('Native publication sent but archive write failed; do not retry automatically');
+        try {
+          const raw = this.prepareMessage(result);
+          if (this.configService.get<Database>('DATABASE').SAVE_DATA.NEW_MESSAGE) {
+            try {
+              await this.persistArchivedMessage(raw, 'LOCAL_OUTBOUND');
+            } catch {
+              this.logger.warn('Native publication sent but archive write failed; do not retry automatically');
+            }
           }
+          await this.sendDataWebhook(Events.SEND_MESSAGE, raw);
+        } catch {
+          // The provider already accepted this publication. A local projection
+          // or webhook failure must not turn it into a retryable send failure.
+          this.logger.warn('Native publication sent but local projection or webhook failed; do not retry automatically');
         }
-        await this.sendDataWebhook(Events.SEND_MESSAGE, raw);
       }
       return result;
     } catch (error) {
