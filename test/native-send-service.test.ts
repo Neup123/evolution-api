@@ -2,6 +2,16 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { NativeSendGate, DeliveryUnknownError, MediaPreparationTimeoutError, SendBusyError, DELIVERY_UNKNOWN, isGatedApiTransport, queryFailureCode } from '../src/utils/native-send-gate';
 import { normalizeAutomationSafety } from '../src/api/services/outbound-safety.service';
+import { generateWAMessageContent, generateWAMessageFromContent, isJidGroup } from 'baileys';
+import Long from 'long';
+import mimeTypes from 'mime-types';
+import { isURL } from 'class-validator';
+import { createJid } from '../src/utils/createJid';
+import { validateOutboundIdentifier } from '../src/utils/whatsappIdentity';
+import { applyMistakesToMessage } from '../src/api/services/mistakes-generator.service';
+import { normalizeVideoGifOptions } from '../src/utils/media-gif-options';
+import { nativeMediaIdleTimeout } from '../src/utils/native-send-gate';
+import { nativeButtons, nativeList } from '../src/utils/native-interactive';
 import { fixtureClass } from './helpers/production-method-fixture';
 
 class ApiError extends Error {
@@ -91,4 +101,95 @@ test('media preparation times out before dispatch and keeps its lease until sett
   service.prepareMediaMessageInternal = async () => ({ message: { videoMessage: {} } });
   await service.mediaMessage(data);
   assert.deepEqual(calls, ['prepare', 'dispatch']);
+});
+
+function outgoingFixture() {
+  const calls: string[] = [];
+  const sent: any[] = [];
+  const templates: any[] = [];
+  const flags = { archiveFails: false, block: false };
+  const env = { EVOLUTION_NATIVE_INTERACTIVE: 'true' };
+  const Fixture = fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts','BaileysStartupService',[
+    'nativeSendGate','mediaPreparationGate','sendDeadlineMs','instanceMinimumGapMs','runNativeTransport','sendBaileysMessage',
+    'prepareMediaMessage','prepareMediaMessageInternal','mediaMessage','mediaSticker','sendMessageWithTyping','sendMessage','buttonMessage','listMessage',
+  ], {
+    process:{env}, BAILEYS_VERSION:'7.2.0', NativeSendGate, MediaPreparationTimeoutError, DeliveryUnknownError, SendBusyError, DELIVERY_UNKNOWN,
+    BadRequestException:ApiError, TooManyRequestsException:ApiError, InternalServerErrorException:ApiError,
+    normalizeVideoGifOptions, nativeMediaIdleTimeout, isURL, mimeTypes, generateWAMessageFromContent, isJidGroup,
+    createJid, validateOutboundIdentifier, applyMistakesToMessage, Long, nativeButtons, nativeList,
+    Events:{SEND_MESSAGE:'send.message'},
+    prepareWAMessageMedia: async (content:any) => {
+      calls.push('upload'); assert.ok(Buffer.isBuffer(content.video)); return { videoMessage: { url:'https://example.invalid/video', mediaKey:Buffer.alloc(32) } };
+    },
+  });
+  const socket = {
+    waUploadToServer: async()=>{},
+    sendMessage: async (jid:string,content:any,options:any) => {
+      calls.push('send');
+      const message = content.sticker ? {stickerMessage:{}} :
+        await generateWAMessageContent(content,{logger:{trace(){},debug(){},info(){},warn(){},error(){},child(){return this;}}} as any);
+      sent.push({jid,content,options,message});
+      return {key:{id:'fixture-message',remoteJid:jid,fromMe:true},message,messageTimestamp:123};
+    },
+  };
+  const service = Object.assign(new Fixture(),{
+    client:socket,endSession:false,nativeStopping:false,instanceId:'fixture',instance:{name:'fixture',wuid:'15550000001@s.whatsapp.net'},
+    localSettings:{}, localWebhook:{enabled:false}, settingsTemplates:{resolve:async(...a:any[])=>{templates.push(a);return undefined;}},
+    outboundSafety:{preflightBlockCode:()=>undefined,begin:async()=>{calls.push('begin');return flags.block?{allowed:false,code:'blocked'}:{allowed:true,auditId:'fixture',delayMs:0};},
+      sent:async()=>{calls.push('accepted');},failed:async()=>{calls.push('failed');},uncertain:async()=>{calls.push('uncertain');}},
+    whatsappNumber:async()=>[{exists:true,jid:'15550000002@s.whatsapp.net'}],
+    applyOutboundPresence:async()=>{},prepareMessage:(x:any)=>x,
+    configService:{get:(key:string)=>key==='DATABASE'?{SAVE_DATA:{NEW_MESSAGE:true}}:{ENABLED:false,ENABLE:false}},
+    persistArchivedMessage:async()=>{calls.push('archive');if(flags.archiveFails)throw Error('fixture archive failed');return {id:'row'};},
+    sendDataWebhook:async()=>{calls.push('webhook');},
+    convertToWebP:async()=>Buffer.from('fixture-sticker'),
+    logger:{verbose(){},warn(){},error(){}},
+  });
+  return {service,calls,sent,templates,flags,env};
+}
+
+test('GIF fields survive the production media path and native forward encoder, including explicit false/zero', async () => {
+  const f=outgoingFixture();
+  const base={number:'15550000002@s.whatsapp.net',mediatype:'video',media:Buffer.from('fixture-video').toString('base64'),settingsTemplateId:'template'};
+  for(const flags of [{},{gifPlayback:'true',gifAttribution:'2'},{gifPlayback:false,gifAttribution:0}])
+    await f.service.mediaMessage({...base,...flags});
+  assert.equal(f.sent.length,3);
+  assert.equal(f.sent[0].message.videoMessage.gifPlayback,false);
+  assert.equal(f.sent[1].message.videoMessage.gifPlayback,true);
+  assert.equal(f.sent[1].message.videoMessage.gifAttribution,2);
+  assert.equal(f.sent[2].message.videoMessage.gifPlayback,false);
+  assert.equal(f.sent[2].message.videoMessage.gifAttribution,0);
+  assert.ok(f.templates.every(a=>a[2]==='template'));
+  const before=f.calls.length;
+  await assert.rejects(f.service.mediaMessage({...base,mediatype:'image',gifPlayback:true}),/video media/);
+  assert.equal(f.calls.length,before);
+  await f.service.mediaSticker({number:base.number,sticker:'https://example.invalid/sticker.gif'});
+  assert.equal(f.sent[3].content.gifPlayback,true);
+  await f.service.mediaSticker({number:base.number,notConvertSticker:true},{buffer:Buffer.from('uploaded-sticker')});
+  assert.deepEqual(f.sent[4].content.sticker,Buffer.from('uploaded-sticker'));
+});
+
+test('native interactive routes use the actual generator and preserve explicit template, with no safety bypass', async () => {
+  const f=outgoingFixture();
+  const data={number:'15550000002@s.whatsapp.net',title:'Choose',settingsTemplateId:'template',buttons:[{type:'reply',id:'a',displayText:'A'}]};
+  await f.service.buttonMessage(data);
+  assert.ok(f.sent[0].message.interactiveMessage);
+  assert.equal(f.templates[0][2],'template');
+  await f.service.listMessage({number:data.number,title:'List',buttonText:'Open',sections:[{title:'Options',rows:[{rowId:'r',title:'Row'}]}],settingsTemplateId:'list-template'});
+  assert.ok(f.sent[1].message.listMessage);
+  assert.equal(f.templates[1][2],'list-template');
+  f.flags.block=true;
+  await assert.rejects(f.service.buttonMessage(data));
+  assert.equal(f.sent.length,2);
+  f.flags.block=false;
+  await assert.rejects(f.service.buttonMessage({...data,buttons:[data.buttons[0],data.buttons[0]]}),/Duplicate/);
+  assert.equal(f.sent.length,2);
+});
+
+test('accepted send followed by archive failure is never reported as retryable or recorded failed', async()=>{
+  const f=outgoingFixture();
+  f.flags.archiveFails=true;
+  await assert.rejects(f.service.buttonMessage({number:'15550000002@s.whatsapp.net',title:'Choose',buttons:[{type:'reply',id:'a',displayText:'A'}]}),
+    e=>e instanceof ApiError&&e.detail.code==='post_acceptance_failed'&&e.detail.retryable===false);
+  assert.deepEqual(f.calls,['begin','send','accepted','archive']);
 });
