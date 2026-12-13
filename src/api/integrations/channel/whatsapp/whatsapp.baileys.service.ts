@@ -1131,7 +1131,12 @@ export class BaileysStartupService extends ChannelStartupService {
     'contacts.upsert': async (contacts: Contact[]) => {
       try {
         const deltas = contacts.map((contact) => contactDelta(contact, this.instanceId)).filter(Boolean);
-        let contactsRaw: { remoteJid: string; pushName: string | null; profilePicUrl: string | null; instanceId: string }[] = deltas.map(({ data }) => ({
+        let contactsRaw: {
+          remoteJid: string;
+          pushName: string | null;
+          profilePicUrl: string | null;
+          instanceId: string;
+        }[] = deltas.map(({ data }) => ({
           remoteJid: data.remoteJid,
           pushName: data.pushName ?? data.remoteJid.split('@')[0],
           profilePicUrl: data.profilePicUrl ?? null,

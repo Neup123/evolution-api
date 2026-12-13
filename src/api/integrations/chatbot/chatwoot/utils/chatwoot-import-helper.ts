@@ -8,6 +8,8 @@ import { inbox } from '@figuro/chatwoot-sdk';
 import { Chatwoot as ChatwootModel, Contact, Message } from '@prisma/client';
 import { proto } from 'baileys';
 
+export type HistoryContact = Pick<Contact, 'remoteJid' | 'pushName'>;
+
 type ChatwootUser = {
   user_type: string;
   user_id: number;
@@ -30,7 +32,7 @@ class ChatwootImport {
   private logger = new Logger('ChatwootImport');
   private repositoryMessagesCache = new Map<string, Set<string>>();
   private historyMessages = new Map<string, Message[]>();
-  private historyContacts = new Map<string, Contact[]>();
+  private historyContacts = new Map<string, HistoryContact[]>();
 
   public getRepositoryMessagesCache(instance: InstanceDto) {
     return this.repositoryMessagesCache.has(instance.instanceName)
@@ -53,7 +55,7 @@ class ChatwootImport {
     this.historyMessages.set(instance.instanceName, [...actualValue, ...messagesRaw]);
   }
 
-  public addHistoryContacts(instance: InstanceDto, contactsRaw: Contact[]) {
+  public addHistoryContacts(instance: InstanceDto, contactsRaw: HistoryContact[]) {
     const actualValue = this.historyContacts.has(instance.instanceName)
       ? this.historyContacts.get(instance.instanceName)
       : [];
@@ -93,7 +95,7 @@ class ChatwootImport {
         return 0;
       }
 
-      let contactsChunk: Contact[] = this.sliceIntoChunks(contacts, 3000);
+      let contactsChunk: HistoryContact[] = this.sliceIntoChunks(contacts, 3000);
       while (contactsChunk.length > 0) {
         const labelSql = `SELECT id FROM labels WHERE title = '${provider.nameInbox}' AND account_id = ${provider.accountId} LIMIT 1`;
 
