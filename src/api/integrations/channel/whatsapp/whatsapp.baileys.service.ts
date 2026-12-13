@@ -78,6 +78,7 @@ import {
   resolveDeleteMessageOwnership,
   resolveMaximumDeleteScope,
   selectArchivedMessage,
+  reconcileArchivedKey,
 } from '@api/services/message-key.service';
 import { applyMistakesToMessage } from '@api/services/mistakes-generator.service';
 import {
@@ -1252,12 +1253,14 @@ export class BaileysStartupService extends ChannelStartupService {
     const existing = await this.prismaRepository.message.findUnique({
       where: { instanceId_waMessageId: { instanceId: this.instanceId, waMessageId } },
     });
-    const remoteJid = existing?.remoteJid ?? observedRemoteJid;
-    const remoteJidAlt = existing?.remoteJidAlt ?? observedRemoteJidAlt ?? alternateJid(remoteJid, observedRemoteJid);
+    const archivedKey = existing ? reconcileArchivedKey(existing, messageRaw.key) : messageRaw.key;
+    if (!archivedKey) throw new Error('Conflicting archived message identity');
+    const remoteJid = archivedKey.remoteJid ?? observedRemoteJid;
+    const remoteJidAlt = archivedKey.remoteJidAlt ?? observedRemoteJidAlt;
     const archiveState = mergeMessageArchiveState(existing?.archiveState, incomingState);
     const incomingTimestamps = acknowledgementTimestamps(incomingState);
     const key = {
-      ...messageRaw.key,
+      ...archivedKey,
       ...(remoteJid ? { remoteJid } : {}),
       ...(remoteJidAlt ? { remoteJidAlt } : {}),
     };

@@ -182,3 +182,60 @@ export function hydrateArchivedMessageSecret<T extends { messageContextInfo?: { 
   if (bytes.length !== 32) return message;
   return { ...message, messageContextInfo: { ...message.messageContextInfo, messageSecret: bytes } };
 }
+
+/**
+ * Merge a socket-observed identity into an already archived row without
+ * redirecting the original message. A newly observed PN/LID alternate is
+ * accepted only when the socket explicitly supplies the stored primary as its
+ * alternate (or vice versa). Unrelated chat, sender and direction collisions
+ * must fail before an upsert can replace the original row.
+ */
+export function reconcileArchivedKey(row: ArchivedKeyRow, observed: MessageKeyLike): MessageKeyLike | undefined {
+  const stored = row.key as MessageKeyLike;
+  if (!stored?.id || stored.id !== observed?.id || (row.waMessageId && row.waMessageId !== observed.id))
+    return undefined;
+  if (typeof observed.fromMe !== 'boolean' || (typeof stored.fromMe === 'boolean' && stored.fromMe !== observed.fromMe))
+    return undefined;
+  const isPair = (a: string, b: string) =>
+    (a.endsWith('@lid') && b.endsWith('@s.whatsapp.net')) || (b.endsWith('@lid') && a.endsWith('@s.whatsapp.net'));
+  const mergePair = (
+    primary: string | null | undefined,
+    alternate: string | null | undefined,
+    incoming: string | null | undefined,
+    incomingAlt: string | null | undefined,
+  ): { primary?: string; alternate?: string } | undefined => {
+    if (!primary) return { primary: incoming ?? undefined, alternate: incomingAlt ?? undefined };
+    if (!incoming) return { primary, alternate: alternate ?? undefined };
+    if (incoming === primary || incoming === alternate) {
+      return {
+        primary,
+        alternate: alternate ?? (incomingAlt && isPair(primary, incomingAlt) ? incomingAlt : undefined),
+      };
+    }
+    if (!alternate && incomingAlt === primary && isPair(primary, incoming)) return { primary, alternate: incoming };
+    return undefined;
+  };
+  if (!observed.remoteJid) return undefined;
+  const chat = mergePair(
+    stored.remoteJid ?? row.remoteJid,
+    stored.remoteJidAlt ?? row.remoteJidAlt,
+    observed.remoteJid,
+    observed.remoteJidAlt,
+  );
+  const sender = mergePair(
+    stored.participant ?? row.participant,
+    stored.participantAlt,
+    observed.participant,
+    observed.participantAlt,
+  );
+  if (!chat?.primary || !sender) return undefined;
+  return {
+    ...observed,
+    ...stored,
+    fromMe: typeof stored.fromMe === 'boolean' ? stored.fromMe : observed.fromMe,
+    remoteJid: chat.primary,
+    remoteJidAlt: chat.alternate,
+    participant: sender.primary,
+    participantAlt: sender.alternate,
+  };
+}
