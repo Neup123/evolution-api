@@ -16,7 +16,7 @@ function fixture(message: any) {
   const calls: any[] = [];
   let decryptions = 0;
   const Fixture = fixtureClass(path, 'BaileysStartupService', [
-    'pollCreationForProjection', 'isPollVoter', 'projectIncomingPollVote', 'projectPollAggregate',
+    'pollCreationForProjection', 'isPollVoter', 'pollAuthorCandidates', 'pollChatMatches', 'projectIncomingPollVote', 'projectPollAggregate',
   ], {
     createHash, getAggregateVotesInPollMessage, jidNormalizedUser,
     hydrateArchivedMessageSecret: (value: any) => value,
@@ -43,8 +43,9 @@ const updates = [{pollUpdateMessageKey:received.key,vote:{selectedOptions:[selec
 for (const variant of variants) {
   test('visible '+variant+' projects both paths without losing option names', async () => {
     const f = fixture(creation(variant)); const raw = f.incoming();
-    await f.service.projectIncomingPollVote(received,raw);
+    const original = await f.service.projectIncomingPollVote(received,raw);
     assert.deepEqual(raw.message.pollUpdateMessage.vote.selectedOptions,['A']);
+    assert.deepEqual(original.pollUpdateMessage.vote.selectedOptions,[selection]);
     const expected=[{name:'A',voters:[user]},{name:'B',voters:[]}];
     assert.deepEqual((raw as any).pollUpdates,expected);
     assert.deepEqual(await f.service.projectPollAggregate(key,updates),expected);
@@ -67,4 +68,29 @@ test('a missing group participant cannot be presented as a voter',async()=>{
   assert.equal((raw as any).pollUpdates,undefined);
   const aggregated=await f.service.projectPollAggregate(key,[{pollUpdateMessageKey:{remoteJid:group,id:'vote'},vote:{selectedOptions:[selection]}}]);
   assert.ok(aggregated.every((entry:any)=>entry.voters.length===0));
+});
+
+test('foreign chat, absent direction and self identity on incoming votes never become inferred voters',async()=>{
+  const f=fixture(creation('pollCreationMessageV6'));
+  for(const key of [
+    {...received.key,remoteJid:'999@g.us'},
+    {...received.key,fromMe:undefined},
+    {id:'vote',remoteJid:group,fromMe:false},
+  ]){
+    const raw=f.incoming();
+    await f.service.projectIncomingPollVote({key},raw);
+    assert.equal((raw as any).pollUpdates,undefined);
+    const aggregate=await f.service.projectPollAggregate({id:'poll',remoteJid:group,fromMe:true},[{pollUpdateMessageKey:key,vote:{selectedOptions:[selection]}}]);
+    assert.ok(aggregate.every((entry:any)=>entry.voters.length===0));
+  }
+  assert.deepEqual(f.service.pollAuthorCandidates(received.key),[user]);
+  assert.deepEqual(f.service.pollAuthorCandidates({...received.key,fromMe:true}),[self,'333@lid']);
+});
+
+test('aggregate ignores malformed hashes and deduplicates replayed voter entries',async()=>{
+  const f=fixture(creation('pollCreationMessageV6'));
+  const forged={pollUpdateMessageKey:received.key,vote:{selectedOptions:[Buffer.alloc(32,99)]}};
+  assert.deepEqual(await f.service.projectPollAggregate(key,[...updates,...updates,forged]),[
+    {name:'A',voters:[user]},{name:'B',voters:[]},
+  ]);
 });

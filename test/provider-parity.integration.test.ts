@@ -237,7 +237,7 @@ async function main() {
       LABELS_ASSOCIATION:'labels.association', LABELS_EDIT:'labels.edit',
     };
     const ArchiveService = fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts',
-      'BaileysStartupService', ['getMessage','persistArchivedMessage','pollCreationForProjection','isPollVoter','projectIncomingPollVote','projectPollAggregate','messageHandle','eventHandler'], {
+      'BaileysStartupService', ['getMessage','persistArchivedMessage','pollCreationForProjection','isPollVoter','pollAuthorCandidates','pollChatMatches','projectIncomingPollVote','projectPollAggregate','messageHandle','eventHandler'], {
         directReceiptEvidence, selectArchivedMessage, hydrateArchivedMessageSecret, reconcileArchivedKey,
         acknowledgementTimestamps, alternateJid, messageArchiveStateFromStatus, mergeMessageArchiveState,
         messageUpdateIdentity, inboundEventReplayKey, inboundReplayKey, getAggregateVotesInPollMessage, mergeNewsletterAckKey, createHash, jidNormalizedUser, decryptPollVote,
@@ -361,8 +361,9 @@ async function main() {
       const vote={selectedOptions:[selection]};
       const expected=hidden?undefined:[{name:'A',voters:[pollChat]},{name:'B',voters:[]}];
       const rawVote:any={messageType:'pollUpdateMessage',message:{pollUpdateMessage:{pollCreationMessageKey:parentKey,vote:{selectedOptions:[Buffer.from(selection)]}}}};
-      await ar.service.projectIncomingPollVote({key:voteKey},rawVote);
+      const originalVote = await ar.service.projectIncomingPollVote({key:voteKey},rawVote);
       assert.deepEqual(rawVote.pollUpdates,expected);
+      if(!hidden)assert.deepEqual(originalVote.pollUpdateMessage.vote.selectedOptions,[selection]);
       if(hidden)assert.deepEqual(rawVote.message.pollUpdateMessage.vote.selectedOptions,[selection]);
       const updates=[{pollUpdateMessageKey:voteKey,vote}];
       assert.deepEqual(await ar.service.projectPollAggregate(parentKey,updates),expected);
