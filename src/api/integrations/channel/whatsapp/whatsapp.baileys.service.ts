@@ -121,7 +121,7 @@ import { retryCacheOptions } from '@utils/baileys-retry-cache';
 import { statusKind, statusReadEnabled, validateStatusOptions } from '@utils/baileys-status';
 import { CallOfferDeduplicator, callReplyRecipient } from '@utils/call-event-context';
 import { createJid } from '@utils/createJid';
-import { fetchLatestWaWebVersion } from '@utils/fetchLatestWaWebVersion';
+import { fetchConfiguredWaWebVersion } from '@utils/fetchLatestWaWebVersion';
 import {
   dispatchHistoryOnce,
   prepareHistoryImport,
@@ -161,7 +161,6 @@ import { sendTelemetry } from '@utils/sendTelemetry';
 import useMultiFileAuthStatePrisma from '@utils/use-multi-file-auth-state-prisma';
 import { AuthStateProvider } from '@utils/use-multi-file-auth-state-provider-files';
 import { useMultiFileAuthStateRedisDb } from '@utils/use-multi-file-auth-state-redis-db';
-import { resolveWaWebVersion } from '@utils/wa-web-version';
 import {
   AuthoritativeLidRegistry,
   normalizeGroupJoinRequestIdentity,
@@ -185,7 +184,6 @@ import makeWASocket, {
   delay,
   DisconnectReason,
   downloadMediaMessage,
-  fetchLatestWaWebVersion as fetchNativeWaWebVersion,
   generateMessageIDV2,
   generateWAMessageFromContent,
   getAggregateVotesInPollMessage,
@@ -851,16 +849,9 @@ export class BaileysStartupService extends ChannelStartupService {
     }
 
     // Retain the rollback baseline default until live pairing/reconnect acceptance.
-    const baileysVersion =
-      process.env.EVOLUTION_WA_VERSION_MONOTONIC === 'true'
-        ? await resolveWaWebVersion({
-            cachePath:
-              process.env.EVOLUTION_WA_VERSION_CACHE_PATH || join(process.cwd(), 'instances', 'wa-web-version.json'),
-            fetchVersion: ({ signal }) => fetchNativeWaWebVersion({ signal }),
-          })
-        : await fetchLatestWaWebVersion({ timeout: 6000 });
+    const baileysVersion = await fetchConfiguredWaWebVersion({ timeout: 6000 });
     const version = baileysVersion.version;
-    const log = `Baileys version: ${version.join('.')}`;
+    const log = `Baileys version: ${version.join('.')}${'source' in baileysVersion ? ` (${baileysVersion.source})` : ''}`;
 
     this.logger.info(log);
 

@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { createWaVersionResolver, WA_WEB_VERSION_FALLBACK } from '../src/utils/wa-web-version.ts';
+import { configuredWaVersionOptions, createWaVersionResolver, WA_WEB_VERSION_FALLBACK } from '../src/utils/wa-web-version.ts';
 
 const newer = (n: number) => [2, 3000, WA_WEB_VERSION_FALLBACK[2] + n];
 const good = (n: number) => async () => ({ version: newer(n), isLatest: true });
@@ -108,3 +108,16 @@ test('a stale disk revision below the fallback is not reported as the selected c
   assert.deepEqual(result.version, WA_WEB_VERSION_FALLBACK);
   assert.equal(result.source, 'fallback');
 }));
+
+test('shared configuration preserves legacy default and honors persisted path/offline opt-in', () => {
+  const cwd = join(tmpdir(), 'evolution-fixture');
+  assert.equal(configuredWaVersionOptions({}, cwd), undefined);
+  assert.equal(configuredWaVersionOptions({ EVOLUTION_WA_VERSION_OFFLINE: 'true' }, cwd), undefined);
+  assert.deepEqual(configuredWaVersionOptions({ EVOLUTION_WA_VERSION_MONOTONIC: 'true' }, cwd), {
+    cachePath: join(cwd, 'instances', 'wa-web-version.json'), skipFetch: false,
+  });
+  const explicit = join(cwd, 'operator-cache.json');
+  assert.deepEqual(configuredWaVersionOptions({ EVOLUTION_WA_VERSION_MONOTONIC: 'true', EVOLUTION_WA_VERSION_CACHE_PATH: explicit, EVOLUTION_WA_VERSION_OFFLINE: 'true' }, cwd), {
+    cachePath: explicit, skipFetch: true,
+  });
+});

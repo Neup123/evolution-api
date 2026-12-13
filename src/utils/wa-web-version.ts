@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 
 export type WaVersion = [number, number, number];
 type FetchResult = { version: unknown; isLatest: boolean; error?: unknown };
@@ -157,3 +157,15 @@ export function createWaVersionResolver() {
 }
 
 export const resolveWaWebVersion = createWaVersionResolver();
+
+/** Shared configuration for the socket and the public version report. Legacy mode remains the default. */
+export function configuredWaVersionOptions(
+  env: Record<string, string | undefined> = process.env,
+  cwd = process.cwd(),
+): Pick<ResolveOptions, 'cachePath' | 'skipFetch'> | undefined {
+  if (env.EVOLUTION_WA_VERSION_MONOTONIC !== 'true') return undefined;
+  return {
+    cachePath: env.EVOLUTION_WA_VERSION_CACHE_PATH || join(cwd, 'instances', 'wa-web-version.json'),
+    skipFetch: env.EVOLUTION_WA_VERSION_OFFLINE === 'true',
+  };
+}

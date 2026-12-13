@@ -8,7 +8,7 @@ import { StorageRouter } from '@api/integrations/storage/storage.router';
 import { ArchiveRouter } from '@api/routes/archive.router';
 import { waMonitor } from '@api/server.module';
 import { configService, Database, Facebook } from '@config/env.config';
-import { fetchLatestWaWebVersion } from '@utils/fetchLatestWaWebVersion';
+import { fetchConfiguredWaWebVersion } from '@utils/fetchLatestWaWebVersion';
 import { metricsPeerAllowed } from '@utils/metrics-peer-allowed';
 import { NextFunction, Request, Response, Router } from 'express';
 import fs from 'fs';
@@ -240,7 +240,7 @@ router
       swagger: `${req.protocol}://${req.get('host')}/docs`,
       webhookDocumentation: `${req.protocol}://${req.get('host')}/webhooks/docs`,
       documentation: 'https://github.com/Neup123/evolution-api/tree/main/docs',
-      whatsappWebVersion: (await fetchLatestWaWebVersion({})).version.join('.'),
+      whatsappWebVersion: (await fetchConfiguredWaWebVersion()).version.join('.'),
     });
   })
   .post('/verify-creds', authGuard['apikey'], async (req, res) => {

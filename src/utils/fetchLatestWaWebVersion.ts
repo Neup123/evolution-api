@@ -1,5 +1,7 @@
 import axios, { AxiosRequestConfig } from 'axios';
-import { fetchLatestBaileysVersion, WAVersion } from 'baileys';
+import { fetchLatestBaileysVersion, fetchLatestWaWebVersion as fetchNativeWaWebVersion, WAVersion } from 'baileys';
+
+import { configuredWaVersionOptions, resolveWaWebVersion } from './wa-web-version';
 
 export const fetchLatestWaWebVersion = async (options: AxiosRequestConfig<{}>) => {
   try {
@@ -34,4 +36,12 @@ export const fetchLatestWaWebVersion = async (options: AxiosRequestConfig<{}>) =
       error,
     };
   }
+};
+
+/** Use the same process-wide resolver for status reporting and socket construction. */
+export const fetchConfiguredWaWebVersion = (options: AxiosRequestConfig<{}> = {}) => {
+  const configured = configuredWaVersionOptions();
+  return configured
+    ? resolveWaWebVersion({ ...configured, fetchVersion: ({ signal }) => fetchNativeWaWebVersion({ signal }) })
+    : fetchLatestWaWebVersion(options);
 };

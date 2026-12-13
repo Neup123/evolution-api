@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomBytes, createHash } from 'node:crypto';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 assert(process.argv.includes('--disposable'), 'Disposable local image and databases only');
@@ -27,8 +27,15 @@ const env = {
   TELEMETRY_ENABLED: 'false', SENTRY_DSN: '', ARCHIVE_ENABLED: 'false',
   PROMETHEUS_METRICS: 'true', METRICS_AUTH_REQUIRED: 'true', METRICS_USER: 'fixture', METRICS_PASSWORD: metricsPassword,
   CONFIG_SESSION_PHONE_CLIENT: 'Evolution API', CONFIG_SESSION_PHONE_NAME: 'Chrome',
+  EVOLUTION_WA_VERSION_MONOTONIC: 'true', EVOLUTION_WA_VERSION_OFFLINE: 'true',
   LOG_LEVEL: 'ERROR,WARN,INFO,LOG', LOG_COLOR: 'false', LOG_BAILEYS: 'error',
 };
+// Synthetic cache in the documented default instance path; never overwrite existing state.
+const versionCache = 'instances/wa-web-version.json';
+assert(!existsSync(versionCache), 'Disposable image must not contain a WA version cache');
+const fixtureVersion = [2, 3000, 1046341799];
+mkdirSync('instances', { recursive: true });
+writeFileSync(versionCache, JSON.stringify({ version: fixtureVersion, fetchedAt: Date.now() }), { flag: 'wx', mode: 0o600 });
 const results = [];
 let child, childExited, logs = '';
 function record(name) { results.push(name); console.log('STAGING_CHECK ' + name); }
@@ -75,6 +82,7 @@ const settings = { localReadTtlSeconds: 123, automationSafety: { enabled: true, 
 try {
   await start('192.0.2.1');
   record('production-entrypoint-and-migrations');
+  assert.equal((await json('/', 200)).whatsappWebVersion, fixtureVersion.join('.'));
   const runtime = await json('/docs/runtime-routes.json', 200);
   assert.equal(runtime.length, 206);
   for (const route of ['/call/native/{instanceName}', '/call/nativeReceive/{instanceName}']) assert(runtime.some(r => r.path === route && r.method === 'post'));
@@ -111,6 +119,9 @@ try {
   record('actual-api-settings-create');
   await stop();
   await start('127.0.0.1');
+  assert.equal((await json('/', 200)).whatsappWebVersion, fixtureVersion.join('.'));
+  assert.deepEqual(JSON.parse(readFileSync(versionCache, 'utf8')).version, fixtureVersion);
+  record('actual-http-offline-wa-version-persisted-restart');
   await request('/metrics', 401);
   const metrics = await (await request('/metrics', 200, { headers: metricsHeader })).text();
   assert.match(metrics, /evolution_instances_total 0/);
@@ -180,4 +191,4 @@ try {
   console.error(redact(String(error.stack || error)));
   console.error(redact(logs));
   process.exitCode = 1;
-} finally { await stop(); }
+} finally { await stop(); rmSync(versionCache, { force: true }); }
