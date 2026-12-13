@@ -54,3 +54,45 @@ test('Socket.IO actual WebSocket transport retains event and acknowledgement con
   assert.equal(socket.io.engine.transport.name, 'websocket');
   assert.deepEqual(await socket.timeout(5000).emitWithAck('fixture', { count: 0 }), { received: { count: 0 } });
 });
+
+
+// Exercise the installed versions through the same options and static translation files as src/utils/i18n.ts.
+test('i18next retains bundled translation and fallback behavior', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const { createInstance } = require('i18next');
+  const languages = ['en', 'pt-BR', 'es'];
+  const resources = {};
+  for (const language of languages) {
+    resources[language] = { translation: JSON.parse(await readFile(new URL('../src/utils/translations/' + language + '.json', import.meta.url), 'utf8')) };
+  }
+  const leaves = (object, prefix = '') => Object.entries(object).flatMap(([key, value]) =>
+    typeof value === 'string' ? [prefix + key] : value && typeof value === 'object' ? leaves(value, prefix + key + '.') : []);
+  for (const lng of languages) {
+    const i18n = createInstance();
+    await i18n.init({ resources: structuredClone(resources), fallbackLng: 'en', lng, debug: false, interpolation: { escapeValue: false } });
+    for (const key of leaves(resources[lng].translation)) {
+      const expected = key.split('.').reduce((value, part) => value[part], resources[lng].translation);
+      assert.equal(i18n.t(key), expected, lng + ':' + key);
+    }
+    assert.equal(i18n.t('nonexistent.fixture.key'), 'nonexistent.fixture.key');
+  }
+  const i18n = createInstance();
+  await i18n.init({ resources: { en: { translation: { fallback: 'English {{name}}' } }, es: { translation: {} } }, lng: 'es', fallbackLng: 'en', interpolation: { escapeValue: false } });
+  assert.equal(i18n.t('fallback', { name: '<fixture>' }), 'English <fixture>');
+});
+
+test('node-cron retains the Chatwoot half-hour schedule and stop lifecycle', async (t) => {
+  const cron = require('node-cron');
+  assert.equal(cron.validate('0,30 * * * *'), true);
+  let executions = 0;
+  const task = cron.schedule('0,30 * * * *', async () => { executions++; });
+  t.after(() => task.destroy());
+  await task.start();
+  const next = task.getNextRun();
+  assert.ok(next instanceof Date);
+  assert.ok([0, 30].includes(next.getMinutes()));
+  await task.execute();
+  assert.equal(executions, 1);
+  await task.stop();
+  assert.equal(task.getStatus(), 'stopped');
+});
