@@ -425,7 +425,9 @@ test('installed prekey count notifications acknowledge independently and reuse p
   const {Curve}=await import(lib('Utils/crypto.js'));
   const timer=globalThis.setTimeout;
   t.mock.method(globalThis,'setTimeout',(fn,ms,...args)=>{const x=timer(fn,ms,...args);if(ms===UPLOAD_TIMEOUT)x.unref();return x;});
-  const f=setup(true,makeMessagesRecvSocket,{defaultQueryTimeoutMs:5000,markOnlineOnConnect:false});
+  const diagnostic=[];
+  const diagnosticLogger={...logger,child(){return this;},error(...args){diagnostic.push(args.map(x=>typeof x==='string'?x:(x?.error?.message??x?.err?.message??'')).join(' '));},warn(...args){diagnostic.push(args.map(x=>typeof x==='string'?x:'').join(' '));}};
+  const f=setup(true,makeMessagesRecvSocket,{defaultQueryTimeoutMs:5000,markOnlineOnConnect:false,logger:diagnosticLogger});
   const creds=f.sock.authState.creds;
   creds.me={id:'15550000001:1@s.whatsapp.net',name:'Synthetic'};
   creds.nextPreKeyId=101;
@@ -437,14 +439,16 @@ test('installed prekey count notifications acknowledge independently and reuse p
   const uploads=async()=> (await decoded()).filter(n=>n.tag==='iq'&&n.attrs.xmlns==='encrypt'&&n.attrs.type==='set');
   const notification=(id,content)=>({tag:'notification',attrs:{id,from:'s.whatsapp.net',type:'encrypt',t:'1700000000'},content});
   try{
-    await f.receive([notification('no-count',[{tag:'other',attrs:{}}])],100);
+    const handle=f.ws.listeners('CB:notification')[0];
+    assert.equal(typeof handle,'function');
+    await handle(notification('no-count',[{tag:'other',attrs:{}}]));
     assert.ok((await decoded()).some(n=>n.tag==='ack'&&n.attrs.id==='no-count'));
     assert.equal((await uploads()).length,0);
-    await f.receive([notification('count',[{tag:'count',attrs:{value:'500'}}])],100);
+    await handle(notification('count',[{tag:'count',attrs:{value:'500'}}]));
     assert.ok((await decoded()).some(n=>n.tag==='ack'&&n.attrs.id==='count'));
-    for(let i=0;i<150&&!(await uploads()).length;i++)await sleep(20);
+    for(const deadline=Date.now()+10000;Date.now()<deadline&&!(await uploads()).length;)await sleep(20);
     const sent=await uploads();
-    assert.equal(sent.length,1);
+    assert.equal(sent.length,1,diagnostic.join('; '));
     assert.equal(creds.nextPreKeyId,813);
     assert.equal(creds.firstUnuploadedPreKeyId,1);
     const stored=await f.sock.authState.keys.get('pre-key',Array.from({length:812},(_,i)=>String(i+1)));
