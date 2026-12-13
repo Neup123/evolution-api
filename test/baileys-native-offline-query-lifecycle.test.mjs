@@ -397,3 +397,24 @@ test('installed group admin revoke emits original archived author instead of rev
   assert.equal(updates[0].update.message,null);
   assert.deepEqual(forgotten,[updates[0].key]);
 });
+
+
+test('installed group member-label protocol events preserve aliases and explicit removal', async () => {
+  const {default:processMessage} = await import(lib('Utils/process-message.js'));
+  const {proto}=await import('protococktail');
+  const {EventEmitter}=await import('node:events');
+  const ev=new EventEmitter();
+  const updates=[];
+  ev.on('group.member-tag.update', update=>updates.push(update));
+  const groupId='100@g.us', participant='111@lid', participantAlt='15550000001@s.whatsapp.net';
+  const creds={...initAuthCreds(),me:{id:'15550000009@s.whatsapp.net',lid:'999@lid',name:'Synthetic'}};
+  const context={shouldProcessHistoryMsg:false,ev,creds,keyStore:{},signalRepository:{lidMapping:{}},logger,options:{},getMessage:async()=>undefined};
+  for (const [index,memberLabel] of [{label:'Fixture',labelTimestamp:1700000000},{label:'',labelTimestamp:1700000001},{labelTimestamp:1700000002},undefined].entries()) {
+    await processMessage({
+      key:{id:'member-label-'+index,remoteJid:groupId,participant,participantAlt,fromMe:false},
+      messageTimestamp:1700000000+index,
+      message:{protocolMessage:{type:proto.Message.ProtocolMessage.Type.GROUP_MEMBER_LABEL_CHANGE,memberLabel}},
+    },context);
+  }
+  assert.deepEqual(updates, ['Fixture','',''].map((label,index)=>({groupId,label,participant,participantAlt,messageTimestamp:1700000000+index})));
+});
