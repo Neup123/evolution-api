@@ -740,7 +740,7 @@ export class BaileysStartupService extends ChannelStartupService {
     if (connection === 'open') {
       const openSocket = this.client;
       if (this.nativeLifecycleEnabled()) this.instance.qrcode = { count: 0 };
-      this.startOutboundQueueWorker();
+      else this.startOutboundQueueWorker();
       this.instance.wuid = this.client.user.id.replace(/:\d+/, '');
       try {
         const profilePic = await this.profilePicture(this.instance.wuid);
@@ -754,6 +754,7 @@ export class BaileysStartupService extends ChannelStartupService {
         (openSocket !== this.client || this.endSession || this.nativeStopping || openSocket.getStatus() !== 'open')
       )
         return;
+      if (this.nativeLifecycleEnabled()) this.startOutboundQueueWorker();
       const formattedWuid = this.instance.wuid.split('@')[0].padEnd(30, ' ');
       const formattedName = this.instance.name;
       this.logger.info(
@@ -2033,7 +2034,8 @@ export class BaileysStartupService extends ChannelStartupService {
           const deleted = update.message === null && update.status === undefined;
           const contentUpdate = Boolean(edited || update.pollUpdates || update.eventResponses || update.message);
           const resolvedStatus = deleted ? 'DELETED' : edited ? 'EDITED' : (status[update.status] ?? 'SERVER_ACK');
-          const newsletterAck = resolvedStatus === 'SERVER_ACK' ? mergeNewsletterAckKey(canonical, update.key) : undefined;
+          const newsletterAck =
+            resolvedStatus === 'SERVER_ACK' ? mergeNewsletterAckKey(canonical, update.key) : undefined;
           const replayKey = inboundEventReplayKey(
             canonical,
             'message-update',
@@ -3505,17 +3507,18 @@ export class BaileysStartupService extends ChannelStartupService {
     } catch (error) {
       // A channel publication waits for the real ACK. A timeout or lost
       // connection can follow a successful wire dispatch; never replay it.
-      if (newsletter && [408, 428].includes(error?.output?.statusCode)) error = new DeliveryUnknownError();
+      const failure =
+        newsletter && [408, 428].includes(error?.output?.statusCode) ? new DeliveryUnknownError() : error;
       if (!delivered) {
         try {
-          if (error instanceof DeliveryUnknownError)
+          if (failure instanceof DeliveryUnknownError)
             await this.outboundSafety.uncertain(this.instanceId, safety.auditId);
-          else await this.outboundSafety.failed(this.instanceId, safety.auditId, error?.message ?? error?.toString());
+          else await this.outboundSafety.failed(this.instanceId, safety.auditId, failure?.message ?? failure?.toString());
         } catch (auditError) {
           this.logger.warn(['Could not update failed raw Baileys delivery audit', auditError?.message]);
         }
       }
-      throw error;
+      throw failure;
     }
   }
 
