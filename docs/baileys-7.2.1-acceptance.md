@@ -62,3 +62,21 @@ Exact source `696fb0e86a52262138a16d15de48aad22917cb8a`, same 7.2.1 lock, Node 2
 ## Remaining promotion blockers
 
 The isolated candidate passed both provider gates, baseline migration/restore rehearsal, Alpine HTTP and n8n CLI fixture gates. Historical "remaining" bullets above describe earlier checkpoints. No connected WhatsApp account was used, no live-read audit, real account auth rollback, live product read/creation/community behavior, full browser-to-API UI or registry digest verification. Upstream product writes remain unsupported/time out. The production-only audit remains nonzero, and eight advisory IDs across three root dependencies require compatible remediation or explicit documented acceptance. Optional audio-decode 3/4 alternate-artifact validation and several detailed live/feature-level checks remain open; current 2.2.3 pin passed. No merge or production rollout authorized. Do not close acceptance tickets solely because the broad isolated gates passed.
+
+## Operator acceptance checklist (not executed)
+
+Before live acceptance, obtain explicit permission for a named disposable WhatsApp account, designated test peers/groups/channel, isolated database and storage, and the exact candidate image digest. Never reuse live production auth or connect the same account to two sockets concurrently. Keep feature opt-ins off except the single feature under test. Record expected vs observed results with synthetic identifiers and redact tokens and message content.
+
+| Gate | Pass criterion | Related issues |
+| --- | --- | --- |
+| Pairing and restart | First pairing only on disposable account; persisted auth survives restart without another QR; no concurrent socket or repeated reconnect storm. | #63, #88 |
+| Private and group message identity | Inbound/outbound, original PN/LID/participant/fromMe, retry/recovered edits/reactions, receipt states, delete accepted vs confirmed on peer; unknown result not blindly retried. | #22, #73, #120 |
+| Offline delivery | Queue controlled offline traffic, then reconnect; verify one archive event per original key, bounded retries and status ACK without stalled backlog; no assumed delivery from preview count. | #62, #77, #124 |
+| Media and polls | Upload/recover synthetic media, linked HD/album/image poll, sound sticker and thumbnails; confirm client rendering and parent identity, hidden voter projections and archive retention policy. | #81, #121, #124 |
+| Business and group metadata | Own/authorized peer catalog, pagination/collections and error response, original participant identity and community approval; do not retry unsupported product mutations. | #122, #123 |
+| Newsletter | Dedicated test channel; create without picture, observe accepted result, media thumbnail and webhook, no duplicate creation on unknown result. | #125 |
+| Consumers and UI | Run actual live-read audit and selected n8n workflows against isolated instance; validate browser-to-API UI behavior and human identity display with controlled fixtures. | #39, #85, #88 |
+| Rollback | Stop candidate, restore pre-upgrade disposable DB and auth snapshot to matching old image, verify reconnect and archive; record digest and rollback reconciliation. | #63, #88 |
+| Security and release | Resolve or explicitly accept each residual advisory, confirm provenance and digest, verify test account isolation, and document operator approval before any merge or production rollout. | #67, #118, #119 |
+
+Stop immediately for an unexpected recipient, cross-instance data, duplicate send, unplanned QR/reconnect, auth corruption, leaked secret, or ambiguous state-changing operation. Record failure; do not rerun mutations blindly. Broad isolated test success is not a substitute for this checklist. #86 still requires an authorized recurring/manual workflow dispatch; prior dry-run and connector-created review issues are not evidence of live writer permissions.
