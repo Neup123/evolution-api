@@ -426,7 +426,7 @@ test('installed prekey count notifications acknowledge independently and reuse p
   const timer=globalThis.setTimeout;
   t.mock.method(globalThis,'setTimeout',(fn,ms,...args)=>{const x=timer(fn,ms,...args);if(ms===UPLOAD_TIMEOUT)x.unref();return x;});
   const diagnostic=[];
-  const diagnosticLogger={...logger,child(){return this;},error(...args){diagnostic.push(args.map(x=>typeof x==='string'?x:(x?.error?.message??x?.err?.message??'')).join(' '));},warn(...args){diagnostic.push(args.map(x=>typeof x==='string'?x:'').join(' '));}};
+  const diagnosticLogger={...logger,child(){return this;},debug(...args){diagnostic.push(args.filter(x=>typeof x==='string').join(' '));},info(...args){diagnostic.push(args.filter(x=>typeof x==='string').join(' '));},error(...args){diagnostic.push(args.map(x=>typeof x==='string'?x:(x?.error?.message??x?.err?.message??'')).join(' '));},warn(...args){diagnostic.push(args.map(x=>typeof x==='string'?x:'').join(' '));}};
   const f=setup(true,makeMessagesRecvSocket,{defaultQueryTimeoutMs:5000,markOnlineOnConnect:false,logger:diagnosticLogger});
   const creds=f.sock.authState.creds;
   creds.me={id:'15550000001:1@s.whatsapp.net',name:'Synthetic'};
@@ -444,7 +444,7 @@ test('installed prekey count notifications acknowledge independently and reuse p
     await handle(notification('no-count',[{tag:'other',attrs:{}}]));
     assert.ok((await decoded()).some(n=>n.tag==='ack'&&n.attrs.id==='no-count'));
     assert.equal((await uploads()).length,0);
-    await handle(notification('count',[{tag:'count',attrs:{value:'500'}}]));
+    await handle(notification('count',[{tag:'count',attrs:{value:'3'}}]));
     assert.ok((await decoded()).some(n=>n.tag==='ack'&&n.attrs.id==='count'));
     for(const deadline=Date.now()+10000;Date.now()<deadline&&!(await uploads()).length;)await sleep(20);
     const sent=await uploads();
@@ -475,4 +475,81 @@ test('installed retry cache enforces configured capacity, TTL and explicit revok
     await sleep(1100);
     assert.equal(m.getRecentMessage('123@lid','id-15'),undefined);
   }finally{m.clear();}
+});
+
+
+// Adapted from upstream v7.2.0 companion-reg-refresh and pairing-code
+// tests. Synthetic transport only; never output QR data or pairing codes.
+test('installed native QR refresh rotates the secret without spending another ref and ignores registered sessions',async()=>{
+  const f=setup(true,makeMessagesRecvSocket,{markOnlineOnConnect:false});
+  const creds=f.sock.authState.creds;
+  const qrs=[],changes=[];
+  f.sock.ev.on('connection.update',({qr})=>{if(qr)qrs.push(qr);});
+  f.sock.ev.on('creds.update',u=>{if(u.advSecretKey)changes.push(u.advSecretKey);});
+  const refresh=child=>({tag:'notification',attrs:{id:'refresh-'+child,from:'s.whatsapp.net',type:'companion_reg_refresh',t:'1700000000'},content:[{tag:child,attrs:{}}]});
+  const parse=qr=>qr.split('#')[1].split(',');
+  try {
+    await f.receive([{tag:'iq',attrs:{id:'pair-1',from:'s.whatsapp.net',type:'set'},content:[{tag:'pair-device',attrs:{},content:['ref-1','ref-2'].map(ref=>({tag:'ref',attrs:{},content:Buffer.from(ref)}))}]}],100);
+    assert.equal(qrs.length,1);
+    for(const child of ['companion_reg_refresh','pair-device-rotate-qr']){
+      const previous=creds.advSecretKey;
+      await f.receive([refresh(child)],100);
+      assert.notEqual(creds.advSecretKey,previous);
+      assert.equal(Buffer.from(creds.advSecretKey,'base64').length,32);
+      assert.equal(parse(qrs.at(-1))[0],'ref-1');
+      assert.ok(parse(qrs.at(-1))[3]===creds.advSecretKey);
+      assert.ok(changes.at(-1)===creds.advSecretKey);
+    }
+    assert.equal(qrs.length,3);
+    const stable=creds.advSecretKey;
+    await f.receive([refresh('malformed')],100);
+    assert.ok(creds.advSecretKey===stable);
+    creds.me={id:'15550000001@s.whatsapp.net',name:'Synthetic'};
+    creds.registered=true;
+    await f.receive([refresh('companion_reg_refresh')],100);
+    assert.ok(creds.advSecretKey===stable);
+    assert.equal(qrs.length,3);
+  } finally {await f.sock.end(undefined);}
+});
+
+test('installed native pairing code waits for companion hello result and restores provisional credentials on refusal',async()=>{
+  const f=setup(true,makeSocket,{defaultQueryTimeoutMs:3000});
+  const creds=f.sock.authState.creds;
+  const pendingRequest=async()=>{
+    for(const deadline=Date.now()+2500;Date.now()<deadline;){
+      for(const b of f.ws.sent.slice().reverse()){
+        try{const n=await decodeBinaryNode(b);if(n.tag==='iq'&&n.content?.[0]?.tag==='link_code_companion_reg'&&n.content[0].attrs.stage==='companion_hello')return n;}catch{}
+      }
+      await sleep(20);
+    }
+    throw Error('Synthetic companion hello not sent');
+  };
+  try{
+    const pending=f.sock.requestPairingCode('15550000001','ABCD1234');
+    const refused=assert.rejects(pending);
+    const request=await pendingRequest();
+    await f.receive([{tag:'iq',attrs:{id:request.attrs.id,from:'s.whatsapp.net',type:'error'},content:[{tag:'error',attrs:{code:'400',text:'bad-request'}}]}],50);
+    await refused;
+    assert.equal(creds.me,undefined);
+    assert.equal(creds.pairingCode,undefined);
+    f.ws.sent.length=0;
+    const accepted=f.sock.requestPairingCode('15550000001','ABCD1234');
+    const next=await pendingRequest();
+    await f.receive([{tag:'iq',attrs:{id:next.attrs.id,from:'s.whatsapp.net',type:'result'},content:[{tag:'link_code_companion_reg',attrs:{stage:'companion_hello'},content:[{tag:'link_code_pairing_ref',attrs:{},content:Buffer.from('fixture-ref')}]}]}],50);
+    assert.ok(await accepted==='ABCD1234');
+    assert.equal(creds.me?.id,'15550000001@s.whatsapp.net');
+  }finally{await f.sock.end(undefined);}
+});
+
+test('installed malformed companion identity notification is acked without mutating auth',async()=>{
+  const f=setup(true,makeMessagesRecvSocket,{markOnlineOnConnect:false});
+  try{
+    const creds=f.sock.authState.creds;
+    const snapshot=JSON.stringify(creds);
+    await f.receive([{tag:'notification',attrs:{id:'missing-primary',from:'s.whatsapp.net',type:'link_code_companion_reg',t:'1700000000'},content:[{tag:'link_code_companion_reg',attrs:{},content:[{tag:'link_code_pairing_ref',attrs:{},content:Buffer.from('fixture')}]}]}],100);
+    assert.ok(JSON.stringify(creds)===snapshot);
+    let ack=false;
+    for(const b of f.ws.sent){try{const n=await decodeBinaryNode(b);if(n.tag==='ack'&&n.attrs.id==='missing-primary')ack=true;}catch{}}
+    assert.equal(ack,true);
+  }finally{await f.sock.end(undefined);}
 });
