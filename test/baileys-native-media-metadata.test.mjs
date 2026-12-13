@@ -9,8 +9,8 @@ import { Readable } from 'node:stream';
 import { proto } from 'protococktail';
 import sharp from 'sharp';
 import { oggFile, opusHead, vorbisIdentification, flacFile, mp3XingFrame, mp3Frame,
-  adtsFrame, amrNbFile, amrWbFile, wavFile, wavFmt, riffChunk } from './helpers/baileys-721-audio.ts';
-import { ftyp, mp4Box, mvhd, mdhd, soundTrak, mehd, trex, moof, trak, tkhd, ROTATE_90_MATRIX } from './helpers/baileys-721-mp4.ts';
+  adtsFrame, amrNbFile, amrWbFile, wavFile, wavFmt, riffChunk } from './helpers/baileys-721-audio.mts';
+import { ftyp, mp4Box, mvhd, mdhd, soundTrak, mehd, trex, moof, trak, tkhd, ROTATE_90_MATRIX } from './helpers/baileys-721-mp4.mts';
 
 // Fixture generators are from the upstream 7.2.1 tests (MIT); production
 // functions below are loaded exclusively from the installed npm release.
