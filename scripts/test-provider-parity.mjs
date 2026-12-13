@@ -97,6 +97,7 @@ for (const [provider, uri] of Object.entries(providers)) {
     step('lint', 'npm', ['run','lint:check'], e);
   }
 }
+step('fixture-mysql-migration-history', process.execPath, ['--test','test/check-mysql-migration-history.test.mjs','test/prepare-mysql-migration-tree.test.mjs','test/deploy-database.test.mjs']);
 step('fixture-native-security', process.execPath, ['--test','test/baileys-security-native.test.mjs']);
 step('fixture-thumbnail-argv', process.execPath, ['--experimental-test-module-mocks','--test','test/baileys-thumbnail-argv.test.mjs']);
 console.log('PROVIDER_GATE_RESULT ' + JSON.stringify({ sha, results, mysqlOnly, postgresOnly, loopback, excluded: ['live WhatsApp account','live-read API audit','production image'], releaseApproved: false }));
