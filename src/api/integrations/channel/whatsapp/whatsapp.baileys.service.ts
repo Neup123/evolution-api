@@ -1250,40 +1250,64 @@ export class BaileysStartupService extends ChannelStartupService {
       });
     }
 
-    const existing = await this.prismaRepository.message.findUnique({
-      where: { instanceId_waMessageId: { instanceId: this.instanceId, waMessageId } },
-    });
-    const archivedKey = existing ? reconcileArchivedKey(existing, messageRaw.key) : messageRaw.key;
-    if (!archivedKey) throw new Error('Conflicting archived message identity');
-    const remoteJid = archivedKey.remoteJid ?? observedRemoteJid;
-    const remoteJidAlt = archivedKey.remoteJidAlt ?? observedRemoteJidAlt;
-    const archiveState = mergeMessageArchiveState(existing?.archiveState, incomingState);
-    const incomingTimestamps = acknowledgementTimestamps(incomingState);
-    const key = {
-      ...archivedKey,
-      ...(remoteJid ? { remoteJid } : {}),
-      ...(remoteJidAlt ? { remoteJidAlt } : {}),
-    };
-    const commonData = {
-      ...messageRaw,
-      key,
-      status: !existing || archiveState === incomingState ? messageRaw.status : existing.status,
-      waMessageId,
-      remoteJid,
-      remoteJidAlt,
-      archiveState,
-      ...incomingTimestamps,
-      serverAcceptedAt: existing?.serverAcceptedAt ?? incomingTimestamps.serverAcceptedAt,
-      deliveredAt: existing?.deliveredAt ?? incomingTimestamps.deliveredAt,
-      readAt: existing?.readAt ?? incomingTimestamps.readAt,
-    };
+    const where = { instanceId_waMessageId: { instanceId: this.instanceId, waMessageId } };
+    // Do not upsert an unseen ID blindly: another observation can create the
+    // canonical row between lookup and write. Re-read on a unique collision.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const existing = await this.prismaRepository.message.findUnique({ where });
+      const archivedKey = existing ? reconcileArchivedKey(existing, messageRaw.key) : messageRaw.key;
+      if (!archivedKey) throw new Error('Conflicting archived message identity');
+      const remoteJid = archivedKey.remoteJid ?? observedRemoteJid;
+      const remoteJidAlt = archivedKey.remoteJidAlt;
+      const archiveState = mergeMessageArchiveState(existing?.archiveState, incomingState);
+      const incomingTimestamps = acknowledgementTimestamps(incomingState);
+      const key = {
+        ...archivedKey,
+        ...(remoteJid ? { remoteJid } : {}),
+        ...(remoteJidAlt ? { remoteJidAlt } : {}),
+      };
+      const commonData = {
+        ...messageRaw,
+        key,
+        status: !existing || archiveState === incomingState ? messageRaw.status : existing.status,
+        waMessageId,
+        remoteJid,
+        remoteJidAlt,
+        archiveState,
+        ...incomingTimestamps,
+        serverAcceptedAt: existing?.serverAcceptedAt ?? incomingTimestamps.serverAcceptedAt,
+        deliveredAt: existing?.deliveredAt ?? incomingTimestamps.deliveredAt,
+        readAt: existing?.readAt ?? incomingTimestamps.readAt,
+      };
 
-    const { messageTimestamp: originalSendTimestamp, ...updateData } = commonData;
-    return this.prismaRepository.message.upsert({
-      where: { instanceId_waMessageId: { instanceId: this.instanceId, waMessageId } },
-      create: { ...updateData, messageTimestamp: originalSendTimestamp, archiveOrigin },
-      update: updateData,
-    });
+      const { messageTimestamp: originalSendTimestamp, ...updateData } = commonData;
+      if (!existing) {
+        try {
+          return await this.prismaRepository.message.create({
+            data: { ...updateData, messageTimestamp: originalSendTimestamp, archiveOrigin },
+          });
+        } catch (error) {
+          if (error?.code !== 'P2002') throw error;
+          continue;
+        }
+      }
+      // Preserve stronger receipt state if it changed while processing.
+      const changed = await this.prismaRepository.message.updateMany({
+        where: {
+          id: existing.id,
+          instanceId: this.instanceId,
+          archiveState: existing.archiveState,
+          status: existing.status,
+          serverAcceptedAt: existing.serverAcceptedAt,
+          deliveredAt: existing.deliveredAt,
+          readAt: existing.readAt,
+          playedAt: existing.playedAt,
+        },
+        data: updateData,
+      });
+      if (changed.count) return this.prismaRepository.message.findUniqueOrThrow({ where });
+    }
+    throw new Error('Archived message changed concurrently');
   }
 
   private readonly messageHandle = {
