@@ -1,0 +1,42 @@
+{
+  "deployment": "crwx81edckgahtbpzxgt7wyd",
+  "lockSha256": "f99b0fc7f899876422aaad8d2894a1029d06f43a134ef8f92a9a92134b8dc277",
+  "lockGitBlob": "915d93f68612d7142f6baa9fc7677d0511918770",
+  "lockCommit": "6a5f8f80a19e8c87713a5860194ab34ebb930604",
+  "package": "link-preview-js",
+  "version": "4.0.4",
+  "queueLintExit": 0,
+  "baselinePreviewTests": {
+    "passed": 3,
+    "failed": 0
+  },
+  "candidatePreviewTests": {
+    "passed": 3,
+    "failed": 0
+  },
+  "productionAudit": {
+    "high": 7,
+    "moderate": 26,
+    "critical": 0,
+    "highPackages": [
+      "@prisma/config",
+      "decode-uri-component",
+      "deepmerge-ts",
+      "effect",
+      "minio",
+      "prisma",
+      "query-string"
+    ]
+  },
+  "previousProductionAudit": {
+    "high": 8,
+    "moderate": 23,
+    "critical": 0
+  },
+  "limitations": [
+    "Synthetic DNS and network responses",
+    "Moderate findings increased by three",
+    "Residual advisories not accepted",
+    "No live account or deployment approval"
+  ]
+}
