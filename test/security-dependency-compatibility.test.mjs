@@ -70,8 +70,13 @@ test('i18next retains bundled translation and fallback behavior', async () => {
   for (const lng of languages) {
     const i18n = createInstance();
     await i18n.init({ resources: structuredClone(resources), fallbackLng: 'en', lng, debug: false, interpolation: { escapeValue: false } });
-    for (const [key, expected] of leaves(resources[lng].translation)) {
-      assert.equal(i18n.t(key), expected, lng + ':' + key);
+    const values = { inboxName: 'Synthetic inbox', state: 'fixture', totalMessagesImported: 3, error: 'Fixture error' };
+    for (const [key, template] of leaves(resources[lng].translation)) {
+      const expected = template.replace(/\{\{(\w+)\}\}/g, (_, name) => {
+        assert.ok(Object.hasOwn(values, name), 'Missing fixture interpolation: ' + name);
+        return String(values[name]);
+      });
+      assert.equal(i18n.t(key, values), expected, lng + ':' + key);
     }
     assert.equal(i18n.t('nonexistent.fixture.key'), 'nonexistent.fixture.key');
   }
