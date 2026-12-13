@@ -383,6 +383,15 @@ async function main() {
       assert.ok(projected);
       assert.deepEqual(projected.payload.pollUpdates,expected);
     }
+    const statusKey={id:'status-classification-fixture',remoteJid:'120363000000000001@g.us',fromMe:false,participant:'333@lid'};
+    const statusRow=await ar.service.persistArchivedMessage({...raw(statusKey,{reactionMessage:{text:'ok'}}),statusKind:'group'},'WHATSAPP_EVENT');
+    await ar.service.persistArchivedMessage(raw(statusKey,{reactionMessage:{text:'ok'}}),'WHATSAPP_EVENT');
+    assert.equal((await repository.message.findUniqueOrThrow({where:{id:statusRow.id}})).statusKind,'group');
+    const beforeChatEvents=ar.events.filter(e=>e.event==='chats.upsert').length;
+    await ar.receive({'messages.update':[{key:statusKey,update:{status:proto.WebMessageInfo.Status.READ}}]});
+    const statusEvent=ar.events.filter(e=>e.event==='messages.update'&&e.payload.keyId===statusKey.id).at(-1);
+    assert.equal(statusEvent?.payload.statusKind,'group');
+    assert.equal(ar.events.filter(e=>e.event==='chats.upsert').length,beforeChatEvents);
     console.log('POLL_V6_PROVIDER_OK '+JSON.stringify({provider:process.env.DATABASE_PROVIDER,visible:true,hiddenDerivedVotersSuppressed:true,instanceIsolation:true}));
     const cacheInvalidations:any[] = [];
     const contactEvents:any[] = [];

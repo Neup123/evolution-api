@@ -5,6 +5,8 @@ on:
   pull_request:
     branches:
       - recovery/v5.5.2-baseline
+      - integration/baileys-clean-v5.5.2
+      - 'fix/baileys-721-*'
     types: [opened, synchronize, reopened]
 
 permissions:
@@ -16,7 +18,7 @@ concurrency:
 
 jobs:
   provider-parity:
-    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'integration/baileys-clean-v5.5.2'
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'integration/baileys-clean-v5.5.2' || startsWith(github.head_ref, 'fix/baileys-721-'))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     container:

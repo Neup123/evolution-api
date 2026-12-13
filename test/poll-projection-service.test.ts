@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { getAggregateVotesInPollMessage, jidNormalizedUser } from 'baileys';
 import { fixtureClass } from './helpers/production-method-fixture';
+import { isArchivedMessageDeleted } from '../src/api/services/message-archive.service';
 
 const path = 'src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts';
 const group = '120363000000000000@g.us';
@@ -18,7 +19,7 @@ function fixture(message: any) {
   const Fixture = fixtureClass(path, 'BaileysStartupService', [
     'pollCreationForProjection', 'isPollVoter', 'pollAuthorCandidates', 'pollChatMatches', 'projectIncomingPollVote', 'projectPollAggregate',
   ], {
-    createHash, getAggregateVotesInPollMessage, jidNormalizedUser,
+    createHash, getAggregateVotesInPollMessage, jidNormalizedUser, isArchivedMessageDeleted,
     hydrateArchivedMessageSecret: (value: any) => value,
     decryptPollVote: () => { decryptions++; throw Error('unexpected decryption'); },
   });
