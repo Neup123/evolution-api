@@ -5209,13 +5209,12 @@ export class BaileysStartupService extends ChannelStartupService {
   }
 
   public async getBase64FromMediaMessage(data: getBase64FromMediaMessageDto, getBuffer = false) {
+    const m = data?.message;
+    if (!m?.key?.id) throw new BadRequestException('Message key is required');
+    const archived = getBuffer ? undefined : ((await this.getMessage(m.key, true, true)) as proto.IWebMessageInfo);
+    if (isArchivedMessageDeleted(archived as any)) throw new BadRequestException('Original message was deleted');
     try {
-      const m = data?.message;
       const convertToMp4 = data?.convertToMp4 ?? false;
-
-      if (!m?.key?.id) throw new BadRequestException('Message key is required');
-      const archived = getBuffer ? undefined : ((await this.getMessage(m.key, true, true)) as proto.IWebMessageInfo);
-      if (isArchivedMessageDeleted(archived as any)) throw new BadRequestException('Original message was deleted');
       const trusted = Boolean(getBuffer && m.message) || Boolean(archived);
       // Raw client payloads may still be downloaded but cannot request a peer reupload.
       const source = archived ?? (m.message ? m : undefined);
