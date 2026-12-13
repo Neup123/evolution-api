@@ -1640,106 +1640,7 @@ export class BaileysStartupService extends ChannelStartupService {
 
             const messageRaw = this.prepareMessage(received);
 
-            if (messageRaw.messageType === 'pollUpdateMessage') {
-              const pollCreationKey = messageRaw.message.pollUpdateMessage.pollCreationMessageKey;
-              const pollMessage = (await this.getMessage(pollCreationKey, true)) as proto.IWebMessageInfo;
-              const pollMessageSecret = (await this.getMessage(pollCreationKey)) as any;
-
-              if (pollMessage) {
-                const pollOptions =
-                  (pollMessage.message as any).pollCreationMessage?.options ||
-                  (pollMessage.message as any).pollCreationMessageV3?.options ||
-                  [];
-                const pollVote = messageRaw.message.pollUpdateMessage.vote;
-
-                const voterJid = received.key.fromMe
-                  ? this.instance.wuid
-                  : received.key.participant || received.key.remoteJid;
-
-                let pollEncKey = pollMessageSecret?.messageContextInfo?.messageSecret;
-
-                let successfulVoterJid = voterJid;
-
-                if (typeof pollEncKey === 'string') {
-                  pollEncKey = Buffer.from(pollEncKey, 'base64');
-                } else if (pollEncKey?.type === 'Buffer' && Array.isArray(pollEncKey.data)) {
-                  pollEncKey = Buffer.from(pollEncKey.data);
-                }
-
-                if (Buffer.isBuffer(pollEncKey) && pollEncKey.length === 44) {
-                  pollEncKey = Buffer.from(pollEncKey.toString('utf8'), 'base64');
-                }
-
-                if (pollVote.encPayload && pollEncKey) {
-                  const creatorCandidates = [
-                    this.instance.wuid,
-                    this.client.user?.lid,
-                    pollMessage.key.participant,
-                    (pollMessage.key as any).participantAlt,
-                    pollMessage.key.remoteJid,
-                  ];
-
-                  const key = received.key as any;
-                  const voterCandidates = [
-                    this.instance.wuid,
-                    this.client.user?.lid,
-                    key.participant,
-                    key.participantAlt,
-                    key.remoteJidAlt,
-                    key.remoteJid,
-                  ];
-
-                  const uniqueCreators = [
-                    ...new Set(creatorCandidates.filter(Boolean).map((id) => jidNormalizedUser(id))),
-                  ];
-                  const uniqueVoters = [...new Set(voterCandidates.filter(Boolean).map((id) => jidNormalizedUser(id)))];
-
-                  let decryptedVote;
-
-                  for (const creator of uniqueCreators) {
-                    for (const voter of uniqueVoters) {
-                      try {
-                        decryptedVote = decryptPollVote(pollVote, {
-                          pollCreatorJid: creator,
-                          pollMsgId: pollMessage.key.id,
-                          pollEncKey,
-                          voterJid: voter,
-                        } as any);
-                        if (decryptedVote) {
-                          successfulVoterJid = voter;
-                          break;
-                        }
-                      } catch {
-                        // Continue trying
-                      }
-                    }
-                    if (decryptedVote) break;
-                  }
-
-                  if (decryptedVote) {
-                    Object.assign(pollVote, decryptedVote);
-                  }
-                }
-
-                const selectedOptions = pollVote?.selectedOptions || [];
-
-                const selectedOptionNames = pollOptions
-                  .filter((option) => {
-                    const hash = createHash('sha256').update(option.optionName).digest();
-                    return selectedOptions.some((selected) => Buffer.compare(selected, hash) === 0);
-                  })
-                  .map((option) => option.optionName);
-
-                messageRaw.message.pollUpdateMessage.vote.selectedOptions = selectedOptionNames;
-
-                const pollUpdates = pollOptions.map((option) => ({
-                  name: option.optionName,
-                  voters: selectedOptionNames.includes(option.optionName) ? [successfulVoterJid] : [],
-                }));
-
-                messageRaw.pollUpdates = pollUpdates;
-              }
-            }
+            await this.projectIncomingPollVote(received, messageRaw);
 
             const isMedia =
               received?.message?.imageMessage ||
@@ -2068,14 +1969,7 @@ export class BaileysStartupService extends ChannelStartupService {
           let pollUpdates: any;
 
           if (update.pollUpdates) {
-            const pollCreation = await this.getMessage(canonical, false, true);
-
-            if (pollCreation) {
-              pollUpdates = getAggregateVotesInPollMessage({
-                message: pollCreation as proto.IMessage,
-                pollUpdates: update.pollUpdates,
-              });
-            }
+            pollUpdates = await this.projectPollAggregate(canonical, update.pollUpdates);
           }
 
           const identity = messageUpdateIdentity(
@@ -6036,6 +5930,116 @@ export class BaileysStartupService extends ChannelStartupService {
     }
 
     return obj;
+  }
+
+  // Keep the original poll wire data in the archive. Hidden-participant polls
+  // must not acquire a derived per-voter projection through either event path.
+  private pollCreationForProjection(message?: proto.IMessage) {
+    const variants = [
+      message?.pollCreationMessage,
+      message?.pollCreationMessageV2,
+      message?.pollCreationMessageV3,
+      message?.pollCreationMessageV5,
+      message?.pollCreationMessageV6,
+    ].filter(Boolean);
+    return variants.length === 1 && !variants[0].hideParticipantName ? variants[0] : undefined;
+  }
+
+  private isPollVoter(jid?: string) {
+    return typeof jid === 'string' && /^\d+(?::\d+)?@(s\.whatsapp\.net|lid)$/.test(jid);
+  }
+
+  private async projectIncomingPollVote(received: proto.IWebMessageInfo, messageRaw: any) {
+    if (messageRaw.messageType !== 'pollUpdateMessage') return;
+    const pollUpdate = messageRaw.message?.pollUpdateMessage;
+    if (!pollUpdate?.vote) return;
+    const pollMessage = (await this.getMessage(pollUpdate.pollCreationMessageKey, true, true)) as proto.IWebMessageInfo;
+    const creation = this.pollCreationForProjection(pollMessage?.message);
+    if (!creation) return;
+
+    const pollOptions = creation.options || [];
+    const pollVote = pollUpdate.vote;
+    const voterJid = received.key.fromMe ? this.instance.wuid : received.key.participant || received.key.remoteJid;
+    let successfulVoterJid = voterJid;
+    let pollEncKey: any = hydrateArchivedMessageSecret(pollMessage.message)?.messageContextInfo?.messageSecret;
+
+    if (typeof pollEncKey === 'string') {
+      pollEncKey = Buffer.from(pollEncKey, 'base64');
+    } else if (pollEncKey?.type === 'Buffer' && Array.isArray(pollEncKey.data)) {
+      pollEncKey = Buffer.from(pollEncKey.data);
+    }
+    if (Buffer.isBuffer(pollEncKey) && pollEncKey.length === 44) {
+      pollEncKey = Buffer.from(pollEncKey.toString('utf8'), 'base64');
+    }
+
+    if (pollVote.encPayload && pollEncKey) {
+      const creatorCandidates = [
+        this.instance.wuid,
+        this.client.user?.lid,
+        pollMessage.key.participant,
+        (pollMessage.key as any).participantAlt,
+        pollMessage.key.remoteJid,
+      ];
+      const key = received.key as any;
+      const voterCandidates = [
+        this.instance.wuid,
+        this.client.user?.lid,
+        key.participant,
+        key.participantAlt,
+        key.remoteJidAlt,
+        key.remoteJid,
+      ];
+      const uniqueCreators = [...new Set(creatorCandidates.filter(Boolean).map((id) => jidNormalizedUser(id)))];
+      const uniqueVoters = [...new Set(voterCandidates.filter(Boolean).map((id) => jidNormalizedUser(id)))];
+      let decryptedVote;
+      for (const creator of uniqueCreators) {
+        for (const voter of uniqueVoters) {
+          try {
+            decryptedVote = decryptPollVote(pollVote, {
+              pollCreatorJid: creator,
+              pollMsgId: pollMessage.key.id,
+              pollEncKey,
+              voterJid: voter,
+            } as any);
+            if (decryptedVote) {
+              successfulVoterJid = voter;
+              break;
+            }
+          } catch {
+            // Continue trying the established PN/LID alternatives.
+          }
+        }
+        if (decryptedVote) break;
+      }
+      if (!decryptedVote) return;
+      Object.assign(pollVote, decryptedVote);
+    }
+
+    if (!this.isPollVoter(successfulVoterJid) || !Array.isArray(pollVote.selectedOptions)) return;
+    const selectedOptionNames = pollOptions
+      .filter((option) => {
+        if (typeof option.optionName !== 'string') return false;
+        const hash = createHash('sha256').update(option.optionName).digest();
+        return pollVote.selectedOptions.some(
+          (selected) => selected instanceof Uint8Array && Buffer.compare(selected, hash) === 0,
+        );
+      })
+      .map((option) => option.optionName);
+
+    pollUpdate.vote.selectedOptions = selectedOptionNames;
+    messageRaw.pollUpdates = pollOptions.map((option) => ({
+      name: option.optionName,
+      voters: selectedOptionNames.includes(option.optionName) ? [successfulVoterJid] : [],
+    }));
+  }
+
+  private async projectPollAggregate(canonical: MessageKeyLike, updates: any) {
+    const message = (await this.getMessage(canonical, false, true)) as proto.IMessage;
+    if (!this.pollCreationForProjection(message)) return undefined;
+    return getAggregateVotesInPollMessage({ message, pollUpdates: updates }, this.instance.wuid).map((option) => ({
+      ...option,
+      voters: option.voters.filter((voter) => this.isPollVoter(voter)),
+    }));
   }
 
   private prepareMessage(message: proto.IWebMessageInfo): any {
