@@ -1,0 +1,101 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { isJidNewsletter, jidNormalizedUser } from 'baileys';
+import { validateStatusOptions } from '../src/utils/baileys-status';
+import { canonicalMediaParent, isLinkedMedia, validateLinkedMedia } from '../src/utils/linked-media';
+import { canonicalNewsletterKey, newsletterMutationKey, validateNewsletterPublication } from '../src/utils/newsletter-send';
+import { DeliveryUnknownError } from '../src/utils/native-send-gate';
+import { fixtureClass } from './helpers/production-method-fixture';
+
+function fixture() {
+  const env = { EVOLUTION_NATIVE_STATUS: 'true', EVOLUTION_NATIVE_LINKED_MEDIA: 'true', EVOLUTION_NATIVE_NEWSLETTER: 'true' };
+  const Fixture = fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts', 'BaileysStartupService', ['sendRawBaileysMessageWithSafety'], {
+    process: { env }, BAILEYS_VERSION: '7.2.0', BadRequestException: Error, TooManyRequestsException: Error,
+    validateStatusOptions, canonicalMediaParent, isLinkedMedia, validateLinkedMedia, canonicalNewsletterKey,
+    newsletterMutationKey, validateNewsletterPublication, isJidNewsletter, jidNormalizedUser,
+    DeliveryUnknownError, delay: async () => {}, Events: { SEND_MESSAGE: 'SEND_MESSAGE' },
+  });
+  const calls: string[] = [];
+  const sent: unknown[] = [];
+  const result = { key: { id: 'accepted', remoteJid: '1@newsletter', fromMe: true } };
+  const state = { archive: true, role: 'ADMIN', row: null as any, sendError: null as Error | null, webhookFailure: false, projectionFailure: false };
+  const service = Object.assign(new Fixture(), {
+    instanceId: 'fixture', localSettings: {},
+    client: { user: { id: '123@s.whatsapp.net' }, newsletterMetadata: async (_kind: string, id: string) => ({ id, viewer_metadata: { role: state.role } }) },
+    configService: { get: () => ({ SAVE_DATA: { NEW_MESSAGE: state.archive } }) },
+    prismaRepository: { message: { findUnique: async ({ where }: any) => {
+      assert.equal(where.instanceId_waMessageId.instanceId, 'fixture');
+      return state.row;
+    } } },
+    outboundSafety: {
+      begin: async () => { calls.push('begin'); return { allowed: true, auditId: 'audit', delayMs: 0 }; },
+      sent: async () => { calls.push('sent'); }, uncertain: async () => { calls.push('uncertain'); }, failed: async () => { calls.push('failed'); },
+    },
+    applyOutboundPresence: async () => {},
+    sendBaileysMessage: async (jid: string, msg: unknown) => { calls.push('send'); sent.push({ jid, msg }); if (state.sendError) throw state.sendError; return result; },
+    prepareMessage: (value: unknown) => { if (state.projectionFailure) throw Error('fixture projection failure'); return value; },
+    persistArchivedMessage: async () => { calls.push('archive'); },
+    sendDataWebhook: async () => { calls.push('webhook'); if (state.webhookFailure) throw Error('fixture webhook failure'); },
+    logger: { warn: () => {} },
+  });
+  return { service, env, state, calls, sent, result };
+}
+
+test('experimental native publication flags fail before the send path', async () => {
+  const f = fixture();
+  f.env.EVOLUTION_NATIVE_NEWSLETTER = 'false';
+  await assert.rejects(f.service.sendRawBaileysMessageWithSafety('1@newsletter', { text: 'fixture' }), /disabled/);
+  f.env.EVOLUTION_NATIVE_LINKED_MEDIA = 'false';
+  await assert.rejects(f.service.sendRawBaileysMessageWithSafety('1@lid', { album: { expectedImageCount: 2 } }), /disabled/);
+  assert.deepEqual(f.calls, []);
+});
+
+test('linked media accepts only confirmed canonical same-instance parent', async () => {
+  const f = fixture();
+  const key = { id: 'parent', fromMe: true, remoteJid: '1@lid' };
+  const content = { image: Buffer.from('fixture'), association: { type: 'HD_IMAGE_DUAL_UPLOAD', parent: key } };
+  f.state.row = { instanceId: 'other', key, message: { imageMessage: {} }, serverAcceptedAt: new Date() };
+  await assert.rejects(f.service.sendRawBaileysMessageWithSafety('1@lid', content), /same-instance/);
+  f.state.row.instanceId = 'fixture';
+  f.state.row.serverAcceptedAt = null;
+  await assert.rejects(f.service.sendRawBaileysMessageWithSafety('1@lid', content), /server ACK/);
+  assert.deepEqual(f.calls, []);
+  f.state.row.serverAcceptedAt = new Date();
+  f.state.row.key = { ...key, participant: '123@lid' };
+  await f.service.sendRawBaileysMessageWithSafety('1@lid', content);
+  assert.deepEqual((f.sent[0] as any).msg.association.parent, f.state.row.key);
+  assert.deepEqual(f.calls, ['begin', 'send', 'sent', 'archive', 'webhook']);
+});
+
+test('channel authority and canonical server ID are required before mutation', async () => {
+  const f = fixture();
+  const key = { id: 'post', fromMe: true, remoteJid: '1@newsletter' };
+  f.state.role = 'SUBSCRIBER';
+  await assert.rejects(f.service.sendRawBaileysMessageWithSafety('1@newsletter', { delete: key }), /authority/);
+  f.state.role = 'ADMIN';
+  f.state.row = { instanceId: 'fixture', key, serverAcceptedAt: new Date() };
+  await assert.rejects(f.service.sendRawBaileysMessageWithSafety('1@newsletter', { delete: key }), /server_id/);
+  assert.deepEqual(f.calls, []);
+  f.state.row.key = { ...key, server_id: 'fixture-server-id' };
+  await f.service.sendRawBaileysMessageWithSafety('1@newsletter', { delete: key });
+  assert.deepEqual((f.sent[0] as any).msg.delete, f.state.row.key);
+  assert.deepEqual(f.calls, ['begin', 'send', 'sent']);
+});
+
+test('provider uncertainty is recorded without reporting a confirmed send', async () => {
+  const f = fixture();
+  f.state.sendError = new DeliveryUnknownError();
+  await assert.rejects(f.service.sendRawBaileysMessageWithSafety('1@newsletter', { text: 'fixture' }), DeliveryUnknownError);
+  assert.deepEqual(f.calls, ['begin', 'send', 'uncertain']);
+});
+
+test('post-acceptance webhook or projection failure cannot turn into send failure', async () => {
+  for (const failure of ['webhookFailure', 'projectionFailure'] as const) {
+    const f = fixture();
+    f.state[failure] = true;
+    assert.equal(await f.service.sendRawBaileysMessageWithSafety('1@newsletter', { text: 'fixture' }), f.result);
+    assert.equal(f.calls.filter(x => x === 'send').length, 1);
+    assert.ok(f.calls.includes('sent'));
+    assert.ok(!f.calls.includes('failed') && !f.calls.includes('uncertain'));
+  }
+});
