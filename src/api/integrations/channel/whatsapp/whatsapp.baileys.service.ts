@@ -2067,16 +2067,16 @@ export class BaileysStartupService extends ChannelStartupService {
             // An edit does not replace the original send timestamp or erase
             // the archived parent secret if the edit has no context secret.
             const originalContext = findMessage.message?.messageContextInfo;
-            if (originalContext) {
-              prepared.message.messageContextInfo = {
-                ...originalContext,
-                ...prepared.message.messageContextInfo,
-              };
-            }
+            const editedContent = originalContext
+              ? {
+                  ...prepared.message,
+                  messageContextInfo: { ...originalContext, ...prepared.message.messageContextInfo },
+                }
+              : prepared.message;
             await this.prismaRepository.message.update({
               where: { id: findMessage.id },
               data: {
-                message: prepared.message,
+                message: editedContent,
                 messageType: prepared.messageType,
                 contextInfo: prepared.contextInfo,
                 status: 'EDITED',
