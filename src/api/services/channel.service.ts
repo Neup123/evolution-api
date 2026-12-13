@@ -12,7 +12,7 @@ import { Events, wa } from '@api/types/wa.types';
 import { Auth, Chatwoot, ConfigService, HttpServer, Proxy } from '@config/env.config';
 import { Logger } from '@config/logger.config';
 import { NotFoundException } from '@exceptions';
-import { Contact, Message, Prisma } from '@prisma/client';
+import { Contact, Message, Prisma, Setting } from '@prisma/client';
 import { createJid } from '@utils/createJid';
 import { WASocket } from 'baileys';
 import { isArray } from 'class-validator';
@@ -154,6 +154,10 @@ export class ChannelStartupService {
       },
     });
 
+    this.applyPersistedSettings(data);
+  }
+
+  private applyPersistedSettings(data: Setting | null) {
     this.localSettings.rejectCall = data?.rejectCall;
     this.localSettings.msgCall = data?.msgCall;
     this.localSettings.groupsIgnore = data?.groupsIgnore;
@@ -167,7 +171,8 @@ export class ChannelStartupService {
   }
 
   public async setSettings(data: SettingsDto) {
-    await this.prismaRepository.setting.upsert({
+    const previousVoipToken = this.localSettings.wavoipToken;
+    const persisted = await this.prismaRepository.setting.upsert({
       where: {
         instanceId: this.instanceId,
       },
@@ -202,18 +207,10 @@ export class ChannelStartupService {
       },
     });
 
-    this.localSettings.rejectCall = data?.rejectCall;
-    this.localSettings.msgCall = data?.msgCall;
-    this.localSettings.groupsIgnore = data?.groupsIgnore;
-    this.localSettings.alwaysOnline = data?.alwaysOnline;
-    this.localSettings.readMessages = data?.readMessages;
-    this.localSettings.readStatus = data?.readStatus;
-    this.localSettings.syncFullHistory = data?.syncFullHistory;
-    this.localSettings.wavoipToken = data?.wavoipToken;
-    this.localSettings.automationSafety = data?.automationSafety;
-    this.localSettings.mistakesGenerator = data?.mistakesGenerator;
+    // Prisma preserves omitted update fields; the runtime must use the persisted row too.
+    this.applyPersistedSettings(persisted);
 
-    if (this.localSettings.wavoipToken && this.localSettings.wavoipToken.length > 0) {
+    if (data.wavoipToken !== undefined && this.localSettings.wavoipToken && this.localSettings.wavoipToken !== previousVoipToken) {
       this.client.ws.close();
       this.client.ws.connect();
     }
