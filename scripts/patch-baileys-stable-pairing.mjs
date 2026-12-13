@@ -51,6 +51,24 @@ export function patchStableMediaTransport(source) {
     .replace(oldAgent, newAgent) + source.slice(end);
 }
 
+// The native secret-store revoke already resolves the original author.
+// Use that same canonical target for the emitted update instead of the
+// admin/revoker's sender key. Retain the revoker in update.key.
+export function patchStableRevokeTarget(source) {
+  const start = source.indexOf('case proto.Message.ProtocolMessage.Type.REVOKE:');
+  const end = source.indexOf('case proto.Message.ProtocolMessage.Type.EPHEMERAL_SETTING:', start);
+  if (start < 0 || end < 0 || !source.includes('const getRevokedMessageKey ='))
+    throw new Error('Unsupported stable revoke source');
+  const body = source.slice(start, end);
+  const old = /key:\s*\{\s*\.\.\.message\.key,\s*id:\s*protocolMsg\.key\.id\s*,?\s*\}/;
+  const replacement = 'key: getRevokedMessageKey(message.key, protocolMsg.key, creds)';
+  if (!body.includes('messageSecretStore.forget([getRevokedMessageKey(message.key, protocolMsg.key, creds)])'))
+    throw new Error('Missing native revoke identity helper');
+  if (body.includes(replacement) && !old.test(body)) return source;
+  if (!old.test(body)) throw new Error('Unexpected stable revoke event anchor');
+  return source.slice(0, start) + body.replace(old, replacement) + source.slice(end);
+}
+
 export async function installBaileysGuards(root = process.cwd()) {
   const pkg = JSON.parse(await readFile(join(root, 'node_modules/baileys/package.json'), 'utf8'));
   if (pkg.version !== STABLE) throw new Error('Unsupported Baileys version: ' + pkg.version);
@@ -63,6 +81,10 @@ export async function installBaileysGuards(root = process.cwd()) {
   const mediaOriginal = await readFile(media, 'utf8');
   const mediaPatched = patchStableMediaTransport(mediaOriginal);
   if (mediaPatched !== mediaOriginal) await writeFile(media, mediaPatched);
-  console.log('Stable Baileys native status, pairing and media transport guards verified');
+  const processMessage = join(root, 'node_modules/baileys/lib/Utils/process-message.js');
+  const processOriginal = await readFile(processMessage, 'utf8');
+  const processPatched = patchStableRevokeTarget(processOriginal);
+  if (processPatched !== processOriginal) await writeFile(processMessage, processPatched);
+  console.log('Stable Baileys native status, pairing, media transport and revoke target guards verified');
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await installBaileysGuards();

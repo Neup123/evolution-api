@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { patchStablePairing, patchStableMediaTransport, installBaileysGuards } from '../scripts/patch-baileys-stable-pairing.mjs';
+import { patchStablePairing, patchStableMediaTransport, patchStableRevokeTarget, installBaileysGuards } from '../scripts/patch-baileys-stable-pairing.mjs';
 
 const nativeReceive = [
   "buildAckStanza(node, errorCode, authState.creds.me?.id);",
@@ -42,4 +42,19 @@ test('stable media transport selects the matching Node agent and remains idempot
   assert.equal(patchStableMediaTransport(patched),patched);
   assert.throws(()=>patchStableMediaTransport(source.replace('agent: fetchAgent','agent: undefined')), /anchor/);
   assert.throws(()=>patchStableMediaTransport(source.replace('return uploadWithNodeHttp(params);','')), /transport/);
+});
+
+test('stable revoke target shares the existing native secret retention identity resolver', () => {
+  const source = [
+    'const getRevokedMessageKey = () => {};',
+    'case proto.Message.ProtocolMessage.Type.REVOKE:',
+    'messageSecretStore.forget([getRevokedMessageKey(message.key, protocolMsg.key, creds)]);',
+    'ev.emit("messages.update", [{ key: { ...message.key, id: protocolMsg.key.id }, update: { key: message.key } }]);',
+    'case proto.Message.ProtocolMessage.Type.EPHEMERAL_SETTING:',
+  ].join('\n');
+  const patched = patchStableRevokeTarget(source);
+  assert.match(patched, /key: getRevokedMessageKey\(message.key, protocolMsg.key, creds\)/);
+  assert.ok(patched.includes('update: { key: message.key }'));
+  assert.equal(patchStableRevokeTarget(patched),patched);
+  assert.throws(()=>patchStableRevokeTarget(source.replace('...message.key','...other.key')), /anchor/);
 });

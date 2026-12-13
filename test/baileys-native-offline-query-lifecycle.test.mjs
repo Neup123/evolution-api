@@ -371,3 +371,29 @@ test('installed receipt routing reports PN/LID/group evidence separately from se
     assert.ok(updates.every(x=>!Object.hasOwn(x.update,'messageTimestamp')));
   }finally{await f.sock.end(undefined);}
 });
+
+test('installed group admin revoke emits original archived author instead of revoker identity', async () => {
+  const {default:processMessage} = await import(lib('Utils/process-message.js'));
+  const {proto}=await import('protococktail');
+  const {EventEmitter}=await import('node:events');
+  const ev=new EventEmitter();
+  const updates=[],forgotten=[];
+  ev.on('messages.update', batch=>updates.push(...batch));
+  const group='12345@g.us', admin='222@lid', target='111@lid';
+  const revoker={id:'revoke-stanza',remoteJid:group,fromMe:false,participant:admin};
+  const creds={...initAuthCreds(),me:{id:'15550000009@s.whatsapp.net',lid:'999@lid',name:'Synthetic'}};
+  const message={key:revoker,messageTimestamp:1700000000,message:{protocolMessage:{
+    type:proto.Message.ProtocolMessage.Type.REVOKE,
+    key:{id:'parent',remoteJid:group,participant:target,fromMe:false},
+  }}};
+  await processMessage(message,{
+    shouldProcessHistoryMsg:false,ev,creds,keyStore:{},
+    signalRepository:{lidMapping:{}},logger,options:{},getMessage:async()=>undefined,
+    messageSecretStore:{forget:async keys=>forgotten.push(...keys),rememberMessages(){}},
+  });
+  assert.equal(updates.length,1);
+  assert.deepEqual(updates[0].key,{remoteJid:group,id:'parent',fromMe:false,participant:target});
+  assert.deepEqual(updates[0].update.key,revoker);
+  assert.equal(updates[0].update.message,null);
+  assert.deepEqual(forgotten,[updates[0].key]);
+});
