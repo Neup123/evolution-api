@@ -1,0 +1,132 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { randomBytes, createHash } from 'node:crypto';
+import { readFileSync, existsSync } from 'node:fs';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+assert(process.argv.includes('--disposable'), 'Disposable local image and databases only');
+assert(!existsSync('.env'), 'Remove example .env in test-only image overlay; never use deployment configuration');
+assert(/^[a-f0-9]{40}$/.test(process.env.SOURCE_REVISION || ''), 'Exact source revision required');
+const source = process.env.SOURCE_REVISION;
+const managerRevision = 'cade71c4ec2f3ebdc08a894af029c76f2dba157e';
+assert.equal(readFileSync('manager/dist/source-revision.txt', 'utf8').trim(), managerRevision);
+const apiKey = randomBytes(24).toString('hex');
+const metricsPassword = randomBytes(24).toString('hex');
+const authHeader = { apikey: apiKey };
+const metricsHeader = { authorization: 'Basic ' + Buffer.from('fixture:' + metricsPassword).toString('base64') };
+const base = 'http://127.0.0.1:18080';
+const env = {
+  ...Object.fromEntries(Object.entries(process.env).filter(([k]) => ['PATH','HOME','LANG','LC_ALL','TZ','TMPDIR'].includes(k))),
+  NODE_ENV: 'PROD', DOCKER_ENV: 'true', SOURCE_REVISION: source,
+  SERVER_TYPE: 'http', SERVER_PORT: '18080', SERVER_URL: base, SERVER_NAME: 'evolution-fixture',
+  DATABASE_PROVIDER: 'postgresql', DATABASE_CONNECTION_URI: 'postgresql://postgres@127.0.0.1:5432/evolution_test?schema=public',
+  DATABASE_SAVE_DATA_INSTANCE: 'true', DATABASE_CONNECTION_CLIENT_NAME: 'staging-fixture',
+  CACHE_REDIS_ENABLED: 'true', CACHE_REDIS_URI: 'redis://127.0.0.1:56379',
+  CACHE_REDIS_PREFIX_KEY: 'synthetic-staging', CACHE_REDIS_SAVE_INSTANCES: 'false',
+  CACHE_LOCAL_ENABLED: 'false', AUTHENTICATION_API_KEY: apiKey, AUTHENTICATION_EXPOSE_IN_FETCH_INSTANCES: 'false',
+  TELEMETRY_ENABLED: 'false', SENTRY_DSN: '', ARCHIVE_ENABLED: 'false',
+  PROMETHEUS_METRICS: 'true', METRICS_AUTH_REQUIRED: 'true', METRICS_USER: 'fixture', METRICS_PASSWORD: metricsPassword,
+  CONFIG_SESSION_PHONE_CLIENT: 'Evolution API', CONFIG_SESSION_PHONE_NAME: 'Chrome',
+  LOG_LEVEL: 'ERROR,WARN,INFO,LOG', LOG_COLOR: 'false', LOG_BAILEYS: 'error',
+};
+const results = [];
+let child, childExited, logs = '';
+function record(name) { results.push(name); console.log('STAGING_CHECK ' + name); }
+function redact(value) { return value.replaceAll(apiKey, '[FIXTURE_KEY]').replaceAll(metricsPassword, '[FIXTURE_PASSWORD]').replace(/(?:postgresql|mysql|redis):\/\/[^\s]+/g, '[FIXTURE_URI]'); }
+async function request(path, status, { method = 'GET', headers = {}, body } = {}) {
+  const url = new URL(path, base);
+  assert.equal(url.origin, base);
+  const response = await fetch(url, { method, headers: { ...headers, ...(body ? {'content-type':'application/json'} : {}) }, ...(body ? { body: JSON.stringify(body) } : {}), redirect: 'manual', signal: AbortSignal.timeout(10000) });
+  assert.equal(response.status, status, method + ' ' + path);
+  return response;
+}
+async function json(path, status, options) { return (await request(path, status, options)).json(); }
+async function start(allowedIPs) {
+  logs = '';
+  child = spawn('bash', ['-c', '. ./Docker/scripts/deploy_database.sh && exec npm run start:prod'], {
+    env: { ...env, METRICS_ALLOWED_IPS: allowedIPs }, detached: true, stdio: ['ignore','pipe','pipe'],
+  });
+  const active = child;
+  childExited = new Promise((resolve) => active.once('close', resolve));
+  for (const stream of [active.stdout, active.stderr]) stream.on('data', data => { logs = (logs + data.toString()).slice(-18000); });
+  for (let i=0;i<100;i++) {
+    if (active.exitCode !== null) throw new Error('Production entrypoint exited before readiness');
+    try {
+      const response = await fetch(base + '/docs/runtime-routes.json', { signal: AbortSignal.timeout(1000) });
+      if (response.status === 200) { await response.arrayBuffer(); return; }
+    } catch {}
+    await sleep(500);
+  }
+  throw new Error('Production entrypoint readiness timed out');
+}
+async function stop() {
+  if (!child) return;
+  const active = child;
+  try { process.kill(-active.pid, 'SIGTERM'); } catch (e) { if (e.code !== 'ESRCH') throw e; }
+  const stopped = await Promise.race([childExited.then(() => true), sleep(5000, false)]);
+  if (!stopped) {
+    try { process.kill(-active.pid, 'SIGKILL'); } catch (e) { if (e.code !== 'ESRCH') throw e; }
+    await childExited;
+  }
+  child = undefined;
+}
+const call = (path, status, method, body, headers = authHeader) => json(path, status, { method, body, headers });
+const settings = { localReadTtlSeconds: 123, automationSafety: { enabled: true, typing: { enabled: false }, rateLimit: { maxConcurrentSends: 1, minimumIntervalMs: 750 } } };
+try {
+  await start('192.0.2.1');
+  record('production-entrypoint-and-migrations');
+  const runtime = await json('/docs/runtime-routes.json', 200);
+  assert.equal(runtime.length, 206);
+  for (const route of ['/call/native/{instanceName}', '/call/nativeReceive/{instanceName}']) assert(runtime.some(r => r.path === route && r.method === 'post'));
+  const api = await (await request('/docs/openapi.yaml', 200)).text();
+  assert.match(api, /\/call\/native\/\{instanceName\}/);
+  const webhook = await (await request('/webhooks/asyncapi.yaml', 200)).text();
+  assert.match(webhook, /asyncapi:/);
+  record('actual-runtime-contracts');
+  assert.equal((await (await request('/manager/source-revision.txt', 200)).text()).trim(), managerRevision);
+  const page = await (await request('/manager/', 200)).text();
+  const script = page.match(/<script[^>]+src="([^"]+\.js)"[^>]*>/)?.[1];
+  assert(script, 'Manager generated JS entry not found');
+  const asset = new URL(script, base + '/manager/');
+  assert.equal(asset.origin, base);
+  assert((await (await request(asset.pathname, 200)).arrayBuffer()).byteLength > 1000);
+  record('actual-manager-built-assets');
+  await request('/instance/fetchInstances', 401);
+  assert.deepEqual(await json('/instance/fetchInstances', 200, { headers: authHeader }), []);
+  await request('/settings-template/list', 401);
+  assert.deepEqual(await json('/settings-template/list', 200, { headers: authHeader }), []);
+  await request('/call/native/missing-fixture', 404, { method: 'POST', headers: authHeader, body: { action: 'offers' } });
+  record('authorization-and-empty-instance-isolation');
+  await request('/metrics', 403, { headers: { ...metricsHeader, 'x-forwarded-for': '192.0.2.1' } });
+  record('metrics-forwarded-header-cannot-bypass-peer-allowlist');
+  const created = await call('/settings-template/create', 201, 'POST', { name: 'synthetic-staging-template', settings });
+  assert.equal(typeof created.id, 'string');
+  assert.deepEqual(created.settings, settings);
+  const templateId = created.id;
+  record('actual-api-settings-create');
+  await stop();
+  await start('127.0.0.1');
+  await request('/metrics', 401);
+  const metrics = await (await request('/metrics', 200, { headers: metricsHeader })).text();
+  assert.match(metrics, /evolution_instances_total 0/);
+  record('metrics-valid-peer-and-basic-auth');
+  const listed = await json('/settings-template/list', 200, { headers: authHeader });
+  assert.equal(listed.length, 1);
+  assert.equal(listed[0].id, templateId);
+  assert.deepEqual(listed[0].settings, settings);
+  const editedSettings = { ...settings, localReadTtlSeconds: 456 };
+  const edited = await call('/settings-template/edit', 200, 'POST', { templateId, settings: editedSettings });
+  assert.deepEqual(edited.settings, editedSettings);
+  const duplicate = await call('/settings-template/duplicate', 201, 'POST', { templateId, name: 'synthetic-staging-copy' });
+  assert.deepEqual(duplicate.settings, editedSettings);
+  assert.notEqual(duplicate.id, templateId);
+  await call('/settings-template/delete', 200, 'DELETE', { templateId: duplicate.id });
+  await call('/settings-template/delete', 200, 'DELETE', { templateId });
+  assert.deepEqual(await json('/settings-template/list', 200, { headers: authHeader }), []);
+  record('actual-api-persistence-restart-edit-duplicate-delete');
+  console.log('STAGING_HTTP_GATE_OK ' + JSON.stringify({source, managerRevision, lockSha256:createHash('sha256').update(readFileSync('package-lock.json')).digest('hex'), checks:results, limitations:['test-only Alpine overlay adds local PostgreSQL/Redis','no connected WhatsApp account','no registry digest','Manager assets and API tested separately, not full browser-to-API UI flow']}));
+} catch (error) {
+  console.error(redact(String(error.stack || error)));
+  console.error(redact(logs));
+  process.exitCode = 1;
+} finally { await stop(); }

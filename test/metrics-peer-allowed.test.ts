@@ -11,7 +11,7 @@ test('allowlisted metrics transport peer matches exact IPv4 and mapped IPv6', ()
 });
 
 test('missing, malformed and unlisted peers fail closed', () => {
-  for (const peer of [undefined, '', 'not-an-ip', '10.0.0.10', '127.0.0.10', '127.0.0.1, 10.0.0.100']) {
+  for (const peer of [undefined, '', 'not-an-ip', 'fe80::1%eth0', '10.0.0.10', '127.0.0.10', '127.0.0.1, 10.0.0.100']) {
     assert.equal(metricsPeerAllowed(peer, '127.0.0.1,10.0.0.100'), false);
   }
   assert.equal(metricsPeerAllowed('127.0.0.1', ''), false);

@@ -6,7 +6,7 @@ function canonicalAddress(value: string | undefined): string | undefined {
   const ip = value?.trim().toLowerCase();
   if (!ip) return undefined;
   if (isIP(ip) === 4) return ip;
-  if (isIP(ip) !== 6) return undefined;
+  if (isIP(ip) !== 6 || ip.includes('%')) return undefined;
   const normalized = new URL('http://[' + ip + ']/').hostname.slice(1, -1);
   const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(normalized);
   if (!mapped) return normalized;
