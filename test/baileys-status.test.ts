@@ -26,3 +26,11 @@ test('group status operations require original archived status, not an ordinary 
   assert.throws(()=>canonicalGroupStatusTarget(row,'a','1@g.us',{...key,participant:'4@lid'}));
   assert.throws(()=>validateStatusOptions('1@g.us',{}, {groupStatus:false},true));
 });
+
+test('archive retains classification of unwrapped status addons and recognizes legacy posts',()=>{
+  assert.equal(statusKind({message:{groupStatusMessage:{message:{conversation:'old'}}}}),'group');
+  assert.equal(statusKind({statusKind:'group',message:{reactionMessage:{}}}),'group');
+  const key={id:'old',remoteJid:'1@g.us',fromMe:true};
+  assert.throws(()=>canonicalGroupStatusTarget({instanceId:'a',key,statusKind:'group',status:'DELETED'},'a','1@g.us',key));
+  assert.throws(()=>validateStatusOptions('1@g.us',{edit:{...key,remoteJid:'2@g.us'}},{groupStatus:true},true));
+});

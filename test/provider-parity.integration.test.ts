@@ -18,6 +18,7 @@ import { claimLinkedMediaPart, linkedMediaPart } from '../src/utils/linked-media
 import { ConfigService } from '../src/config/env.config';
 import { directReceiptEvidence, acknowledgementTimestamps, alternateJid, messageArchiveStateFromStatus, mergeMessageArchiveState, messageUpdateIdentity } from '../src/api/services/message-archive.service';
 import { selectArchivedMessage, hydrateArchivedMessageSecret, reconcileArchivedKey } from '../src/api/services/message-key.service';
+import { statusKind } from '../src/utils/baileys-status';
 import { fixtureClass } from './helpers/production-method-fixture';
 import { mergeNewsletterAckKey } from '../src/utils/newsletter-send';
 import { scopedMediaWhere } from '../src/api/integrations/storage/s3/services/media-scope';
@@ -242,7 +243,7 @@ async function main() {
         acknowledgementTimestamps, alternateJid, messageArchiveStateFromStatus, mergeMessageArchiveState,
         messageUpdateIdentity, inboundEventReplayKey, inboundReplayKey, getAggregateVotesInPollMessage, mergeNewsletterAckKey, createHash, jidNormalizedUser, decryptPollVote,
         status, proto, Events, Long, saveOnWhatsappCache:async()=>{},
-        statusKind:()=>undefined, statusReadEnabled:()=>false, sendTelemetry:()=>{},
+        statusKind, statusReadEnabled:()=>false, sendTelemetry:()=>{},
         getInteractiveResponse:()=>undefined, chatbotController:{emit:async()=>{}},
       });
     const makeArchive = (instanceId:string) => {

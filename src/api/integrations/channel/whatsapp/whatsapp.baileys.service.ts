@@ -1300,6 +1300,8 @@ export class BaileysStartupService extends ChannelStartupService {
       const remoteJid = archivedKey.remoteJid ?? observedRemoteJid;
       const remoteJidAlt = archivedKey.remoteJidAlt;
       const archiveState = mergeMessageArchiveState(existing?.archiveState, incomingState);
+      // A replay without stanza metadata must not turn a status into ordinary chat content.
+      const publicationKind = statusKind(existing) ?? statusKind(messageRaw);
       const incomingTimestamps = acknowledgementTimestamps(incomingState);
       const key = {
         ...archivedKey,
@@ -1314,6 +1316,7 @@ export class BaileysStartupService extends ChannelStartupService {
         remoteJid,
         remoteJidAlt,
         archiveState,
+        ...(publicationKind ? { statusKind: publicationKind } : {}),
         ...incomingTimestamps,
         serverAcceptedAt: existing?.serverAcceptedAt ?? incomingTimestamps.serverAcceptedAt,
         deliveredAt: existing?.deliveredAt ?? incomingTimestamps.deliveredAt,
@@ -1337,6 +1340,7 @@ export class BaileysStartupService extends ChannelStartupService {
           id: existing.id,
           instanceId: this.instanceId,
           archiveState: existing.archiveState,
+          statusKind: existing.statusKind,
           key: { equals: existing.key as any },
           status: existing.status,
           serverAcceptedAt: existing.serverAcceptedAt,
@@ -1937,7 +1941,7 @@ export class BaileysStartupService extends ChannelStartupService {
       for await (const { key, update, protocol } of args) {
         try {
           if (settings?.groupsIgnore && key.remoteJid?.includes('@g.us')) continue;
-          if (!key.id || !key.remoteJid || key.remoteJid === 'status@broadcast' || typeof key.fromMe !== 'boolean')
+          if (!key.id || !key.remoteJid || typeof key.fromMe !== 'boolean')
             continue;
 
           const configDatabaseData = this.configService.get<Database>('DATABASE').SAVE_DATA;
@@ -1951,6 +1955,7 @@ export class BaileysStartupService extends ChannelStartupService {
             }
           }
           const canonical = (findMessage?.key ?? key) as WAMessageKey;
+          const publicationKind = statusKind(findMessage) ?? statusKind({ ...update, key: canonical });
           const edited = update.message?.editedMessage?.message;
           const deleted = update.message === null && update.status === undefined;
           const contentUpdate = Boolean(edited || update.pollUpdates || update.eventResponses || update.message);
@@ -1973,7 +1978,7 @@ export class BaileysStartupService extends ChannelStartupService {
           );
           if (replayKey && this.inboundReplay.has(replayKey)) continue;
 
-          if (status[update.status] === 'READ' && key.fromMe) {
+          if (!publicationKind && status[update.status] === 'READ' && key.fromMe) {
             if (this.configService.get<Chatwoot>('CHATWOOT').ENABLED && this.localChatwoot?.enabled) {
               this.chatwootService.eventWhatsapp(
                 'messages.read',
@@ -2048,10 +2053,14 @@ export class BaileysStartupService extends ChannelStartupService {
                 update: { pollUpdates: message.pollUpdates },
               });
 
-            await this.sendDataWebhook(Events.MESSAGES_DELETE, { ...canonical, status: 'DELETED' });
+            await this.sendDataWebhook(Events.MESSAGES_DELETE, {
+              ...canonical,
+              status: 'DELETED',
+              ...(publicationKind ? { statusKind: publicationKind, isGroupStatus: publicationKind === 'group' } : {}),
+            });
             if (replayKey) this.inboundReplay.remember(replayKey);
 
-            if (this.configService.get<Chatwoot>('CHATWOOT').ENABLED && this.localChatwoot?.enabled) {
+            if (!publicationKind && this.configService.get<Chatwoot>('CHATWOOT').ENABLED && this.localChatwoot?.enabled) {
               this.chatwootService.eventWhatsapp(
                 Events.MESSAGES_DELETE,
                 { instanceName: this.instance.name, instanceId: this.instanceId },
@@ -2063,7 +2072,7 @@ export class BaileysStartupService extends ChannelStartupService {
           }
 
           if (findMessage && update.status !== undefined) {
-            if (!key.fromMe && key.remoteJid) {
+            if (!publicationKind && !key.fromMe && key.remoteJid) {
               readChatToUpdate[key.remoteJid] = true;
 
               const { remoteJid } = key;
@@ -2113,7 +2122,7 @@ export class BaileysStartupService extends ChannelStartupService {
 
             const pnJid = [originalRemoteJid, key.remoteJid].find((jid) => jid?.endsWith('@s.whatsapp.net'));
             const lidJid = [originalRemoteJid, key.remoteJid].find((jid) => jid?.endsWith('@lid'));
-            if (pnJid && lidJid) {
+            if (!publicationKind && pnJid && lidJid) {
               await saveOnWhatsappCache(
                 [{ remoteJid: pnJid, remoteJidAlt: lidJid, lid: lidJid, exists: true }],
                 this.instanceId,
@@ -2144,7 +2153,7 @@ export class BaileysStartupService extends ChannelStartupService {
               ...(Number(update.messageTimestamp) > 0 ? { timestampMs: Number(update.messageTimestamp) * 1000 } : {}),
             };
             await this.sendDataWebhook(Events.MESSAGES_EDITED, editEvent);
-            if (this.configService.get<Chatwoot>('CHATWOOT').ENABLED && this.localChatwoot?.enabled) {
+            if (!publicationKind && this.configService.get<Chatwoot>('CHATWOOT').ENABLED && this.localChatwoot?.enabled) {
               this.chatwootService.eventWhatsapp(
                 'messages.edit',
                 { instanceName: this.instance.name, instanceId: this.instanceId },
@@ -2152,8 +2161,12 @@ export class BaileysStartupService extends ChannelStartupService {
               );
             }
           }
-          await this.sendDataWebhook(Events.MESSAGES_UPDATE, message);
+          await this.sendDataWebhook(Events.MESSAGES_UPDATE, {
+            ...message,
+            ...(publicationKind ? { statusKind: publicationKind, isGroupStatus: publicationKind === 'group' } : {}),
+          });
           if (replayKey) this.inboundReplay.remember(replayKey);
+          if (publicationKind) continue;
 
           const existingChat = await this.prismaRepository.chat.findFirst({
             where: { instanceId: this.instanceId, remoteJid: message.remoteJid },
@@ -3296,11 +3309,13 @@ export class BaileysStartupService extends ChannelStartupService {
         const row = await this.prismaRepository.message.findUnique({
           where: { instanceId_waMessageId: { instanceId: this.instanceId, waMessageId: key.id } },
         });
-        return canonicalGroupStatusTarget(row, this.instanceId, recipient, key);
+        const canonicalKey = canonicalGroupStatusTarget(row, this.instanceId, recipient, key);
+        return { key: canonicalKey, message: row.message, messageTimestamp: row.messageTimestamp };
       };
-      if (raw.delete) message = { ...raw, delete: await canonical(raw.delete) };
-      if (raw.react?.key) message = { ...raw, react: { ...raw.react, key: await canonical(raw.react.key) } };
-      if (options?.quoted?.key) options = { ...options, quoted: { ...options.quoted, key: await canonical(options.quoted.key) } };
+      if (raw.delete) message = { ...raw, delete: (await canonical(raw.delete)).key };
+      if (raw.edit) message = { ...raw, edit: (await canonical(raw.edit)).key };
+      if (raw.react?.key) message = { ...raw, react: { ...raw.react, key: (await canonical(raw.react.key)).key } };
+      if (options?.quoted?.key) options = { ...options, quoted: await canonical(options.quoted.key) };
     }
     const linked = isLinkedMedia(message);
     const newsletter = isJidNewsletter(recipient);
@@ -3397,9 +3412,10 @@ export class BaileysStartupService extends ChannelStartupService {
       } catch (auditError) {
         this.logger.warn(['Could not update raw Baileys delivery audit', auditError?.message]);
       }
-      if ((linked || groupStatus || (newsletter && !channelMutation)) && result?.key?.id) {
+      if ((linked || groupStatus || recipient === 'status@broadcast' || (newsletter && !channelMutation)) && result?.key?.id) {
         try {
           const raw = this.prepareMessage(result);
+          if (groupStatus) raw.statusKind = 'group';
           if (this.configService.get<Database>('DATABASE').SAVE_DATA.NEW_MESSAGE) {
             try {
               await this.persistArchivedMessage(raw, 'LOCAL_OUTBOUND');
@@ -6030,19 +6046,9 @@ export class BaileysStartupService extends ChannelStartupService {
     const voterCandidates = this.pollAuthorCandidates(received.key);
     if (!voterCandidates.length) return;
     let successfulVoterJid = voterCandidates[0];
-    let pollEncKey: any = hydrateArchivedMessageSecret(pollMessage.message)?.messageContextInfo?.messageSecret;
-
-    if (typeof pollEncKey === 'string') {
-      pollEncKey = Buffer.from(pollEncKey, 'base64');
-    } else if (pollEncKey?.type === 'Buffer' && Array.isArray(pollEncKey.data)) {
-      pollEncKey = Buffer.from(pollEncKey.data);
-    }
-    if (Buffer.isBuffer(pollEncKey) && pollEncKey.length === 44) {
-      pollEncKey = Buffer.from(pollEncKey.toString('utf8'), 'base64');
-    }
-
+    const pollEncKey = hydrateArchivedMessageSecret(pollMessage.message)?.messageContextInfo?.messageSecret;
     if (pollVote.encPayload) {
-      if (!pollEncKey) return;
+      if (!(pollEncKey instanceof Uint8Array) || pollEncKey.byteLength !== 32) return;
       const uniqueCreators = this.pollAuthorCandidates(pollMessage.key);
       const uniqueVoters = voterCandidates;
       let decryptedVote;
@@ -6132,8 +6138,10 @@ export class BaileysStartupService extends ChannelStartupService {
   private prepareMessage(message: proto.IWebMessageInfo): any {
     const contentType = getContentType(message.message);
     const contentMsg = message?.message[contentType] as any;
+    const publicationKind = statusKind(message);
 
     const messageRaw = {
+      ...(publicationKind ? { statusKind: publicationKind } : {}),
       key: message.key, // Save key exactly as it comes from Baileys
       pushName:
         message.pushName ||

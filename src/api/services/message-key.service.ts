@@ -1,3 +1,4 @@
+import { hydrateMediaBytes } from '@utils/archive-media-recovery';
 import type { proto } from 'baileys';
 
 export type MessageKeyLike = proto.IMessageKey & {
@@ -170,17 +171,19 @@ export function selectArchivedMessage<T extends ArchivedKeyRow>(
   return matches.length === 1 ? matches[0] : undefined;
 }
 
-/** Older archive records may store a message secret as base64 JSON. */
+/** Hydrate the exact 32-byte archive secret from supported JSON byte encodings. */
 export function hydrateArchivedMessageSecret<T extends { messageContextInfo?: { messageSecret?: unknown } | null }>(
   message: T,
 ): T {
   const secret = message?.messageContextInfo?.messageSecret;
-  if (typeof secret !== 'string') return message;
-  // Reject arbitrary or malformed data rather than manufacturing a key.
-  if (!/^[A-Za-z0-9+/]{43}=$/.test(secret)) return message;
-  const bytes = Buffer.from(secret, 'base64');
-  if (bytes.length !== 32) return message;
-  return { ...message, messageContextInfo: { ...message.messageContextInfo, messageSecret: bytes } };
+  if (secret === undefined || secret === null) return message;
+  try {
+    const bytes = Buffer.from(hydrateMediaBytes(secret));
+    return { ...message, messageContextInfo: { ...message.messageContextInfo, messageSecret: bytes } };
+  } catch {
+    // Preserve malformed records for inspection, never fabricate a key.
+    return message;
+  }
 }
 
 /**

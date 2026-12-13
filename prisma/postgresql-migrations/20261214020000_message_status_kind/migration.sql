@@ -1,0 +1,1 @@
+ALTER TABLE "Message" ADD COLUMN "statusKind" VARCHAR(16);

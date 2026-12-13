@@ -2,7 +2,12 @@ type StatusKind = 'personal' | 'group' | 'channel';
 export function statusKind(message: any): StatusKind | undefined {
   if (message?.statusKind === 'personal' || message?.statusKind === 'group' || message?.statusKind === 'channel')
     return message.statusKind;
-  if (message?.isGroupStatus === true || message?.message?.groupStatusMessageV2) return 'group';
+  if (
+    message?.isGroupStatus === true ||
+    message?.message?.groupStatusMessageV2 ||
+    message?.message?.groupStatusMessage
+  )
+    return 'group';
   if (message?.key?.remoteJid === 'status@broadcast') return 'personal';
   return undefined;
 }
@@ -28,7 +33,7 @@ export function validateStatusOptions(jid: string, message: any, options: any, e
     if (!Array.isArray(options.statusJidList) || !options.statusJidList.length)
       throw new Error('Explicit status audience required');
   }
-  for (const key of [message?.delete, message?.react?.key, options?.quoted?.key]) {
+  for (const key of [message?.delete, message?.edit, message?.react?.key, options?.quoted?.key]) {
     if (key && key.remoteJid !== jid) throw new Error('Status target must belong to the destination');
   }
 }
@@ -41,7 +46,9 @@ export function canonicalGroupStatusTarget(row: any, instanceId: string, jid: st
     row.key?.id !== requested?.id ||
     row.key?.remoteJid !== jid ||
     row.key?.fromMe !== requested?.fromMe ||
-    statusKind(row) !== 'group'
+    statusKind(row) !== 'group' ||
+    row.key?.deleted === true ||
+    row.status === 'DELETED'
   )
     throw new Error('An archived group status with the original identity is required');
   if (requested.participant && ![row.key.participant, row.key.participantAlt].includes(requested.participant))

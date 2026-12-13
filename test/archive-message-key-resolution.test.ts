@@ -38,3 +38,15 @@ test('legacy base64 secret hydration is non-mutating and length-checked', () => 
   const malformed = { messageContextInfo: { messageSecret: 'bad' } };
   assert.equal(hydrateArchivedMessageSecret(malformed), malformed);
 });
+
+test('Prisma numeric byte objects and Buffer JSON recover the original secret without mutation', () => {
+  const bytes = Buffer.alloc(32, 29);
+  for (const value of [JSON.parse(JSON.stringify(new Uint8Array(bytes))), bytes.toJSON(), [...bytes]]) {
+    const message = { messageContextInfo: { messageSecret: value } };
+    const recovered = hydrateArchivedMessageSecret(message);
+    assert.deepEqual(recovered.messageContextInfo.messageSecret, bytes);
+    assert.equal(message.messageContextInfo.messageSecret, value);
+  }
+  const invalid = { messageContextInfo: { messageSecret: { 0: 29, 1: 300 } } };
+  assert.equal(hydrateArchivedMessageSecret(invalid), invalid);
+});

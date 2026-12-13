@@ -183,6 +183,7 @@ model Message {
   Media                        Media?
   webhookUrl                   String?         @db.VarChar(500)
   status                       String?         @db.VarChar(30)
+  statusKind                   String?         @db.VarChar(16)
   waMessageId                  String?         @db.VarChar(100)
   remoteJid                    String?         @db.VarChar(100)
   remoteJidAlt                 String?         @db.VarChar(100)
