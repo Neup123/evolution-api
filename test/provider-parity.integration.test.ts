@@ -209,10 +209,10 @@ async function main() {
       LABELS_ASSOCIATION:'labels.association', LABELS_EDIT:'labels.edit',
     };
     const ArchiveService = fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts',
-      'BaileysStartupService', ['getMessage','persistArchivedMessage','messageHandle','eventHandler'], {
+      'BaileysStartupService', ['getMessage','persistArchivedMessage','pollCreationForProjection','isPollVoter','projectIncomingPollVote','projectPollAggregate','messageHandle','eventHandler'], {
         directReceiptEvidence, selectArchivedMessage, hydrateArchivedMessageSecret, reconcileArchivedKey,
         acknowledgementTimestamps, alternateJid, messageArchiveStateFromStatus, mergeMessageArchiveState,
-        messageUpdateIdentity, inboundEventReplayKey, inboundReplayKey, getAggregateVotesInPollMessage, mergeNewsletterAckKey,
+        messageUpdateIdentity, inboundEventReplayKey, inboundReplayKey, getAggregateVotesInPollMessage, mergeNewsletterAckKey, createHash,
         status, proto, Events, Long, saveOnWhatsappCache:async()=>{},
         statusKind:()=>undefined, statusReadEnabled:()=>false, sendTelemetry:()=>{},
         getInteractiveResponse:()=>undefined, chatbotController:{emit:async()=>{}},
