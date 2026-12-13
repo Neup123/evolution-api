@@ -16,6 +16,8 @@ async function main() {
     conversation: 'Keep https://example.com/A1 and code ZX-42 exactly unchanged.',
   };
   assert.equal(extractOutboundText(message), message.conversation);
+  assert.equal(extractOutboundText({ interactive: { body: 'Native interactive body' } }), 'Native interactive body');
+  assert.equal(extractOutboundText({ list: { title: 'Menu', body: 'Choose an option' } }), 'Menu\nChoose an option');
   assert.equal(normalizeDuplicateText('  HELLO\tWorld  '), 'hello world');
   const normalizedFingerprint = createSimilarityFingerprint('  HELLO\tWorld  ');
   assert.equal(normalizedFingerprint, createSimilarityFingerprint('hello world'));
