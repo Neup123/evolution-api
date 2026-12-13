@@ -45,7 +45,7 @@ Current status after ninth-lock acceptance; the earlier sections below are histo
 | #72 | Installed native downloader selected production methods 404/410, canonical reupload, integrity/corruption/refusal and wrong instance/chat tests passed; abort signal and overlapping reupload coalescing with owner/socket/key isolation verified 7/7 plus TypeScript/lint | Disposable real expired media where possible; process-local coalescing only |
 | #73 | Message identity/replay, canonical original key, delete and archive provider fixtures passed | Recovered edit/reaction/revoke end-to-end and real delete confirmation; do not close #22 |
 | #74 | Scoped message-secret adapters/retention, restart and isolation fixtures, provider gates passed | Full poll/event/reaction, expiry/revoke/rollback across stores and live compatibility |
-| #75 | Receipt-time separation, playedAt migrations, direct receipt evidence and provider archive fixtures passed | Full PN/LID/group/missing/out-of-order and connected n8n delivery verification |
+| #75 | Actual selected getMessage/persistDirectReceipt methods tested with real PostgreSQL and MySQL: canonical PN/LID alias, out-of-order concurrent delivery/read/play, missing and older times, duplicates, group recipient only, same ID separate tenant and direction, original timestamp unchanged | Connected n8n delivery and native wire event validation |
 | #76 | Bounded retry cache; paired old/new 812 prekey batch and restart, 5 measured samples; write 64.59 -> 8.31 ms, read 5.43 -> 8.84 ms | Concurrent native replenishment/failure and representative live DB/network behavior |
 | #77 | Opt-in native status classification, mentions and ACK fixtures, read separation and contract tests passed | Group status mutation/reply and all native delivery scenarios on disposable client |
 | #78 | Opt-in interactive mapping and response normalization, validated buttons/list and contract fixtures passed | Supported client rendering, full inbound duplicate/capability integration; unsupported variants excluded |
@@ -202,3 +202,7 @@ Six phases passed on RC14 baseline and test-only extension `d63107e1` (applicati
 ### Concurrent media recovery (#72)
 
 At `ea2350fc` all seven archive-media regression cases passed, including concurrent requests for the same canonical archived message sharing one peer reupload. Independent owners, sockets, chats, sender identities and directions remain isolated; success/failure releases the lease, stalled reupload remains bounded per socket. No completed media cached. Prisma generation, TypeScript and ESLint all exited zero. [Evidence](../test/evidence/clean-v5.5.2-media-concurrency.json). Real peer recovery remains a disposable-account test.
+
+### Direct receipts on both actual providers (#75)
+
+At `79e72bbf` the expanded provider fixture passed with real PostgreSQL and MySQL after fresh migrations. It exercises the exact selected production lookup and receipt persistence methods against the real Prisma repository (rather than a mocked update), including three concurrent out-of-order observations and duplicate receipts. Original message timestamp, PN/LID alias scope, direction, instance isolation and group recipient semantics were verified. [Evidence](../test/evidence/clean-v5.5.2-receipt-providers.json). No real server or n8n consumer used.
