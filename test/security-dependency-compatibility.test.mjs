@@ -9,11 +9,11 @@ const { request } = require('@figuro/chatwoot-sdk/dist/core/request');
 const { Server } = require('socket.io');
 const { io } = require('socket.io-client');
 
-async function loopback(t, handler) {
+async function loopback(t, handler, autoCleanup = true) {
   const server = createServer(handler);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  t.after(() => new Promise(resolve => {
+  if (autoCleanup) t.after(() => new Promise(resolve => {
     server.close(resolve);
     server.closeAllConnections();
   }));
@@ -37,11 +37,14 @@ test('Chatwoot SDK retains JSON request, token header and response contract', as
   assert.deepEqual(captured, [{ method: 'POST', url: '/api/v1/accounts/1/contacts/filter', token: 'fixture-only-not-a-real-token', body: { payload: [] } }]);
 });
 
-test('Socket.IO actual WebSocket transport retains event and acknowledgement contract', async (t) => {
-  const { server, url } = await loopback(t);
+test('Socket.IO actual WebSocket transport retains event and acknowledgement contract', { timeout: 15000 }, async (t) => {
+  const { server, url } = await loopback(t, undefined, false);
   const sio = new Server(server, { transports: ['websocket'] });
   const socket = io(url, { transports: ['websocket'], reconnection: false, autoConnect: false, timeout: 5000 });
-  t.after(() => { socket.disconnect(); return sio.close(); });
+  t.after(async () => {
+    socket.disconnect();
+    await new Promise((resolve) => sio.close(resolve));
+  });
   sio.on('connection', (peer) => {
     peer.on('fixture', (data, ack) => ack({ received: data }));
   });
@@ -50,4 +53,4 @@ test('Socket.IO actual WebSocket transport retains event and acknowledgement con
   await connected;
   assert.equal(socket.io.engine.transport.name, 'websocket');
   assert.deepEqual(await socket.timeout(5000).emitWithAck('fixture', { count: 0 }), { received: { count: 0 } });
-}, { timeout: 15000 });
+});
