@@ -1,0 +1,26 @@
+{
+  "probeSource": "c86d565ecc0dedb267efc385611e8faede8bbdf2",
+  "deployment": "htrjsyyld6otpczpm1gt9exa",
+  "committedLock": "b00acdfb9c95c309a4405ff7055cb3558589a6a3",
+  "packageBlob": "4d16b92ab7d7107499f14e353c5c495e4773de38",
+  "lockBlob": "25252638d64c944453bc5295743ebe38a0c9fa0a",
+  "lockSha256": "798114a7e2c6bd3c0efcb75f5430e378f4e098ac01114520602a0db5ac96a219",
+  "productionAudit": {
+    "high": 10,
+    "moderate": 23,
+    "critical": 0
+  },
+  "tested": [
+    "npm ci",
+    "runtime module resolution",
+    "Chatwoot SDK loopback JSON/header",
+    "actual Socket.IO WebSocket round trip"
+  ],
+  "log": "{\"metadata\":{\"info\":0,\"low\":0,\"moderate\":23,\"high\":10,\"critical\":0,\"total\":33},\"high\":[\"@prisma/config\",\"decode-uri-component\",\"deepmerge-ts\",\"effect\",\"link-preview-js\",\"lodash\",\"minio\",\"prisma\",\"query-string\",\"sharp\"]}\n798114a7e2c6bd3c0efcb75f5430e378f4e098ac01114520602a0db5ac96a219  package-lock.json\nSECURITY_PROBE_EXIT=0\n@figuro/chatwoot-sdk axios 1.22.0\nengine.io-client ws 8.23.2\nsocket.io-adapter ws 8.23.2\n✔ Chatwoot SDK retains JSON request, token header and response contract (22.461325ms)\n✔ Socket.IO actual WebSocket transport retains event and acknowledgement contract (14.705555ms)\nℹ tests 2\nℹ suites 0\nℹ pass 2\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 191.080188\ndiff --git a/package-lock.json b/package-lock.json\nindex 0aafdf40..25252638 100644\n--- a/package-lock.json\n+++ b/package-lock.json\n@@ -1825,16 +1825,6 @@\n         \"axios\": \"^0.27.2\"\n       }\n     },\n-    \"node_modules/@figuro/chatwoot-sdk/node_modules/axios\": {\n-      \"version\": \"0.27.2\",\n-      \"resolved\": \"https://registry.npmjs.org/axios/-/axios-0.27.2.tgz\",\n-      \"integrity\": \"sha512-t+yRIyySRTp/wua5xEr+z1q60QmLq8ABsS5O9Me1AsE5dfKqgnCFzwiCZZ/cGNd1lq4/7akDWMxdhVlucjmnOQ==\",\n-      \"license\": \"MIT\",\n-      \"dependencies\": {\n-        \"follow-redirects\": \"^1.14.9\",\n-        \"form-data\": \"^4.0.0\"\n-      }\n-    },\n     \"node_modules/@hapi/boom\": {\n       \"version\": \"10.0.1\",\n       \"resolved\": \"https://registry.npmjs.org/@hapi/boom/-/boom-10.0.1.tgz\",\n@@ -7818,27 +7808,6 @@\n         }\n       }\n     },\n-    \"node_modules/engine.io-client/node_modules/ws\": {\n-      \"version\": \"8.17.1\",\n-      \"resolved\": \"https://registry.npmjs.org/ws/-/ws-8.17.1.tgz\",\n-      \"integrity\": \"sha512-6XQFvXTkbfUOZOKKILFG1PDK2NDQs4azKQl26T0YS5CxqWLgXajbPZ+h4gZekJyRqFU8pvnbAbbs/3TgRPy+GQ==\",\n-      \"license\": \"MIT\",\n-      \"engines\": {\n-        \"node\": \">=10.0.0\"\n-      },\n-      \"peerDependencies\": {\n-        \"bufferutil\": \"^4.0.1\",\n-        \"utf-8-validate\": \">=5.0.2\"\n-      },\n-      \"peerDependenciesMeta\": {\n-        \"bufferutil\": {\n-          \"optional\": true\n-        },\n-        \"utf-8-validate\": {\n-          \"optional\": true\n-        }\n-      }\n-    },\n     \"node_modules/engine.io-parser\": {\n       \"version\": \"5.2.3\",\n       \"resolved\": \"https://registry.npmjs.org/engine.io-parser/-/engine.io-parser-5.2.3.tgz\",\n@@ -14607,27 +14576,6 @@\n         }\n       }\n     },\n-    \"node_modules/socket.io-adapter/node_modules/ws\": {\n-      \"version\": \"8.17.1\",\n-      \"resolved\": \"https://registry.npmjs.org/ws/-/ws-8.17.1.tgz\",\n-      \"integrity\": \"sha512-6XQFvXTkbfUOZOKKILFG1PDK2NDQs4azKQl26T0YS5CxqWLgXajbPZ+h4gZekJyRqFU8pvnbAbbs/3TgRPy+GQ==\",\n-      \"license\": \"MIT\",\n-      \"engines\": {\n-        \"node\": \">=10.0.0\"\n-      },\n-      \"peerDependencies\": {\n-        \"bufferutil\": \"^4.0.1\",\n-        \"utf-8-validate\": \">=5.0.2\"\n-      },\n-      \"peerDependenciesMeta\": {\n-        \"bufferutil\": {\n-          \"optional\": true\n-        },\n-        \"utf-8-validate\": {\n-          \"optional\": true\n-        }\n-      }\n-    },\n     \"node_modules/socket.io-client\": {\n       \"version\": \"4.8.4\",\n       \"resolved\": \"https://registry.npmjs.org/socket.io-client/-/socket.io-client-4.8.4.tgz\",\ndiff --git a/package.json b/package.json\nindex 9819ac6c..4d16b92a 100644\n--- a/package.json\n+++ b/package.json\n@@ -186,7 +186,16 @@\n     \"minio\": {\n       \"fast-xml-parser\": \"4.5.7\"\n     },\n-    \"proxy-addr\": \"2.0.8\"\n+    \"proxy-addr\": \"2.0.8\",\n+    \"engine.io-client\": {\n+      \"ws\": \"8.23.2\"\n+    },\n+    \"socket.io-adapter\": {\n+      \"ws\": \"8.23.2\"\n+    },\n+    \"@figuro/chatwoot-sdk\": {\n+      \"axios\": \"1.22.0\"\n+    }\n   },\n   \"optionalDependencies\": {\n     \"baileys-voip\": \"0.1.1\",",
+  "limits": [
+    "not final full candidate build",
+    "major updates to remaining dependencies not verified",
+    "no production endpoint"
+  ],
+  "releaseApproved": false
+}
