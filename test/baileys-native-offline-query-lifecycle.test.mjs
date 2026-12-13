@@ -418,3 +418,57 @@ test('installed group member-label protocol events preserve aliases and explicit
   }
   assert.deepEqual(updates, ['Fixture','',''].map((label,index)=>({groupId,label,participant,participantAlt,messageTimestamp:1700000000+index})));
 });
+
+
+test('installed prekey count notifications acknowledge independently and reuse persisted unuploaded keys',async(t)=>{
+  const {UPLOAD_TIMEOUT}=await import(lib('Defaults/index.js'));
+  const {Curve}=await import(lib('Utils/crypto.js'));
+  const timer=globalThis.setTimeout;
+  t.mock.method(globalThis,'setTimeout',(fn,ms,...args)=>{const x=timer(fn,ms,...args);if(ms===UPLOAD_TIMEOUT)x.unref();return x;});
+  const f=setup(true,makeMessagesRecvSocket,{defaultQueryTimeoutMs:5000,markOnlineOnConnect:false});
+  const creds=f.sock.authState.creds;
+  creds.me={id:'15550000001:1@s.whatsapp.net',name:'Synthetic'};
+  creds.nextPreKeyId=101;
+  creds.firstUnuploadedPreKeyId=1;
+  const keys={};
+  for(let id=1;id<=100;id++)keys[id]=Curve.generateKeyPair();
+  await f.sock.authState.keys.set({'pre-key':keys});
+  const decoded=async()=>{const out=[];for(const b of f.ws.sent){try{out.push(await decodeBinaryNode(b));}catch{}}return out;};
+  const uploads=async()=> (await decoded()).filter(n=>n.tag==='iq'&&n.attrs.xmlns==='encrypt'&&n.attrs.type==='set');
+  const notification=(id,content)=>({tag:'notification',attrs:{id,from:'s.whatsapp.net',type:'encrypt',t:'1700000000'},content});
+  try{
+    await f.receive([notification('no-count',[{tag:'other',attrs:{}}])],100);
+    assert.ok((await decoded()).some(n=>n.tag==='ack'&&n.attrs.id==='no-count'));
+    assert.equal((await uploads()).length,0);
+    await f.receive([notification('count',[{tag:'count',attrs:{value:'500'}}])],100);
+    assert.ok((await decoded()).some(n=>n.tag==='ack'&&n.attrs.id==='count'));
+    for(let i=0;i<150&&!(await uploads()).length;i++)await sleep(20);
+    const sent=await uploads();
+    assert.equal(sent.length,1);
+    assert.equal(creds.nextPreKeyId,813);
+    assert.equal(creds.firstUnuploadedPreKeyId,1);
+    const stored=await f.sock.authState.keys.get('pre-key',Array.from({length:812},(_,i)=>String(i+1)));
+    assert.equal(Object.keys(stored).length,812);
+    for(let i=1;i<=100;i++)assert.deepEqual(Buffer.from(stored[i].public),Buffer.from(keys[i].public));
+    await f.receive([{tag:'iq',attrs:{id:sent[0].attrs.id,type:'result',from:'s.whatsapp.net'}}],100);
+    assert.equal(creds.firstUnuploadedPreKeyId,813);
+    assert.equal((await uploads()).length,1);
+  }finally{await f.sock.end(undefined);}
+});
+
+test('installed retry cache enforces configured capacity, TTL and explicit revoke',async()=>{
+  const {MessageRetryManager}=await import(lib('Utils/message-retry-manager.js'));
+  const m=new MessageRetryManager(logger,5,{maxMessages:16,ttlMs:1000});
+  try{
+    for(let i=0;i<17;i++)m.addRecentMessage('123@lid','id-'+i,{conversation:'synthetic'});
+    assert.equal(m.getRecentMessage('123@lid','id-0'),undefined);
+    assert.ok(m.getRecentMessage('123@lid','id-16'));
+    assert.equal(m.getRecentMessage('456@lid','id-16'),undefined);
+    m.deleteRecentMessage('123@lid','id-16');
+    assert.equal(m.getRecentMessage('123@lid','id-16'),undefined);
+    for(let i=0;i<5;i++)assert.equal(m.tryIncrement('retry').proceed,true);
+    assert.equal(m.tryIncrement('retry').proceed,false);
+    await sleep(1100);
+    assert.equal(m.getRecentMessage('123@lid','id-15'),undefined);
+  }finally{m.clear();}
+});
