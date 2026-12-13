@@ -1,0 +1,76 @@
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
+
+export async function testManagerBrowser({ base, apiKey, requestTemplates }) {
+  assert.equal(new URL(base).hostname, '127.0.0.1', 'Loopback fixture only');
+  const root = process.env.PLAYWRIGHT_FIXTURE_ROOT;
+  assert(root, 'Set PLAYWRIGHT_FIXTURE_ROOT to the disposable browser installation');
+  const { chromium } = createRequire(resolve(root, 'package.json'))('playwright');
+  const browser = await chromium.launch({
+    headless: true,
+    ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE } : {}),
+    args: ['--no-sandbox'],
+  });
+  const errors = [];
+  const checks = [];
+  const blockedOrigins = new Set();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
+    page.on('pageerror', e => errors.push(e.message.replaceAll(apiKey, '[FIXTURE_KEY]')));
+    await page.route('**/*', route => {
+      const url = new URL(route.request().url());
+      if (url.origin === base) return route.continue();
+      blockedOrigins.add(url.origin);
+      return route.abort();
+    });
+    const check = (name) => { checks.push(name); console.log('MANAGER_BROWSER_CHECK ' + name); };
+    const byName = name => page.locator('input[name="' + name + '"]');
+    await page.goto(base + '/manager/login', { waitUntil: 'domcontentloaded' });
+    await page.locator('#login-serverUrl').fill(base);
+    await page.locator('#login-apiKey').fill(apiKey);
+    await page.locator('button[type="submit"]').click();
+    await page.waitForURL(base + '/manager/', { timeout: 15000 });
+    check('actual-login-with-fixture-api-key');
+    await page.goto(base + '/manager/settings-templates', { waitUntil: 'domcontentloaded' });
+    await page.getByRole('button', { name: 'New template' }).click();
+    await page.getByText('The server allows one send at a time per instance.', { exact: false }).waitFor();
+    assert.equal(await page.getByText('Concurrent sends', { exact: true }).count(), 0);
+    await byName('name').fill('browser-staging-template');
+    await byName('localReadTtlSeconds').fill('321');
+    await page.getByRole('button', { name: 'Save template' }).click();
+    const card = name => page.locator('article').filter({ has: page.getByRole('heading', { name, exact: true }) });
+    await card('browser-staging-template').waitFor();
+    let rows = await requestTemplates();
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].name, 'browser-staging-template');
+    assert.equal(rows[0].settings.localReadTtlSeconds, 321);
+    assert.equal(rows[0].settings.automationSafety.rateLimit.maxConcurrentSends, 1);
+    check('actual-create-and-persist-one-send-policy');
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await card('browser-staging-template').getByRole('button', { name: 'Edit', exact: true }).click();
+    assert.equal(await byName('localReadTtlSeconds').inputValue(), '321');
+    await byName('localReadTtlSeconds').fill('654');
+    await page.getByRole('button', { name: 'Save template' }).click();
+    await page.getByRole('dialog').waitFor({ state: 'hidden' });
+    rows = await requestTemplates();
+    assert.equal(rows[0].settings.localReadTtlSeconds, 654);
+    check('actual-edit-after-reload');
+    page.once('dialog', dialog => dialog.accept('browser-staging-copy'));
+    await card('browser-staging-template').getByRole('button', { name: 'Duplicate', exact: true }).click();
+    await card('browser-staging-copy').waitFor();
+    rows = await requestTemplates();
+    assert.equal(rows.length, 2);
+    assert.deepEqual(rows[0].settings, rows[1].settings);
+    check('actual-duplicate');
+    for (const name of ['browser-staging-copy', 'browser-staging-template']) {
+      page.once('dialog', dialog => dialog.accept());
+      await card(name).getByRole('button', { name: 'Delete', exact: true }).click();
+      await card(name).waitFor({ state: 'hidden' });
+    }
+    assert.deepEqual(await requestTemplates(), []);
+    check('actual-delete-and-empty-list');
+    assert.deepEqual(errors, []);
+    console.log('MANAGER_BROWSER_GATE_OK ' + JSON.stringify({ checks, blockedExternalOrigins: [...blockedOrigins], noExternalTraffic: true }));
+  } finally { await browser.close(); }
+}

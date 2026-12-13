@@ -97,6 +97,11 @@ try {
   assert.deepEqual(await json('/settings-template/list', 200, { headers: authHeader }), []);
   await request('/call/native/missing-fixture', 404, { method: 'POST', headers: authHeader, body: { action: 'offers' } });
   record('authorization-and-empty-instance-isolation');
+  if (process.argv.includes('--manager-browser')) {
+    const { testManagerBrowser } = await import('./test-manager-staging-browser.mjs');
+    await testManagerBrowser({ base, apiKey, requestTemplates: () => json('/settings-template/list', 200, { headers: authHeader }) });
+    record('actual-manager-browser-to-api-crud');
+  }
   await request('/metrics', 403, { headers: { ...metricsHeader, 'x-forwarded-for': '192.0.2.1' } });
   record('metrics-forwarded-header-cannot-bypass-peer-allowlist');
   const created = await call('/settings-template/create', 201, 'POST', { name: 'synthetic-staging-template', settings });
@@ -124,7 +129,7 @@ try {
   await call('/settings-template/delete', 200, 'DELETE', { templateId });
   assert.deepEqual(await json('/settings-template/list', 200, { headers: authHeader }), []);
   record('actual-api-persistence-restart-edit-duplicate-delete');
-  console.log('STAGING_HTTP_GATE_OK ' + JSON.stringify({source, managerRevision, lockSha256:createHash('sha256').update(readFileSync('package-lock.json')).digest('hex'), checks:results, limitations:['test-only Alpine overlay adds local PostgreSQL/Redis','no connected WhatsApp account','no registry digest','Manager assets and API tested separately, not full browser-to-API UI flow']}));
+  console.log('STAGING_HTTP_GATE_OK ' + JSON.stringify({source, managerRevision, lockSha256:createHash('sha256').update(readFileSync('package-lock.json')).digest('hex'), checks:results, limitations:['test-only Alpine overlay adds local PostgreSQL/Redis','no connected WhatsApp account','no registry digest',...(process.argv.includes('--manager-browser') ? [] : ['Manager assets and API tested separately, not full browser-to-API UI flow'])]}));
 } catch (error) {
   console.error(redact(String(error.stack || error)));
   console.error(redact(logs));
