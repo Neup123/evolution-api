@@ -26,6 +26,31 @@ export function patchStablePairing(receiveSource, socketSource) {
   return receiveSource.replace(anchor, patchedAnchor);
 }
 
+// In Node 24, upstream streams uploads through https.request, whose agent
+// must implement the Node Agent interface, not Undici's fetch dispatcher.
+// Evolution already configures both on the same socket. Keep fetch transport
+// unchanged and retain the configured dispatcher as a fail-closed fallback
+// if a standalone caller supplied no Node agent.
+export function patchStableMediaTransport(source) {
+  const start = source.indexOf('export const getWAUploadToServer = ');
+  const end = source.indexOf('const getMediaRetryKey = ', start);
+  if (start < 0 || end < 0) throw new Error('Unsupported stable media upload source');
+  const body = source.slice(start, end);
+  const oldConfig = /\{\s*customUploadHosts,\s*fetchAgent,\s*logger,\s*options\s*\}/;
+  const newConfig = /\{\s*customUploadHosts,\s*agent,\s*fetchAgent,\s*logger,\s*options\s*\}/;
+  const oldAgent = 'agent: fetchAgent';
+  const newAgent = 'agent: isNodeRuntime() ? (agent ?? fetchAgent) : fetchAgent';
+  if (!source.includes('return uploadWithNodeHttp(params)') || !source.includes('return uploadWithFetch(params)')) {
+    throw new Error('Unsupported stable media upload transport');
+  }
+  if (newConfig.test(body) && body.split(newAgent).length === 2 && !body.includes(oldAgent)) return source;
+  if (!oldConfig.test(body) || body.split(oldAgent).length !== 2 || body.includes(newAgent)) {
+    throw new Error('Unexpected stable upload agent anchor');
+  }
+  return source.slice(0, start) + body.replace(oldConfig, '{ customUploadHosts, agent, fetchAgent, logger, options }')
+    .replace(oldAgent, newAgent) + source.slice(end);
+}
+
 export async function installBaileysGuards(root = process.cwd()) {
   const pkg = JSON.parse(await readFile(join(root, 'node_modules/baileys/package.json'), 'utf8'));
   if (pkg.version !== STABLE) throw new Error('Unsupported Baileys version: ' + pkg.version);
@@ -34,6 +59,10 @@ export async function installBaileysGuards(root = process.cwd()) {
   const original = await readFile(receive, 'utf8');
   const patched = patchStablePairing(original, await readFile(socket, 'utf8'));
   if (patched !== original) await writeFile(receive, patched);
-  console.log('Stable Baileys native status and pairing guards verified');
+  const media = join(root, 'node_modules/baileys/lib/Utils/messages-media.js');
+  const mediaOriginal = await readFile(media, 'utf8');
+  const mediaPatched = patchStableMediaTransport(mediaOriginal);
+  if (mediaPatched !== mediaOriginal) await writeFile(media, mediaPatched);
+  console.log('Stable Baileys native status, pairing and media transport guards verified');
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await installBaileysGuards();

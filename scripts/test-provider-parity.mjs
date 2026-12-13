@@ -92,7 +92,7 @@ for (const [provider, uri] of Object.entries(providers)) {
     step('fixture-native', process.execPath, ['--experimental-test-module-mocks','--test','test/baileys-native-offline-query-lifecycle.test.mjs','test/baileys-stable-pairing.test.mjs'], e);
     step('fixture-critical-dependencies', process.execPath, ['--test','test/critical-dependency-regression.test.mjs'], e);
     step('fixture-security-dependency-compatibility', process.execPath, ['--test','--test-timeout=20000','test/security-dependency-compatibility.test.mjs'], e);
-    step('fixture-media-dependency-compatibility', process.execPath, ['--test','--test-timeout=20000','test/media-dependency-compatibility.test.mjs'], e);
+    step('fixture-media-dependency-compatibility', process.execPath, ['--test','--test-timeout=20000','test/media-dependency-compatibility.test.mjs','test/baileys-media-upload-transport.test.mjs'], e);
     step('fixture-watch', process.execPath, ['--test','test/upstream-release-watch.test.mjs'], e);
     step('fixture-redis-auth', tsx, ['test/auth-state-redis.integration.test.ts','--disposable-compose'], { ...e, CACHE_REDIS_ENABLED: 'true', CACHE_REDIS_PREFIX_KEY: 'synthetic-baileys-auth', CACHE_REDIS_URI: `redis://${redisHost}:${redisPort}` });
     for (const name of ['audit:archive-docs','audit:runtime-openapi','audit:chat-docs','audit:baileys-docs','audit:webhook-docs' ]) step(name, 'npm', ['run',name], e);
