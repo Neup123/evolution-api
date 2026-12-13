@@ -153,7 +153,12 @@ import {
   restartNativeSocket,
 } from '@utils/native-socket-lifecycle';
 import { voiceCallId, voiceCommand } from '@utils/native-voice-command';
-import { canonicalNewsletterKey, newsletterMutationKey, validateNewsletterPublication } from '@utils/newsletter-send';
+import {
+  canonicalNewsletterKey,
+  mergeNewsletterAckKey,
+  newsletterMutationKey,
+  validateNewsletterPublication,
+} from '@utils/newsletter-send';
 import { getOnWhatsappCache, saveOnWhatsappCache } from '@utils/onWhatsappCache';
 import { OptionalVoiceSocketOwner } from '@utils/optional-voip-owner';
 import { assertNativeVoicePolicy, loadNativeVoiceOwner, nativeVoiceRequested } from '@utils/optional-voip-runtime';
@@ -2015,12 +2020,20 @@ export class BaileysStartupService extends ChannelStartupService {
           const deleted = update.message === null && update.status === undefined;
           const contentUpdate = Boolean(edited || update.pollUpdates || update.eventResponses || update.message);
           const resolvedStatus = deleted ? 'DELETED' : edited ? 'EDITED' : (status[update.status] ?? 'SERVER_ACK');
+          const newsletterAck = resolvedStatus === 'SERVER_ACK' ? mergeNewsletterAckKey(canonical, update.key) : undefined;
           const replayKey = inboundEventReplayKey(
             canonical,
             'message-update',
             deleted
               ? ['delete']
-              : [resolvedStatus, update.messageTimestamp, update.message, update.pollUpdates, update.eventResponses],
+              : [
+                  resolvedStatus,
+                  update.messageTimestamp,
+                  update.message,
+                  update.pollUpdates,
+                  update.eventResponses,
+                  newsletterAck?.server_id,
+                ],
           );
           if (replayKey && this.inboundReplay.has(replayKey)) continue;
 
@@ -2162,6 +2175,7 @@ export class BaileysStartupService extends ChannelStartupService {
                 status: archiveState === incomingArchiveState ? observedStatus : findMessage.status,
                 archiveState,
                 ...(remoteJidAlt ? { remoteJidAlt } : {}),
+                ...(newsletterAck ? { key: newsletterAck } : {}),
                 serverAcceptedAt: findMessage.serverAcceptedAt ?? incomingTimestamps.serverAcceptedAt,
                 deliveredAt: findMessage.deliveredAt ?? incomingTimestamps.deliveredAt,
                 readAt: findMessage.readAt ?? incomingTimestamps.readAt,
@@ -3444,7 +3458,11 @@ export class BaileysStartupService extends ChannelStartupService {
       if (newsletter) {
         if (safety.delayMs > 0) await delay(safety.delayMs);
       } else await this.applyOutboundPresence(recipient, safety.delayMs, safety.presence);
-      const result = await this.sendBaileysMessage(recipient, message, options);
+      const result = await this.sendBaileysMessage(
+        recipient,
+        message,
+        newsletter ? { ...options, awaitServerAck: true } : options,
+      );
       delivered = true;
       try {
         await this.outboundSafety.sent(this.instanceId, safety.auditId);
@@ -3472,6 +3490,9 @@ export class BaileysStartupService extends ChannelStartupService {
       }
       return result;
     } catch (error) {
+      // A channel publication waits for the real ACK. A timeout or lost
+      // connection can follow a successful wire dispatch; never replay it.
+      if (newsletter && [408, 428].includes(error?.output?.statusCode)) error = new DeliveryUnknownError();
       if (!delivered) {
         try {
           if (error instanceof DeliveryUnknownError)
