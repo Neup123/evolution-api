@@ -1,0 +1,96 @@
+{
+  "deployment": "r3ssuaew2fbubtti4gd8cppz",
+  "source": "c67915ac107cce69da37ac86aa1e50bf4634bfab",
+  "lockSha256": "ebe15ec5e9d3ee6a48472e2eddb442794a42763228f17aaa2c3da8ba993bc972",
+  "targeted": {
+    "passed": 12,
+    "failed": 0,
+    "tests": [
+      "✔ installed image decoder converts a synthetic image to JPEG and WebP (9.811344ms)",
+      "✔ MinIO resolves Lodash and retains client construction and signing behavior (57.82015ms)",
+      "✔ MinIO lists synthetic bucket objects using the actual encoded query path (14.280763ms)",
+      "✔ reviewed decoder bridge is idempotent and fails closed on unknown source (0.98257ms)",
+      "✔ stable selection excludes RCs even when GitHub marks them stable, old releases and drafts (2.373868ms)",
+      "✔ deduplication is exact, upstream-specific, and includes closed reviews (3.793938ms)",
+      "✔ registry metadata must match exact version, integrity and upstream repository (0.811351ms)",
+      "✔ review reports license and activation signals and never asserts a clean scan from absent evidence (0.723141ms)",
+      "✔ public dry-run API paginates without auth and fails closed on upstream errors (20.628473ms)",
+      "✔ dry-run handles simultaneous release candidates, no change, and closed duplicate (8.366173ms)",
+      "✔ dry-run rejects registry failure and incomplete issue or release scans (8.190462ms)",
+      "✔ reporting mode writes only new reviews, retries safely, and ignores injected upstream markers (11.416941ms)"
+    ]
+  },
+  "audit": {
+    "counts": {
+      "info": 0,
+      "low": 0,
+      "moderate": 27,
+      "high": 4,
+      "critical": 0,
+      "total": 31
+    },
+    "high": [
+      {
+        "name": "@prisma/config",
+        "via": [
+          "deepmerge-ts",
+          "effect"
+        ],
+        "fix": true
+      },
+      {
+        "name": "deepmerge-ts",
+        "via": [
+          {
+            "source": 1145093,
+            "name": "deepmerge-ts",
+            "dependency": "deepmerge-ts",
+            "title": "DeepmergeTS has stack exhaustion when merging recursive object graphs",
+            "url": "https://github.com/advisories/GHSA-ggr8-5vv4-36mx",
+            "severity": "high",
+            "cwe": [
+              "CWE-674"
+            ],
+            "cvss": {
+              "score": 0,
+              "vectorString": null
+            },
+            "range": "<8.0.0"
+          }
+        ],
+        "fix": true
+      },
+      {
+        "name": "effect",
+        "via": [
+          {
+            "source": 1248071,
+            "name": "effect",
+            "dependency": "effect",
+            "title": "Effect: ReDoS in Schema.TemplateLiteral compiled regex",
+            "url": "https://github.com/advisories/GHSA-7589-6fvf-x4pw",
+            "severity": "high",
+            "cwe": [
+              "CWE-1333"
+            ],
+            "cvss": {
+              "score": 0,
+              "vectorString": null
+            },
+            "range": "<=3.22.0"
+          }
+        ],
+        "fix": true
+      },
+      {
+        "name": "prisma",
+        "via": [
+          "@prisma/config"
+        ],
+        "fix": true
+      }
+    ]
+  },
+  "trackedTreeExit": 0,
+  "releaseApproved": false
+}

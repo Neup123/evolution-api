@@ -9,6 +9,7 @@ import { ArchiveRouter } from '@api/routes/archive.router';
 import { waMonitor } from '@api/server.module';
 import { configService, Database, Facebook } from '@config/env.config';
 import { fetchLatestWaWebVersion } from '@utils/fetchLatestWaWebVersion';
+import { metricsPeerAllowed } from '@utils/metrics-peer-allowed';
 import { NextFunction, Request, Response, Router } from 'express';
 import fs from 'fs';
 import mimeTypes from 'mime-types';
@@ -89,15 +90,8 @@ if (!serverConfig.DISABLE_DOCS) {
 // Middleware for metrics IP whitelist
 const metricsIPWhitelist = (req: Request, res: Response, next: NextFunction) => {
   const metricsConfig = configService.get('METRICS');
-  const allowedIPs = metricsConfig.ALLOWED_IPS?.split(',').map((ip) => ip.trim()) || ['127.0.0.1'];
-  const clientIPs = [
-    req.ip,
-    req.connection.remoteAddress,
-    req.socket.remoteAddress,
-    req.headers['x-forwarded-for'],
-  ].filter((ip) => ip !== undefined);
-
-  if (allowedIPs.filter((ip) => clientIPs.includes(ip)) === 0) {
+  // Only the transport peer is authoritative; untrusted forwarded headers cannot grant access.
+  if (!metricsPeerAllowed(req.socket.remoteAddress, metricsConfig.ALLOWED_IPS)) {
     return res.status(403).send('Forbidden: IP not allowed');
   }
 
