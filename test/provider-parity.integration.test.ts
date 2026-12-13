@@ -3,13 +3,16 @@ import { randomUUID, createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { proto } from 'baileys';
+import { proto, getAggregateVotesInPollMessage } from 'baileys';
+import { status } from '../src/utils/renderStatus';
+import { inboundEventReplayKey, inboundReplayKey, RecentInboundReplayGuard } from '../src/utils/inbound-replay-guard';
+import { CallOfferDeduplicator } from '../src/utils/call-event-context';
 
 import { PrismaRepository } from '../src/api/repository/repository.service';
 import { groupHistoryImportLedger } from '../src/api/services/group-history-import-ledger';
 import { ConfigService } from '../src/config/env.config';
-import { directReceiptEvidence } from '../src/api/services/message-archive.service';
-import { selectArchivedMessage, hydrateArchivedMessageSecret } from '../src/api/services/message-key.service';
+import { directReceiptEvidence, acknowledgementTimestamps, alternateJid, messageArchiveStateFromStatus, mergeMessageArchiveState, messageUpdateIdentity } from '../src/api/services/message-archive.service';
+import { selectArchivedMessage, hydrateArchivedMessageSecret, reconcileArchivedKey } from '../src/api/services/message-key.service';
 import { fixtureClass } from './helpers/production-method-fixture';
 
 async function main() {
@@ -171,6 +174,96 @@ async function main() {
     assert.equal(foreignVote.ok,false);
     assert.equal(foreignVote.reason,'decrypt-failed');
     console.log('ARCHIVE_NATIVE_ADDON_OK '+JSON.stringify({provider:process.env.DATABASE_PROVIDER,poll:true,reaction:true,event:true,legacyBase64:true,participantAlias:true,instanceIsolation:true,directionIsolation:true}));
+
+
+    // Actual production archive write and event adapter, backed by the real
+    // provider. Synthetic transport only; all fixture events are in memory.
+    const Events = {
+      MESSAGES_UPDATE:'messages.update', MESSAGES_EDITED:'messages.edited',
+      MESSAGES_DELETE:'messages.delete', MESSAGES_REACTION:'messages.reaction',
+      CHATS_UPSERT:'chats.upsert', CONTACTS_UPDATE:'contacts.update', CALL:'call',
+      LABELS_ASSOCIATION:'labels.association', LABELS_EDIT:'labels.edit',
+    };
+    const ArchiveService = fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts',
+      'BaileysStartupService', ['getMessage','persistArchivedMessage','messageHandle','eventHandler'], {
+        directReceiptEvidence, selectArchivedMessage, hydrateArchivedMessageSecret, reconcileArchivedKey,
+        acknowledgementTimestamps, alternateJid, messageArchiveStateFromStatus, mergeMessageArchiveState,
+        messageUpdateIdentity, inboundEventReplayKey, inboundReplayKey, getAggregateVotesInPollMessage,
+        status, proto, Events, saveOnWhatsappCache:async()=>{},
+      });
+    const makeArchive = (instanceId:string) => {
+      const events:any[] = [], warnings:string[] = [], cache = new Map<string,any>();
+      let receiver:any;
+      const service = Object.assign(new ArchiveService(),{
+        instanceId, instance:{id:instanceId,name:'fixture',authState:{}}, prismaRepository:repository,
+        configService:{get:(name:string)=>name==='DATABASE'?{PROVIDER:process.env.DATABASE_PROVIDER,SAVE_DATA:{NEW_MESSAGE:true,MESSAGE_UPDATE:true}}:{ENABLED:false}},
+        inboundReplay:new RecentInboundReplayGuard(),
+        baileysCache:{get:async(key:string)=>cache.get(key),set:async(key:string,value:any)=>{cache.set(key,value);}},
+        prepareMessage:(msg:any)=>({message:msg.message,messageType:'conversation'}),
+        sendDataWebhook:async(event:string,payload:any)=>{events.push({event,payload});},
+        logger:{warn:(msg:string)=>warnings.push(msg),verbose(){},info(){},log(){},error:(error:any)=>{throw error;}},
+        updateChatUnreadMessages:async()=>{},updateMessagesReadedByTimestamp:async()=>{},
+        eventProcessingQueue:Promise.resolve(),endSession:false,findSettings:async()=>({}),
+        client:{ev:{process:(fn:any)=>{receiver=fn;}}},
+        callOffers:new CallOfferDeduplicator(),
+      });
+      service.eventHandler();
+      return {service,events,warnings,receive:async(payload:any)=>{await receiver(payload);await service.eventProcessingQueue;}};
+    };
+    const ar=makeArchive(a.id), otherArchive=makeArchive(b.id);
+    const raw=(key:any,message:any,timestamp=sent)=>({...base,instanceId:a.id,key,message,messageTimestamp:timestamp,status:'SERVER_ACK'});
+    const canonical={id:'canonical-replay',remoteJid:'15550000001@s.whatsapp.net',fromMe:false};
+    const original=await ar.service.persistArchivedMessage(raw(canonical,{conversation:'initial'}),'WHATSAPP_EVENT');
+    const alias={...canonical,remoteJid:'111@lid',remoteJidAlt:canonical.remoteJid};
+    await ar.service.persistArchivedMessage(raw(alias,{conversation:'recovered'},sent+20),'WHATSAPP_EVENT');
+    const row=await repository.message.findUniqueOrThrow({where:{id:original.id}});
+    assert.equal(row.messageTimestamp,sent);
+    assert.equal((row.key as any).remoteJid,canonical.remoteJid);
+    assert.equal((row.key as any).remoteJidAlt,alias.remoteJid);
+    assert.equal((row.message as any).conversation,'recovered');
+    await assert.rejects(ar.service.persistArchivedMessage(raw({...canonical,remoteJid:'unrelated@lid'},{conversation:'wrong'}),'WHATSAPP_EVENT'),/Conflicting archived message identity/);
+    await assert.rejects(ar.service.persistArchivedMessage(raw({...canonical,fromMe:true},{conversation:'wrong'}),'WHATSAPP_EVENT'),/Conflicting archived message identity/);
+    assert.equal((await repository.message.findUniqueOrThrow({where:{id:original.id}})).messageTimestamp,sent);
+    const competing={...canonical,id:'race-id'};
+    const race=await Promise.allSettled([
+      ar.service.persistArchivedMessage(raw(competing,{conversation:'first'}),'WHATSAPP_EVENT'),
+      ar.service.persistArchivedMessage(raw({...competing,remoteJid:'unrelated@lid'},{conversation:'second'}),'WHATSAPP_EVENT'),
+    ]);
+    assert.equal(race.filter(x=>x.status==='fulfilled').length,1);
+    assert.equal(race.filter(x=>x.status==='rejected').length,1);
+    assert.equal(await repository.message.count({where:{instanceId:a.id,waMessageId:'race-id'}}),1);
+    const editKey={...canonical,id:'edit-parent',fromMe:true};
+    const editParent=await ar.service.persistArchivedMessage(raw(editKey,{conversation:'before',messageContextInfo:{messageSecret:secret.toString('base64')}}),'WHATSAPP_EVENT');
+    const foreignParent=await otherArchive.service.persistArchivedMessage({...raw(editKey,{conversation:'foreign'}),instanceId:b.id},'WHATSAPP_EVENT');
+    const edit=(text:string)=>({key:editKey,update:{message:{editedMessage:{message:{conversation:text}}},messageTimestamp:sent+60}});
+    const firstEdit=edit('one'), secondEdit=edit('two');
+    const rawProtocol={key:{...editKey,id:'edit-stanza'},messageTimestamp:sent+60,message:{protocolMessage:{key:editKey,type:proto.Message.ProtocolMessage.Type.MESSAGE_EDIT,editedMessage:{conversation:'one'},timestampMs:(sent+60)*1000}}};
+    await ar.receive({'messages.upsert':{messages:[rawProtocol],type:'notify'},'messages.update':[firstEdit,firstEdit,secondEdit,secondEdit]});
+    const editedRow=await repository.message.findUniqueOrThrow({where:{id:editParent.id}});
+    assert.equal((editedRow.message as any).conversation,'two');
+    assert.equal((editedRow.message as any).messageContextInfo.messageSecret,secret.toString('base64'));
+    assert.equal(editedRow.messageTimestamp,sent);
+    assert.equal(ar.events.filter(e=>e.event==='messages.edited').length,2);
+    assert.equal(ar.events.filter(e=>e.event==='messages.update').length,2);
+    assert.equal(await repository.messageUpdate.count({where:{messageId:editParent.id,status:'EDITED'}}),2);
+    assert.equal((await repository.message.findUniqueOrThrow({where:{id:foreignParent.id}})).message && ((await repository.message.findUniqueOrThrow({where:{id:foreignParent.id}})).message as any).conversation,'foreign');
+    const response=(id:string)=>({key:editKey,update:{eventResponses:[{eventResponseMessageKey:{...editKey,id},response:{response:1},senderTimestampMs:sent*1000}]}});
+    await ar.receive({'messages.update':[response('response-a'),response('response-b'),response('response-b')]});
+    assert.equal(ar.events.filter(e=>e.event==='messages.update'&&e.payload.eventResponses).length,2);
+    const reaction={key:editKey,reaction:{key:{...editKey,id:'reaction-a'},text:'ok',senderTimestampMs:sent*1000}};
+    await ar.receive({'messages.reaction':[reaction,reaction]});
+    await ar.receive({'messages.reaction':[reaction]});
+    assert.equal(ar.events.filter(e=>e.event==='messages.reaction').length,1);
+    const groupKey={id:'group-parent',remoteJid:'room@g.us',participant:'111@lid',fromMe:false};
+    const groupParent=await ar.service.persistArchivedMessage(raw(groupKey,{conversation:'group'}),'WHATSAPP_EVENT');
+    const revoke={key:groupKey,update:{message:null,key:{...groupKey,id:'revoke-stanza',participant:'222@lid'}}};
+    await ar.receive({'messages.update':[revoke,revoke]});
+    assert.equal(ar.events.filter(e=>e.event==='messages.delete').length,1);
+    assert.equal(await repository.messageUpdate.count({where:{messageId:groupParent.id,status:'DELETED'}}),1);
+    // A non-edit protocol envelope must not erase the existing message.
+    await ar.receive({'messages.upsert':{messages:[{key:{...groupKey,id:'nonedit'},message:{protocolMessage:{key:groupKey,type:proto.Message.ProtocolMessage.Type.REVOKE}}}],type:'notify'}});
+    assert.equal((await repository.message.findUniqueOrThrow({where:{id:groupParent.id}})).message && ((await repository.message.findUniqueOrThrow({where:{id:groupParent.id}})).message as any).conversation,'group');
+    console.log('ARCHIVE_EVENT_PROVIDER_OK '+JSON.stringify({provider:process.env.DATABASE_PROVIDER,canonicalReplay:true,collisionRace:true,distinctEdits:true,protocolDedup:true,originalTimestamp:true,parentSecret:true,eventResponses:true,reactionDedup:true,revokeDedup:true,tenantIsolation:true}));
 
     console.log('RECEIPT_PROVIDER_OK '+JSON.stringify({provider:process.env.DATABASE_PROVIDER,canonicalAlias:true,concurrent:true,groupRecipientOnly:true,duplicate:true,instanceIsolation:true,directionIsolation:true,originalTimestamp:true}));
     console.log('provider-parity: original JSON key type/case, tenant isolation, labels, chat uniqueness and durable history claim passed');
