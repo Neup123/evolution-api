@@ -677,3 +677,96 @@ test('installed offline catch-up interrupted mid-page starts a fresh sequence on
     await f.sock.destroy();await secondClosed;
   }finally{await f.sock.destroy();}
 });
+
+
+// Adapted from upstream retry-resend-addressing and status-delivery tests.
+// Installed send/receive stack, synthetic transport and authored decryptor.
+test('installed retry preserves original chat for own PN and LID devices only',async()=>{
+  const {proto}=await import('protococktail');
+  const {unpadRandomMax16}=await import(lib('Utils/generics.js'));
+  const encrypted=[];
+  const f=setup(true,makeMessagesRecvSocket,{markOnlineOnConnect:false,
+    makeSignalRepository:(auth,log,lookup)=>({
+      ...DEFAULT_CONNECTION_CONFIG.makeSignalRepository(auth,log,lookup),
+      validateSession:async()=>({exists:true}),
+      encryptMessage:async({jid,data})=>{
+        encrypted.push({jid,message:proto.Message.decode(unpadRandomMax16(data))});
+        return {type:'msg',ciphertext:Uint8Array.from([1,2,3])};
+      },
+    })
+  });
+  const chat='222222222222222@lid';
+  f.sock.authState.creds.me={id:'5511999999999:4@s.whatsapp.net',lid:'123456789012345:4@lid',name:'Synthetic'};
+  try{
+    for(const [index,[jid,own]] of [
+      ['5511999999999:7@s.whatsapp.net',true],
+      ['123456789012345:7@lid',true],
+      ['222222222222222:3@lid',false],
+      ['5511999999999:7@lid',false],
+    ].entries()){
+      encrypted.length=0;f.ws.sent.length=0;
+      const id='synthetic-retry-'+index;
+      await f.sock.relayMessage(chat,{conversation:'fixture'},{messageId:id,participant:{jid,count:1}});
+      const nodes=await Promise.all(f.ws.sent.map(decodeBinaryNode));
+      const stanza=nodes.find(node=>node.tag==='message'&&node.attrs.id===id);
+      assert.ok(stanza);
+      assert.equal(stanza.attrs.to,jid);
+      assert.equal(stanza.attrs.recipient,own?chat:undefined);
+      assert.ok(encrypted.length>0);
+      for(const {message} of encrypted){
+        if(own){
+          assert.equal(message.deviceSentMessage?.destinationJid,chat);
+          assert.equal(message.deviceSentMessage?.message?.conversation,'fixture');
+        }else{
+          assert.ok(!message.deviceSentMessage);
+          assert.equal(message.conversation,'fixture');
+        }
+      }
+    }
+  }finally{await f.sock.end(undefined);}
+});
+
+test('installed status receive uses scoped decrypt and retains status classification live and offline',async()=>{
+  const {proto}=await import('protococktail');
+  const group='120363000000001@g.us',participant='200000000002:2@lid';
+  const plaintext=Buffer.concat([proto.Message.encode({conversation:'synthetic status'}).finish(),Buffer.from([1])]);
+  for(const [offline,supported] of [[false,true],[true,true],[false,false]]){
+    const decryptCalls=[],delivered=[];
+    const f=setup(true,makeMessagesRecvSocket,{markOnlineOnConnect:false,shouldSyncHistoryMessage:()=>false,
+      makeSignalRepository:(auth,log,lookup)=>{
+        const repo=DEFAULT_CONNECTION_CONFIG.makeSignalRepository(auth,log,lookup);
+        repo.supportsStatusSessions=supported;
+        repo.decryptMessage=async request=>{decryptCalls.push(request);return plaintext;};
+        return repo;
+      }
+    });
+    f.sock.authState.creds.me={id:'100000000001:1@s.whatsapp.net',lid:'100000000002:1@lid',name:'Synthetic'};
+    f.sock.ev.on('messages.upsert',({messages})=>delivered.push(...messages));
+    f.sock.ev.emit('connection.update',{receivedPendingNotifications:true});
+    const id='synthetic-status-'+offline+'-'+supported;
+    try{
+      await f.receive([{tag:'status',attrs:{id,from:group,participant,type:'text',t:'1700000000',...(offline?{offline:'1'}:{})},
+        content:[{tag:'meta',attrs:{session_scope:'status'}},{tag:'enc',attrs:{type:'pkmsg',v:'2'},content:Buffer.from('fixture')}]}],100);
+      for(let i=0;i<50;i++){
+        f.sock.ev.flush();
+        if(delivered.length)break;
+        await sleep(10);
+      }
+      const nodes=[];
+      for(const bytes of f.ws.sent){try{nodes.push(await decodeBinaryNode(bytes));}catch{}}
+      if(supported){
+        assert.ok(decryptCalls.some(call=>call.jid===participant&&call.sessionScope==='status'));
+        assert.equal(delivered.length,1);
+        assert.equal(delivered[0].statusKind,'group');
+        assert.equal(delivered[0].key.remoteJid,group);
+        assert.equal(delivered[0].message.conversation,'synthetic status');
+        assert.ok(nodes.some(node=>node.tag==='receipt'&&node.attrs.id===id&&node.attrs.class==='status'));
+      }else{
+        assert.equal(decryptCalls.length,0);
+        assert.equal(delivered.length,0);
+        assert.ok(nodes.some(node=>node.tag==='ack'&&node.attrs.id===id&&node.attrs.error==='488'));
+        assert.ok(!nodes.some(node=>node.tag==='receipt'));
+      }
+    }finally{await f.sock.end(undefined);}
+  }
+});
