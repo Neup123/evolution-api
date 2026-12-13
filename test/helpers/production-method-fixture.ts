@@ -29,3 +29,21 @@ export function fixtureClass(path: string, name: string, methods: string[], depe
     ...Object.values(dependencies),
   );
 }
+
+// Load exact production module bodies with explicitly injected dependencies.
+// Imports are excluded to avoid server.module initialization and network side effects.
+export function fixtureModule(path: string, dependencies: Record<string, unknown>) {
+  const source = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true);
+  const body = source.statements
+    .filter((node) => !ts.isImportDeclaration(node))
+    .map((node) => node.getText(source))
+    .join('\n');
+  const result = ts.transpileModule(body, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+    reportDiagnostics: true,
+  });
+  assert.equal(result.diagnostics?.filter((item) => item.category === ts.DiagnosticCategory.Error).length, 0);
+  const exports: Record<string, any> = {};
+  new Function('exports', ...Object.keys(dependencies), result.outputText)(exports, ...Object.values(dependencies));
+  return exports;
+}
