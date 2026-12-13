@@ -17,6 +17,7 @@ import { ConfigService } from '../src/config/env.config';
 import { directReceiptEvidence, acknowledgementTimestamps, alternateJid, messageArchiveStateFromStatus, mergeMessageArchiveState, messageUpdateIdentity } from '../src/api/services/message-archive.service';
 import { selectArchivedMessage, hydrateArchivedMessageSecret, reconcileArchivedKey } from '../src/api/services/message-key.service';
 import { fixtureClass } from './helpers/production-method-fixture';
+import { mergeNewsletterAckKey } from '../src/utils/newsletter-send';
 import { scopedMediaWhere } from '../src/api/integrations/storage/s3/services/media-scope';
 
 async function main() {
@@ -211,7 +212,7 @@ async function main() {
       'BaileysStartupService', ['getMessage','persistArchivedMessage','messageHandle','eventHandler'], {
         directReceiptEvidence, selectArchivedMessage, hydrateArchivedMessageSecret, reconcileArchivedKey,
         acknowledgementTimestamps, alternateJid, messageArchiveStateFromStatus, mergeMessageArchiveState,
-        messageUpdateIdentity, inboundEventReplayKey, inboundReplayKey, getAggregateVotesInPollMessage,
+        messageUpdateIdentity, inboundEventReplayKey, inboundReplayKey, getAggregateVotesInPollMessage, mergeNewsletterAckKey,
         status, proto, Events, Long, saveOnWhatsappCache:async()=>{},
         statusKind:()=>undefined, statusReadEnabled:()=>false, sendTelemetry:()=>{},
         getInteractiveResponse:()=>undefined, chatbotController:{emit:async()=>{}},
@@ -290,6 +291,21 @@ async function main() {
     // A non-edit protocol envelope must not erase the existing message.
     await ar.receive({'messages.upsert':{messages:[{key:{...groupKey,id:'nonedit'},message:{protocolMessage:{key:groupKey,type:proto.Message.ProtocolMessage.Type.REVOKE}}}],type:'notify'}});
     assert.equal((await repository.message.findUniqueOrThrow({where:{id:groupParent.id}})).message && ((await repository.message.findUniqueOrThrow({where:{id:groupParent.id}})).message as any).conversation,'group');
+
+    // Delayed channel acknowledgement is attached to the original post, not
+    // a second local row, and cannot overwrite a different confirmed ID.
+    const channelKey={id:'channel-ack-fixture',remoteJid:'123@newsletter',fromMe:true};
+    const channelParent=await ar.service.persistArchivedMessage(raw(channelKey,{conversation:'channel fixture'}),'LOCAL_OUTBOUND');
+    const foreignChannel=await otherArchive.service.persistArchivedMessage({...raw(channelKey,{conversation:'foreign channel fixture'}),instanceId:b.id},'LOCAL_OUTBOUND');
+    const channelAck=(server_id:string)=>({key:channelKey,update:{key:{...channelKey,server_id},status:proto.WebMessageInfo.Status.SERVER_ACK}});
+    await ar.receive({'messages.update':[channelAck('42'),channelAck('42'),channelAck('43')]});
+    const channelRow=await repository.message.findUniqueOrThrow({where:{id:channelParent.id}});
+    assert.equal((channelRow.key as any).server_id,'42');
+    assert.ok(channelRow.serverAcceptedAt);
+    const foreignChannelRow=await repository.message.findUniqueOrThrow({where:{id:foreignChannel.id}});
+    assert.deepEqual(foreignChannelRow.serverAcceptedAt,foreignChannel.serverAcceptedAt);
+    assert.equal((foreignChannelRow.key as any).server_id,undefined);
+    console.log('NEWSLETTER_ACK_PROVIDER_OK');
     const backlog=(id:string,message:any)=>({key:{id,remoteJid:'15550000008@s.whatsapp.net',fromMe:false},message,messageTimestamp:sent+90,pushName:'Fixture'});
     const video=backlog('backlog-video',{videoMessage:{caption:'not uploaded'}});
     const image=backlog('backlog-image',{imageMessage:{caption:'unavailable media'}});
