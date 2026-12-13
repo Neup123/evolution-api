@@ -317,3 +317,11 @@ Evidence:
 - Latest production-equivalent full both-provider gate remains historical; the newest changes need final full gate on the exact candidate before release.
 
 No real account, production environment/data, deployment, merge or publication. Disposable test applications submitted for deletion after evidence collection. Remaining non-account engineering work is not waived by the instruction to defer live tests.
+
+## Follow-up: native refill, reconnect, backlog and channel publication
+
+- #76 scoped implementation closed: [installed prekey deadline/restart evidence](../test/evidence/clean-v5.5.2-prekey-deadline-restart.json), seven targeted tests passed. Deadline retains physical ownership until underlying work settles, does not cancel already dispatched IQ/storage operations. Missing current key and socket replacement covered.
+- #68: native connection service persists connecting/open/closed transitions; stale open events cannot start a worker after async profile lookup if owner/socket is no longer open. Reconnect/restart coalescing and terminal state tests passed in the full pure suite.
+- #69: native 250-item catch-up interruption and fresh resume test passed; earlier and current provider fixtures cover skipped/unavailable/decrypt-failure messages, subsequent messages, replay deduplication and tenant isolation. Durable webhook delivery across crashes is not established.
+- #82: guarded channel publication explicitly waits for native server ACK, canonical server post ID retained in archive updates, mutation ACK separated from original post, timeout/lost connection recorded uncertain. [Five native wire tests and PostgreSQL evidence](../test/evidence/clean-v5.5.2-publication-wire-first.json) verify supported channel payloads, upload handles, subscriber metadata, edits/deletes, wrong channel ACK and rejection; no real channel.
+- [Reconnection/publication PostgreSQL gate](../test/evidence/clean-v5.5.2-reconnect-publication-pg.json) at 49f267a: 33/34 steps passed; 139/139 pure and 34/34 native tests, build, DB, migration and Redis passed. Only lint formatting failed; correction 77955b4 requires recheck. Connected checks remain deferred to #88, and no release is approved.
