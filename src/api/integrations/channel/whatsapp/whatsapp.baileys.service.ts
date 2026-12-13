@@ -2368,7 +2368,11 @@ export class BaileysStartupService extends ChannelStartupService {
             if (events.call) {
               for (const call of events.call) {
                 if (socket !== this.client || this.endSession) break;
-                await this.sendDataWebhook(Events.CALL, { ...call });
+                try {
+                  await this.sendDataWebhook(Events.CALL, { ...call });
+                } catch {
+                  this.logger.warn('WhatsApp call webhook dispatch failed');
+                }
                 if (!this.callOffers.take(call) || this.nativeVoiceRequested()) continue;
                 if (settings?.rejectCall) {
                   try {

@@ -9,6 +9,10 @@ test('preserve LID and accept explicit PN only', () => {
   assert.equal(callReplyRecipient({ ...offer, isGroup: true }), undefined);
   assert.equal(callReplyRecipient({ ...offer, chatId: '123@g.us' }), undefined);
   assert.equal(callReplyRecipient({ ...offer, from: 'invalid' }), undefined);
+  assert.equal(callReplyRecipient({ ...offer, from: '123:99@hosted.lid' }), '123@lid');
+  assert.equal(callReplyRecipient({ ...offer, from: '123:99@hosted.lid', callerPn: '555:99@hosted' }), '555@s.whatsapp.net');
+  assert.equal(callReplyRecipient({ ...offer, from: '555:99@hosted' }), '555@s.whatsapp.net');
+  assert.equal(callReplyRecipient({ ...offer, groupJid: '1@g.us', callerPn: '555:99@hosted' }), undefined);
 });
 test('offer effects only once per call, bounded and instance-local', () => {
   const d = new CallOfferDeduplicator(100, 2);

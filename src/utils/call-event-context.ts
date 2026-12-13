@@ -14,7 +14,12 @@ export function callReplyRecipient(call: CallLike): string | undefined {
   // A group call is not an invitation to send a message to the whole group.
   if (call.isGroup || call.groupJid || call.chatId?.endsWith('@g.us')) return undefined;
   if (/^\d+(?::\d+)?@s\.whatsapp\.net$/.test(call.callerPn ?? '')) return call.callerPn;
+  // Match upstream's account-scoped hosted-device mapping. Never convert a LID into a PN.
+  const explicitHostedPn = /^(\d+)(?::\d+)?@hosted$/.exec(call.callerPn ?? '');
+  if (explicitHostedPn) return explicitHostedPn[1] + '@s.whatsapp.net';
   if (/^\d+(?::\d+)?@(lid|s\.whatsapp\.net)$/.test(call.from)) return call.from;
+  const hosted = /^(\d+)(?::\d+)?@(hosted|hosted\.lid)$/.exec(call.from);
+  if (hosted) return hosted[1] + (hosted[2] === 'hosted.lid' ? '@lid' : '@s.whatsapp.net');
   return undefined;
 }
 
