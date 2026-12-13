@@ -9,11 +9,20 @@ export function isLinkedMedia(message: any) {
     message?.poll?.optionImageHashes
   );
 }
+/** Convert the deprecated native album key to the same guarded association path. */
+export function normalizeLinkedMedia<T>(message: T): T {
+  const raw = message as any;
+  if (!raw?.albumParentKey) return message;
+  if (raw.association) throw new Error('Use either association or albumParentKey, not both');
+  const { albumParentKey, ...content } = raw;
+  return { ...content, association: { type: 'MEDIA_ALBUM', parent: albumParentKey } } as T;
+}
+
 export function validateLinkedMedia(jid: string, message: any) {
+  message = normalizeLinkedMedia(message);
   if (!isLinkedMedia(message)) return undefined;
   if (!/^\d+(?:-\d+)?@(g\.us|lid|s\.whatsapp\.net)$/.test(jid))
     throw new Error('Linked media requires an ordinary chat or group');
-  if (message.albumParentKey) throw new Error('Use association with MEDIA_ALBUM instead of albumParentKey');
   if (message.album) {
     const { expectedImageCount: i = 0, expectedVideoCount: v = 0 } = message.album;
     if (
@@ -34,6 +43,9 @@ export function validateLinkedMedia(jid: string, message: any) {
       !Array.isArray(p.values) ||
       p.values.length < 2 ||
       p.values.length > 12 ||
+      p.values.some((name) => typeof name !== 'string' || !name.trim()) ||
+      new Set(p.values).size !== p.values.length ||
+      message.association ||
       !Array.isArray(p.optionImageHashes) ||
       p.optionImageHashes.length !== p.values.length ||
       p.optionImageHashes.some((h) => !(h instanceof Uint8Array) || h.byteLength !== 32)
@@ -69,7 +81,9 @@ export function canonicalMediaParent(
     row.key?.id !== association.id ||
     row.key?.remoteJid !== jid ||
     row.key?.fromMe !== true ||
-    !row.serverAcceptedAt
+    !row.serverAcceptedAt ||
+    row.key?.deleted === true ||
+    row.status === 'DELETED'
   )
     throw new Error('Confirmed same-instance parent required; wait for server ACK');
   const expected =

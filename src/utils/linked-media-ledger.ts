@@ -20,6 +20,23 @@ export interface LinkedMediaLedger {
 }
 const digest = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
 
+function validMessageId(messageId: unknown): messageId is string {
+  return typeof messageId === 'string' && messageId.length > 0 && messageId.length <= 100 && !/\s/.test(messageId);
+}
+
+/** Parent IDs are caller-owned stable request IDs, globally unique per instance.
+ * The existing durable claim transition is reused; no second state machine.
+ */
+export function linkedMediaParentPart(instanceId: string, messageId: unknown): LinkedMediaPart {
+  if (!validMessageId(messageId)) throw new Error('Album and image poll creation require an explicit stable messageId');
+  return {
+    instanceId,
+    parentHash: digest(JSON.stringify(['parent-creation', messageId])),
+    requestKey: digest('parent-creation'),
+    slots: ['parent'],
+  };
+}
+
 export function linkedMediaPart(
   instanceId: string,
   jid: string,
@@ -32,11 +49,7 @@ export function linkedMediaPart(
   const parentId = association.parent?.id;
   if (typeof parentId !== 'string' || !parentId || parentId.length > 100)
     throw new Error('Invalid linked media parent identity');
-  if (
-    messageId !== undefined &&
-    (typeof messageId !== 'string' || !messageId || messageId.length > 100 || /\s/.test(messageId))
-  )
-    throw new Error('Invalid linked media message ID');
+  if (messageId !== undefined && !validMessageId(messageId)) throw new Error('Invalid linked media message ID');
   const mediaKind = message.image ? 'image' : 'video';
   const media = message[mediaKind];
   let mediaHash: string;

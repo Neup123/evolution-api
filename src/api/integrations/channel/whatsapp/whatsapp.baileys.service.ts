@@ -134,8 +134,13 @@ import {
 import { selectGroupHistoryRows, validateHistorySelection } from '@utils/group-history-selection';
 import { httpContentType } from '@utils/http-content-type';
 import { inboundEventReplayKey, inboundReplayKey, RecentInboundReplayGuard } from '@utils/inbound-replay-guard';
-import { canonicalMediaParent, isLinkedMedia, validateLinkedMedia } from '@utils/linked-media';
-import { claimLinkedMediaPart, LinkedMediaClaim, linkedMediaPart } from '@utils/linked-media-ledger';
+import { canonicalMediaParent, isLinkedMedia, normalizeLinkedMedia, validateLinkedMedia } from '@utils/linked-media';
+import {
+  claimLinkedMediaPart,
+  LinkedMediaClaim,
+  linkedMediaParentPart,
+  linkedMediaPart,
+} from '@utils/linked-media-ledger';
 import { makeProxyAgent, makeProxyAgentUndici } from '@utils/makeProxyAgent';
 import { normalizeVideoGifOptions } from '@utils/media-gif-options';
 import { nativeButtons, nativeList } from '@utils/native-interactive';
@@ -3306,6 +3311,7 @@ export class BaileysStartupService extends ChannelStartupService {
         throw new BadRequestException('Experimental linked media disabled');
       if (!this.configService.get<Database>('DATABASE').SAVE_DATA.NEW_MESSAGE)
         throw new BadRequestException('Local message archive required for linked media');
+      message = normalizeLinkedMedia(message);
       const association = validateLinkedMedia(recipient, message);
       if (association) {
         const row = await this.prismaRepository.message.findUnique({
@@ -3316,6 +3322,15 @@ export class BaileysStartupService extends ChannelStartupService {
           association: canonicalMediaParent(row, this.instanceId, recipient, association, message),
         } as AnyMessageContent;
         part = linkedMediaPart(this.instanceId, recipient, message, row, options?.messageId);
+      } else {
+        part = linkedMediaParentPart(this.instanceId, options?.messageId);
+      }
+      if (options?.messageId) {
+        const existing = await this.prismaRepository.message.findUnique({
+          where: { instanceId_waMessageId: { instanceId: this.instanceId, waMessageId: options.messageId } },
+        });
+        if (existing?.key && (existing.key as MessageKeyLike).id === options.messageId)
+          throw new BadRequestException('Message ID already exists in this instance; inspect the original message');
       }
     }
     if (newsletter) {
@@ -3367,7 +3382,8 @@ export class BaileysStartupService extends ChannelStartupService {
         message,
         newsletter ? { ...options, awaitServerAck: true } : options,
       );
-      if (claim && !result?.key?.id) throw new DeliveryUnknownError();
+      if (claim && (!result?.key?.id || (options?.messageId && result.key.id !== options.messageId)))
+        throw new DeliveryUnknownError();
       delivered = true;
       if (claim && ledger) {
         try {

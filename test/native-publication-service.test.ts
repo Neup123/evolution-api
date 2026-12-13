@@ -3,10 +3,10 @@ import { test } from 'node:test';
 import { createHash } from 'node:crypto';
 import { isJidNewsletter, jidNormalizedUser } from 'baileys';
 import { validateStatusOptions } from '../src/utils/baileys-status';
-import { canonicalMediaParent, isLinkedMedia, validateLinkedMedia } from '../src/utils/linked-media';
+import { canonicalMediaParent, isLinkedMedia, normalizeLinkedMedia, validateLinkedMedia } from '../src/utils/linked-media';
 import { canonicalNewsletterKey, newsletterMutationKey, validateNewsletterPublication } from '../src/utils/newsletter-send';
 import { DeliveryUnknownError } from '../src/utils/native-send-gate';
-import { claimLinkedMediaPart, linkedMediaPart } from '../src/utils/linked-media-ledger';
+import { claimLinkedMediaPart, linkedMediaParentPart, linkedMediaPart } from '../src/utils/linked-media-ledger';
 import { linkedMediaLedger } from '../src/api/services/linked-media-ledger';
 import { fixtureClass } from './helpers/production-method-fixture';
 
@@ -14,9 +14,9 @@ function fixture() {
   const env = { EVOLUTION_NATIVE_STATUS: 'true', EVOLUTION_NATIVE_LINKED_MEDIA: 'true', EVOLUTION_NATIVE_NEWSLETTER: 'true' };
   const Fixture = fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts', 'BaileysStartupService', ['sendRawBaileysMessageWithSafety'], {
     process: { env }, BAILEYS_VERSION: '7.2.1', TARGET_NATIVE_BAILEYS_VERSION: '7.2.1', BadRequestException: Error, TooManyRequestsException: Error,
-    validateStatusOptions, canonicalMediaParent, isLinkedMedia, validateLinkedMedia, canonicalNewsletterKey,
+    validateStatusOptions, canonicalMediaParent, isLinkedMedia, normalizeLinkedMedia, validateLinkedMedia, canonicalNewsletterKey,
     newsletterMutationKey, validateNewsletterPublication, isJidNewsletter, jidNormalizedUser,
-    claimLinkedMediaPart, linkedMediaPart, linkedMediaLedger,
+    claimLinkedMediaPart, linkedMediaParentPart, linkedMediaPart, linkedMediaLedger,
     DeliveryUnknownError, delay: async () => {}, Events: { SEND_MESSAGE: 'SEND_MESSAGE' },
   });
   const calls: string[] = [];
@@ -52,7 +52,7 @@ function fixture() {
       sent: async () => { calls.push('sent'); }, uncertain: async () => { calls.push('uncertain'); }, failed: async () => { calls.push('failed'); },
     },
     applyOutboundPresence: async () => {},
-    sendBaileysMessage: async (jid: string, msg: unknown) => { calls.push('send'); sent.push({ jid, msg }); if (state.sendError) throw state.sendError; return result; },
+    sendBaileysMessage: async (jid: string, msg: unknown, opts?: any) => { calls.push('send'); sent.push({ jid, msg }); if (state.sendError) throw state.sendError; return opts?.messageId ? { ...result, key: { ...result.key, id: opts.messageId, remoteJid: jid } } : result; },
     prepareMessage: (value: unknown) => { if (state.projectionFailure) throw Error('fixture projection failure'); return value; },
     persistArchivedMessage: async () => { calls.push('archive'); },
     sendDataWebhook: async () => { calls.push('webhook'); if (state.webhookFailure) throw Error('fixture webhook failure'); },
@@ -203,5 +203,21 @@ test('durable child claim prevents redispatch after success or uncertain failure
     f.state.sendError = null;
     await assert.rejects(f.service.sendRawBaileysMessageWithSafety('1@lid', content), /already dispatched|outcome unknown/);
     assert.equal(f.sent.length, 1);
+  }
+});
+
+test('album and image poll parent require stable ID and never redispatch across chats or outcomes',async()=>{
+  for(const uncertain of [false,true]){
+    const f=fixture();
+    const parent={album:{expectedImageCount:2}};
+    await assert.rejects(f.service.sendRawBaileysMessageWithSafety('1@lid',parent),/stable messageId/);
+    assert.deepEqual(f.calls,[]);
+    const options={messageId:'stable-parent'};
+    if(uncertain)f.state.sendError=new DeliveryUnknownError();
+    if(uncertain)await assert.rejects(f.service.sendRawBaileysMessageWithSafety('1@lid',parent,options),DeliveryUnknownError);
+    else await f.service.sendRawBaileysMessageWithSafety('1@lid',parent,options);
+    f.state.sendError=null;
+    await assert.rejects(f.service.sendRawBaileysMessageWithSafety('2@lid',parent,options),/already dispatched|outcome unknown/);
+    assert.equal(f.sent.length,1);
   }
 });
