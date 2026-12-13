@@ -17,6 +17,24 @@ for i in $(seq 1 90); do
   sleep 1
 done
 mysql --socket="$socket" -uroot -e 'CREATE DATABASE evolution_test'
+# Prove the same TCP connection and Prisma preflight used by the gate.
+mysql --protocol=TCP -h 127.0.0.1 -P 3306 -uroot evolution_test -e 'SELECT 1 AS fixture_tcp_ready'
+env -i PATH="$PATH" HOME="$HOME" DATABASE_PROVIDER=mysql DATABASE_CONNECTION_URI='mysql://root@127.0.0.1:3306/evolution_test' npm run db:generate
+env -i PATH="$PATH" HOME="$HOME" DATABASE_PROVIDER=mysql DATABASE_CONNECTION_URI='mysql://root@127.0.0.1:3306/evolution_test' node --input-type=module -e '
+  import { PrismaClient } from "@prisma/client";
+  import { readMysqlMigrationMetadata } from "./scripts/deploy-database.mjs";
+  import { prepareMysqlMigrationTree } from "./scripts/prepare-mysql-migration-tree.mjs";
+  const client = new PrismaClient();
+  try {
+    const metadata = await readMysqlMigrationMetadata(client);
+    const tree = prepareMysqlMigrationTree({root:process.cwd(),...metadata});
+    tree.dispose();
+    console.log("MYSQL_FIXTURE_PREFLIGHT_OK");
+  } catch (error) {
+    console.error("MYSQL_FIXTURE_PREFLIGHT_FAILED", error.name, error.code ?? "", String(error.message).replace(/mysql:\/\/[^\s]+/g,"[FIXTURE_DB_URI]"));
+    process.exitCode = 1;
+  } finally { await client.$disconnect(); }
+' || echo MYSQL_FIXTURE_PREFLIGHT_DIAGNOSTIC_FAILED
 set +e
 node scripts/test-provider-parity.mjs --disposable-compose --container-source --loopback --mysql-only
 result=$?
