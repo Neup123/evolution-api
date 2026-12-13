@@ -88,6 +88,9 @@ async function main() {
           if (where.id && row.id !== where.id) continue;
           if (where.instanceId && row.instanceId !== where.instanceId) continue;
           if (where.status && typeof where.status === 'string' && row.status !== where.status) continue;
+          if (where.OR && !where.OR.some((condition: any) => condition.lockedAt === null
+            ? row.lockedAt === null
+            : row.lockedAt && row.lockedAt < condition.lockedAt.lt)) continue;
           row.status = data.status ?? row.status;
           row.lockedAt = data.lockedAt === undefined ? row.lockedAt : data.lockedAt;
           row.scheduledAt = data.scheduledAt ?? row.scheduledAt;
