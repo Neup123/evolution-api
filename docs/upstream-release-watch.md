@@ -11,3 +11,5 @@ Actions → Upstream release watch → Run workflow with dry_run enabled to repo
 ## Acceptance
 
 `node --test test/upstream-release-watch.test.mjs` verifies version filtering, deduplication including closed issues, npm metadata and review body semantics. It does not exercise GitHub/npm network calls or live Actions permissions. Before treating this watch as operational, run the workflow manually in dry-run and reporting modes, inspect the issue and repeat to verify no duplicates. The source-diff keyword scan is advisory; it is not a licensing or activation security audit.
+
+The reporting-mode unit fixture uses an injected writer to test failed-write retry, duplicate suppression and no automatic adoption. Only the leading exact marker can deduplicate an issue; marker-like strings in upstream notes cannot suppress another release. Eight watch tests passed on the seventh lock. A public dry-run was also exercised in an isolated container; an actual GitHub Actions workflow dispatch with repository write permissions remains a separate acceptance gate.
