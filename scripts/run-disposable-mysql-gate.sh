@@ -16,7 +16,11 @@ for i in $(seq 1 90); do
   kill -0 "$pid"
   sleep 1
 done
-mysql --socket="$socket" -uroot -e 'CREATE DATABASE evolution_test'
+mysql --socket="$socket" -uroot <<'SQL'
+CREATE DATABASE evolution_test;
+CREATE USER 'root'@'127.0.0.1' IDENTIFIED BY '';
+GRANT ALL PRIVILEGES ON evolution_test.* TO 'root'@'127.0.0.1';
+SQL
 # Prove the same TCP connection and Prisma preflight used by the gate.
 mysql --protocol=TCP -h 127.0.0.1 -P 3306 -uroot evolution_test -e 'SELECT 1 AS fixture_tcp_ready'
 env -i PATH="$PATH" HOME="$HOME" DATABASE_PROVIDER=mysql DATABASE_CONNECTION_URI='mysql://root@127.0.0.1:3306/evolution_test' npm run db:generate
