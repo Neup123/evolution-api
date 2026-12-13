@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { NativeSendGate, DeliveryUnknownError, SendBusyError, DELIVERY_UNKNOWN, isGatedApiTransport, queryFailureCode } from '../src/utils/native-send-gate';
+import { NativeSendGate, DeliveryUnknownError, MediaPreparationTimeoutError, SendBusyError, DELIVERY_UNKNOWN, isGatedApiTransport, queryFailureCode } from '../src/utils/native-send-gate';
 import { normalizeAutomationSafety } from '../src/api/services/outbound-safety.service';
 import { fixtureClass } from './helpers/production-method-fixture';
 
@@ -63,4 +63,32 @@ test('timeout preserves ownership; stale socket after cooldown cannot send',asyn
 test('legacy policy and template values cannot raise maximum concurrency',()=>{
   assert.equal(normalizeAutomationSafety({enabled:true,rateLimit:{maxConcurrentSends:12}} as any).rateLimit.maxConcurrentSends,1);
   assert.equal(normalizeAutomationSafety({enabled:false,rateLimit:{maxConcurrentSends:8}} as any).rateLimit.maxConcurrentSends,1);
+});
+
+test('media preparation times out before dispatch and keeps its lease until settlement', async () => {
+  const calls: string[] = [];
+  let release: () => void = () => {};
+  const Fixture = fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts', 'BaileysStartupService',
+    ['mediaPreparationGate', 'prepareMediaMessage', 'mediaMessage'], {
+      NativeSendGate, MediaPreparationTimeoutError, SendBusyError, BadRequestException: ApiError, TooManyRequestsException: ApiError,
+    });
+  const service = Object.assign(new Fixture(), {
+    client: {}, endSession: false, nativeStopping: false, sendDeadlineMs: () => 10,
+    prepareMediaMessageInternal: async () => {
+      calls.push('prepare');
+      await new Promise<void>(r => { release = r; });
+      return { message: { videoMessage: {} } };
+    },
+    sendMessageWithTyping: async () => { calls.push('dispatch'); },
+  });
+  const data = { number: '123@lid', media: 'fixture', mediatype: 'video' };
+  await assert.rejects(service.mediaMessage(data), e => e instanceof ApiError && e.detail.code === 'media_preparation_timeout' && e.detail.retryable === false);
+  await assert.rejects(service.mediaMessage(data), e => e instanceof ApiError && e.detail.code === 'media_preparation_busy');
+  assert.deepEqual(calls, ['prepare']);
+  release();
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(calls, ['prepare']);
+  service.prepareMediaMessageInternal = async () => ({ message: { videoMessage: {} } });
+  await service.mediaMessage(data);
+  assert.deepEqual(calls, ['prepare', 'dispatch']);
 });

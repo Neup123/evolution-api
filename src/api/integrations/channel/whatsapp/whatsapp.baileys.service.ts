@@ -141,6 +141,7 @@ import {
   DeliveryUnknownError,
   isGatedApiTransport,
   nativeMediaIdleTimeout,
+  MediaPreparationTimeoutError,
   NativeSendGate,
   queryFailureCode,
   SendBusyError,
@@ -3067,7 +3068,7 @@ export class BaileysStartupService extends ChannelStartupService {
     const templateSettings = await this.settingsTemplates.resolve(
       this.instanceId,
       requestedRecipient,
-      settingsTemplateId,
+      settingsTemplateId ?? options?.settingsTemplateId,
     );
     const effectiveSafety = templateSettings?.automationSafety ?? this.localSettings.automationSafety;
     const effectiveMistakes = templateSettings?.mistakesGenerator ?? this.localSettings.mistakesGenerator;
@@ -3342,6 +3343,14 @@ export class BaileysStartupService extends ChannelStartupService {
         } catch (auditError) {
           this.logger.warn(['Could not update failed outbound delivery audit', auditError?.message]);
         }
+      }
+      if (deliveryRecorded) {
+        this.logger.warn('WhatsApp send accepted, but local result processing failed; do not retry automatically');
+        throw new BadRequestException({
+          code: 'post_acceptance_failed',
+          message: 'WhatsApp send accepted, but local processing failed. Reconcile before any retry.',
+          retryable: false,
+        });
       }
       if (error instanceof DeliveryUnknownError)
         throw new BadRequestException({ code: DELIVERY_UNKNOWN, message: error.message, retryable: false });
@@ -3797,7 +3806,37 @@ export class BaileysStartupService extends ChannelStartupService {
     return statusSent;
   }
 
+  // Preparation uploads media but cannot dispatch a WhatsApp message. Keep its
+  // lease until the native work settles, even when the caller's deadline expires.
+  private readonly mediaPreparationGate = new NativeSendGate();
+
   private async prepareMediaMessage(mediaMessage: MediaMessage) {
+    const socket = this.client;
+    try {
+      return await this.mediaPreparationGate.run(
+        () => {
+          if (!socket || socket !== this.client || this.endSession || this.nativeStopping)
+            throw new BadRequestException('Socket changed or stopping before media preparation');
+          return this.prepareMediaMessageInternal(mediaMessage);
+        },
+        this.sendDeadlineMs(),
+        0,
+        () => new MediaPreparationTimeoutError(),
+      );
+    } catch (error) {
+      if (error instanceof MediaPreparationTimeoutError)
+        throw new BadRequestException({ code: error.code, message: error.message, retryable: false });
+      if (error instanceof SendBusyError)
+        throw new TooManyRequestsException({
+          code: 'media_preparation_busy',
+          message: 'An earlier media preparation is still running',
+          retryAfterSeconds: 1,
+        });
+      throw error;
+    }
+  }
+
+  private async prepareMediaMessageInternal(mediaMessage: MediaMessage) {
     let gifOptions: ReturnType<typeof normalizeVideoGifOptions>;
     try {
       gifOptions = normalizeVideoGifOptions(mediaMessage);
@@ -4020,10 +4059,10 @@ export class BaileysStartupService extends ChannelStartupService {
 
     if (file) mediaData.sticker = file.buffer.toString('base64');
 
-    const convert = data?.notConvertSticker
-      ? Buffer.from(data.sticker, 'base64')
-      : await this.convertToWebP(data.sticker);
-    const gifPlayback = data.sticker.includes('.gif');
+    const convert = mediaData?.notConvertSticker
+      ? Buffer.from(mediaData.sticker, 'base64')
+      : await this.convertToWebP(mediaData.sticker);
+    const gifPlayback = mediaData.sticker.includes('.gif');
     const result = await this.sendMessageWithTyping(
       data.number,
       { sticker: convert, gifPlayback },

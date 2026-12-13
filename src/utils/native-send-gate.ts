@@ -5,6 +5,12 @@ export class DeliveryUnknownError extends Error {
     super('WhatsApp send deadline expired; delivery is unknown. Do not retry automatically.');
   }
 }
+export class MediaPreparationTimeoutError extends Error {
+  readonly code = 'media_preparation_timeout';
+  constructor() {
+    super('Media preparation deadline expired before message dispatch. No message was sent.');
+  }
+}
 export class SendBusyError extends Error {
   readonly code = 'concurrency_limit';
   constructor() {
@@ -16,7 +22,12 @@ export class SendBusyError extends Error {
 export class NativeSendGate {
   private active?: Promise<unknown>;
   private lastSettledAt = 0;
-  async run<T>(operation: () => Promise<T>, timeoutMs: number, minimumGapMs = 0): Promise<T> {
+  async run<T>(
+    operation: () => Promise<T>,
+    timeoutMs: number,
+    minimumGapMs = 0,
+    deadlineError: () => Error = () => new DeliveryUnknownError(),
+  ): Promise<T> {
     if (this.active) throw new SendBusyError();
     const gap = Math.min(300_000, Math.max(0, Number.isFinite(minimumGapMs) ? minimumGapMs : 0));
     const remaining = this.lastSettledAt ? Math.max(0, gap - (performance.now() - this.lastSettledAt)) : 0;
@@ -29,7 +40,7 @@ export class NativeSendGate {
       rejectDeadline = reject;
     });
     const pending = cooldown.then(() => {
-      timer = setTimeout(() => rejectDeadline(new DeliveryUnknownError()), timeoutMs);
+      timer = setTimeout(() => rejectDeadline(deadlineError()), timeoutMs);
       return operation();
     });
     this.active = pending;
