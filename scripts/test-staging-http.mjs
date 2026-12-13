@@ -129,6 +129,52 @@ try {
   await call('/settings-template/delete', 200, 'DELETE', { templateId });
   assert.deepEqual(await json('/settings-template/list', 200, { headers: authHeader }), []);
   record('actual-api-persistence-restart-edit-duplicate-delete');
+
+  // Seed closed synthetic instances after startup, so the server never attempts
+  // a WhatsApp connection or requires a real session. Exercise actual HTTP
+  // guard -> DTO -> service -> Prisma routing with independent fixture keys.
+  const { PrismaClient } = await import('@prisma/client');
+  const prisma = new PrismaClient({ datasourceUrl: env.DATABASE_CONNECTION_URI });
+  const aKey = randomBytes(24).toString('hex');
+  const bKey = randomBytes(24).toString('hex');
+  const fixtureNames = ['staging-media-a', 'staging-media-b'];
+  try {
+    const [a, b] = await Promise.all(fixtureNames.map((name, i) => prisma.instance.create({
+      data: { name, connectionStatus: 'close', token: i ? bKey : aKey },
+    })));
+    const data = { source: 'web', messageType: 'conversation', message: { conversation: 'synthetic media fixture' }, messageTimestamp: 1700000000 };
+    const [aMessage, bMessage, inconsistent] = await Promise.all([
+      prisma.message.create({ data: { ...data, instanceId: a.id, key: { id: 'media-a', fromMe: false } } }),
+      prisma.message.create({ data: { ...data, instanceId: b.id, key: { id: 'media-b', fromMe: false } } }),
+      prisma.message.create({ data: { ...data, instanceId: b.id, key: { id: 'media-inconsistent', fromMe: false } } }),
+    ]);
+    const media = { type: 'image', mimetype: 'image/png' };
+    const [ma, mb] = await Promise.all([
+      prisma.media.create({ data: { ...media, id: 'fixture-media-101', instanceId: a.id, messageId: aMessage.id, fileName: 'a.png' } }),
+      prisma.media.create({ data: { ...media, id: 'fixture-media-102', instanceId: b.id, messageId: bMessage.id, fileName: 'b.png' } }),
+      prisma.media.create({ data: { ...media, id: 'fixture-media-103', instanceId: a.id, messageId: inconsistent.id, fileName: 'inconsistent.png' } }),
+    ]);
+    const aHeader = { apikey: aKey };
+    const bHeader = { apikey: bKey };
+    const scoped = await call('/s3/getMedia/' + a.name, 201, 'POST', { type: 'image' }, aHeader);
+    assert.deepEqual(scoped.map(row => row.id), [ma.id]);
+    const spoof = await call('/s3/getMedia/' + a.name + '?instanceId=' + b.id + '&instanceName=' + b.name, 201, 'POST', { instanceId: b.id, type: 'image' }, aHeader);
+    assert.deepEqual(spoof.map(row => row.id), [ma.id]);
+    assert.deepEqual((await call('/s3/getMedia/' + b.name, 201, 'POST', { type: 'image' }, bHeader)).map(row => row.id), [mb.id]);
+    await request('/s3/getMedia/' + b.name, 401, { method: 'POST', headers: aHeader, body: { type: 'image' } });
+    await request('/s3/getMediaUrl/' + a.name, 400, { method: 'POST', headers: aHeader, body: { id: mb.id } });
+    await request('/s3/getMediaUrl/' + a.name, 400, { method: 'POST', headers: aHeader, body: { id: 'fixture-media-103' } });
+    const allowed = await call('/s3/getMediaUrl/' + a.name, 200, 'POST', { id: ma.id }, aHeader);
+    assert.equal(allowed.id, ma.id);
+    // S3 is disabled in this fixture; the provider fixture covers the signing
+    // call boundary, not a real external object store.
+    assert.equal(allowed.mediaUrl, undefined);
+    record('actual-http-s3-media-tenant-and-url-isolation');
+  } finally {
+    await prisma.instance.deleteMany({ where: { name: { in: fixtureNames } } });
+    await prisma.$disconnect();
+  }
+
   console.log('STAGING_HTTP_GATE_OK ' + JSON.stringify({source, managerRevision, lockSha256:createHash('sha256').update(readFileSync('package-lock.json')).digest('hex'), checks:results, limitations:['test-only Alpine overlay adds local PostgreSQL/Redis','no connected WhatsApp account','no registry digest',...(process.argv.includes('--manager-browser') ? [] : ['Manager assets and API tested separately, not full browser-to-API UI flow'])]}));
 } catch (error) {
   console.error(redact(String(error.stack || error)));
