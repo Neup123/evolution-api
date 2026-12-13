@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { NativeConstructionGate, NativeStopGate } from '../src/utils/native-socket-lifecycle.ts';
+import { NativeConstructionGate, NativeStopGate, restartNativeSocket } from '../src/utils/native-socket-lifecycle.ts';
 import { fixtureClass } from './helpers/production-method-fixture.ts';
 
 const DisconnectReason = { connectionClosed: 428, loggedOut: 401 };
@@ -150,4 +150,80 @@ test('monitor waits for native retirement and both cleanup phases; failure retai
     'retire', 'clear-timer', 'webhook', 'clean-auth', 'clean-data',
     'retire', 'clear-timer', 'webhook', 'clean-auth', 'clean-data',
   ]);
+});
+
+
+test('native service connect and restart coalesce ownership without entering legacy reconnect', async () => {
+  const calls: string[] = [];
+  let socketStatus = 'closed';
+  const socket = {
+    getStatus: () => socketStatus,
+    connect: async () => { calls.push('connect'); socketStatus = 'connecting'; },
+    disconnect: async () => { calls.push('disconnect'); socketStatus = 'closed'; },
+  };
+  const Fixture = fixtureClass(servicePath, 'BaileysStartupService', [
+    'startNativeConnection', 'connectToWhatsapp', 'restartNativeConnection',
+  ], { BadRequestException: Error, restartNativeSocket });
+  const service = Object.assign(new Fixture(), {
+    nativeLifecycleEnabled: () => true, nativeStopping: false, endSession: false,
+    nativeConstruction: new NativeConstructionGate(), client: socket,
+    createLegacyConnection: async () => { assert.fail('must retain native owner'); },
+    logger: { warn() {} },
+  });
+  const results = await Promise.all([service.connectToWhatsapp(), service.connectToWhatsapp()]);
+  assert.deepEqual(results, [socket, socket]);
+  assert.deepEqual(calls, ['connect']);
+  socketStatus = 'open';
+  await service.connectToWhatsapp();
+  assert.deepEqual(calls, ['connect']);
+  await Promise.all([service.restartNativeConnection(), service.restartNativeConnection()]);
+  assert.deepEqual(calls, ['connect', 'disconnect', 'connect']);
+  service.nativeStopping = true;
+  await assert.rejects(service.connectToWhatsapp(), /stopping/);
+});
+
+test('native connection events persist connecting, open and sanitized closed state without legacy logout', async () => {
+  let socketStatus = 'connecting';
+  let staleDuringProfile = false;
+  const writes: any[] = [], hooks: any[] = [], workers: string[] = [];
+  const Fixture = fixtureClass(servicePath, 'BaileysStartupService', ['connectionUpdate'], {
+    DisconnectReason: { loggedOut: 401, forbidden: 403, connectionClosed: 428 },
+    Events: { CONNECTION_UPDATE: 'connection', STATUS_INSTANCE: 'status' },
+  });
+  const service = Object.assign(new Fixture(), {
+    nativeLifecycleEnabled: () => true, nativeStopping: false, endSession: false,
+    client: { user: { id: '11111:1@s.whatsapp.net' }, getStatus: () => socketStatus },
+    instance: { name: 'fixture', qrcode: { count: 2, code: 'synthetic' } }, instanceId: 'fixture',
+    configService: { get: () => ({ ENABLED: false }) },
+    prismaRepository: { instance: { update: async (value: any) => { writes.push(value.data); } } },
+    sendDataWebhook: async (_event: string, value: any) => { hooks.push(value); },
+    startOutboundQueueWorker: () => workers.push('start'), stopOutboundQueueWorker: () => workers.push('stop'),
+    profilePicture: async () => ({ profilePictureUrl: null }),
+    getProfileName: async () => { if (staleDuringProfile) socketStatus = 'closed'; return 'Fixture'; },
+    connectToWhatsapp: async () => assert.fail('legacy reconnect'),
+    eventEmitter: { emit: () => assert.fail('destructive logout event') },
+    logger: { info() {} },
+  });
+  await service.connectionUpdate({ connection: 'connecting' });
+  assert.equal(writes.at(-1).connectionStatus, 'connecting');
+  socketStatus = 'open';
+  await service.connectionUpdate({ connection: 'open' });
+  assert.equal(writes.at(-1).connectionStatus, 'open');
+  assert.deepEqual(service.instance.qrcode, { count: 0 });
+  for (const code of [408, 401, 440, 515, 516]) {
+    socketStatus = 'closed';
+    await service.connectionUpdate({ connection: 'close', lastDisconnect: {
+      error: { output: { statusCode: code }, message: 'never persist raw error' }, initiatedBy: 'server',
+    } });
+    assert.equal(writes.at(-1).connectionStatus, 'close');
+    assert.deepEqual(JSON.parse(writes.at(-1).disconnectionObject), { statusCode: code, initiatedBy: 'server' });
+  }
+  assert.equal(workers.filter(x => x === 'start').length, 1);
+  assert.equal(workers.filter(x => x === 'stop').length, 5);
+  socketStatus = 'open';
+  staleDuringProfile = true;
+  const count = writes.length;
+  await service.connectionUpdate({ connection: 'open' });
+  assert.equal(writes.length, count);
+  assert.equal(workers.filter(x => x === 'start').length, 1);
 });
