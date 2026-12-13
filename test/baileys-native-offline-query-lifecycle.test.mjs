@@ -48,6 +48,7 @@ mock.module(lib('Utils/noise-handler.js'), { namedExports: {
   }),
 } });
 const { makeSocket } = await import(lib('Socket/socket.js'));
+const { makeMessagesRecvSocket } = await import(lib('Socket/messages-recv.js'));
 const { DEFAULT_CONNECTION_CONFIG, OFFLINE_BATCH_DEBOUNCE_MS } = await import(lib('Defaults/index.js'));
 const { initAuthCreds } = await import(lib('Utils/auth-utils.js'));
 const { decodeBinaryNode } = await import(lib('WABinary/index.js'));
@@ -58,13 +59,13 @@ const stanzas = (start,count) => Array.from({length:count}, (_,i) => ({
   tag:['notification','receipt','message','status','call'][i%5],
   attrs:{id:'synthetic-'+(start+i),from:'s.whatsapp.net',type:'unknown-test',offline:'0'},
 }));
-function setup(autoConnect = true) {
+function setup(autoConnect = true, factory = makeSocket, extra = {}) {
   const values = new Map();
   const keys = {
     async get(type,ids) { return Object.fromEntries(ids.filter(id=>values.has(type+':'+id)).map(id=>[id,values.get(type+':'+id)])); },
     async set(data) { for(const [type, records] of Object.entries(data)) for(const [id,value] of Object.entries(records)) { if(value==null)values.delete(type+':'+id);else values.set(type+':'+id,value); } },
   };
-  const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, auth:{creds:initAuthCreds(),keys}, autoConnect, reconnect:false, logger, waWebSocketUrl:'wss://127.0.0.1:1', defaultQueryTimeoutMs:100 });
+  const sock = factory({ ...DEFAULT_CONNECTION_CONFIG, auth:{creds:initAuthCreds(),keys}, autoConnect, reconnect:false, logger, waWebSocketUrl:'wss://127.0.0.1:1', defaultQueryTimeoutMs:100, fireInitQueries:false, ...extra });
   const updates = [];
   sock.ev.on('connection.update', update => updates.push(update));
   const ws = sock.ws;
@@ -201,4 +202,32 @@ test('installed native reconnect churn releases query listeners and terminal own
   }
   for (const sample of retired) assert.deepEqual(sample.listeners, retired[0].listeners);
   console.log('NATIVE_CHURN_RESULT ' + JSON.stringify({ node: process.version, baileys: '7.2.0', cycles, initial, snapshots, retired, final: sampleMemory(), exclusions: ['real handshake', 'connected account', 'RC14 baseline comparison', 'peak allocator memory', 'message throughput'] }));
+});
+
+// The real receive socket is instantiated on the same no-network transport.
+// This covers ACK routing, including pre-pair and ignored status stanzas, not
+// successful Signal decryption or WhatsApp-server acknowledgement delivery.
+test('installed receive socket ACKs ignored and malformed status before pairing and continues after an ACK write failure', async () => {
+  const f = setup(true, makeMessagesRecvSocket, { shouldIgnoreJid: jid => jid === 'status@broadcast' || jid === '123@s.whatsapp.net' });
+  const stanza = (tag, id, from, offline = false) => ({tag, attrs:{id, from, t:'1700000000', ...(offline?{offline:'1'}:{})}});
+  const acks = async () => {
+    const nodes=[];
+    for (const data of f.ws.sent) {
+      try {const node=await decodeBinaryNode(data);if(node.tag==='ack')nodes.push(node.attrs);}catch{}
+    }
+    return nodes;
+  };
+  try {
+    await f.receive([stanza('status','ignored-live','status@broadcast'),stanza('status','ignored-offline','status@broadcast',true),stanza('status','malformed','456@s.whatsapp.net',true)]);
+    let sent = await acks();
+    for (const id of ['ignored-live','ignored-offline','malformed']) assert.ok(sent.some(a=>a.id===id),id+' was not ACKed');
+    assert.ok(sent.find(a=>a.id==='malformed').error,'malformed status must carry a NACK reason');
+    f.ws.failNext=true;
+    await f.receive([stanza('status','failed-ack','status@broadcast')]);
+    assert.equal(f.ws.failNext,false);
+    await f.receive([stanza('message','normal-next','123@s.whatsapp.net'),stanza('receipt','receipt-next','123@s.whatsapp.net')]);
+    sent = await acks();
+    assert.ok(sent.some(a=>a.id==='normal-next'));
+    assert.ok(sent.some(a=>a.id==='receipt-next'));
+  } finally { await f.sock.end(undefined); }
 });
