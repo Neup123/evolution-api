@@ -1,0 +1,38 @@
+{
+  "revision": "3d2874007035b576dcd1e6de9db00eca63e8a3e3",
+  "node": "24.24.0",
+  "baileys": "7.2.0",
+  "nativeCases": [
+    "✔ installed native offline pagination 0 stanzas (612.927333ms)",
+    "✔ installed native offline pagination 100 stanzas (604.650741ms)",
+    "✔ installed native offline pagination 101 stanzas (804.37793ms)",
+    "✔ installed native offline pagination 250 stanzas (1006.36128ms)",
+    "✔ installed socket retries failed offline request and stops on close (806.750917ms)",
+    "✔ installed query rejects duplicate and timeout instead of ambiguous undefined (202.283507ms)",
+    "✔ installed manual socket lifecycle closes/reopens and terminal destroy rejects reuse (22.355623ms)",
+    "✔ installed native reconnect churn releases query listeners and terminal owners (550.065649ms)",
+    "✔ installed receive socket ACKs ignored and malformed status before pairing and continues after an ACK write failure (608.412912ms)",
+    "✔ installed app-state notifications ACK before independent collection queries settle (203.458624ms)",
+    "✔ installed app-state decoder keeps valid records around a corrupted record (5.212677ms)",
+    "✔ installed prekey upload coalesces concurrent calls and retries the same durable key range (1081.453838ms)",
+    "✔ installed receipt routing reports PN/LID/group evidence separately from send timestamps (133.101005ms)",
+    "✔ installed group admin revoke emits original archived author instead of revoker identity (2.072786ms)",
+    "✔ installed group member-label protocol events preserve aliases and explicit removal (0.781501ms)",
+    "✔ installed prekey count notifications acknowledge independently and reuse persisted unuploaded keys (132.299757ms)",
+    "✔ installed retry cache enforces configured capacity, TTL and explicit revoke (1102.660784ms)",
+    "✔ installed native QR refresh rotates the secret without spending another ref and ignores registered sessions (502.845691ms)",
+    "✔ installed native pairing code waits for companion hello result and restores provisional credentials on refusal (143.217802ms)",
+    "✔ installed malformed companion identity notification is acked without mutating auth (102.538827ms)"
+  ],
+  "terminal": [
+    "ℹ tests 20",
+    "ℹ pass 20",
+    "ℹ fail 0",
+    "NATIVE_EXIT=0",
+    "LINT_EXIT=0",
+    "SAFETY_EXIT=0",
+    "OFFLINE_RESULT=0,0,0"
+  ],
+  "fixtureCorrection": "Use actual installed S_WHATSAPP_NET constant; no application change for prekey notification.",
+  "liveAccount": "not used; deferred #88"
+}
