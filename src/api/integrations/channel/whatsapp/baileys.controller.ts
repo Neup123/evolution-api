@@ -1,5 +1,10 @@
 import { InstanceDto } from '@api/dto/instance.dto';
-import { LocalReadService, supportsLocalRead } from '@api/services/local-read.service';
+import {
+  LOCALIZABLE_BAILEYS_METHODS,
+  LOCALIZABLE_EVOLUTION_METHODS,
+  LocalReadService,
+  supportsLocalRead,
+} from '@api/services/local-read.service';
 import { WAMonitoringService } from '@api/services/monitor.service';
 import { Logger } from '@config/logger.config';
 
@@ -102,6 +107,7 @@ export class BaileysController {
   public listMethods() {
     return {
       version: BAILEYS_VERSION,
+      localReadMethods: [...LOCALIZABLE_BAILEYS_METHODS, ...LOCALIZABLE_EVOLUTION_METHODS],
       methods: BAILEYS_API_METHODS,
       groups: BAILEYS_METHOD_GROUPS,
       metadata: listBaileysMethodMetadata(),
