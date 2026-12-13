@@ -1,0 +1,22 @@
+{
+  "source": "d30c9c682ce3a5510568a308ef002f25d734417c",
+  "deployment": "fy5mdl9lvglmdyrzf4gitve2",
+  "lockSha256": "f99b0fc7f899876422aaad8d2894a1029d06f43a134ef8f92a9a92134b8dc277",
+  "publication": {
+    "passed": 5,
+    "failed": 0
+  },
+  "preview": {
+    "passed": 3,
+    "failed": 0
+  },
+  "lintExit": 1,
+  "lintFinding": "Single Prettier formatting diagnostic in new warning",
+  "formatCorrection": "4aa6b51604c14b9dd410f31a0a1626d148523a93",
+  "limitations": [
+    "Selected actual service method with synthetic dependencies",
+    "No real WhatsApp account",
+    "Formatting fix needs lint rerun"
+  ],
+  "logs": "✔ experimental native publication flags fail before the send path (1087.91763ms)\n✔ linked media accepts only confirmed canonical same-instance parent (323.828008ms)\n✔ channel authority and canonical server ID are required before mutation (379.538946ms)\n✔ provider uncertainty is recorded without reporting a confirmed send (194.353535ms)\n✔ post-acceptance webhook or projection failure cannot turn into send failure (203.058444ms)\nℹ tests 5\nℹ suites 0\nℹ pass 5\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 7871.648957\nPUBLICATION_EXIT=0\n✔ installed preview rejects private and mixed DNS results before fetching (139.067656ms)\n✔ installed preview parses HTML and refuses a private redirect or thumbnail (27.931023ms)\n✔ installed preview strips synthetic authorization on cross-origin redirect (8.796842ms)\nℹ tests 3\nℹ suites 0\nℹ pass 3\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 920.180842\nPREVIEW_EXIT=0\n\n> evolution-api@5.5.2 lint:check\n> eslint --ext .ts src\n\n\n/fixture/src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts\n  3389:28  error  Replace `'Native·publication·sent·but·local·projection·or·webhook·failed;·do·not·retry·automatically'` with `⏎············'Native·publication·sent·but·local·projection·or·webhook·failed;·do·not·retry·automatically',⏎··········`  prettier/prettier\n\n✖ 1 problem (1 error, 0 warnings)\n  1 error and 0 warnings potentially fixable with the `--fix` option.\n\nLINT_EXIT=1\nf99b0fc7f899876422aaad8d2894a1029d06f43a134ef8f92a9a92134b8dc277  package-lock.json\nd30c9c682ce3a5510568a308ef002f25d734417c"
+}
