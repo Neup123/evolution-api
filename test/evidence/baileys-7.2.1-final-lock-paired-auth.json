@@ -1,0 +1,152 @@
+{
+  "deployment": "v0wofmyfigjevdxkmhqriiuv",
+  "application": "z79nkx1bscm6bukpwwtdwidu",
+  "baseline": "ddc6e9c65d429bf53adffff6866916cabc06925d",
+  "candidate": "0fd719a52e38193e8d411bbee6182887888584e7",
+  "lockSha256": "3e6cf6fd2817206970799c87074e031a33ac7f5a4d2aa0922273100192c218fe",
+  "batches": [
+    {
+      "phase": "baseline",
+      "revision": "ddc6e9c65d429bf53adffff6866916cabc06925d",
+      "lockSha256": "7e8f6c2d96641d5898a674d21c1655260fb065a380461b038954f5efe4562e2d",
+      "node": "v24.24.0",
+      "count": 812,
+      "times": [
+        {
+          "writeMs": 51.265990999999985,
+          "readMs": 5.568138999999974
+        },
+        {
+          "writeMs": 46.04010500000004,
+          "readMs": 5.3789979999999105
+        },
+        {
+          "writeMs": 51.61347599999999,
+          "readMs": 5.184848999999986
+        },
+        {
+          "writeMs": 52.48902699999985,
+          "readMs": 5.588747000000012
+        },
+        {
+          "writeMs": 45.30029999999988,
+          "readMs": 4.978614000000107
+        }
+      ],
+      "restart": true,
+      "hashFields": 813
+    },
+    {
+      "phase": "candidate",
+      "revision": "0fd719a52e38193e8d411bbee6182887888584e7",
+      "lockSha256": "3e6cf6fd2817206970799c87074e031a33ac7f5a4d2aa0922273100192c218fe",
+      "node": "v24.24.0",
+      "count": 812,
+      "times": [
+        {
+          "writeMs": 9.392544000000044,
+          "readMs": 12.14331500000003
+        },
+        {
+          "writeMs": 10.68451499999992,
+          "readMs": 21.156270000000177
+        },
+        {
+          "writeMs": 9.539187999999967,
+          "readMs": 10.949056999999812
+        },
+        {
+          "writeMs": 10.307185000000118,
+          "readMs": 9.71910099999991
+        },
+        {
+          "writeMs": 6.986855000000105,
+          "readMs": 8.682129000000032
+        }
+      ],
+      "restart": true,
+      "hashFields": 813
+    },
+    {
+      "phase": "rollback",
+      "revision": "ddc6e9c65d429bf53adffff6866916cabc06925d",
+      "lockSha256": "7e8f6c2d96641d5898a674d21c1655260fb065a380461b038954f5efe4562e2d",
+      "node": "v24.24.0",
+      "count": 812,
+      "times": [],
+      "restart": true,
+      "hashFields": 813
+    }
+  ],
+  "categories": [
+    {
+      "source": "ddc6e9c65d429bf53adffff6866916cabc06925d",
+      "phase": "baseline",
+      "mode": "prisma",
+      "categoryCount": 10,
+      "lockSha256": "7e8f6c2d96641d5898a674d21c1655260fb065a380461b038954f5efe4562e2d"
+    },
+    {
+      "source": "ddc6e9c65d429bf53adffff6866916cabc06925d",
+      "phase": "baseline",
+      "mode": "redis",
+      "categoryCount": 10,
+      "lockSha256": "7e8f6c2d96641d5898a674d21c1655260fb065a380461b038954f5efe4562e2d"
+    },
+    {
+      "source": "0fd719a52e38193e8d411bbee6182887888584e7",
+      "phase": "candidate",
+      "mode": "prisma",
+      "categoryCount": 10,
+      "lockSha256": "3e6cf6fd2817206970799c87074e031a33ac7f5a4d2aa0922273100192c218fe"
+    },
+    {
+      "source": "0fd719a52e38193e8d411bbee6182887888584e7",
+      "phase": "candidate",
+      "mode": "redis",
+      "categoryCount": 10,
+      "lockSha256": "3e6cf6fd2817206970799c87074e031a33ac7f5a4d2aa0922273100192c218fe"
+    },
+    {
+      "source": "ddc6e9c65d429bf53adffff6866916cabc06925d",
+      "phase": "rollback",
+      "mode": "prisma",
+      "categoryCount": 10,
+      "lockSha256": "7e8f6c2d96641d5898a674d21c1655260fb065a380461b038954f5efe4562e2d"
+    },
+    {
+      "source": "ddc6e9c65d429bf53adffff6866916cabc06925d",
+      "phase": "rollback",
+      "mode": "redis",
+      "categoryCount": 10,
+      "lockSha256": "7e8f6c2d96641d5898a674d21c1655260fb065a380461b038954f5efe4562e2d"
+    }
+  ],
+  "terminal": [
+    "PAIRED_REDIS_AUTH {\"phase\":\"baseline\",\"revision\":\"ddc6e9c65d429bf53adffff6866916cabc06925d\",\"lockSha256\":\"7e8f6c2d96641d5898a674d21c1655260fb065a380461b038954f5efe4562e2d\",\"node\":\"v24.24.0\",\"count\":812,\"times\":[{\"writeMs\":51.265990999999985,\"readMs\":5.568138999999974},{\"writeMs\":46.04010500000004,\"readMs\":5.3789979999999105},{\"writeMs\":51.61347599999999,\"readMs\":5.184848999999986},{\"writeMs\":52.48902699999985,\"readMs\":5.588747000000012},{\"writeMs\":45.30029999999988,\"readMs\":4.978614000000107}],\"restart\":true,\"hashFields\":813}",
+    "REDIS_BATCH_PHASE=baseline EXIT=0",
+    "PAIRED_ALL_CATEGORIES_OK {\"source\":\"ddc6e9c65d429bf53adffff6866916cabc06925d\",\"phase\":\"baseline\",\"mode\":\"prisma\",\"categoryCount\":10,\"lockSha256\":\"7e8f6c2d96641d5898a674d21c1655260fb065a380461b038954f5efe4562e2d\"}",
+    "AUTH_CATEGORY_PHASE=baseline MODE=prisma EXIT=0",
+    "PAIRED_ALL_CATEGORIES_OK {\"source\":\"ddc6e9c65d429bf53adffff6866916cabc06925d\",\"phase\":\"baseline\",\"mode\":\"redis\",\"categoryCount\":10,\"lockSha256\":\"7e8f6c2d96641d5898a674d21c1655260fb065a380461b038954f5efe4562e2d\"}",
+    "AUTH_CATEGORY_PHASE=baseline MODE=redis EXIT=0",
+    "PAIRED_REDIS_AUTH {\"phase\":\"candidate\",\"revision\":\"0fd719a52e38193e8d411bbee6182887888584e7\",\"lockSha256\":\"3e6cf6fd2817206970799c87074e031a33ac7f5a4d2aa0922273100192c218fe\",\"node\":\"v24.24.0\",\"count\":812,\"times\":[{\"writeMs\":9.392544000000044,\"readMs\":12.14331500000003},{\"writeMs\":10.68451499999992,\"readMs\":21.156270000000177},{\"writeMs\":9.539187999999967,\"readMs\":10.949056999999812},{\"writeMs\":10.307185000000118,\"readMs\":9.71910099999991},{\"writeMs\":6.986855000000105,\"readMs\":8.682129000000032}],\"restart\":true,\"hashFields\":813}",
+    "REDIS_BATCH_PHASE=candidate EXIT=0",
+    "PAIRED_ALL_CATEGORIES_OK {\"source\":\"0fd719a52e38193e8d411bbee6182887888584e7\",\"phase\":\"candidate\",\"mode\":\"prisma\",\"categoryCount\":10,\"lockSha256\":\"3e6cf6fd2817206970799c87074e031a33ac7f5a4d2aa0922273100192c218fe\"}",
+    "AUTH_CATEGORY_PHASE=candidate MODE=prisma EXIT=0",
+    "PAIRED_ALL_CATEGORIES_OK {\"source\":\"0fd719a52e38193e8d411bbee6182887888584e7\",\"phase\":\"candidate\",\"mode\":\"redis\",\"categoryCount\":10,\"lockSha256\":\"3e6cf6fd2817206970799c87074e031a33ac7f5a4d2aa0922273100192c218fe\"}",
+    "AUTH_CATEGORY_PHASE=candidate MODE=redis EXIT=0",
+    "PAIRED_REDIS_AUTH {\"phase\":\"rollback\",\"revision\":\"ddc6e9c65d429bf53adffff6866916cabc06925d\",\"lockSha256\":\"7e8f6c2d96641d5898a674d21c1655260fb065a380461b038954f5efe4562e2d\",\"node\":\"v24.24.0\",\"count\":812,\"times\":[],\"restart\":true,\"hashFields\":813}",
+    "REDIS_BATCH_PHASE=rollback EXIT=0",
+    "PAIRED_ALL_CATEGORIES_OK {\"source\":\"ddc6e9c65d429bf53adffff6866916cabc06925d\",\"phase\":\"rollback\",\"mode\":\"prisma\",\"categoryCount\":10,\"lockSha256\":\"7e8f6c2d96641d5898a674d21c1655260fb065a380461b038954f5efe4562e2d\"}",
+    "AUTH_CATEGORY_PHASE=rollback MODE=prisma EXIT=0",
+    "PAIRED_ALL_CATEGORIES_OK {\"source\":\"ddc6e9c65d429bf53adffff6866916cabc06925d\",\"phase\":\"rollback\",\"mode\":\"redis\",\"categoryCount\":10,\"lockSha256\":\"7e8f6c2d96641d5898a674d21c1655260fb065a380461b038954f5efe4562e2d\"}",
+    "AUTH_CATEGORY_PHASE=rollback MODE=redis EXIT=0",
+    "PAIRED_END"
+  ],
+  "harness": "Legacy actual ESM namespace loaded via test-only preload into CJS caller; per-checkout package.json copied into shared fixture cwd. No production source changed. Prior failed setup recorded separately.",
+  "limitations": [
+    "synthetic auth records only",
+    "real Redis and PostgreSQL Prisma session rows with shared file-backed keys",
+    "no live Signal state, pairing or network reconnect"
+  ]
+}
