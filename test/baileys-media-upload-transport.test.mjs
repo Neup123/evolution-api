@@ -17,7 +17,7 @@ const require=createRequire(import.meta.url);
 const root=dirname(require.resolve('baileys/package.json'));
 assert.equal(require('baileys/package.json').version,'7.2.0');
 const {getWAUploadToServer}=await import(pathToFileURL(join(root,'lib/Utils/messages-media.js')).href);
-const logger={level:'silent',trace(){},debug(){},info(){},warn(){},error(){},fatal(){},child(){return this;}};
+const logger={level:'silent',trace(){},debug(){},info(){},warn(detail,message){console.error('FIXTURE_UPLOAD_WARN',message,detail?.trace);},error(){},fatal(){},child(){return this;}};
 async function listen(server){
   server.listen(0,'127.0.0.1');
   await once(server,'listening');
@@ -80,7 +80,7 @@ test('installed Node upload uses the configured CONNECT proxy, retries an idle h
     const uploader=ports=>getWAUploadToServer({customUploadHosts:[],agent:nodeAgent,fetchAgent,logger,options:{}},
       async()=>({auth:'synthetic',hosts:ports.map(port=>({hostname:'127.0.0.1:'+port}))}));
     const args={mediaType:'image',fileEncSha256B64:Buffer.alloc(32,3).toString('base64'),timeoutMs:300};
-    const result=await uploader([stalled,healthy])(file,args);
+    const result=await uploader([stalled,healthy])(file,args).catch(error=>{console.error('FIXTURE_PROXY_COUNTS',tunnels,arrivals.map(x=>x.name));throw error;});
     assert.equal(result.directPath,'/fixture');
     assert.deepEqual(tunnels,[stalled,healthy]);
     assert.deepEqual(arrivals.map(x=>x.name),['stall','healthy']);
