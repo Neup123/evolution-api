@@ -27,3 +27,7 @@ The candidate Dockerfile builds the public Manager fork at exact revision `cade7
 ## Metrics access
 
 `METRICS_ALLOWED_IPS`, when configured, matches only the actual socket peer IP. IPv4-mapped IPv6 is normalized; CIDR ranges are not supported. Forwarded headers cannot grant access. A deployment behind a reverse proxy must protect the metrics route at that proxy and retain Basic Auth; do not broadly allow a proxy that exposes metrics to arbitrary callers.
+
+## Authentication downgrade boundary (#64)
+
+The paired isolated Redis and PostgreSQL Prisma/file-backed fixtures verify the same ten legacy key categories and credentials across RC14 -> 7.2.0 -> RC14. The later adapter changes only affect explicit credential removal (strict serialized Redis deletion and hybrid Prisma+Redis cleanup); their failure and retry semantics were independently tested. Do not treat this as compatibility of every newly generated stable Signal record: native message-secret keys and any new-only key formats are not certified readable by RC14. A downgrade must restore the verified pre-upgrade auth snapshot with the matching database and old image, after stopping the candidate. Do not point RC14 at a post-upgrade auth store and assume it is reversible. Reconcile messages written since the snapshot. Real private/group encryption and reconnect without QR remain the final disposable-account test in #88.
