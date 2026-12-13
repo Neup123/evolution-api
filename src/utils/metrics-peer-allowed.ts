@@ -18,7 +18,5 @@ function canonicalAddress(value: string | undefined): string | undefined {
 export function metricsPeerAllowed(peer: string | undefined, configured: string | undefined): boolean {
   const address = canonicalAddress(peer);
   if (!address) return false;
-  return (configured ?? '127.0.0.1')
-    .split(',')
-    .some((value) => canonicalAddress(value) === address);
+  return (configured ?? '127.0.0.1').split(',').some((value) => canonicalAddress(value) === address);
 }
