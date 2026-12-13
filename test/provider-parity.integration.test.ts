@@ -4,6 +4,9 @@ import { randomUUID } from 'node:crypto';
 import { PrismaRepository } from '../src/api/repository/repository.service';
 import { groupHistoryImportLedger } from '../src/api/services/group-history-import-ledger';
 import { ConfigService } from '../src/config/env.config';
+import { directReceiptEvidence } from '../src/api/services/message-archive.service';
+import { selectArchivedMessage, hydrateArchivedMessageSecret } from '../src/api/services/message-key.service';
+import { fixtureClass } from './helpers/production-method-fixture';
 
 async function main() {
   const repository = new PrismaRepository(new ConfigService());
@@ -55,6 +58,53 @@ async function main() {
     const otherImport = { ...importKey, instanceId: b.id };
     assert.equal(await ledger.claim(otherImport), true);
     assert.equal(await ledger.claim({ ...importKey, bundleId: 'BUNDLE' }), true);
+
+    // Exercise actual selected receipt persistence and canonical lookup methods
+    // against this provider, not a mock of the Prisma mutation.
+    const ReceiptService = fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts',
+      'BaileysStartupService', ['getMessage','persistDirectReceipt'], {
+        directReceiptEvidence, selectArchivedMessage, hydrateArchivedMessageSecret,
+      });
+    const receiptService = Object.assign(new ReceiptService(), {
+      instanceId: a.id, prismaRepository: repository,
+      configService: { get: () => ({ PROVIDER: process.env.DATABASE_PROVIDER, SAVE_DATA: { MESSAGE_UPDATE: true } }) },
+      logger: { warn: () => assert.fail('Unexpected receipt contention warning') },
+    });
+    const directKey = {id:'receipt-fixture', remoteJid:'123@s.whatsapp.net', remoteJidAlt:'456@lid', fromMe:true};
+    const direct = await repository.message.create({data:{...base,instanceId:a.id,key:directKey,waMessageId:directKey.id,remoteJid:directKey.remoteJid,remoteJidAlt:directKey.remoteJidAlt,archiveState:'SERVER_ACCEPTED',status:'SERVER_ACK'}});
+    const sameIdOther = await repository.message.create({data:{...base,instanceId:b.id,key:directKey,waMessageId:directKey.id,archiveState:'SERVER_ACCEPTED',status:'SERVER_ACK'}});
+    const reverse = await repository.message.create({data:{...base,instanceId:a.id,key:{...directKey,fromMe:false},archiveState:'AUTHORITATIVE'}});
+    const receipt = (key: any, receipt: any) => receiptService.persistDirectReceipt({key,receipt});
+    const sent = base.messageTimestamp;
+    await receipt(directKey,{receiptTimestamp:sent-1});
+    await receipt(directKey,{});
+    await receipt({...directKey,remoteJid:'unknown@lid'},{playedTimestamp:sent+90});
+    let saved = await repository.message.findUniqueOrThrow({where:{id:direct.id}});
+    assert.equal(saved.archiveState,'SERVER_ACCEPTED');
+    assert.equal(saved.deliveredAt,null);
+    // Explicit stored alias, out-of-order and concurrent observations.
+    const lidKey = {...directKey,remoteJid:'456@lid'};
+    await Promise.all([
+      receipt(lidKey,{playedTimestamp:sent+30}),
+      receipt(directKey,{readTimestamp:sent+20}),
+      receipt(lidKey,{receiptTimestamp:sent+10}),
+    ]);
+    await receipt(directKey,{receiptTimestamp:sent+15});
+    await receipt(directKey,{receiptTimestamp:sent+10});
+    saved = await repository.message.findUniqueOrThrow({where:{id:direct.id}});
+    assert.equal(saved.archiveState,'PLAYED');
+    assert.equal(saved.status,'PLAYED');
+    assert.equal(saved.messageTimestamp,sent);
+    assert.equal(saved.deliveredAt?.getTime(),(sent+10)*1000);
+    assert.equal(saved.readAt?.getTime(),(sent+20)*1000);
+    assert.equal(saved.playedAt?.getTime(),(sent+30)*1000);
+    await receipt({...directKey,fromMe:false},{readTimestamp:sent+40});
+    assert.equal((await repository.message.findUniqueOrThrow({where:{id:reverse.id}})).readAt?.getTime(),(sent+40)*1000);
+    assert.equal((await repository.message.findUniqueOrThrow({where:{id:sameIdOther.id}})).readAt,null);
+    await receipt({id:keyId,remoteJid:'room@g.us',participant:'1@lid',fromMe:false},{readTimestamp:sent+70});
+    assert.equal((await repository.message.findUniqueOrThrow({where:{id:inbound.id}})).readAt,null);
+    assert.equal((await repository.message.findUniqueOrThrow({where:{id:direct.id}})).readAt?.getTime(),(sent+20)*1000);
+    console.log('RECEIPT_PROVIDER_OK '+JSON.stringify({provider:process.env.DATABASE_PROVIDER,canonicalAlias:true,concurrent:true,groupRecipientOnly:true,duplicate:true,instanceIsolation:true,directionIsolation:true,originalTimestamp:true}));
     console.log('provider-parity: original JSON key type/case, tenant isolation, labels, chat uniqueness and durable history claim passed');
   } finally {
     await repository.instance.deleteMany({ where: { id: { in: [a.id, b.id] } } });
