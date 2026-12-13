@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createCipheriv, createHmac, createHash } from 'node:crypto';
 import { downloadMediaMessage, getMediaKeys, getContentType } from 'baileys';
-import { boundedMediaRead, hydrateMediaBytes } from '../src/utils/archive-media-recovery';
+import { boundedMediaRead, coalesceArchivedReupload, hydrateMediaBytes } from '../src/utils/archive-media-recovery';
 import { selectArchivedMessage, hydrateArchivedMessageSecret } from '../src/api/services/message-key.service';
 import { fixtureClass } from './helpers/production-method-fixture';
 
@@ -19,7 +19,7 @@ async function encryptedFixture() {
 }
 function fixture(rows: any[] = [row]) {
   const Fixture = fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts', 'BaileysStartupService', ['getMessage','getBase64FromMediaMessage'], {
-    boundedMediaRead, hydrateMediaBytes, selectArchivedMessage, hydrateArchivedMessageSecret, downloadMediaMessage, getContentType,
+    boundedMediaRead, coalesceArchivedReupload, hydrateMediaBytes, selectArchivedMessage, hydrateArchivedMessageSecret, downloadMediaMessage, getContentType,
     TypeMediaMessage: ['imageMessage'], MessageSubtype: [],
     mimeTypes: { extension: () => 'png' }, P: () => ({ info() {} }), BadRequestException: Error,
   });
@@ -79,4 +79,60 @@ test('refused, cross-instance, wrong-chat and unarchived media never request an 
   const raw = fixture([]);
   await assert.rejects(raw.service.getBase64FromMediaMessage({message:{key, message:row.message}}), /Media download/);
   assert.deepEqual(raw.calls, []); assert.equal(requests, 2);
+});
+
+test('concurrent archived requests share one peer reupload, without sharing across sockets or owners', async (t) => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+  const encrypted = await encryptedFixture();
+  globalThis.fetch = async (input: any) => String(input).endsWith('/expired')
+    ? new Response(null, {status:404}) : new Response(Uint8Array.from(encrypted));
+  const f = fixture();
+  const original = f.service.client.updateMediaMessage;
+  let entered!: () => void;
+  let release!: () => void;
+  const started = new Promise<void>(r => { entered = r; });
+  const pending = new Promise<void>(r => { release = r; });
+  f.service.client.updateMediaMessage = async (message: any) => {
+    entered();
+    await pending;
+    return original(message);
+  };
+  const request = () => f.service.getBase64FromMediaMessage({message:{key}});
+  const first = request();
+  await started;
+  const second = request();
+  // Let both actual native downloaders reach their 404 reupload callback.
+  await new Promise(r => setTimeout(r, 20));
+  const other = fixture();
+  const independent = await other.service.getBase64FromMediaMessage({message:{key}});
+  assert.equal(independent.base64, body.toString('base64'));
+  release();
+  const results = await Promise.all([first,second]);
+  assert.deepEqual(results.map(x=>x.base64), [body.toString('base64'),body.toString('base64')]);
+  assert.equal(f.calls.length,1);
+  assert.equal(other.calls.length,1);
+  await request();
+  assert.equal(f.calls.length,2, 'completed operations must not cache media');
+});
+test('reupload lease distinguishes canonical sender and chat, and releases on rejection', async () => {
+  const owner = {}, socket = {}, otherSocket = {};
+  let calls = 0;
+  let release!: () => void;
+  const gate = new Promise<void>(r => { release = r; });
+  const op = async () => { calls++; await gate; return calls; };
+  const first = coalesceArchivedReupload(owner,socket,key,op);
+  assert.equal(coalesceArchivedReupload(owner,socket,key,op), first);
+  const separate = [
+    coalesceArchivedReupload(owner,otherSocket,key,op),
+    coalesceArchivedReupload(owner,socket,{...key,fromMe:true},op),
+    coalesceArchivedReupload(owner,socket,{...key,participant:'321@lid'},op),
+    coalesceArchivedReupload(owner,socket,{...key,remoteJid:'other@lid'},op),
+  ];
+  await Promise.resolve();
+  assert.equal(calls,5);
+  release();
+  await Promise.all([first,...separate]);
+  await assert.rejects(coalesceArchivedReupload(owner,socket,key,async()=>{throw Error('refused');}),/refused/);
+  assert.equal(await coalesceArchivedReupload(owner,socket,key,async()=>42),42);
 });

@@ -115,7 +115,7 @@ import { Boom } from '@hapi/boom';
 import { createId as cuid } from '@paralleldrive/cuid2';
 import { Instance } from '@prisma/client';
 import { contactDelta, scopedGroupCacheKey } from '@utils/app-state-cache-delta';
-import { boundedMediaRead, hydrateMediaBytes } from '@utils/archive-media-recovery';
+import { boundedMediaRead, coalesceArchivedReupload, hydrateMediaBytes } from '@utils/archive-media-recovery';
 import { retryCacheOptions } from '@utils/baileys-retry-cache';
 import { statusKind, statusReadEnabled, validateStatusOptions } from '@utils/baileys-status';
 import { CallOfferDeduplicator, callReplyRecipient } from '@utils/call-event-context';
@@ -5159,7 +5159,13 @@ export class BaileysStartupService extends ChannelStartupService {
                     throw new Error('Media reupload unavailable');
                   }
                   requestedReupload = true;
-                  return socket.updateMediaMessage(message);
+                  const result = await (archived
+                    ? coalesceArchivedReupload(this, socket, msg.key, () => socket.updateMediaMessage(message))
+                    : socket.updateMediaMessage(message));
+                  if (signal.aborted || socket !== this.client || this.endSession) {
+                    throw new Error('Media reupload unavailable');
+                  }
+                  return result;
                 },
               }
             : undefined,
