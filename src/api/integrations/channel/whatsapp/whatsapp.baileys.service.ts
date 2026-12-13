@@ -738,6 +738,7 @@ export class BaileysStartupService extends ChannelStartupService {
     }
 
     if (connection === 'open') {
+      const openSocket = this.client;
       if (this.nativeLifecycleEnabled()) this.instance.qrcode = { count: 0 };
       this.startOutboundQueueWorker();
       this.instance.wuid = this.client.user.id.replace(/:\d+/, '');
@@ -747,6 +748,12 @@ export class BaileysStartupService extends ChannelStartupService {
       } catch {
         this.instance.profilePictureUrl = null;
       }
+      const profileName = await this.getProfileName();
+      if (
+        this.nativeLifecycleEnabled() &&
+        (openSocket !== this.client || this.endSession || this.nativeStopping || openSocket.getStatus() !== 'open')
+      )
+        return;
       const formattedWuid = this.instance.wuid.split('@')[0].padEnd(30, ' ');
       const formattedName = this.instance.name;
       this.logger.info(
@@ -766,7 +773,7 @@ export class BaileysStartupService extends ChannelStartupService {
         where: { id: this.instanceId },
         data: {
           ownerJid: this.instance.wuid,
-          profileName: (await this.getProfileName()) as string,
+          profileName: profileName as string,
           profilePicUrl: this.instance.profilePictureUrl,
           connectionStatus: 'open',
         },
@@ -784,13 +791,19 @@ export class BaileysStartupService extends ChannelStartupService {
       this.sendDataWebhook(Events.CONNECTION_UPDATE, {
         instance: this.instance.name,
         wuid: this.instance.wuid,
-        profileName: await this.getProfileName(),
+        profileName,
         profilePictureUrl: this.instance.profilePictureUrl,
         ...this.stateConnection,
       });
     }
 
     if (connection === 'connecting') {
+      if (this.nativeLifecycleEnabled()) {
+        await this.prismaRepository.instance.update({
+          where: { id: this.instanceId },
+          data: { connectionStatus: 'connecting' },
+        });
+      }
       this.sendDataWebhook(Events.CONNECTION_UPDATE, { instance: this.instance.name, ...this.stateConnection });
     }
   }
