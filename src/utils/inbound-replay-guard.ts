@@ -37,11 +37,7 @@ export class RecentInboundReplayGuard {
 
 // Keep status changes, edits, votes, event replies, revokes and reactions
 // distinct. The payload is hashed rather than stored or logged as cache data.
-export function inboundEventReplayKey(
-  key: ReplayMessage['key'],
-  kind: string,
-  payload: unknown,
-): string | undefined {
+export function inboundEventReplayKey(key: ReplayMessage['key'], kind: string, payload: unknown): string | undefined {
   if (!key?.id || !key.remoteJid || typeof key.fromMe !== 'boolean') return undefined;
   return createHash('sha256')
     .update(JSON.stringify([kind, key.remoteJid, key.id, key.fromMe, key.participant ?? '', payload]))
