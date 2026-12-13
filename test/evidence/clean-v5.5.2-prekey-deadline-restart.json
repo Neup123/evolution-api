@@ -1,0 +1,11 @@
+{
+  "revision": "f6d95a47e1bebb1abf617713dadd37926988b763",
+  "deployment": "p0uysg6cjjjoruykrflul2kp",
+  "log": "f6d95a47e1bebb1abf617713dadd37926988b763\n30ecb2ab45f77fbdae60044cdb8f8f7b5d7e04f9762058d3da27ea86fdcead1e  package-lock.json\n(node:16) ExperimentalWarning: Module mocking is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n(node:16) DeprecationWarning: mock.module(): options.namedExports is deprecated. Use options.exports instead.\n✔ installed prekey upload coalesces concurrent calls and retries the same durable key range (1096.158104ms)\n✔ installed prekey count notifications acknowledge independently and reuse persisted unuploaded keys (137.933173ms)\n✔ installed retry cache enforces configured capacity, TTL and explicit revoke (1103.770198ms)\n✔ installed prekey deadline retains upload ownership, prevents late retry and releases on settlement (1306.890001ms)\n✔ installed missing last uploaded prekey triggers refill despite high server count (39.540087ms)\n✔ installed prekey retry after socket replacement reuses persisted unacknowledged range (6026.328029ms)\nStable Baileys native status, pairing, media transport, prekey deadline and revoke target guards verified\nStable Baileys native status, pairing, media transport, prekey deadline and revoke target guards verified\n✔ installed 7.2.0 artifact is compatible and install guard is idempotent (9.546803ms)\nℹ tests 7\nℹ suites 0\nℹ pass 7\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 9954.60126\nPREKEY_EXIT=0",
+  "limits": [
+    "Installed stable artifact, synthetic loopback transport, four-key deadline test and 812-key normal refill.",
+    "Socket replacement reuses same in-memory backing store; earlier real Redis paired process restart covers persisted keys separately.",
+    "Deadline fences retries and retains owner until settlement; it does not cancel an already dispatched IQ or hung storage operation.",
+    "No connected account or production data."
+  ]
+}
