@@ -107,8 +107,8 @@ async function main() {
     await linkedMediaLedger(repository).finish(first, 'DISPATCHED', 'fixture-child');
     await assert.rejects(reserve('first'), /already dispatched.*fixture-child/);
     await assert.rejects(linkedMediaLedger(repository).finish(first, 'UNCERTAIN', null));
-    const video = await reserve('video', a.id, 'video');
-    await linkedMediaLedger(repository).finish(video, 'UNCERTAIN', null);
+    const videoClaim = await reserve('video', a.id, 'video');
+    await linkedMediaLedger(repository).finish(videoClaim, 'UNCERTAIN', null);
     await assert.rejects(reserve('video', a.id, 'video'), /outcome unknown/);
     await assert.rejects(reserve('extra-video', a.id, 'video'), /No unused/);
     await reserve('first', b.id);

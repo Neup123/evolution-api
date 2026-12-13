@@ -4848,38 +4848,32 @@ export class BaileysStartupService extends ChannelStartupService {
           remoteJid: del.remoteJid,
         });
       }
-      let storedMessage = await this.prismaRepository.message.findUnique({
-        where: { instanceId_waMessageId: { instanceId: this.instanceId, waMessageId: del.id } },
+      const socket = this.client;
+      const assertCurrentSocket = () => {
+        if (this.client !== socket)
+          throw new BadRequestException({ code: 'SOCKET_REPLACED', message: 'Connection changed before deletion.', retryable: false });
+      };
+      const jsonPath = this.configService.get<Database>('DATABASE').PROVIDER === 'mysql' ? '$.id' : ['id'];
+      const candidates = await this.prismaRepository.message.findMany({
+        where: {
+          instanceId: this.instanceId,
+          OR: [{ waMessageId: del.id }, { key: { path: jsonPath, equals: del.id } as any }],
+        },
       });
-      if (!storedMessage) {
-        const jsonPath = this.configService.get<Database>('DATABASE').PROVIDER === 'mysql' ? '$.id' : ['id'];
-        storedMessage = await this.prismaRepository.message.findFirst({
-          where: {
-            instanceId: this.instanceId,
-            key: { path: jsonPath, equals: del.id } as any,
-          },
+      const exact = candidates.filter((row) => (row.key as MessageKeyLike)?.id === del.id);
+      const storedMessage = selectArchivedMessage(exact, this.instanceId, {
+        id: del.id,
+        remoteJid: del.remoteJid,
+        participant: del.participant,
+      });
+      if (exact.length && !storedMessage) {
+        throw new BadRequestException({
+          code: 'MESSAGE_IDENTITY_MISMATCH',
+          message: 'The original message chat or participant is mismatched or ambiguous.',
+          retryable: false,
         });
       }
-      const storedKey =
-        storedMessage?.key && typeof storedMessage.key === 'object' && !Array.isArray(storedMessage.key)
-          ? (storedMessage.key as Record<string, unknown>)
-          : null;
-      if (storedMessage) {
-        const storedJids = [
-          storedMessage.remoteJid,
-          storedMessage.remoteJidAlt,
-          storedKey?.remoteJid,
-          storedKey?.remoteJidAlt,
-        ].filter(Boolean);
-        if (!storedJids.includes(del.remoteJid)) {
-          throw new BadRequestException({
-            code: 'MESSAGE_CHAT_MISMATCH',
-            message: 'The message ID does not belong to the supplied remoteJid.',
-            remoteJid: del.remoteJid,
-            id: del.id,
-          });
-        }
-      }
+      const storedKey = storedMessage?.key as MessageKeyLike | undefined;
 
       const ownership = resolveDeleteMessageOwnership(del, storedKey, storedMessage?.participant);
       const detectedFromMe = ownership.fromMe;
@@ -4938,6 +4932,16 @@ export class BaileysStartupService extends ChannelStartupService {
         });
       };
 
+      const persistAcceptedDeletion = async (scope: 'EVERYONE' | 'ME') => {
+        try {
+          await persistDeletedMessage(scope);
+          return undefined;
+        } catch {
+          this.logger.warn('Accepted deletion could not be persisted locally; reconcile before retrying');
+          return 'Deletion accepted by WhatsApp; local archive update failed.';
+        }
+      };
+
       const deleteForMe = async (
         fallbackReason?:
           | 'INCOMING_DIRECT_MESSAGE'
@@ -4960,7 +4964,8 @@ export class BaileysStartupService extends ChannelStartupService {
         const timestampSeconds = Math.floor(
           numericTimestamp > 10_000_000_000 ? numericTimestamp / 1000 : numericTimestamp,
         );
-        await this.client.chatModify(
+        assertCurrentSocket();
+        await socket.chatModify(
           {
             deleteForMe: {
               deleteMedia: del.deleteMedia ?? true,
@@ -4970,7 +4975,7 @@ export class BaileysStartupService extends ChannelStartupService {
           },
           deleteKey.remoteJid,
         );
-        await persistDeletedMessage('ME');
+        const archiveWarning = await persistAcceptedDeletion('ME');
         return {
           key: deleteKey,
           status: 'APP_STATE_PATCH_ACCEPTED',
@@ -4986,6 +4991,7 @@ export class BaileysStartupService extends ChannelStartupService {
             everyoneAttempted,
             everyoneConfirmed: false,
             status: 'APP_STATE_PATCH_ACCEPTED',
+            ...(archiveWarning ? { archiveWarning } : {}),
           },
         };
       };
@@ -4993,7 +4999,7 @@ export class BaileysStartupService extends ChannelStartupService {
       let connectedAccountIsGroupAdmin: boolean | undefined;
       if (deletingAnotherUsersMessage && isJidGroup(deleteKey.remoteJid)) {
         try {
-          const metadata = await this.client.groupMetadata(deleteKey.remoteJid);
+          const metadata = await socket.groupMetadata(deleteKey.remoteJid);
           const ownJids = [this.instance.wuid, this.client.user?.id, this.client.user?.lid]
             .filter(Boolean)
             .map((jid) => jidNormalizedUser(jid));
@@ -5025,26 +5031,29 @@ export class BaileysStartupService extends ChannelStartupService {
         return deleteForMe('GROUP_PARTICIPANT_REQUIRED');
       }
 
-      const revokeMessageId = generateMessageIDV2(this.client.user?.id);
+      assertCurrentSocket();
+      const revokeMessageId = generateMessageIDV2(socket.user?.id);
+      const matchesRevoke = (key: MessageKeyLike) =>
+        key?.id === revokeMessageId && key.remoteJid === deleteKey.remoteJid && key.fromMe === true;
       let acknowledgedStatus: number | undefined;
-      const waitForMessageUpdate = bindWaitForEvent(this.client.ev, 'messages.update');
-      const waitForMessageUpsert = bindWaitForEvent(this.client.ev, 'messages.upsert');
-      const waitForMessageReceipt = bindWaitForEvent(this.client.ev, 'message-receipt.update');
+      const waitForMessageUpdate = bindWaitForEvent(socket.ev, 'messages.update');
+      const waitForMessageUpsert = bindWaitForEvent(socket.ev, 'messages.upsert');
+      const waitForMessageReceipt = bindWaitForEvent(socket.ev, 'message-receipt.update');
       const acknowledgement = Promise.race([
         waitForMessageUpdate(async (updates) => {
-          const matchingUpdate = updates.find(({ key }) => key.id === revokeMessageId);
+          const matchingUpdate = updates.find(({ key }) => matchesRevoke(key));
           if (!matchingUpdate?.update.status) return false;
           acknowledgedStatus = matchingUpdate.update.status;
           return matchingUpdate.update.status >= WAMessageStatus.SERVER_ACK;
         }, 10_000),
         waitForMessageUpsert(async ({ messages }) => {
-          const matchingMessage = messages.find(({ key }) => key.id === revokeMessageId);
+          const matchingMessage = messages.find(({ key }) => matchesRevoke(key));
           if (!matchingMessage?.status || matchingMessage.status < WAMessageStatus.SERVER_ACK) return false;
           acknowledgedStatus = matchingMessage.status;
           return true;
         }, 10_000),
         waitForMessageReceipt(async (receipts) => {
-          const matchingReceipt = receipts.some(({ key }) => key.id === revokeMessageId);
+          const matchingReceipt = receipts.some(({ key }) => matchesRevoke(key));
           if (!matchingReceipt) return false;
           acknowledgedStatus = WAMessageStatus.DELIVERY_ACK;
           return true;
@@ -5062,17 +5071,22 @@ export class BaileysStartupService extends ChannelStartupService {
           { messageId: revokeMessageId },
         );
       } catch (error) {
-        this.logger.warn(
-          `Delete-for-everyone request failed for ${del.id}; falling back to delete-for-me: ${error?.message ?? error}`,
-        );
-        return deleteForMe('EVERYONE_NOT_CONFIRMED', true);
+        if (error instanceof SendBusyError) throw new TooManyRequestsException({ code: error.code, retryAfterSeconds: 1 });
+        throw new BadRequestException({
+          code: DELIVERY_UNKNOWN,
+          message: 'Revoke outcome is unknown; inspect the original message before retrying.',
+          retryable: false,
+        });
       }
       const acknowledgementResult = await acknowledgement;
       if (!acknowledgementResult.acknowledged) {
-        this.logger.warn(`Delete-for-everyone was not acknowledged for ${del.id}; falling back to delete-for-me.`);
-        return deleteForMe('EVERYONE_NOT_CONFIRMED', true);
+        throw new BadRequestException({
+          code: DELIVERY_UNKNOWN,
+          message: 'Revoke acknowledgement was not received; inspect the original message before retrying.',
+          retryable: false,
+        });
       }
-      await persistDeletedMessage('EVERYONE', response?.key ?? deleteKey);
+      const archiveWarning = await persistAcceptedDeletion('EVERYONE');
 
       return {
         ...response,
@@ -5088,6 +5102,7 @@ export class BaileysStartupService extends ChannelStartupService {
           everyoneAttempted: true,
           everyoneConfirmed: true,
           status: status[acknowledgedStatus ?? WAMessageStatus.SERVER_ACK],
+          ...(archiveWarning ? { archiveWarning } : {}),
         },
       };
     } catch (error) {

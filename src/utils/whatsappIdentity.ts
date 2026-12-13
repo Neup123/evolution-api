@@ -127,7 +127,7 @@ export type MessageKeyValidation = { valid: true } | { valid: false; code: 'inva
 
 export function validateMessageKeyRemoteJid(value: string): MessageKeyValidation {
   const valid =
-    /^(?:\d+@(?:s\.whatsapp\.net|lid)|\d+-\d+@g\.us|status@broadcast)$/.test(value) ||
+    /^(?:\d+@(?:s\.whatsapp\.net|lid)|\d+(?:-\d+)?@g\.us|status@broadcast)$/.test(value) ||
     /^[^@\s]+@broadcast$/.test(value);
   if (valid) return { valid: true };
   return {
@@ -183,6 +183,7 @@ export function projectGroupParticipantEvent(participants: readonly unknown[], m
     const name = typeof native.name === 'string' && native.name.trim() ? native.name : extra?.name;
     rows.set(key, {
       ...identity,
+      ...(existing ? { id: existing.id, identifierType: existing.identifierType, participantDigits: existing.participantDigits } : {}),
       jid: existing?.jid ?? native.id,
       name: name ?? existing?.name,
       imgUrl: native.imgUrl ?? extra?.imgUrl ?? existing?.imgUrl,

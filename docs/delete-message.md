@@ -6,7 +6,7 @@ Use `DELETE /chat/deleteMessageForEveryone/{instanceName}` to delete one WhatsAp
 2. Another participant's group message is deleted for everyone when the connected account is a group admin.
 3. Another person's direct message is deleted for the connected account only.
 4. Another participant's group message is deleted for the connected account only when the account is not a group admin.
-5. If a delete-for-everyone submission is not confirmed, the route falls back to delete-for-me.
+5. If a revoke has an uncertain outcome, the route returns `DELIVERY_UNKNOWN` with `retryable: false`. It does not silently submit a second deletion.
 
 The response always states the applied `deletion.scope`. `EVERYONE` means WhatsApp acknowledged the revoke. `ME` means WhatsApp accepted the app-state patch used to remove the message from the connected account and its linked devices.
 
@@ -97,3 +97,5 @@ If a previous node has already unwrapped `body`, remove `.body` from those expre
 ## Swagger
 
 Swagger presents the request schema as individual guided fields through `application/x-www-form-urlencoded`. Select `application/json` from the request content-type menu only when you want the advanced raw JSON editor. Both modes use the same validation schema.
+
+Modern numeric group JIDs and older hyphenated group JIDs are both accepted. Ambiguous archived message identities are rejected. An accepted deletion with a failed local archive write returns `deletion.archiveWarning` rather than inviting a destructive retry.

@@ -81,7 +81,10 @@ function rejectExisting(row: LinkedMediaRecord): never {
 
 /** Independent unique indexes on request key and slot prevent duplicate sends
  * and enforce parent counts across concurrent processes and restarts. */
-export async function claimLinkedMediaPart(ledger: LinkedMediaLedger, part: LinkedMediaPart): Promise<LinkedMediaClaim> {
+export async function claimLinkedMediaPart(
+  ledger: LinkedMediaLedger,
+  part: LinkedMediaPart,
+): Promise<LinkedMediaClaim> {
   const { slots, ...key } = part;
   const existing = await ledger.read(key);
   if (existing) rejectExisting(existing);
