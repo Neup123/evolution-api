@@ -15,7 +15,7 @@ const root=dirname(require.resolve('baileys/package.json'));
 const lib=name=>pathToFileURL(join(root,'lib',name)).href;
 assert.equal(require('baileys/package.json').version,'7.2.0');
 const {proto}=await import('protococktail');
-const {getBinaryNodeChild,getBinaryNodeChildBuffer}=await import(lib('WABinary/index.js'));
+const {getBinaryNodeChild,getBinaryNodeChildBuffer,getBinaryNodeChildren}=await import(lib('WABinary/index.js'));
 const {unpadRandomMax16}=await import(lib('Utils/generics.js'));
 const {makeKeyedMutex}=await import(lib('Utils/make-mutex.js'));
 const me='11111:1@s.whatsapp.net',group='33333@g.us',channel='1234567890@newsletter';
@@ -184,4 +184,24 @@ test('installed HD video associates only its original video parent',async t=>{
   assert.equal(child.messageContextInfo.messageAssociation.associationType,proto.MessageAssociation.AssociationType.HD_VIDEO_DUAL_UPLOAD);
   assert.equal(child.videoMessage.directPath,'/fixture-media');
   assert.equal(f.nodes.length,2);
+});
+
+test('installed personal status publishes bounded mention metadata and independent group/user notices',async t=>{
+  const f=setup(t,true);
+  const viewer='55555@s.whatsapp.net',otherGroup='44444@g.us';
+  for(const user of ['11111','55555'])await f.sock.userDevicesCache.set(user,[]);
+  const status=await f.sock.sendMessage('status@broadcast',{text:'fixture'},{statusJidList:[viewer],statusMentions:[otherGroup,viewer]});
+  const node=f.nodes.find(n=>n.attrs.to==='status@broadcast');
+  const mentions=getBinaryNodeChild(getBinaryNodeChild(node,'meta'),'mentioned_users');
+  assert.deepEqual(getBinaryNodeChildren(mentions,'to').map(n=>n.attrs.jid),[otherGroup,viewer]);
+  const notice=f.nodes.find(n=>n.attrs.to===otherGroup);
+  assert.equal(getBinaryNodeChild(notice,'meta').attrs.is_group_status_mention,'true');
+  const protocol=groupPayload(notice).groupStatusMentionMessage.message.protocolMessage;
+  assert.equal(protocol.type,proto.Message.ProtocolMessage.Type.STATUS_MENTION_MESSAGE);
+  assert.equal(protocol.key.id,status.key.id);
+  assert.equal(protocol.key.remoteJid,'status@broadcast');
+  assert.ok(f.nodes.some(n=>n.attrs.to===viewer&&getBinaryNodeChild(n,'meta')?.attrs.is_status_mention==='true'));
+  const count=f.nodes.length;
+  await assert.rejects(f.sock.sendMessage('status@broadcast',{text:'invalid'},{statusJidList:[viewer],statusMentions:Array.from({length:6},(_,i)=>String(i+1)+'@g.us')}));
+  assert.equal(f.nodes.length,count);
 });
