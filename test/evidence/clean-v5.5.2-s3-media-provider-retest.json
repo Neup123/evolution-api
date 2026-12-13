@@ -1,0 +1,334 @@
+{
+  "revision": "fa2cd3e32d496efc9af8139d813d7167ba5e28c5",
+  "lockSha256": "30ecb2ab45f77fbdae60044cdb8f8f7b5d7e04f9762058d3da27ea86fdcead1e",
+  "results": {
+    "postgresql": {
+      "deployment": "9uttupcfwnvlknfezxra0eh7",
+      "application": "tcjentira9jchf3rgnh9lfgo",
+      "gate": {
+        "sha": "fa2cd3e32d496efc9af8139d813d7167ba5e28c5",
+        "results": [
+          {
+            "label": "postgresql-generate",
+            "exit": 0,
+            "signal": null,
+            "ms": 1619
+          },
+          {
+            "label": "postgresql-typecheck",
+            "exit": 0,
+            "signal": null,
+            "ms": 6401
+          },
+          {
+            "label": "postgresql-migration",
+            "exit": 0,
+            "signal": null,
+            "ms": 1503
+          },
+          {
+            "label": "postgresql-fixture-original-key",
+            "exit": 0,
+            "signal": null,
+            "ms": 2724
+          },
+          {
+            "label": "postgresql-fixture-archive",
+            "exit": 0,
+            "signal": null,
+            "ms": 747
+          },
+          {
+            "label": "postgresql-fixture-queue",
+            "exit": 0,
+            "signal": null,
+            "ms": 521
+          },
+          {
+            "label": "postgresql-fixture-safety",
+            "exit": 0,
+            "signal": null,
+            "ms": 523
+          },
+          {
+            "label": "postgresql-build",
+            "exit": 0,
+            "signal": null,
+            "ms": 9656
+          },
+          {
+            "label": "fixture-local-read",
+            "exit": 0,
+            "signal": null,
+            "ms": 516
+          },
+          {
+            "label": "fixture-log-redaction",
+            "exit": 0,
+            "signal": null,
+            "ms": 528
+          },
+          {
+            "label": "fixture-message-archive",
+            "exit": 0,
+            "signal": null,
+            "ms": 373
+          },
+          {
+            "label": "fixture-outbound-safety",
+            "exit": 0,
+            "signal": null,
+            "ms": 393
+          },
+          {
+            "label": "fixture-outbound-queue",
+            "exit": 0,
+            "signal": null,
+            "ms": 388
+          },
+          {
+            "label": "fixture-delete-message",
+            "exit": 0,
+            "signal": null,
+            "ms": 364
+          },
+          {
+            "label": "fixture-settings-templates",
+            "exit": 0,
+            "signal": null,
+            "ms": 361
+          },
+          {
+            "label": "fixture-review-surfaces",
+            "exit": 0,
+            "signal": null,
+            "ms": 386
+          },
+          {
+            "label": "fixture-mistakes-generator",
+            "exit": 0,
+            "signal": null,
+            "ms": 392
+          },
+          {
+            "label": "fixture-pure-features",
+            "exit": 0,
+            "signal": null,
+            "ms": 4738
+          },
+          {
+            "label": "fixture-native",
+            "exit": 0,
+            "signal": null,
+            "ms": 6936
+          },
+          {
+            "label": "fixture-critical-dependencies",
+            "exit": 0,
+            "signal": null,
+            "ms": 244
+          },
+          {
+            "label": "fixture-security-dependency-compatibility",
+            "exit": 0,
+            "signal": null,
+            "ms": 288
+          },
+          {
+            "label": "fixture-media-dependency-compatibility",
+            "exit": 0,
+            "signal": null,
+            "ms": 1086
+          },
+          {
+            "label": "fixture-watch",
+            "exit": 0,
+            "signal": null,
+            "ms": 137
+          },
+          {
+            "label": "fixture-redis-auth",
+            "exit": 0,
+            "signal": null,
+            "ms": 1492
+          },
+          {
+            "label": "audit:archive-docs",
+            "exit": 0,
+            "signal": null,
+            "ms": 410
+          },
+          {
+            "label": "audit:runtime-openapi",
+            "exit": 0,
+            "signal": null,
+            "ms": 1302
+          },
+          {
+            "label": "audit:chat-docs",
+            "exit": 0,
+            "signal": null,
+            "ms": 142
+          },
+          {
+            "label": "audit:baileys-docs",
+            "exit": 0,
+            "signal": null,
+            "ms": 354
+          },
+          {
+            "label": "audit:webhook-docs",
+            "exit": 0,
+            "signal": null,
+            "ms": 329
+          },
+          {
+            "label": "lint",
+            "exit": 0,
+            "signal": null,
+            "ms": 10329
+          },
+          {
+            "label": "fixture-mysql-migration-history",
+            "exit": 0,
+            "signal": null,
+            "ms": 237
+          },
+          {
+            "label": "fixture-native-security",
+            "exit": 0,
+            "signal": null,
+            "ms": 542
+          },
+          {
+            "label": "fixture-link-preview-security",
+            "exit": 0,
+            "signal": null,
+            "ms": 368
+          },
+          {
+            "label": "fixture-thumbnail-argv",
+            "exit": 0,
+            "signal": null,
+            "ms": 237
+          }
+        ],
+        "mysqlOnly": false,
+        "postgresOnly": true,
+        "loopback": true,
+        "excluded": [
+          "live WhatsApp account",
+          "live-read API audit",
+          "production image"
+        ],
+        "releaseApproved": false
+      },
+      "terminal": [
+        "S3_PG_PASS",
+        "S3_PG_EXIT=0"
+      ],
+      "selectedProviderFixture": {
+        "label": "postgresql-fixture-original-key",
+        "output": "gnedUrlScope\":true}\nARCHIVE_NATIVE_ADDON_OK {\"provider\":\"postgresql\",\"poll\":true,\"reaction\":true,\"event\":true,\"legacyBase64\":true,\"participantAlias\":true,\"instanceIsolation\":true,\"directionIsolation\":true}\nARCHIVE_BACKLOG_PROVIDER_OK {\"provider\":\"postgresql\",\"skippedVideo\":true,\"missingMedia\":true,\"decryptionFailure\":true,\"subsequentMessage\":true,\"replayDedup\":true,\"liveAfterBacklog\":true,\"tenantIsolation\":true}\nAPP_STATE_CONTACT_PROVIDER_OK {\"provider\":\"postgresql\",\"mixedDeltas\":true,\"removed\":true,\"changed\":true,\"absent\":true,\"invalidIgnored\":true,\"tenantIsolation\":true,\"scopedInvalidation\":true}\nARCHIVE_EVENT_PROVIDER_OK {\"provider\":\"postgresql\",\"canonicalReplay\":true,\"collisionRace\":true,\"distinctEdits\":true,\"protocolDedup\":true,\"originalTimestamp\":true,\"parentSecret\":true,\"eventResponses\":true,\"reactionDedup\":true,\"revokeDedup\":true,\"tenantIsolation\":true}\nRECEIPT_PROVIDER_OK {\"provider\":\"postgresql\",\"canonicalAlias\":true,\"concurrent\":true,\"groupRecipientOnly\":true,\"duplicate\":true,\"instanceIsolation\":true,\"directionIsolation\":true,\"originalTimestamp\":true}\nprovider-parity: original JSON key type/case, tenant isolation, labels, chat uniqueness and durable history claim passed\n"
+      }
+    },
+    "mysql": {
+      "deployment": "ownprpdonxgyilxeqjrudd8z",
+      "application": "ihp8rgfzyctjikki8asyzmek",
+      "gate": {
+        "sha": "fa2cd3e32d496efc9af8139d813d7167ba5e28c5",
+        "results": [
+          {
+            "label": "mysql-generate",
+            "exit": 0,
+            "signal": null,
+            "ms": 2502
+          },
+          {
+            "label": "mysql-typecheck",
+            "exit": 0,
+            "signal": null,
+            "ms": 9013
+          },
+          {
+            "label": "mysql-migration",
+            "exit": 0,
+            "signal": null,
+            "ms": 8755
+          },
+          {
+            "label": "mysql-fixture-original-key",
+            "exit": 0,
+            "signal": null,
+            "ms": 3582
+          },
+          {
+            "label": "mysql-fixture-archive",
+            "exit": 0,
+            "signal": null,
+            "ms": 1084
+          },
+          {
+            "label": "mysql-fixture-queue",
+            "exit": 0,
+            "signal": null,
+            "ms": 754
+          },
+          {
+            "label": "mysql-fixture-safety",
+            "exit": 0,
+            "signal": null,
+            "ms": 691
+          },
+          {
+            "label": "fixture-mysql-migration-history",
+            "exit": 0,
+            "signal": null,
+            "ms": 220
+          },
+          {
+            "label": "fixture-native-security",
+            "exit": 0,
+            "signal": null,
+            "ms": 439
+          },
+          {
+            "label": "fixture-link-preview-security",
+            "exit": 0,
+            "signal": null,
+            "ms": 344
+          },
+          {
+            "label": "fixture-thumbnail-argv",
+            "exit": 0,
+            "signal": null,
+            "ms": 235
+          }
+        ],
+        "mysqlOnly": true,
+        "postgresOnly": false,
+        "loopback": true,
+        "excluded": [
+          "live WhatsApp account",
+          "live-read API audit",
+          "production image"
+        ],
+        "releaseApproved": false
+      },
+      "terminal": [
+        "S3_MYSQL_PASS",
+        "S3_MYSQL_EXIT=0"
+      ],
+      "selectedProviderFixture": {
+        "label": "mysql-fixture-original-key",
+        "output": "tedMessageScope\":true,\"signedUrlScope\":true}\nARCHIVE_NATIVE_ADDON_OK {\"provider\":\"mysql\",\"poll\":true,\"reaction\":true,\"event\":true,\"legacyBase64\":true,\"participantAlias\":true,\"instanceIsolation\":true,\"directionIsolation\":true}\nARCHIVE_BACKLOG_PROVIDER_OK {\"provider\":\"mysql\",\"skippedVideo\":true,\"missingMedia\":true,\"decryptionFailure\":true,\"subsequentMessage\":true,\"replayDedup\":true,\"liveAfterBacklog\":true,\"tenantIsolation\":true}\nAPP_STATE_CONTACT_PROVIDER_OK {\"provider\":\"mysql\",\"mixedDeltas\":true,\"removed\":true,\"changed\":true,\"absent\":true,\"invalidIgnored\":true,\"tenantIsolation\":true,\"scopedInvalidation\":true}\nARCHIVE_EVENT_PROVIDER_OK {\"provider\":\"mysql\",\"canonicalReplay\":true,\"collisionRace\":true,\"distinctEdits\":true,\"protocolDedup\":true,\"originalTimestamp\":true,\"parentSecret\":true,\"eventResponses\":true,\"reactionDedup\":true,\"revokeDedup\":true,\"tenantIsolation\":true}\nRECEIPT_PROVIDER_OK {\"provider\":\"mysql\",\"canonicalAlias\":true,\"concurrent\":true,\"groupRecipientOnly\":true,\"duplicate\":true,\"instanceIsolation\":true,\"directionIsolation\":true,\"originalTimestamp\":true}\nprovider-parity: original JSON key type/case, tenant isolation, labels, chat uniqueness and durable history claim passed\n"
+      }
+    }
+  },
+  "limitations": [
+    "Real isolated PostgreSQL 17 and MySQL 8.4 with synthetic records; no production data",
+    "The selected service-method fixture uses actual Prisma and a stub signer, not an external S3 store",
+    "Actual HTTP authorization staged separately",
+    "No connected WhatsApp or release approval"
+  ]
+}
