@@ -173,3 +173,15 @@ test('installed linked album, HD and image poll use original parent identity on 
   assert.equal(child.pollCreationOptionImageMessage.message.imageMessage.directPath,'/fixture-media');
   assert.equal(f.nodes.length,6);
 });
+
+test('installed HD video associates only its original video parent',async t=>{
+  const f=setup(t,true);
+  await f.sock.userDevicesCache.set('11111',[]);
+  const parent=await f.sock.sendMessage(group,{video:f.raw},{messageId:'standard-video'});
+  await f.sock.sendMessage(group,{video:f.raw,association:{type:'HD_VIDEO_DUAL_UPLOAD',parent:parent.key}});
+  const child=groupPayload(f.nodes[1]);
+  assert.equal(child.messageContextInfo.messageAssociation.parentMessageKey.id,'standard-video');
+  assert.equal(child.messageContextInfo.messageAssociation.associationType,proto.MessageAssociation.AssociationType.HD_VIDEO_DUAL_UPLOAD);
+  assert.equal(child.videoMessage.directPath,'/fixture-media');
+  assert.equal(f.nodes.length,2);
+});
