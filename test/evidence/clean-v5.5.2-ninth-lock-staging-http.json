@@ -1,0 +1,27 @@
+{
+  "deployment": "mth9w3vxuv3kef1xrt1xh8jb",
+  "source": "77e79b390a9d440e406d51869df5e756f6d73c34",
+  "managerRevision": "cade71c4ec2f3ebdc08a894af029c76f2dba157e",
+  "lockSha256": "6bd4c8aa33dfd586f1a3b40b35d32ba6c648989786c2935f71f65e3ff6985f93",
+  "checks": [
+    "production-entrypoint-and-migrations",
+    "actual-runtime-contracts",
+    "actual-manager-built-assets",
+    "authorization-and-empty-instance-isolation",
+    "metrics-forwarded-header-cannot-bypass-peer-allowlist",
+    "actual-api-settings-create",
+    "metrics-valid-peer-and-basic-auth",
+    "actual-api-persistence-restart-edit-duplicate-delete"
+  ],
+  "limitations": [
+    "test-only Alpine overlay adds local PostgreSQL/Redis",
+    "no connected WhatsApp account",
+    "no registry digest",
+    "Manager assets and API tested separately, not full browser-to-API UI flow"
+  ],
+  "exit": 0,
+  "terminal": [
+    "STAGING_GATE_EXIT=0",
+    "STAGING_RUNNER_EXIT=0"
+  ]
+}

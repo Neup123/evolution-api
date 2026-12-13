@@ -190,3 +190,7 @@ The exact same application source and ninth lock passed **11/11** MySQL 8.4.13 g
 ### Ninth-lock contract repeatability and fresh security inventory
 
 Exact source `77e79b39` ran all three HTTP/runtime/webhook generators twice (6/6 invocations), with zero tracked changes after each round, all five contract audits passed, and a fresh `npm audit --omit=dev` returned 0 high, 0 critical, 13 moderate package records. Exact installed versions, paths and advisory URLs are recorded. [Evidence](../test/evidence/clean-v5.5.2-ninth-lock-contract-security.json). Live-read audit and real connected n8n consumers remain unverified. No exceptions or release approved. #67/#85.
+
+### Ninth-lock production-equivalent staging
+
+The production Dockerfile's builder and final Alpine stage, with a disposable local PostgreSQL/Redis overlay only, built and started on exact ninth-lock source `77e79b39`. All 8 actual HTTP checks passed: real entrypoint/migrations, runtime contracts, Manager source-built assets, authorization/empty instance isolation, forged forwarding rejection, Basic Auth and persisted settings CRUD after restart. [Evidence](../test/evidence/clean-v5.5.2-ninth-lock-staging-http.json). No registry digest, browser-to-API UI flow, real WhatsApp account or release authorization. #61/#63/#67/#88.
