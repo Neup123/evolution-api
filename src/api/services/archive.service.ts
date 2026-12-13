@@ -177,9 +177,9 @@ export class ArchiveService {
 
     const raw = firstObject(input.data);
     const entityType = entityFor(input.event);
-    const entityJid = this.extractJid(raw);
+    const entityJid = this.extractJid(raw, entityType);
     const messageId = raw?.key?.id || raw?.id || raw?.messageId || null;
-    const occurredAt = this.extractDate(raw, input.dateTime);
+    const occurredAt = this.extractDate(raw, input.dateTime, entityType);
     const account = await this.prisma.archiveAccount.upsert({
       where: { instanceName: input.instanceName },
       create: { id: randomUUID(), instanceName: input.instanceName, ownerJid: input.sender || null },
@@ -925,15 +925,29 @@ export class ArchiveService {
       }
     }
     if (entityType === 'call') {
+      const callId = raw.id || raw.callId;
+      const peerJid = raw.from || raw.peerJid;
+      const groupJid = raw.groupJid || (raw.chatId?.endsWith?.('@g.us') ? raw.chatId : null);
+      const status = raw.status;
+      // Raw CB:call packets are retained in the event chain, not projected as
+      // separate calls. Do not invent identity or lifecycle state.
+      if (typeof callId !== 'string' || typeof peerJid !== 'string' || typeof status !== 'string') return;
+      const identity = { accountId, callId, peerJid, groupJid, status };
+      // The enclosing account checkpoint lock serializes projection writes on
+      // both providers. Preserve every raw observation, but avoid duplicate
+      // lifecycle rows after replay/reconnect. Transport/latency observations
+      // may legitimately occur more than once.
+      if (
+        !['transport', 'relaylatency'].includes(status) &&
+        (await tx.archiveCall.findFirst({ where: identity, select: { id: true } }))
+      ) {
+        return;
+      }
       await tx.archiveCall.create({
         data: {
           id: randomUUID(),
-          accountId,
           eventId,
-          callId: raw.id || raw.callId || null,
-          peerJid: raw.from || raw.peerJid || entityJid,
-          groupJid: raw.groupJid || null,
-          status: raw.status || raw.event || null,
+          ...identity,
           video: raw.isVideo ?? raw.video ?? null,
           occurredAt,
         },
@@ -1019,13 +1033,18 @@ export class ArchiveService {
     };
   }
 
-  private extractJid(raw: Record<string, any>): string | null {
+  private extractJid(raw: Record<string, any>, entityType?: string): string | null {
+    if (entityType === 'call') return raw.groupJid || raw.chatId || raw.from || raw.peerJid || null;
     return (
       raw?.key?.remoteJid || raw?.remoteJid || raw?.groupJid || raw?.jid || (raw?.id?.includes?.('@') ? raw.id : null)
     );
   }
 
-  private extractDate(raw: Record<string, any>, fallback?: string) {
+  private extractDate(raw: Record<string, any>, fallback?: string, entityType?: string) {
+    if (entityType === 'call' && (raw.date instanceof Date || typeof raw.date === 'string')) {
+      const callDate = new Date(raw.date);
+      if (!Number.isNaN(callDate.getTime())) return callDate;
+    }
     const timestamp = raw.messageTimestamp || raw.timestamp;
     if (timestamp) {
       const numeric = Number(timestamp);

@@ -58,6 +58,39 @@ async function run() {
     assert.deepEqual(chain.map((event) => event.sequence), Array.from({ length: 9 }, (_, i) => BigInt(i + 1)));
     assert.equal((await service.verify(parallelAccount)).valid, true);
 
+    // Real archive transaction and projection: immutable raw observations,
+    // deduplicated lifecycle records, no fabricated caller PN or raw packet rows.
+    const callAccount = 'archive-call-test';
+    const otherCallAccount = 'archive-call-other';
+    const offer = { id: 'fixture-call', from: '123@lid', chatId: '123@lid', callerPn: '555@s.whatsapp.net',
+      status: 'offer', isVideo: true, date: new Date('2026-01-01T10:00:00Z') };
+    const group = { id: 'fixture-group-call', from: '777@lid', chatId: '111@g.us', groupJid: '111@g.us',
+      isGroup: true, status: 'offer', isVideo: false };
+    const capture = (instanceName: string, data: any) => service.capture({
+      instanceName, event: 'call', data, dateTime: '2026-01-01T10:01:00Z',
+    });
+    await capture(callAccount, offer);
+    await capture(callAccount, group);
+    await capture(callAccount, { ...offer, status: 'terminate', date: new Date('2026-01-01T10:00:05Z') });
+    await capture(callAccount, { ...group, status: 'timeout' });
+    await Promise.all([capture(callAccount, offer), capture(callAccount, { ...group, status: 'timeout' })]);
+    await capture(callAccount, { event: 'CB:call', packet: { tag: 'call' } });
+    await capture(otherCallAccount, offer);
+    const calls = await service.listCalls(callAccount, {});
+    assert.equal(calls.length, 4);
+    assert.deepEqual(calls.map(x=>x.status).sort(), ['offer','offer','terminate','timeout']);
+    const direct = calls.find(x=>x.callId===offer.id&&x.status==='offer');
+    assert.equal(direct?.peerJid,'123@lid');
+    assert.equal(direct?.occurredAt.toISOString(),'2026-01-01T10:00:00.000Z');
+    assert.equal(calls.find(x=>x.status==='timeout')?.groupJid,'111@g.us');
+    assert.equal(calls.find(x=>x.status==='timeout')?.occurredAt.toISOString(),'2026-01-01T10:01:00.000Z');
+    const callEvents = await service.listEvents(callAccount,{eventType:'call'},true);
+    assert.equal(callEvents.length,7);
+    assert.ok(callEvents.some(x=>x.payload?.callerPn==='555@s.whatsapp.net'));
+    assert.equal((await service.listCalls(otherCallAccount,{})).length,1);
+    assert.equal((await service.verify(callAccount)).valid,true);
+    console.log('ARCHIVE_CALL_REPLAY_OK '+JSON.stringify({provider:process.env.DATABASE_PROVIDER,rawObservations:7,derivedLifecycleRows:4,tenantIsolation:true,sourceDate:true,missingDateFallback:true}));
+
     const message = {
       key: { id: 'message-1', remoteJid: '120363000000000000@g.us', fromMe: false },
       messageTimestamp: 1_788_960_000,
