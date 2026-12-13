@@ -54,5 +54,6 @@ try{
   }
   output.results.synthetic_file_prekeys=runs;
 }finally{await rm(dir,{recursive:true,force:true});}
-output.limitations=['No network/socket construction','No actual Redis/Prisma writes','No real WhatsApp sessions','No end-to-end message throughput'];
+output.processPeakRssBytes=process.resourceUsage().maxRSS*1024;
+output.limitations=['No network/socket construction','No actual Redis/Prisma writes','No real WhatsApp sessions','No end-to-end message throughput','Process RSS high-water mark is not allocator-specific peak'];
 console.log(JSON.stringify(output,null,2));

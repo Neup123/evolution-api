@@ -25,9 +25,13 @@ class LoopbackTransport extends AbstractSocketClient {
   get isConnecting() { return false; }
   connect() {
     assert.equal(this.url.hostname, '127.0.0.1');
+    if (!this.opened) {
+      activeTransports++;
+      peakActiveTransports = Math.max(peakActiveTransports, activeTransports);
+    }
     this.opened = true;
   }
-  async close() { this.opened = false; }
+  async close() { if (this.opened) activeTransports--; this.opened = false; }
   send(_data, callback) { callback?.(); return true; }
 }
 mock.module(lib('Socket/Client/index.js'), { namedExports: { AbstractSocketClient, WebSocketClient: LoopbackTransport } });
@@ -43,7 +47,9 @@ const sampleMemory = () => {
 const listeners = ws => Object.fromEntries(ws.eventNames().map(n => [String(n), ws.listenerCount(n)]).sort(([a],[b]) => a.localeCompare(b)));
 const queries = 10;
 const warmup = 10;
-const cycles = 50;
+const cycles = 250;
+let activeTransports = 0;
+let peakActiveTransports = 0;
 async function cycle(index) {
   const keys = { async get(){ return {}; }, async set(){} };
   const start = performance.now();
@@ -65,6 +71,7 @@ async function cycle(index) {
     await socket.end(undefined);
     await tick();
     assert.equal(ws.isClosed, true);
+    assert.equal(activeTransports, 0, 'transport leaked');
     return { constructMs: constructed - start, queryMs: queried - constructed, closeMs: performance.now() - queried, beforeClose, afterClose: listeners(ws) };
   } finally { await socket.end(undefined); }
 }
@@ -73,7 +80,7 @@ const initial = sampleMemory();
 const samples = [];
 for (let i=0;i<cycles;i++) {
   const result = await cycle(i);
-  if (i===0 || (i+1)%5===0) result.memory = sampleMemory();
+  if (i===0 || (i+1)%25===0) result.memory = sampleMemory();
   samples.push(result);
 }
 const final = sampleMemory();
@@ -85,8 +92,10 @@ console.log('SOCKET_BENCHMARK ' + JSON.stringify({
   version, revision: execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),
   lockSha256: createHash('sha256').update(readFileSync('package-lock.json')).digest('hex'),
   node: process.version, arch: arch(), cpu: cpus()[0]?.model, warmup, cycles, queries,
-  medianMs: summary, initial, final, memoryCurve: samples.flatMap((s,i)=>s.memory?[{cycle:i+1,...s.memory}]:[]),
+  medianMs: summary, queryResponsesPerSecond: queries * cycles / samples.reduce((sum, s) => sum + s.queryMs, 0) * 1000,
+  processPeakRssBytes: process.resourceUsage().maxRSS * 1024, peakActiveTransports, activeTransports,
+  initial, final, memoryCurve: samples.flatMap((s,i)=>s.memory?[{cycle:i+1,...s.memory}]:[]),
   listenersBeforeClose: count(samples[0].beforeClose), listenersAfterClose: count(samples[0].afterClose),
   listenerNamesAfterClose: samples[0].afterClose,
-  exclusions: ['real network/handshake','message encryption or delivery throughput','native reconnect reuse (separately tested on candidate)','peak memory','production account']
+  exclusions: ['real network/handshake','message encryption or delivery throughput','native reconnect reuse (separately tested on candidate)','native allocator-specific peak memory','production account']
 }));

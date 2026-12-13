@@ -78,3 +78,33 @@ test('failed upstream fallback is not mistaken for a verified live fetch', () =>
   assert.equal(result.isLatest, false);
   assert.equal(result.error, 'fetch-failed');
 }));
+
+
+test('uint32 wire bound rejects poisoned cache and oversized remote revision', () => withCache(async cachePath => {
+  await writeFile(cachePath, JSON.stringify({ version: [2, 3000, 0x100000000], fetchedAt: Date.now() }));
+  const resolve = createWaVersionResolver();
+  const invalid = await resolve({ cachePath, fetchVersion: async () => ({ version: [2, 3000, 0x100000000], isLatest: true }), retries: 0 });
+  assert.deepEqual(invalid.version, WA_WEB_VERSION_FALLBACK);
+  assert.equal(invalid.error, 'unsupported-version');
+  const valid = await resolve({ cachePath, fetchVersion: async () => ({ version: [2, 3000, 0xffffffff], isLatest: true }), force: true, retries: 0 });
+  assert.deepEqual(valid.version, [2, 3000, 0xffffffff]);
+  assert.equal(valid.source, 'fetch');
+}));
+
+test('rc14 persisted cache format and explicit offline mode survive restart', () => withCache(async cachePath => {
+  const previous = { version: newer(70), fetchedAt: Date.now() - 1000 };
+  await writeFile(cachePath, JSON.stringify(previous, null, 2));
+  let calls = 0;
+  const result = await createWaVersionResolver()({ cachePath, fetchVersion: async () => { calls++; return { version: newer(80), isLatest: true }; }, skipFetch: true, force: true });
+  assert.equal(calls, 0);
+  assert.equal(result.source, 'cache');
+  assert.deepEqual(result.version, previous.version);
+  assert.deepEqual(JSON.parse(await readFile(cachePath, 'utf8')), previous);
+}));
+
+test('a stale disk revision below the fallback is not reported as the selected cache', () => withCache(async cachePath => {
+  await writeFile(cachePath, JSON.stringify({ version: newer(-1), fetchedAt: Date.now() }));
+  const result = await createWaVersionResolver()({ cachePath, fetchVersion: fail, skipFetch: true });
+  assert.deepEqual(result.version, WA_WEB_VERSION_FALLBACK);
+  assert.equal(result.source, 'fallback');
+}));

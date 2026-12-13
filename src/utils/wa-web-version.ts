@@ -27,6 +27,9 @@ export type ResolveResult = {
 // explicit review of the pinned Baileys/protococktail compatibility.
 export const WA_WEB_VERSION_FALLBACK: WaVersion = [2, 3000, 1046341789];
 
+// ClientPayload.UserAgent.AppVersion.tertiary is uint32 in the pinned WAProto.
+const MAX_WA_WEB_REVISION = 0xffffffff;
+
 function normalize(value: unknown): WaVersion | undefined {
   const values = typeof value === 'string' ? value.split(/[.,]/).map(Number) : value;
   if (
@@ -35,7 +38,8 @@ function normalize(value: unknown): WaVersion | undefined {
     values[0] !== 2 ||
     values[1] !== 3000 ||
     !Number.isSafeInteger(values[2]) ||
-    values[2] <= 0
+    values[2] <= 0 ||
+    values[2] > MAX_WA_WEB_REVISION
   )
     return undefined;
   return [2, 3000, values[2]];
@@ -101,7 +105,10 @@ export function createWaVersionResolver() {
     }
     const age = Math.max(0, options.maxAgeMs ?? 6 * 60 * 60 * 1000);
     const fresh = known.fetchedAt > 0 && Date.now() - known.fetchedAt < age;
-    let source: ResolveResult['source'] = known.fetchedAt || persisted ? 'cache' : 'fallback';
+    let source: ResolveResult['source'] =
+      known.fetchedAt || known.version[2] > WA_WEB_VERSION_FALLBACK[2] || persisted?.version[2] === known.version[2]
+        ? 'cache'
+        : 'fallback';
     let error: ResolveResult['error'];
     if (!options.skipFetch && (options.force || !fresh)) {
       const retries = Math.max(0, Math.min(5, Math.floor(options.retries ?? 2)));
