@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 export function isLinkedMedia(message: any) {
   return !!(
     message?.association ||
@@ -40,13 +42,20 @@ export function validateLinkedMedia(jid: string, message: any) {
   }
   if (message.association) {
     const a = message.association;
-    if (!['MEDIA_ALBUM', 'MEDIA_POLL', 'HD_IMAGE_DUAL_UPLOAD'].includes(a.type))
+    if (!['MEDIA_ALBUM', 'MEDIA_POLL', 'HD_IMAGE_DUAL_UPLOAD', 'HD_VIDEO_DUAL_UPLOAD'].includes(a.type))
       throw new Error('Unsupported media association');
     const key = a.parent?.key ?? a.parent;
     if (!key || key.remoteJid !== jid || key.fromMe !== true || typeof key.id !== 'string' || !key.id)
       throw new Error('Parent must be own message in destination chat');
-    if (a.type === 'MEDIA_ALBUM' ? !(message.image || message.video) : !message.image)
+    const image = !!message.image;
+    const video = !!message.video;
+    if (
+      image === video ||
+      (a.type === 'HD_VIDEO_DUAL_UPLOAD' ? !video : a.type !== 'MEDIA_ALBUM' && !image)
+    )
       throw new Error('Invalid associated media type');
+    if (a.type.startsWith('HD_') && (message.edit || message.viewOnce || message.ptv || message.gifPlayback))
+      throw new Error('HD association requires ordinary image or video content');
     return { type: a.type, id: key.id };
   }
 }
@@ -55,6 +64,7 @@ export function canonicalMediaParent(
   instanceId: string,
   jid: string,
   association: { type: string; id: string },
+  content?: any,
 ) {
   if (
     !row ||
@@ -70,11 +80,23 @@ export function canonicalMediaParent(
       ? 'albumMessage'
       : association.type === 'MEDIA_POLL'
         ? 'pollCreationMessage'
-        : 'imageMessage';
+        : association.type === 'HD_VIDEO_DUAL_UPLOAD'
+          ? 'videoMessage'
+          : 'imageMessage';
   if (
     !row.message?.[expected] &&
     !(association.type === 'MEDIA_POLL' && (row.message?.pollCreationMessageV3 || row.message?.pollCreationMessageV2))
   )
     throw new Error('Parent message type mismatch');
+  if (association.type === 'MEDIA_POLL') {
+    const poll = row.message.pollCreationMessageV3 ?? row.message.pollCreationMessageV2 ?? row.message.pollCreationMessage;
+    if (!(content?.image instanceof Uint8Array) || typeof content.caption !== 'string')
+      throw new Error('Image poll child requires binary image and exact option caption');
+    const digest = createHash('sha256').update(content.image).digest('base64');
+    const nameHash = createHash('sha256').update(content.caption).digest('hex');
+    const optionHash = createHash('sha256').update(nameHash + digest).digest('hex');
+    if (!poll.options?.some((option: any) => option.optionName === content.caption && option.optionHash === optionHash))
+      throw new Error('Image poll child does not match an archived option hash');
+  }
   return { type: association.type, parent: row.key };
 }
