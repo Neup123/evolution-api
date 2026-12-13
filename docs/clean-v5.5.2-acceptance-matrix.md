@@ -42,7 +42,7 @@ Current status after ninth-lock acceptance; the earlier sections below are histo
 | #69 | Installed native pagination/ACK/lifecycle and inbound replay/archive fixtures passed | Mixed backlog canonical archive/webhook end-to-end interrupt/resume/live-after-backlog count |
 | #70 | App-state cache delta including explicit avatar removed sentinel, instance-scoped local-read and provider/contract tests passed | Mixed malformed/valid native sync and prompt multi-collection ACK through service |
 | #71 | Native lease/deadline/unknown-delivery restart fencing and queue provider suites passed | Multi-host/proxy/cancel scenarios and real transport unknown outcomes |
-| #72 | Installed native downloader selected production methods 404/410, canonical reupload, integrity/corruption/refusal and wrong instance/chat tests passed; abort signal and final lint passed | Duplicate concurrent recovery scenario and disposable real media where possible |
+| #72 | Installed native downloader selected production methods 404/410, canonical reupload, integrity/corruption/refusal and wrong instance/chat tests passed; abort signal and overlapping reupload coalescing with owner/socket/key isolation verified 7/7 plus TypeScript/lint | Disposable real expired media where possible; process-local coalescing only |
 | #73 | Message identity/replay, canonical original key, delete and archive provider fixtures passed | Recovered edit/reaction/revoke end-to-end and real delete confirmation; do not close #22 |
 | #74 | Scoped message-secret adapters/retention, restart and isolation fixtures, provider gates passed | Full poll/event/reaction, expiry/revoke/rollback across stores and live compatibility |
 | #75 | Receipt-time separation, playedAt migrations, direct receipt evidence and provider archive fixtures passed | Full PN/LID/group/missing/out-of-order and connected n8n delivery verification |
@@ -198,3 +198,7 @@ The production Dockerfile's builder and final Alpine stage, with a disposable lo
 ### All legacy auth key categories, real paired stores
 
 Six phases passed on RC14 baseline and test-only extension `d63107e1` (application and ninth lock unchanged from `77e79b39`): baseline writes, candidate reads/updates, baseline rollback reads, separately for real Redis and real PostgreSQL Prisma session rows plus shared file-backed auth keys. Ten legacy key categories each and credentials, restart and corrupted Prisma credential rejection verified. The runner's first attempt failed only because its shared cwd lacked package.json required by the logger; corrected runner then exited zero. [Evidence](../test/evidence/clean-v5.5.2-ninth-lock-all-auth-categories.json). No real Signal-session encryption or production credentials used. #64/#76.
+
+### Concurrent media recovery (#72)
+
+At `ea2350fc` all seven archive-media regression cases passed, including concurrent requests for the same canonical archived message sharing one peer reupload. Independent owners, sockets, chats, sender identities and directions remain isolated; success/failure releases the lease, stalled reupload remains bounded per socket. No completed media cached. Prisma generation, TypeScript and ESLint all exited zero. [Evidence](../test/evidence/clean-v5.5.2-media-concurrency.json). Real peer recovery remains a disposable-account test.

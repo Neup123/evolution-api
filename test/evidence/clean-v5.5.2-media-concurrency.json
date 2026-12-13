@@ -1,0 +1,24 @@
+{
+  "deployment": "brxgw2fdnshgl32jgonapgmm",
+  "source": "ea2350fc7d6f2dbac1bca594f8c3da5af99d93af",
+  "lockSha256": "6bd4c8aa33dfd586f1a3b40b35d32ba6c648989786c2935f71f65e3ff6985f93",
+  "tests": [
+    "✔ archive binary representations produce identical bytes (1.662879ms)",
+    "✔ bounded read propagates errors and never retries a stalled operation (5.68925ms)",
+    "✔ media deadline cancels the underlying fetch signal (5.863837ms)",
+    "✔ installed media downloader recovers archived 404 and 410 with one canonical reupload and checks integrity (206.263654ms)",
+    "✔ refused, cross-instance, wrong-chat and unarchived media never request an unauthorized reupload (115.016493ms)",
+    "✔ concurrent archived requests share one peer reupload, without sharing across sockets or owners (78.920295ms)",
+    "✔ reupload lease distinguishes canonical sender and chat, and releases on rejection (0.453508ms)"
+  ],
+  "terminal": [
+    "MEDIA_EXIT=0",
+    "GENERATE_EXIT=0",
+    "TYPECHECK_EXIT=0",
+    "LINT_EXIT=0"
+  ],
+  "limitations": [
+    "Actual installed media decoder and production method bodies, with synthetic fetch/socket/database fixtures",
+    "Overlapping reupload request coalescing process-local; no live peer or production account"
+  ]
+}
