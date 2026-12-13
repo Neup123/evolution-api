@@ -1,0 +1,23 @@
+{
+  "revision": "cb32984e9939d0d76a0d94181ffae2d96e2ba14b",
+  "sourceBlob": "ee4b592cac15e3e8ba07b40f607aa7c2a41fc0ed",
+  "testBlob": "6bd8be7aa8ae61c42e376cc9b4b401ba52da2998",
+  "node": "22.16.0",
+  "command": "node --experimental-strip-types --test test/wa-web-version.test.ts",
+  "tests": 9,
+  "passed": 9,
+  "failed": 0,
+  "exit": 0,
+  "assertions": [
+    "uint32 bound from upstream WAProto ClientPayload.UserAgent.AppVersion.tertiary",
+    "poisoned oversized cache rejected",
+    "rc14 persisted JSON format and offline mode",
+    "stale disk revision below fallback correctly identified",
+    "existing timeout/concurrency/cache tests"
+  ],
+  "limitations": [
+    "Exact two Git blobs in local scratch directory, not full checkout or Node 24 production image",
+    "No live fetch, real account or mounted production volume",
+    "Paired performance runner blocked at remote application creation; new benchmark not executed"
+  ]
+}
