@@ -1,0 +1,77 @@
+{
+  "date": "2026-12-13",
+  "testedCommit": "e61dfa6b62760ec7894d89ca94dc98e6f07d36f0",
+  "lockSha256": "dce05e2ca5f634d9b55d5840d8bdb8f0164d433c1dfc37393f5bc0abc080b308",
+  "deployment": "pkkhbn4bxejnnm7h7pygzxo9",
+  "steps": {
+    "delta": {
+      "exit": 1,
+      "newsletterCreate": {
+        "pass": 3,
+        "fail": 0
+      },
+      "pollV6": {
+        "pass": 2,
+        "fail": 0
+      },
+      "community": "test harness failed at socket construction: ev.createBufferedFunction missing; no group assertions executed"
+    },
+    "postgresqlPrismaGenerate": {
+      "exit": 0
+    },
+    "build": {
+      "exit": 0
+    },
+    "mysqlPrismaGenerate": {
+      "exit": 0
+    },
+    "mysqlTypecheck": {
+      "exit": 0
+    },
+    "offlineContractRepeatability": {
+      "exit": 0,
+      "trackedDrift": 0,
+      "fingerprint": "facf901c97168279b7c47da79b7e0da8de96913a3f12b03db3eacf1f777f151b"
+    },
+    "npmAuditOmitDev": {
+      "moderate": 10,
+      "high": 0,
+      "critical": 0,
+      "roots": [
+        {
+          "name": "css-what",
+          "advisories": [
+            "GHSA-4x64-245j-54h4",
+            "GHSA-2xp8-p559-r942",
+            "GHSA-9j36-46c5-8qff"
+          ],
+          "fixAvailable": false
+        },
+        {
+          "name": "fast-xml-parser",
+          "advisories": [
+            "GHSA-474x-hrwr-fgx4",
+            "GHSA-7cfw-w2rf-f3jc"
+          ],
+          "fixAvailable": true
+        },
+        {
+          "name": "stream-json",
+          "advisories": [
+            "GHSA-528h-pc64-c93x",
+            "GHSA-hqr4-qq8f-hg3x",
+            "GHSA-mjw6-4jj6-33hc"
+          ],
+          "fixAvailable": "npm suggests major minio downgrade to 7.1.3; not applied"
+        }
+      ]
+    }
+  },
+  "exclusions": [
+    "real provider runtime or database migration",
+    "real account",
+    "n8n consumer",
+    "production-equivalent image",
+    "release approval"
+  ]
+}

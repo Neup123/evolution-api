@@ -15,6 +15,8 @@ let response;
 let failure;
 let sent = [];
 const ev = new EventEmitter();
+// Only query/response behavior is exercised here; no buffered callback is invoked.
+ev.createBufferedFunction = fn => fn;
 const base = { authState: { creds: {} }, ev, ws: new EventEmitter(), query: async node => {
   sent.push(node);
   if (failure) throw failure;
