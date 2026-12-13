@@ -1,0 +1,234 @@
+{
+  "revision": "525149729fc1d5c9859ef0c00a84e773e1d28a56",
+  "gate": {
+    "sha": "525149729fc1d5c9859ef0c00a84e773e1d28a56",
+    "results": [
+      {
+        "label": "postgresql-generate",
+        "exit": 0,
+        "signal": null,
+        "ms": 1527
+      },
+      {
+        "label": "postgresql-typecheck",
+        "exit": 0,
+        "signal": null,
+        "ms": 5374
+      },
+      {
+        "label": "postgresql-migration",
+        "exit": 0,
+        "signal": null,
+        "ms": 1316
+      },
+      {
+        "label": "postgresql-fixture-original-key",
+        "exit": 0,
+        "signal": null,
+        "ms": 2599
+      },
+      {
+        "label": "postgresql-fixture-archive",
+        "exit": 0,
+        "signal": null,
+        "ms": 733
+      },
+      {
+        "label": "postgresql-fixture-queue",
+        "exit": 0,
+        "signal": null,
+        "ms": 480
+      },
+      {
+        "label": "postgresql-fixture-safety",
+        "exit": 0,
+        "signal": null,
+        "ms": 463
+      },
+      {
+        "label": "postgresql-build",
+        "exit": 0,
+        "signal": null,
+        "ms": 8667
+      },
+      {
+        "label": "fixture-local-read",
+        "exit": 0,
+        "signal": null,
+        "ms": 507
+      },
+      {
+        "label": "fixture-log-redaction",
+        "exit": 0,
+        "signal": null,
+        "ms": 432
+      },
+      {
+        "label": "fixture-message-archive",
+        "exit": 0,
+        "signal": null,
+        "ms": 332
+      },
+      {
+        "label": "fixture-outbound-safety",
+        "exit": 0,
+        "signal": null,
+        "ms": 328
+      },
+      {
+        "label": "fixture-outbound-queue",
+        "exit": 0,
+        "signal": null,
+        "ms": 317
+      },
+      {
+        "label": "fixture-delete-message",
+        "exit": 0,
+        "signal": null,
+        "ms": 341
+      },
+      {
+        "label": "fixture-settings-templates",
+        "exit": 0,
+        "signal": null,
+        "ms": 354
+      },
+      {
+        "label": "fixture-review-surfaces",
+        "exit": 0,
+        "signal": null,
+        "ms": 347
+      },
+      {
+        "label": "fixture-mistakes-generator",
+        "exit": 0,
+        "signal": null,
+        "ms": 313
+      },
+      {
+        "label": "fixture-pure-features",
+        "exit": 0,
+        "signal": null,
+        "ms": 9317
+      },
+      {
+        "label": "fixture-native",
+        "exit": 0,
+        "signal": null,
+        "ms": 17714
+      },
+      {
+        "label": "fixture-critical-dependencies",
+        "exit": 0,
+        "signal": null,
+        "ms": 208
+      },
+      {
+        "label": "fixture-security-dependency-compatibility",
+        "exit": 0,
+        "signal": null,
+        "ms": 215
+      },
+      {
+        "label": "fixture-media-dependency-compatibility",
+        "exit": 0,
+        "signal": null,
+        "ms": 1005
+      },
+      {
+        "label": "fixture-watch",
+        "exit": 0,
+        "signal": null,
+        "ms": 109
+      },
+      {
+        "label": "fixture-redis-auth",
+        "exit": 0,
+        "signal": null,
+        "ms": 1228
+      },
+      {
+        "label": "audit:archive-docs",
+        "exit": 0,
+        "signal": null,
+        "ms": 311
+      },
+      {
+        "label": "audit:runtime-openapi",
+        "exit": 0,
+        "signal": null,
+        "ms": 1124
+      },
+      {
+        "label": "audit:chat-docs",
+        "exit": 0,
+        "signal": null,
+        "ms": 115
+      },
+      {
+        "label": "audit:baileys-docs",
+        "exit": 0,
+        "signal": null,
+        "ms": 260
+      },
+      {
+        "label": "audit:webhook-docs",
+        "exit": 0,
+        "signal": null,
+        "ms": 215
+      },
+      {
+        "label": "lint",
+        "exit": 0,
+        "signal": null,
+        "ms": 7384
+      },
+      {
+        "label": "fixture-mysql-migration-history",
+        "exit": 0,
+        "signal": null,
+        "ms": 158
+      },
+      {
+        "label": "fixture-native-security",
+        "exit": 0,
+        "signal": null,
+        "ms": 457
+      },
+      {
+        "label": "fixture-link-preview-security",
+        "exit": 0,
+        "signal": null,
+        "ms": 293
+      },
+      {
+        "label": "fixture-thumbnail-argv",
+        "exit": 0,
+        "signal": null,
+        "ms": 205
+      }
+    ],
+    "mysqlOnly": false,
+    "postgresOnly": true,
+    "loopback": true,
+    "excluded": [
+      "live WhatsApp account",
+      "live-read API audit",
+      "production image"
+    ],
+    "releaseApproved": false
+  },
+  "proof": [
+    "PASS {\"label\":\"postgresql-fixture-original-key\",\"output\":\"ACKLOG_PROVIDER_OK {\\\"provider\\\":\\\"postgresql\\\",\\\"skippedVideo\\\":true,\\\"missingMedia\\\":true,\\\"decryptionFailure\\\":true,\\\"subsequentMessage\\\":true,\\\"replayDedup\\\":true,\\\"liveAfterBacklog\\\":true,\\\"tenantIsolation\\\":true}\\nAPP_STATE_CONTACT_PROVIDER_OK {\\\"provider\\\":\\\"postgresql\\\",\\\"mixedDeltas\\\":true,\\\"removed\\\":true,\\\"changed\\\":true,\\\"absent\\\":true,\\\"invalidIgnored\\\":true,\\\"tenantIsolation\\\":true,\\\"scopedInvalidation\\\":true}\\nAPP_STATE_ENCRYPTED_CONTACT_PROVIDER_OK {\\\"provider\\\":\\\"postgresql\\\",\\\"validAfterCorrupt\\\":true,\\\"updatedExisting\\\":true,\\\"retainedAvatar\\\":true,\\\"missingName\\\":true,\\\"duplicate\\\":true,\\\"aliasMapping\\\":true,\\\"tenantIsolation\\\":true}\\nARCHIVE_EVENT_PROVIDER_OK {\\\"provider\\\":\\\"postgresql\\\",\\\"canonicalReplay\\\":true,\\\"collisionRace\\\":true,\\\"distinctEdits\\\":true,\\\"protocolDedup\\\":true,\\\"originalTimestamp\\\":true,\\\"parentSecret\\\":true,\\\"eventResponses\\\":true,\\\"reactionDedup\\\":true,\\\"revokeDedup\\\":true,\\\"tenantIsolation\\\":true}\\nRECEIPT_PROVIDER_OK {\\\"provider\\\":\\\"postgresql\\\",\\\"canonicalAlias\\\":true,\\\"concurrent\\\":true,\\\"groupRecipientOnly\\\":true,\\\"duplicate\\\":true,\\\"instanceIsolation\\\":true,\\\"directionIsolation\\\":true,\\\"originalTimestamp\\\":true}\\nprovider-parity: original JSON key type/case, tenant isolation, labels, chat uniqueness and durable history claim passed\\n\"}",
+    "PASS {\"label\":\"fixture-pure-features\",\"output\":\"ffer list does not expose native objects and receive close destroys native source (4.231358ms)\\n✔ media scope is derived only from the authenticated path (3.082559ms)\\n✔ legacy numeric message ID is normalized for both provider schemas (0.532365ms)\\n✔ cold start, offline fallback, persisted restart and server rollback (45.701258ms)\\n✔ concurrent calls serialize and use a single fresh fetch (35.951688ms)\\n✔ malformed cache and unsupported protocol are not accepted (37.898664ms)\\n✔ fetch timeout and retry budget are enforced even if fetch ignores abort (20.748584ms)\\n✔ write failure is observable and never prevents version resolution (6.380558ms)\\n✔ failed upstream fallback is not mistaken for a verified live fetch (3.677487ms)\\n✔ uint32 wire bound rejects poisoned cache and oversized remote revision (6.366565ms)\\n✔ rc14 persisted cache format and explicit offline mode survive restart (7.940981ms)\\n✔ a stale disk revision below the fallback is not reported as the selected cache (19.245255ms)\\n✔ shared configuration preserves legacy default and honors persisted path/offline opt-in (1.581098ms)\\nℹ tests 141\\nℹ suites 0\\nℹ pass 141\\nℹ fail 0\\nℹ cancelled 0\\nℹ skipped 0\\nℹ todo 0\\nℹ duration_ms 9225.321368\\n\"}",
+    "PASS {\"label\":\"fixture-native\",\"output\":\"ia and poll wire variants carry raw upload handle and metadata (1295.395282ms)\\n✔ native channel publish ACK timeout and rejected ACK do not return a confirmed result (107.245149ms)\\n✔ installed group status wire separates post, reaction and revoke (5.642111ms)\\n✔ installed linked album, HD and image poll use original parent identity on wire (12.085295ms)\\n✔ installed HD video associates only its original video parent (96.88414ms)\\n✔ stable patch only adds the missing guard and is idempotent (0.764262ms)\\n✔ missing native fixes or unexpected artifact fail closed (0.41368ms)\\nStable Baileys native status, pairing, media transport, prekey deadline, newsletter ACK and revoke target guards verified\\nStable Baileys native status, pairing, media transport, prekey deadline, newsletter ACK and revoke target guards verified\\n✔ installed 7.2.0 artifact is compatible and install guard is idempotent (16.088567ms)\\n✔ stable media transport selects the matching Node agent and remains idempotent (0.977362ms)\\n✔ stable revoke target shares the existing native secret retention identity resolver (0.369944ms)\\nℹ tests 35\\nℹ suites 0\\nℹ pass 35\\nℹ fail 0\\nℹ cancelled 0\\nℹ skipped 0\\nℹ todo 0\\nℹ duration_ms 17686.421614\\n\"}"
+  ],
+  "terminal": [
+    "PROVIDER_EXIT=0",
+    "OFFLINE_GATE_EXIT=0"
+  ],
+  "limits": [
+    "Full fresh PostgreSQL 17/Redis offline gate at same source revision as passing MySQL 8.4.13.",
+    "No real account, live-read API audit or production image."
+  ]
+}
