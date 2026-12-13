@@ -1200,7 +1200,7 @@ export class BaileysStartupService extends ChannelStartupService {
       );
 
       // An absent imgUrl is not a deletion. 'changed' invalidates cached reads;
-      // only an explicit null clears the persisted photo URL.
+      // an explicit null or Baileys 'removed' sentinel clears the persisted photo URL.
       if (this.configService.get<Database>('DATABASE').SAVE_DATA.CONTACTS && deltas.length) {
         const operations = deltas.map(({ data }) =>
           this.prismaRepository.contact.upsert({
