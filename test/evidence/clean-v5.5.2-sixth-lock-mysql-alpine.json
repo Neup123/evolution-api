@@ -1,0 +1,121 @@
+{
+  "date": "2026-12-13",
+  "mysql": {
+    "application": "dpwbj6vertaethfogyjnypmk",
+    "source": "08b5e10792cc16e9a9307cedcc42bb666d4d58d3",
+    "lockSha256": "f99b0fc7f899876422aaad8d2894a1029d06f43a134ef8f92a9a92134b8dc277",
+    "gate": {
+      "sha": "08b5e10792cc16e9a9307cedcc42bb666d4d58d3",
+      "results": [
+        {
+          "label": "mysql-generate",
+          "exit": 0,
+          "signal": null,
+          "ms": 3754
+        },
+        {
+          "label": "mysql-typecheck",
+          "exit": 0,
+          "signal": null,
+          "ms": 13172
+        },
+        {
+          "label": "mysql-migration",
+          "exit": 0,
+          "signal": null,
+          "ms": 17066
+        },
+        {
+          "label": "mysql-fixture-original-key",
+          "exit": 0,
+          "signal": null,
+          "ms": 1178
+        },
+        {
+          "label": "mysql-fixture-archive",
+          "exit": 0,
+          "signal": null,
+          "ms": 1425
+        },
+        {
+          "label": "mysql-fixture-queue",
+          "exit": 0,
+          "signal": null,
+          "ms": 586
+        },
+        {
+          "label": "mysql-fixture-safety",
+          "exit": 0,
+          "signal": null,
+          "ms": 784
+        },
+        {
+          "label": "fixture-mysql-migration-history",
+          "exit": 0,
+          "signal": null,
+          "ms": 302
+        },
+        {
+          "label": "fixture-native-security",
+          "exit": 0,
+          "signal": null,
+          "ms": 499
+        },
+        {
+          "label": "fixture-link-preview-security",
+          "exit": 0,
+          "signal": null,
+          "ms": 346
+        },
+        {
+          "label": "fixture-thumbnail-argv",
+          "exit": 0,
+          "signal": null,
+          "ms": 267
+        }
+      ],
+      "mysqlOnly": true,
+      "postgresOnly": false,
+      "loopback": true,
+      "excluded": [
+        "live WhatsApp account",
+        "live-read API audit",
+        "production image"
+      ],
+      "releaseApproved": false
+    },
+    "exit": 0,
+    "lintExit": 0,
+    "historyFixtureTests": 23,
+    "limitations": [
+      "Fresh MySQL database; historical checksum fixtures are synthetic, not a migrated existing MySQL database",
+      "No live account"
+    ]
+  },
+  "alpine": {
+    "application": "ilqrnzgdjpgtyvi3yyzmw8gp",
+    "deployment": "cktjnfatfmirgpaiek7krra8",
+    "lockSha256": "f99b0fc7f899876422aaad8d2894a1029d06f43a134ef8f92a9a92134b8dc277",
+    "reportedManagerRevision": "cade71c4ec2f3ebdc08a894af029c76f2dba157e",
+    "imports": [
+      "NATIVE_IMPORT_OK baileys",
+      "NATIVE_IMPORT_OK sharp",
+      "NATIVE_IMPORT_OK baileys-voip",
+      "NATIVE_IMPORT_OK node-datachannel"
+    ],
+    "tests": [
+      "✔ installed preview rejects private and mixed DNS results before fetching (47.284489ms)",
+      "✔ installed preview parses HTML and refuses a private redirect or thumbnail (21.538292ms)",
+      "✔ installed preview strips synthetic authorization on cross-origin redirect (6.986532ms)",
+      "✔ installed image decoder converts a synthetic image to JPEG and WebP (11.804873ms)",
+      "✔ MinIO resolves Lodash and retains client construction and signing behavior (92.246087ms)",
+      "✔ MinIO lists synthetic bucket objects using the actual encoded query path (25.662044ms)"
+    ],
+    "exit": 0,
+    "limitations": [
+      "Log does not expose API commit SHA; exact lock confirmed, API source not independently pinned by this evidence",
+      "No production startup, registry digest or live WhatsApp"
+    ]
+  },
+  "releaseApproved": false
+}
