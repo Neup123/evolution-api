@@ -27,13 +27,18 @@ export function hydrateMediaBytes(value: unknown, length = 32): Uint8Array {
   return bytes;
 }
 
-export async function boundedMediaRead<T>(operation: () => Promise<T>, timeoutMs = 60_000): Promise<T> {
+export async function boundedMediaRead<T>(operation: (signal: AbortSignal) => Promise<T>, timeoutMs = 60_000): Promise<T> {
   let timer: ReturnType<typeof setTimeout>;
+  const controller = new AbortController();
   try {
     return await Promise.race([
-      Promise.resolve().then(operation),
+      Promise.resolve().then(() => operation(controller.signal)),
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('Media download deadline exceeded')), timeoutMs);
+        timer = setTimeout(() => {
+          const error = new Error('Media download deadline exceeded');
+          reject(error);
+          controller.abort(error);
+        }, timeoutMs);
       }),
     ]);
   } finally {

@@ -5146,16 +5146,16 @@ export class BaileysStartupService extends ChannelStartupService {
       if (selectedMedia?.mediaKey != null) selectedMedia.mediaKey = hydrateMediaBytes(selectedMedia.mediaKey);
       const socket = this.client;
       let requestedReupload = false;
-      const buffer = await boundedMediaRead(() =>
+      const buffer = await boundedMediaRead((signal) =>
         downloadMediaMessage(
           { key: msg.key, message: msg.message },
           'buffer',
-          {},
+          { options: { signal } },
           trusted
             ? {
                 logger: P({ level: 'silent' }) as any,
                 reuploadRequest: async (message) => {
-                  if (requestedReupload || socket !== this.client || this.endSession) {
+                  if (signal.aborted || requestedReupload || socket !== this.client || this.endSession) {
                     throw new Error('Media reupload unavailable');
                   }
                   requestedReupload = true;

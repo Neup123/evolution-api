@@ -17,3 +17,11 @@ test('bounded read propagates errors and never retries a stalled operation', asy
   assert.equal(await boundedMediaRead(async () => 'ok'), 'ok');
   await assert.rejects(boundedMediaRead(async () => { throw new Error('refused'); }), /refused/);
 });
+
+test('media deadline cancels the underlying fetch signal', async () => {
+  let aborted = false;
+  await assert.rejects(boundedMediaRead(signal => new Promise((_resolve, reject) => {
+    signal.addEventListener('abort', () => { aborted = true; reject(signal.reason); }, { once: true });
+  }), 5), /deadline/);
+  assert.equal(aborted, true);
+});
