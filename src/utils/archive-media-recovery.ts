@@ -1,3 +1,5 @@
+import { boundedRead } from './bounded-read';
+
 /** Decode only explicit byte encodings found in the archive's JSON records. */
 export function hydrateMediaBytes(value: unknown, length = 32): Uint8Array {
   let bytes: Uint8Array;
@@ -27,26 +29,11 @@ export function hydrateMediaBytes(value: unknown, length = 32): Uint8Array {
   return bytes;
 }
 
-export async function boundedMediaRead<T>(
+export function boundedMediaRead<T>(
   operation: (signal: AbortSignal) => Promise<T>,
   timeoutMs = 60_000,
 ): Promise<T> {
-  let timer: ReturnType<typeof setTimeout>;
-  const controller = new AbortController();
-  try {
-    return await Promise.race([
-      Promise.resolve().then(() => operation(controller.signal)),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => {
-          const error = new Error('Media download deadline exceeded');
-          reject(error);
-          controller.abort(error);
-        }, timeoutMs);
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer!);
-  }
+  return boundedRead(operation, timeoutMs, 'Media download deadline exceeded');
 }
 
 // Only overlapping peer reupload requests share a result. The socket and owner

@@ -1,15 +1,24 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { boundedRead } from '../src/utils/bounded-read';
 import { createJid } from '../src/utils/createJid';
 import { fixtureClass } from './helpers/production-method-fixture';
 
 const path = 'src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts';
-function fixture(pages: any[] = [], collections: any = { collections: [] }) {
+function fixture(pages: any[] = [], collections: any = { collections: [] }, deadlineMs = 60_000) {
   const calls: any[] = [];
   const Fixture = fixtureClass(path, 'BaileysStartupService', [
-    'resolveCatalogOwner', 'fetchCatalog', 'getCatalog', 'fetchCollections', 'getCollections',
-  ], { createJid, BadRequestException: Error, InternalServerErrorException: Error });
+    'resolveCatalogOwner', 'runCatalogRead', 'fetchCatalog', 'getCatalog', 'fetchCollections', 'getCollections',
+  ], {
+    createJid,
+    boundedRead: (operation: (signal: AbortSignal) => Promise<unknown>, timeout: number, message: string) => {
+      assert.equal(timeout, 60_000);
+      return boundedRead(operation, deadlineMs, message);
+    },
+    BadRequestException: Error,
+    InternalServerErrorException: Error,
+  });
   const service = Object.assign(new Fixture(), {
     client: {
       user: { id: '123:2@s.whatsapp.net', name: 'Self' },
@@ -112,4 +121,51 @@ test('collection default and cap are 20; empty result and failure remain distinc
   ]);
   await assert.rejects(fixture([], new Error('mock query timeout')).service.fetchCollections('fixture', {}), /timeout/);
   await assert.rejects(fixture([], {}).service.fetchCollections('fixture', {}), /Invalid WhatsApp collections response/);
+});
+
+test('catalog deadline rejects a stalled page and never dispatches the next page after late completion', async () => {
+  const { service, calls } = fixture([], { collections: [] }, 20);
+  let resolve!: (value: any) => void;
+  service.client.getCatalog = (options: any) => {
+    calls.push(['catalog', options]);
+    return new Promise((done) => { resolve = done; });
+  };
+  await assert.rejects(service.fetchCatalog('fixture', {}), /catalog read deadline exceeded/);
+  assert.equal(calls.filter((c) => c[0] === 'catalog').length, 1);
+  resolve({ products: [], nextPageCursor: 'late' });
+  await new Promise((done) => setImmediate(done));
+  assert.equal(calls.filter((c) => c[0] === 'catalog').length, 1);
+});
+
+test('collections deadline rejects a stalled owner lookup and does not start profile or collection reads', async () => {
+  const { service, calls } = fixture([], { collections: [] }, 20);
+  let resolve!: (value: any) => void;
+  service.whatsappNumber = () => new Promise((done) => { resolve = done; });
+  await assert.rejects(service.fetchCollections('fixture', { number: '456' }), /catalog read deadline exceeded/);
+  resolve([{ exists: true, jid: '456@s.whatsapp.net' }]);
+  await new Promise((done) => setImmediate(done));
+  assert.deepEqual(calls, []);
+});
+
+test('socket replacement while reading a catalog page prevents a query on the replacement socket', async () => {
+  const { service, calls } = fixture();
+  service.client.getCatalog = async () => {
+    service.client = {
+      ...service.client,
+      getCatalog: async () => {
+        calls.push(['replacement']);
+        return { products: [] };
+      },
+    };
+    return { products: [], nextPageCursor: 'next' };
+  };
+  await assert.rejects(service.fetchCatalog('fixture', {}), /connection changed during catalog read/);
+  assert.equal(calls.some((c) => c[0] === 'replacement'), false);
+});
+
+test('invalid dedicated limits reject before owner lookup', async () => {
+  const { service, calls } = fixture();
+  await assert.rejects(service.fetchCatalog('fixture', { number: '456', limit: 0 }), /positive integer/);
+  await assert.rejects(service.fetchCollections('fixture', { number: '456', limit: 0 }), /positive integer/);
+  assert.deepEqual(calls, []);
 });

@@ -117,6 +117,7 @@ import { createId as cuid } from '@paralleldrive/cuid2';
 import { Instance } from '@prisma/client';
 import { contactDelta, scopedGroupCacheKey } from '@utils/app-state-cache-delta';
 import { boundedMediaRead, coalesceArchivedReupload, hydrateMediaBytes } from '@utils/archive-media-recovery';
+import { boundedRead } from '@utils/bounded-read';
 import { retryCacheOptions } from '@utils/baileys-retry-cache';
 import { statusKind, statusReadEnabled, validateStatusOptions } from '@utils/baileys-status';
 import { CallOfferDeduplicator, callReplyRecipient } from '@utils/call-event-context';
@@ -5300,14 +5301,21 @@ export class BaileysStartupService extends ChannelStartupService {
     }
   }
 
-  public async fetchBusinessProfile(number: string, forceLive = false): Promise<NumberBusiness> {
+  public async fetchBusinessProfile(
+    number: string,
+    forceLive = false,
+    assertActive?: () => void,
+  ): Promise<NumberBusiness> {
     try {
       const jid = number ? createJid(number) : this.instance.wuid;
 
+      assertActive?.();
       const profile = await this.client.getBusinessProfile(jid);
+      assertActive?.();
 
       if (!profile) {
         const info = await this.whatsappNumber({ numbers: [jid] }, forceLive);
+        assertActive?.();
 
         return { isBusiness: false, message: 'Not is business profile', ...info?.shift() };
       }
@@ -6794,39 +6802,61 @@ export class BaileysStartupService extends ChannelStartupService {
     return { wuid, queryJid, name: info.name };
   }
 
+  private runCatalogRead<T>(operation: (assertActive: () => void) => Promise<T>): Promise<T> {
+    const socket = this.client;
+    return boundedRead(
+      (signal) => {
+        const assertActive = () => {
+          signal.throwIfAborted();
+          if (this.client !== socket) throw new BadRequestException('WhatsApp connection changed during catalog read');
+        };
+        assertActive();
+        return operation(assertActive);
+      },
+      60_000,
+      'Business catalog read deadline exceeded',
+    );
+  }
+
   public async fetchCatalog(instanceName: string, data: getCatalogDto) {
-    const owner = await this.resolveCatalogOwner(data.number);
-    const limit = data.limit ?? 10;
-    if (!Number.isSafeInteger(limit) || limit < 1)
-      throw new BadRequestException('Catalog limit must be a positive integer');
-    const business = await this.fetchBusinessProfile(owner.wuid);
-    const products: Product[] = [];
-    const seen = new Set<string>();
-    let cursor = data.cursor || undefined;
+    return this.runCatalogRead(async (assertActive) => {
+      const limit = data.limit ?? 10;
+      if (!Number.isSafeInteger(limit) || limit < 1)
+        throw new BadRequestException('Catalog limit must be a positive integer');
+      const owner = await this.resolveCatalogOwner(data.number);
+      assertActive();
+      const business = await this.fetchBusinessProfile(owner.wuid, false, assertActive);
+      assertActive();
+      const products: Product[] = [];
+      const seen = new Set<string>();
+      let cursor = data.cursor || undefined;
 
-    // Preserve the historical maximum of five pages per compatibility request.
-    // The returned cursor allows callers to continue a larger catalog.
-    for (let page = 0; page < 5; page++) {
-      if (cursor) {
-        if (seen.has(cursor)) throw new BadRequestException('Catalog pagination cursor repeated');
-        seen.add(cursor);
+      // Preserve the historical maximum of five pages per compatibility request.
+      // The returned cursor allows callers to continue a larger catalog.
+      for (let page = 0; page < 5; page++) {
+        if (cursor) {
+          if (seen.has(cursor)) throw new BadRequestException('Catalog pagination cursor repeated');
+          seen.add(cursor);
+        }
+        assertActive();
+        const result = await this.getCatalog({ jid: owner.queryJid, limit, cursor });
+        assertActive();
+        products.push(...result.products);
+        cursor = result.nextPageCursor;
+        if (!cursor) break;
       }
-      const result = await this.getCatalog({ jid: owner.queryJid, limit, cursor });
-      products.push(...result.products);
-      cursor = result.nextPageCursor;
-      if (!cursor) break;
-    }
-    if (cursor && seen.has(cursor)) throw new BadRequestException('Catalog pagination cursor repeated');
+      if (cursor && seen.has(cursor)) throw new BadRequestException('Catalog pagination cursor repeated');
 
-    return {
-      wuid: owner.wuid,
-      numberExists: true,
-      isBusiness: business.isBusiness,
-      catalogLength: products.length,
-      catalog: products,
-      catalogComplete: !cursor,
-      nextPageCursor: cursor,
-    };
+      return {
+        wuid: owner.wuid,
+        numberExists: true,
+        isBusiness: business.isBusiness,
+        catalogLength: products.length,
+        catalog: products,
+        catalogComplete: !cursor,
+        nextPageCursor: cursor,
+      };
+    });
   }
 
   public async getCatalog({
@@ -6845,24 +6875,29 @@ export class BaileysStartupService extends ChannelStartupService {
   }
 
   public async fetchCollections(instanceName: string, data: getCollectionsDto) {
-    const owner = await this.resolveCatalogOwner(data.number);
-    const requested = data.limit ?? 20;
-    if (!Number.isSafeInteger(requested) || requested < 1) {
-      throw new BadRequestException('Collection limit must be a positive integer');
-    }
-    // Preserve the existing compatibility cap.
-    const limit = Math.min(requested, 20);
-    const business = await this.fetchBusinessProfile(owner.wuid);
-    const collections = await this.getCollections(owner.queryJid, limit);
+    return this.runCatalogRead(async (assertActive) => {
+      const requested = data.limit ?? 20;
+      if (!Number.isSafeInteger(requested) || requested < 1) {
+        throw new BadRequestException('Collection limit must be a positive integer');
+      }
+      // Preserve the existing compatibility cap.
+      const limit = Math.min(requested, 20);
+      const owner = await this.resolveCatalogOwner(data.number);
+      assertActive();
+      const business = await this.fetchBusinessProfile(owner.wuid, false, assertActive);
+      assertActive();
+      const collections = await this.getCollections(owner.queryJid, limit);
+      assertActive();
 
-    return {
-      wuid: owner.wuid,
-      name: owner.name,
-      numberExists: true,
-      isBusiness: business.isBusiness,
-      collectionsLength: collections.length,
-      collections,
-    };
+      return {
+        wuid: owner.wuid,
+        name: owner.name,
+        numberExists: true,
+        isBusiness: business.isBusiness,
+        collectionsLength: collections.length,
+        collections,
+      };
+    });
   }
 
   public async getCollections(jid?: string, limit?: number): Promise<CatalogCollection[]> {
