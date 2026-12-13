@@ -58889,6 +58889,101 @@
           "type": "string",
           "minLength": 1
         },
+        "messageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "^\\S+$"
+        },
+        "association": {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "enum": [
+                "MEDIA_ALBUM",
+                "MEDIA_POLL",
+                "HD_IMAGE_DUAL_UPLOAD",
+                "HD_VIDEO_DUAL_UPLOAD"
+              ]
+            },
+            "parent": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "remoteJid": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "fromMe": {
+                  "type": "boolean",
+                  "enum": [
+                    true
+                  ]
+                },
+                "participant": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "remoteJid",
+                "fromMe"
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "parent"
+          ]
+        },
+        "albumParentKey": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "remoteJid": {
+              "type": "string",
+              "minLength": 1
+            },
+            "fromMe": {
+              "type": "boolean",
+              "enum": [
+                true
+              ]
+            },
+            "participant": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "remoteJid",
+            "fromMe"
+          ]
+        },
+        "album": {
+          "type": "object",
+          "properties": {
+            "expectedImageCount": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10
+            },
+            "expectedVideoCount": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10
+            }
+          }
+        },
         "mediatype": {
           "type": "string",
           "enum": [
@@ -59028,8 +59123,20 @@
         }
       },
       "required": [
-        "number",
-        "mediatype"
+        "number"
+      ],
+      "anyOf": [
+        {
+          "required": [
+            "mediatype"
+          ]
+        },
+        {
+          "required": [
+            "album",
+            "messageId"
+          ]
+        }
       ]
     },
     "multipart": true,
@@ -59319,6 +59426,101 @@
                   "type": "string",
                   "minLength": 1
                 },
+                "messageId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100,
+                  "pattern": "^\\S+$"
+                },
+                "association": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "MEDIA_ALBUM",
+                        "MEDIA_POLL",
+                        "HD_IMAGE_DUAL_UPLOAD",
+                        "HD_VIDEO_DUAL_UPLOAD"
+                      ]
+                    },
+                    "parent": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 100
+                        },
+                        "remoteJid": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "fromMe": {
+                          "type": "boolean",
+                          "enum": [
+                            true
+                          ]
+                        },
+                        "participant": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "remoteJid",
+                        "fromMe"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "parent"
+                  ]
+                },
+                "albumParentKey": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 100
+                    },
+                    "remoteJid": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "fromMe": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "participant": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "remoteJid",
+                    "fromMe"
+                  ]
+                },
+                "album": {
+                  "type": "object",
+                  "properties": {
+                    "expectedImageCount": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 10
+                    },
+                    "expectedVideoCount": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 10
+                    }
+                  }
+                },
                 "mediatype": {
                   "type": "string",
                   "enum": [
@@ -59462,8 +59664,20 @@
                 }
               },
               "required": [
-                "number",
-                "mediatype"
+                "number"
+              ],
+              "anyOf": [
+                {
+                  "required": [
+                    "mediatype"
+                  ]
+                },
+                {
+                  "required": [
+                    "album",
+                    "messageId"
+                  ]
+                }
               ]
             }
           }
@@ -59492,6 +59706,28 @@
         },
         "name": {
           "type": "string"
+        },
+        "messageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "^\\S+$"
+        },
+        "contentType": {
+          "type": "string",
+          "enum": [
+            "TEXT",
+            "IMAGE"
+          ]
+        },
+        "optionImageHashes": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 10,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9+/]{43}=$"
+          }
         },
         "selectableCount": {
           "type": "integer",
@@ -59886,6 +60122,28 @@
                 "name": {
                   "type": "string"
                 },
+                "messageId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100,
+                  "pattern": "^\\S+$"
+                },
+                "contentType": {
+                  "type": "string",
+                  "enum": [
+                    "TEXT",
+                    "IMAGE"
+                  ]
+                },
+                "optionImageHashes": {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 10,
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9+/]{43}=$"
+                  }
+                },
                 "selectableCount": {
                   "type": "integer",
                   "minimum": 0,
@@ -60004,6 +60262,28 @@
                 },
                 "name": {
                   "type": "string"
+                },
+                "messageId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100,
+                  "pattern": "^\\S+$"
+                },
+                "contentType": {
+                  "type": "string",
+                  "enum": [
+                    "TEXT",
+                    "IMAGE"
+                  ]
+                },
+                "optionImageHashes": {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 10,
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9+/]{43}=$"
+                  }
                 },
                 "selectableCount": {
                   "type": "integer",
