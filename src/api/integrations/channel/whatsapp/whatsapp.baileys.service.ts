@@ -131,7 +131,7 @@ import {
 } from '@utils/group-history-control';
 import { selectGroupHistoryRows, validateHistorySelection } from '@utils/group-history-selection';
 import { httpContentType } from '@utils/http-content-type';
-import { inboundReplayKey, RecentInboundReplayGuard } from '@utils/inbound-replay-guard';
+import { inboundEventReplayKey, inboundReplayKey, RecentInboundReplayGuard } from '@utils/inbound-replay-guard';
 import { canonicalMediaParent, isLinkedMedia, validateLinkedMedia } from '@utils/linked-media';
 import { makeProxyAgent, makeProxyAgentUndici } from '@utils/makeProxyAgent';
 import { normalizeVideoGifOptions } from '@utils/media-gif-options';
@@ -1297,6 +1297,7 @@ export class BaileysStartupService extends ChannelStartupService {
           id: existing.id,
           instanceId: this.instanceId,
           archiveState: existing.archiveState,
+          key: { equals: existing.key as any },
           status: existing.status,
           serverAcceptedAt: existing.serverAcceptedAt,
           deliveredAt: existing.deliveredAt,
@@ -1524,49 +1525,34 @@ export class BaileysStartupService extends ChannelStartupService {
               this.logger.warn('Message ignored due to decryption or session failure');
               continue;
             }
-            const editedMessage =
+            const protocol =
               received?.message?.protocolMessage || received?.message?.editedMessage?.message?.protocolMessage;
 
-            if (editedMessage) {
-              if (this.configService.get<Chatwoot>('CHATWOOT').ENABLED && this.localChatwoot?.enabled)
-                this.chatwootService.eventWhatsapp(
-                  'messages.edit',
-                  { instanceName: this.instance.name, instanceId: this.instance.id },
-                  editedMessage,
+            if (protocol) {
+              // Non-edit protocol messages (including revoke and app-state
+              // messages) must not overwrite an archived message as an edit.
+              if (protocol.key?.id && protocol.editedMessage) {
+                const timestamp = protocol.timestampMs
+                  ? Math.floor(Number(protocol.timestampMs) / 1000)
+                  : received.messageTimestamp;
+                await this.baileysCache.set(
+                  `protocol_${this.instanceId}_${received.key.id}`,
+                  protocol.key.id,
+                  60 * 60 * 24,
                 );
-
-              await this.sendDataWebhook(Events.MESSAGES_EDITED, editedMessage);
-
-              if (received.key?.id && editedMessage.key?.id) {
-                await this.baileysCache.set(`protocol_${received.key.id}`, editedMessage.key.id, 60 * 60 * 24);
+                await this.messageHandle['messages.update'](
+                  [{
+                    key: { ...received.key, id: protocol.key.id },
+                    update: { message: { editedMessage: { message: protocol.editedMessage } }, messageTimestamp: timestamp },
+                    protocol,
+                  }],
+                  settings,
+                );
               }
-
-              const oldMessage = await this.getMessage(editedMessage.key, true);
-              if ((oldMessage as any)?.id) {
-                await this.prismaRepository.message.update({
-                  where: { id: (oldMessage as any).id },
-                  data: {
-                    message: editedMessage.editedMessage as any,
-                    status: 'EDITED',
-                  },
-                });
-                await this.prismaRepository.messageUpdate.create({
-                  data: {
-                    fromMe: editedMessage.key.fromMe,
-                    keyId: editedMessage.key.id,
-                    remoteJid: editedMessage.key.remoteJid,
-                    status: 'EDITED',
-                    instanceId: this.instanceId,
-                    messageId: (oldMessage as any).id,
-                  },
-                });
-              }
-            }
-
-            if (editedMessage && replayKey) this.inboundReplay.remember(replayKey);
-            if ((type !== 'notify' && type !== 'append') || editedMessage || !received?.message) {
               continue;
             }
+
+            if ((type !== 'notify' && type !== 'append') || !received?.message) continue;
 
             if (Long.isLong(received.messageTimestamp)) {
               received.messageTimestamp = received.messageTimestamp?.toNumber();
@@ -1984,52 +1970,58 @@ export class BaileysStartupService extends ChannelStartupService {
       }
     },
 
-    'messages.update': async (args: { update: Partial<WAMessage>; key: WAMessageKey }[], settings: any) => {
-      this.logger.verbose(`Update messages ${JSON.stringify(args, undefined, 2)}`);
+    'messages.update': async (
+      args: { update: Partial<WAMessage>; key: WAMessageKey; protocol?: proto.Message.IProtocolMessage }[],
+      settings: any,
+    ) => {
+      this.logger.verbose(`Update message batch: ${args.length} items`);
 
       const readChatToUpdate: Record<string, true> = {}; // {remoteJid: true}
 
-      for await (const { key, update } of args) {
-        if (settings?.groupsIgnore && key.remoteJid?.includes('@g.us')) {
-          continue;
-        }
+      for await (const { key, update, protocol } of args) {
+        try {
+          if (settings?.groupsIgnore && key.remoteJid?.includes('@g.us')) continue;
+          if (!key.id || !key.remoteJid || key.remoteJid === 'status@broadcast' || typeof key.fromMe !== 'boolean')
+            continue;
 
-        const updateKey = `${this.instance.id}_${key.id}_${update.status}`;
-
-        const cached = await this.baileysCache.get(updateKey);
-
-        const secondsSinceEpoch = Math.floor(Date.now() / 1000);
-        console.log('CACHE:', { cached, updateKey, messageTimestamp: update.messageTimestamp, secondsSinceEpoch });
-
-        if (
-          (update.messageTimestamp && update.messageTimestamp === cached) ||
-          (!update.messageTimestamp && secondsSinceEpoch === cached)
-        ) {
-          this.logger.info(`Update Message duplicated ignored [avoid deadlock]: ${updateKey}`);
-          continue;
-        }
-
-        if (update.messageTimestamp) {
-          await this.baileysCache.set(updateKey, update.messageTimestamp, 30 * 60);
-        } else {
-          await this.baileysCache.set(updateKey, secondsSinceEpoch, 30 * 60);
-        }
-
-        if (status[update.status] === 'READ' && key.fromMe) {
-          if (this.configService.get<Chatwoot>('CHATWOOT').ENABLED && this.localChatwoot?.enabled) {
-            this.chatwootService.eventWhatsapp(
-              'messages.read',
-              { instanceName: this.instance.name, instanceId: this.instanceId },
-              { key: key },
-            );
+          const configDatabaseData = this.configService.get<Database>('DATABASE').SAVE_DATA;
+          let findMessage: any;
+          if (configDatabaseData.HISTORIC || configDatabaseData.NEW_MESSAGE) {
+            const originalMessageId = (await this.baileysCache.get(
+              `protocol_${this.instanceId}_${key.id}`,
+            )) as string;
+            findMessage = await this.getMessage({ ...key, id: originalMessageId || key.id }, true, true);
+            if (!findMessage?.id) {
+              this.logger.warn('Original message not found for update; skipping');
+              continue;
+            }
           }
-        }
+          const canonical = (findMessage?.key ?? key) as WAMessageKey;
+          const edited = update.message?.editedMessage?.message;
+          const deleted = update.message === null && update.status === undefined;
+          const contentUpdate = Boolean(edited || update.pollUpdates || update.eventResponses || update.message);
+          const resolvedStatus = deleted ? 'DELETED' : edited ? 'EDITED' : (status[update.status] ?? 'SERVER_ACK');
+          const replayKey = inboundEventReplayKey(
+            canonical,
+            'message-update',
+            deleted ? ['delete'] : [resolvedStatus, update.messageTimestamp, update.message, update.pollUpdates, update.eventResponses],
+          );
+          if (replayKey && this.inboundReplay.has(replayKey)) continue;
 
-        if (key.remoteJid && key.remoteJid !== 'status@broadcast' && key.id !== undefined) {
+          if (status[update.status] === 'READ' && key.fromMe) {
+            if (this.configService.get<Chatwoot>('CHATWOOT').ENABLED && this.localChatwoot?.enabled) {
+              this.chatwootService.eventWhatsapp(
+                'messages.read',
+                { instanceName: this.instance.name, instanceId: this.instanceId },
+                { key: canonical },
+              );
+            }
+          }
+
           let pollUpdates: any;
 
           if (update.pollUpdates) {
-            const pollCreation = await this.getMessage(key);
+            const pollCreation = await this.getMessage(canonical, false, true);
 
             if (pollCreation) {
               pollUpdates = getAggregateVotesInPollMessage({
@@ -2039,51 +2031,44 @@ export class BaileysStartupService extends ChannelStartupService {
             }
           }
 
-          const resolvedStatus =
-            update.message === null && update.status === undefined
-              ? 'DELETED'
-              : (status[update.status] ?? 'SERVER_ACK');
+          const identity = messageUpdateIdentity(canonical.id, resolvedStatus, canonical.remoteJid, canonical.participant);
           const message: any = {
-            keyId: key.id,
-            remoteJid: key?.remoteJid,
-            fromMe: key.fromMe,
-            participant: key?.participant,
+            keyId: canonical.id,
+            remoteJid: canonical.remoteJid,
+            fromMe: canonical.fromMe,
+            participant: canonical.participant,
             status: resolvedStatus,
             pollUpdates,
             instanceId: this.instanceId,
-            updateIdentity: messageUpdateIdentity(key.id, resolvedStatus, key.remoteJid, key.participant),
+            updateIdentity: contentUpdate && replayKey ? identity + ':' + replayKey : identity,
+            ...(findMessage?.id ? { messageId: findMessage.id } : {}),
+            ...(update.message ? { message: update.message } : {}),
+            ...(update.eventResponses ? { eventResponses: update.eventResponses } : {}),
           };
 
-          if (update.message) {
-            message.message = update.message;
+          if (edited && findMessage) {
+            const prepared = this.prepareMessage({
+              key: canonical,
+              message: edited,
+              messageTimestamp: findMessage.messageTimestamp,
+            });
+            // An edit does not replace the original send timestamp or erase
+            // the archived parent secret if the edit has no context secret.
+            const originalContext = findMessage.message?.messageContextInfo;
+            if (originalContext) {
+              prepared.message.messageContextInfo = {
+                ...originalContext,
+                ...prepared.message.messageContextInfo,
+              };
+            }
+            await this.prismaRepository.message.update({
+              where: { id: findMessage.id },
+              data: { message: prepared.message, messageType: prepared.messageType, contextInfo: prepared.contextInfo, status: 'EDITED' },
+            });
           }
 
-          let findMessage: any;
-          const configDatabaseData = this.configService.get<Database>('DATABASE').SAVE_DATA;
-          if (configDatabaseData.HISTORIC || configDatabaseData.NEW_MESSAGE) {
-            // Use raw SQL to avoid JSON path issues
-            const protocolMapKey = `protocol_${key.id}`;
-            const originalMessageId = (await this.baileysCache.get(protocolMapKey)) as string;
-
-            if (originalMessageId) {
-              message.keyId = originalMessageId;
-            }
-
-            const searchId = originalMessageId || key.id;
-
-            findMessage = await this.getMessage({ ...key, id: searchId }, true, true);
-
-            if (!findMessage?.id) {
-              this.logger.warn(`Original message not found for update. Skipping. Key: ${JSON.stringify(key)}`);
-              continue;
-            }
-            message.messageId = findMessage.id;
-          }
-
-          if (update.message === null && update.status === undefined) {
-            this.sendDataWebhook(Events.MESSAGES_DELETE, { ...key, status: 'DELETED' });
-
-            if (this.configService.get<Database>('DATABASE').SAVE_DATA.MESSAGE_UPDATE)
+          if (deleted) {
+            if (findMessage?.id && configDatabaseData.MESSAGE_UPDATE)
               await this.prismaRepository.messageUpdate.upsert({
                 where: {
                   instanceId_updateIdentity: {
@@ -2094,6 +2079,9 @@ export class BaileysStartupService extends ChannelStartupService {
                 create: message,
                 update: { pollUpdates: message.pollUpdates },
               });
+
+            await this.sendDataWebhook(Events.MESSAGES_DELETE, { ...canonical, status: 'DELETED' });
+            if (replayKey) this.inboundReplay.remember(replayKey);
 
             if (this.configService.get<Chatwoot>('CHATWOOT').ENABLED && this.localChatwoot?.enabled) {
               this.chatwootService.eventWhatsapp(
@@ -2164,11 +2152,9 @@ export class BaileysStartupService extends ChannelStartupService {
             }
           }
 
-          this.sendDataWebhook(Events.MESSAGES_UPDATE, message);
-
-          if (this.configService.get<Database>('DATABASE').SAVE_DATA.MESSAGE_UPDATE) {
+          if (findMessage?.id && configDatabaseData.MESSAGE_UPDATE) {
             // eslint-disable-next-line @typescript-eslint/no-unused-vars
-            const { message: _msg, ...messageData } = message;
+            const { message: _msg, eventResponses: _events, ...messageData } = message;
             await this.prismaRepository.messageUpdate.upsert({
               where: {
                 instanceId_updateIdentity: {
@@ -2180,6 +2166,25 @@ export class BaileysStartupService extends ChannelStartupService {
               update: { pollUpdates: messageData.pollUpdates },
             });
           }
+
+          if (edited) {
+            const editEvent = protocol ?? {
+              key: canonical,
+              editedMessage: edited,
+              type: proto.Message.ProtocolMessage.Type.MESSAGE_EDIT,
+              ...(Number(update.messageTimestamp) > 0 ? { timestampMs: Number(update.messageTimestamp) * 1000 } : {}),
+            };
+            await this.sendDataWebhook(Events.MESSAGES_EDITED, editEvent);
+            if (this.configService.get<Chatwoot>('CHATWOOT').ENABLED && this.localChatwoot?.enabled) {
+              this.chatwootService.eventWhatsapp(
+                'messages.edit',
+                { instanceName: this.instance.name, instanceId: this.instanceId },
+                editEvent,
+              );
+            }
+          }
+          await this.sendDataWebhook(Events.MESSAGES_UPDATE, message);
+          if (replayKey) this.inboundReplay.remember(replayKey);
 
           const existingChat = await this.prismaRepository.chat.findFirst({
             where: { instanceId: this.instanceId, remoteJid: message.remoteJid },
@@ -2197,6 +2202,8 @@ export class BaileysStartupService extends ChannelStartupService {
               }
             }
           }
+        } catch {
+          this.logger.warn('WhatsApp message update failed; continuing remaining batch');
         }
       }
 
@@ -2470,7 +2477,19 @@ export class BaileysStartupService extends ChannelStartupService {
             }
 
             if (events['messages.reaction']) {
-              this.sendDataWebhook(Events.MESSAGES_REACTION, events['messages.reaction']);
+              for (const event of events['messages.reaction']) {
+                if (settings?.groupsIgnore && event.key.remoteJid?.includes('@g.us')) continue;
+                try {
+                  const row = (await this.getMessage(event.key, true, true)) as any;
+                  const canonical = row?.key ?? event.key;
+                  const replayKey = inboundEventReplayKey(canonical, 'message-reaction', event.reaction);
+                  if (replayKey && this.inboundReplay.has(replayKey)) continue;
+                  await this.sendDataWebhook(Events.MESSAGES_REACTION, [{ ...event, key: canonical }]);
+                  if (replayKey) this.inboundReplay.remember(replayKey);
+                } catch {
+                  this.logger.warn('WhatsApp reaction webhook failed; continuing remaining batch');
+                }
+              }
             }
 
             if (events['message-receipt.update']) {
