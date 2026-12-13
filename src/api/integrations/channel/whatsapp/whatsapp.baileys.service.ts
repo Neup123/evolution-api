@@ -3507,13 +3507,13 @@ export class BaileysStartupService extends ChannelStartupService {
     } catch (error) {
       // A channel publication waits for the real ACK. A timeout or lost
       // connection can follow a successful wire dispatch; never replay it.
-      const failure =
-        newsletter && [408, 428].includes(error?.output?.statusCode) ? new DeliveryUnknownError() : error;
+      const failure = newsletter && [408, 428].includes(error?.output?.statusCode) ? new DeliveryUnknownError() : error;
       if (!delivered) {
         try {
           if (failure instanceof DeliveryUnknownError)
             await this.outboundSafety.uncertain(this.instanceId, safety.auditId);
-          else await this.outboundSafety.failed(this.instanceId, safety.auditId, failure?.message ?? failure?.toString());
+          else
+            await this.outboundSafety.failed(this.instanceId, safety.auditId, failure?.message ?? failure?.toString());
         } catch (auditError) {
           this.logger.warn(['Could not update failed raw Baileys delivery audit', auditError?.message]);
         }
