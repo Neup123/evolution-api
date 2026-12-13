@@ -1,0 +1,244 @@
+{
+  "source": "c16e78989b4decde6fc6b2d268d9948397de3f97",
+  "lockSha256": "6bd4c8aa33dfd586f1a3b40b35d32ba6c648989786c2935f71f65e3ff6985f93",
+  "postgresDeployment": "xphz53ctm0mrcoskzppheamb",
+  "proxyDeployment": "hkcwljk611gh0gsizda4hdtz",
+  "gates": [
+    {
+      "label": "postgresql-generate",
+      "exit": 0,
+      "signal": null,
+      "ms": 1729
+    },
+    {
+      "label": "postgresql-typecheck",
+      "exit": 0,
+      "signal": null,
+      "ms": 7912
+    },
+    {
+      "label": "postgresql-migration",
+      "exit": 0,
+      "signal": null,
+      "ms": 1847
+    },
+    {
+      "label": "postgresql-fixture-original-key",
+      "exit": 0,
+      "signal": null,
+      "ms": 1327
+    },
+    {
+      "label": "postgresql-fixture-archive",
+      "exit": 0,
+      "signal": null,
+      "ms": 942
+    },
+    {
+      "label": "postgresql-fixture-queue",
+      "exit": 0,
+      "signal": null,
+      "ms": 523
+    },
+    {
+      "label": "postgresql-fixture-safety",
+      "exit": 0,
+      "signal": null,
+      "ms": 517
+    },
+    {
+      "label": "postgresql-build",
+      "exit": 0,
+      "signal": null,
+      "ms": 9861
+    },
+    {
+      "label": "fixture-local-read",
+      "exit": 0,
+      "signal": null,
+      "ms": 822
+    },
+    {
+      "label": "fixture-log-redaction",
+      "exit": 0,
+      "signal": null,
+      "ms": 541
+    },
+    {
+      "label": "fixture-message-archive",
+      "exit": 0,
+      "signal": null,
+      "ms": 417
+    },
+    {
+      "label": "fixture-outbound-safety",
+      "exit": 0,
+      "signal": null,
+      "ms": 368
+    },
+    {
+      "label": "fixture-outbound-queue",
+      "exit": 0,
+      "signal": null,
+      "ms": 338
+    },
+    {
+      "label": "fixture-delete-message",
+      "exit": 0,
+      "signal": null,
+      "ms": 331
+    },
+    {
+      "label": "fixture-settings-templates",
+      "exit": 0,
+      "signal": null,
+      "ms": 347
+    },
+    {
+      "label": "fixture-review-surfaces",
+      "exit": 0,
+      "signal": null,
+      "ms": 368
+    },
+    {
+      "label": "fixture-mistakes-generator",
+      "exit": 0,
+      "signal": null,
+      "ms": 386
+    },
+    {
+      "label": "fixture-pure-features",
+      "exit": 0,
+      "signal": null,
+      "ms": 4158
+    },
+    {
+      "label": "fixture-native",
+      "exit": 0,
+      "signal": null,
+      "ms": 6951
+    },
+    {
+      "label": "fixture-critical-dependencies",
+      "exit": 0,
+      "signal": null,
+      "ms": 213
+    },
+    {
+      "label": "fixture-security-dependency-compatibility",
+      "exit": 0,
+      "signal": null,
+      "ms": 201
+    },
+    {
+      "label": "fixture-media-dependency-compatibility",
+      "exit": 0,
+      "signal": null,
+      "ms": 1016
+    },
+    {
+      "label": "fixture-watch",
+      "exit": 0,
+      "signal": null,
+      "ms": 118
+    },
+    {
+      "label": "fixture-redis-auth",
+      "exit": 0,
+      "signal": null,
+      "ms": 2201
+    },
+    {
+      "label": "audit:archive-docs",
+      "exit": 0,
+      "signal": null,
+      "ms": 266
+    },
+    {
+      "label": "audit:runtime-openapi",
+      "exit": 0,
+      "signal": null,
+      "ms": 964
+    },
+    {
+      "label": "audit:chat-docs",
+      "exit": 0,
+      "signal": null,
+      "ms": 124
+    },
+    {
+      "label": "audit:baileys-docs",
+      "exit": 0,
+      "signal": null,
+      "ms": 311
+    },
+    {
+      "label": "audit:webhook-docs",
+      "exit": 0,
+      "signal": null,
+      "ms": 240
+    },
+    {
+      "label": "lint",
+      "exit": 0,
+      "signal": null,
+      "ms": 7988
+    },
+    {
+      "label": "fixture-mysql-migration-history",
+      "exit": 0,
+      "signal": null,
+      "ms": 186
+    },
+    {
+      "label": "fixture-native-security",
+      "exit": 0,
+      "signal": null,
+      "ms": 471
+    },
+    {
+      "label": "fixture-link-preview-security",
+      "exit": 0,
+      "signal": null,
+      "ms": 285
+    },
+    {
+      "label": "fixture-thumbnail-argv",
+      "exit": 0,
+      "signal": null,
+      "ms": 201
+    }
+  ],
+  "pureFeatureTests": 114,
+  "nativeTests": 17,
+  "proxyAndPatchTests": 5,
+  "proxyPrePatch": {
+    "source": "266a76f9b9fa852185c7d82939333bc3e1fcf19d",
+    "deployment": "i4ns218hrsawvcsk0m3icirs",
+    "exit": 1,
+    "error": "Media upload failed on all hosts"
+  },
+  "intermediateFailure": {
+    "source": "5ac89c10e808f6ecd17c014072a6cbe49a7f01c2",
+    "deployment": "0wzkmms0ggcy9qym8wsg4tjz",
+    "error": "Fixture TLS certificate did not include localhost SAN; both CONNECT tunnels reached, no payload accepted"
+  },
+  "proxyVerification": [
+    "TLS trust scoped to fixture CA; hostname verification enabled",
+    "First idle host timed out; healthy fallback received exact bytes through CONNECT",
+    "All stalled hosts fail finitely; matching Node agent, unchanged fetch branch",
+    "Idempotent install guard; unexpected source fails closed"
+  ],
+  "terminal": [
+    "MEDIA_PROXY_PATCH_EXIT=0",
+    "POSTGRES_GATE_OK",
+    "TRACKED_TREE_OK",
+    "PG_RUNNER_EXIT=0"
+  ],
+  "excluded": [
+    "live WhatsApp account",
+    "live-read API audit",
+    "production image"
+  ],
+  "releaseApproved": false
+}
