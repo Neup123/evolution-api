@@ -1,0 +1,96 @@
+{
+  "revision": "525149729fc1d5c9859ef0c00a84e773e1d28a56",
+  "gate": {
+    "sha": "525149729fc1d5c9859ef0c00a84e773e1d28a56",
+    "results": [
+      {
+        "label": "mysql-generate",
+        "exit": 0,
+        "signal": null,
+        "ms": 1422
+      },
+      {
+        "label": "mysql-typecheck",
+        "exit": 0,
+        "signal": null,
+        "ms": 7376
+      },
+      {
+        "label": "mysql-migration",
+        "exit": 0,
+        "signal": null,
+        "ms": 12788
+      },
+      {
+        "label": "mysql-fixture-original-key",
+        "exit": 0,
+        "signal": null,
+        "ms": 4546
+      },
+      {
+        "label": "mysql-fixture-archive",
+        "exit": 0,
+        "signal": null,
+        "ms": 1147
+      },
+      {
+        "label": "mysql-fixture-queue",
+        "exit": 0,
+        "signal": null,
+        "ms": 506
+      },
+      {
+        "label": "mysql-fixture-safety",
+        "exit": 0,
+        "signal": null,
+        "ms": 585
+      },
+      {
+        "label": "fixture-mysql-migration-history",
+        "exit": 0,
+        "signal": null,
+        "ms": 180
+      },
+      {
+        "label": "fixture-native-security",
+        "exit": 0,
+        "signal": null,
+        "ms": 338
+      },
+      {
+        "label": "fixture-link-preview-security",
+        "exit": 0,
+        "signal": null,
+        "ms": 272
+      },
+      {
+        "label": "fixture-thumbnail-argv",
+        "exit": 0,
+        "signal": null,
+        "ms": 213
+      }
+    ],
+    "mysqlOnly": true,
+    "postgresOnly": false,
+    "loopback": true,
+    "excluded": [
+      "live WhatsApp account",
+      "live-read API audit",
+      "production image"
+    ],
+    "releaseApproved": false
+  },
+  "proof": [
+    "PASS {\"label\":\"mysql-migration\",\"output\":\" └─ 20260916020000_fuzzy_duplicate_similarity/\\n    └─ migration.sql\\n  └─ 20260920010000_settings_template_hierarchy/\\n    └─ migration.sql\\n  └─ 20260922010000_mistakes_generator/\\n    └─ migration.sql\\n  └─ 20260923010000_outbound_message_queue/\\n    └─ migration.sql\\n  └─ 20261211010000_direct_receipt_played_at/\\n    └─ migration.sql\\n  └─ 20261211020000_archive_provider_parity/\\n    └─ migration.sql\\n  └─ 20261211030000_group_history_import_ledger/\\n    └─ migration.sql\\n  └─ 20261212010000_outbound_audit_millisecond_precision/\\n    └─ migration.sql\\n      \\nAll migrations have been successfully applied.\\n┌─────────────────────────────────────────────────────────┐\\n│  Update available 6.19.3 -> 8.0.0-rc.43                 │\\n│                                                         │\\n│  This is a major update - please follow the guide at    │\\n│  https://pris.ly/d/major-version-upgrade                │\\n│                                                         │\\n│  Run the following to update                            │\\n│    npm i --save-dev prisma@latest                       │\\n│    npm i @prisma/client@latest                          │\\n└─────────────────────────────────────────────────────────┘\\n\"}",
+    "PASS {\"label\":\"mysql-fixture-original-key\",\"output\":\"ACK_PROVIDER_OK\\nARCHIVE_BACKLOG_PROVIDER_OK {\\\"provider\\\":\\\"mysql\\\",\\\"skippedVideo\\\":true,\\\"missingMedia\\\":true,\\\"decryptionFailure\\\":true,\\\"subsequentMessage\\\":true,\\\"replayDedup\\\":true,\\\"liveAfterBacklog\\\":true,\\\"tenantIsolation\\\":true}\\nAPP_STATE_CONTACT_PROVIDER_OK {\\\"provider\\\":\\\"mysql\\\",\\\"mixedDeltas\\\":true,\\\"removed\\\":true,\\\"changed\\\":true,\\\"absent\\\":true,\\\"invalidIgnored\\\":true,\\\"tenantIsolation\\\":true,\\\"scopedInvalidation\\\":true}\\nAPP_STATE_ENCRYPTED_CONTACT_PROVIDER_OK {\\\"provider\\\":\\\"mysql\\\",\\\"validAfterCorrupt\\\":true,\\\"updatedExisting\\\":true,\\\"retainedAvatar\\\":true,\\\"missingName\\\":true,\\\"duplicate\\\":true,\\\"aliasMapping\\\":true,\\\"tenantIsolation\\\":true}\\nARCHIVE_EVENT_PROVIDER_OK {\\\"provider\\\":\\\"mysql\\\",\\\"canonicalReplay\\\":true,\\\"collisionRace\\\":true,\\\"distinctEdits\\\":true,\\\"protocolDedup\\\":true,\\\"originalTimestamp\\\":true,\\\"parentSecret\\\":true,\\\"eventResponses\\\":true,\\\"reactionDedup\\\":true,\\\"revokeDedup\\\":true,\\\"tenantIsolation\\\":true}\\nRECEIPT_PROVIDER_OK {\\\"provider\\\":\\\"mysql\\\",\\\"canonicalAlias\\\":true,\\\"concurrent\\\":true,\\\"groupRecipientOnly\\\":true,\\\"duplicate\\\":true,\\\"instanceIsolation\\\":true,\\\"directionIsolation\\\":true,\\\"originalTimestamp\\\":true}\\nprovider-parity: original JSON key type/case, tenant isolation, labels, chat uniqueness and durable history claim passed\\n\"}",
+    "PASS {\"label\":\"mysql-fixture-archive\",\"output\":\"\\n> evolution-api@5.5.2 test:archive\\n> tsx ./test/archive.test.ts\\n\\nARCHIVE_CALL_REPLAY_OK {\\\"provider\\\":\\\"mysql\\\",\\\"rawObservations\\\":7,\\\"derivedLifecycleRows\\\":4,\\\"tenantIsolation\\\":true,\\\"sourceDate\\\":true,\\\"missingDateFallback\\\":true}\\nArchive capture, encryption, policy, purge, tamper detection, and integrity tests passed.\\n\"}"
+  ],
+  "terminal": [
+    "PROVIDER_EXIT=0",
+    "OFFLINE_MYSQL_EXIT=0"
+  ],
+  "initialFailure": "Initial disposable MySQL run failed preflight; explicit loopback root grant and TCP/Prisma preflight on new isolated database succeeded. No migration source change needed.",
+  "limits": [
+    "Fresh synthetic MySQL 8.4.13; no production DB or connected account."
+  ]
+}
