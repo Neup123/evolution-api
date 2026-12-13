@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { getInteractiveResponse } from 'baileys';
 import assert from 'node:assert/strict';
 import { nativeButtons,nativeList } from '../src/utils/native-interactive.ts';
 test('legacy reply maps to native flow',()=>assert.deepEqual(nativeButtons({title:'Choose',buttons:[{type:'reply',id:'a',displayText:'A'}]}).interactive.nativeFlow.buttons,[{type:'quick_reply',id:'a',text:'A'}]));
@@ -30,4 +31,20 @@ test('native interactive rejects unsupported variants, unsafe URL, counts and du
   const list={title:'Menu',buttonText:'Open',sections:[{title:'Options',rows:[row]}]};
   assert.throws(()=>nativeList({...list,sections:[{title:'Options',rows:[row,row]}]}));
   assert.throws(()=>nativeList({...list,sections:[{title:'Options',rows:Array.from({length:11},(_,i)=>({...row,rowId:String(i)}))}]}));
+});
+
+test('installed reply normalizer retains IDs and original raw event',()=>{
+  const key={remoteJid:'123@lid',id:'reply-event',fromMe:false};
+  for(const [message,id] of [
+    [{buttonsResponseMessage:{selectedButtonId:'button-a',selectedDisplayText:'A'}},'button-a'],
+    [{templateButtonReplyMessage:{selectedId:'template-a',selectedDisplayText:'A'}},'template-a'],
+    [{listResponseMessage:{singleSelectReply:{selectedRowId:'row-a'},title:'A'}},'row-a'],
+    [{interactiveResponseMessage:{nativeFlowResponseMessage:{name:'quick_reply',paramsJson:'{"id":"flow-a"}'}}},'flow-a'],
+  ] as const){
+    const raw={key,message};
+    const original=JSON.stringify(raw);
+    assert.equal(getInteractiveResponse(raw as any)?.id,id);
+    assert.equal(JSON.stringify(raw),original);
+  }
+  assert.equal(getInteractiveResponse({key,message:{conversation:'ordinary'}} as any),undefined);
 });
