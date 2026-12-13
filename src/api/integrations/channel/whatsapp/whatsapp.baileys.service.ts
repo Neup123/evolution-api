@@ -173,6 +173,7 @@ import {
   AuthoritativeLidRegistry,
   normalizeGroupJoinRequestIdentity,
   normalizeParticipantIdentity,
+  projectGroupParticipantEvent,
   responseContainsAuthoritativeLid,
   validateMessageKeyRemoteJid,
   validateOutboundIdentifier,
@@ -2206,60 +2207,19 @@ export class BaileysStartupService extends ChannelStartupService {
 
     'group-participants.update': async (participantsUpdate: {
       id: string;
-      participants: string[];
+      participants: unknown[];
       action: ParticipantAction;
     }) => {
-      // Preserve the original event and add identity-safe PN/LID metadata. A LID's
-      // numeric local part is never represented as a verified phone number.
-
+      // Preserve the established webhook JID array even when the installed
+      // socket emits objects. A failed enrichment must not discard native PN/LID.
+      let metadata: unknown[] = [];
       try {
-        // Use the same lookup as the /group/participants endpoint.
-        const groupParticipants = await this.findParticipants({ groupJid: participantsUpdate.id });
-
-        // Validate that the participant lookup returned usable data.
-        if (!groupParticipants?.participants || !Array.isArray(groupParticipants.participants)) {
-          throw new Error('Invalid participant data received from findParticipants');
-        }
-
-        // Resolve only the participants included in this event.
-        const resolvedParticipants = participantsUpdate.participants.map((participantId) => {
-          const participantData = groupParticipants.participants.find((participant) =>
-            [participant.id, participant.phoneNumber, participant.lid].includes(participantId),
-          );
-          const identity = normalizeParticipantIdentity(participantData, participantId);
-
-          return {
-            jid: participantId,
-            username: identity.username,
-            lid: identity.lid,
-            phoneNumber: identity.phoneNumber,
-            phoneNumberDigits: identity.phoneNumberDigits,
-            canonicalJid: identity.canonicalJid,
-            identifierType: identity.identifierType,
-            identityResolved: identity.identityResolved,
-            resolutionReason: identity.resolutionReason,
-            participantDigits: identity.participantDigits,
-            name: participantData?.name,
-            imgUrl: participantData?.imgUrl,
-          };
-        });
-
-        // Mantém formato original + adiciona dados resolvidos
-        const enhancedParticipantsUpdate = {
-          ...participantsUpdate,
-          participants: participantsUpdate.participants, // Mantém array original de strings
-          // Add resolved identities in a separate backward-compatible field.
-          participantsData: resolvedParticipants,
-        };
-
-        this.sendDataWebhook(Events.GROUP_PARTICIPANTS_UPDATE, enhancedParticipantsUpdate);
-      } catch (error) {
-        this.logger.error(
-          `Failed to resolve participant data for GROUP_PARTICIPANTS_UPDATE webhook: ${error.message} | Group: ${participantsUpdate.id} | Participants: ${participantsUpdate.participants.length}`,
-        );
-        // Fall back to the original event when identity resolution fails.
-        this.sendDataWebhook(Events.GROUP_PARTICIPANTS_UPDATE, participantsUpdate);
+        metadata = (await this.findParticipants({ groupJid: participantsUpdate.id }))?.participants ?? [];
+      } catch {
+        this.logger.warn('Group participant metadata unavailable; preserving socket-observed identities');
       }
+      const projection = projectGroupParticipantEvent(participantsUpdate.participants, metadata);
+      this.sendDataWebhook(Events.GROUP_PARTICIPANTS_UPDATE, { ...participantsUpdate, ...projection });
 
       this.updateGroupMetadataCache(participantsUpdate.id);
       await localReadService.invalidate(this.instanceId, [

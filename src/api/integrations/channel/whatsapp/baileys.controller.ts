@@ -1,6 +1,7 @@
 import { InstanceDto } from '@api/dto/instance.dto';
 import { LocalReadService, supportsLocalRead } from '@api/services/local-read.service';
 import { WAMonitoringService } from '@api/services/monitor.service';
+import { Logger } from '@config/logger.config';
 
 import { listBaileysMethodMetadata } from './baileys.metadata';
 import {
@@ -13,6 +14,8 @@ import {
 } from './baileys.methods';
 
 export class BaileysController {
+  private readonly logger = new Logger('BaileysController');
+
   constructor(
     private readonly waMonitor: WAMonitoringService,
     private readonly localReadService: LocalReadService,
@@ -140,55 +143,68 @@ export class BaileysController {
       },
     });
 
-    if (!supportsLocalRead(method)) {
-      if (method.startsWith('group') || method.startsWith('community')) {
-        await this.localReadService.invalidateByInstanceName(instanceName, [
-          'groupMetadata',
-          'groupRequestParticipantsList',
-          'groupInviteCode',
-          'groupGetInviteInfo',
-          'groupFetchAllParticipating',
-          'communityMetadata',
-          'communityFetchLinkedGroups',
-          'communityRequestParticipantsList',
-          'communityInviteCode',
-          'communityGetInviteInfo',
-          'communityFetchAllParticipating',
-          'group.findGroupInfos',
-          'group.fetchAllGroups',
-          'group.participants',
-        ]);
-      } else if (method.startsWith('newsletter')) {
-        await this.localReadService.invalidateByInstanceName(instanceName, [
-          'newsletterSubscribers',
-          'newsletterMetadata',
-          'newsletterFetchMessages',
-          'newsletterAdminCount',
-        ]);
-      } else if (method.startsWith('product') || method.startsWith('updateBussines')) {
-        await this.localReadService.invalidateByInstanceName(instanceName, [
-          'getOrderDetails',
-          'getCatalog',
-          'getCollections',
-          'getBusinessProfile',
-          'chat.fetchBusinessProfile',
-        ]);
-      } else if (method.startsWith('update')) {
-        await this.localReadService.invalidateByInstanceName(instanceName, [
-          'fetchPrivacySettings',
-          'fetchBlocklist',
-          'fetchStatus',
-          'fetchDisappearingDuration',
-          'getBusinessProfile',
-          'chat.fetchPrivacySettings',
-          'chat.fetchProfile',
-          'chat.fetchBusinessProfile',
-          'chat.fetchProfilePictureUrl',
-          'chat.whatsappNumbers',
-        ]);
+    // Once the provider call returns, a local cache failure cannot undo the
+    // mutation. Surface the diagnostic separately instead of inviting retries.
+    let cacheWarning: string | undefined;
+    try {
+      if (!supportsLocalRead(method)) {
+        if (method.startsWith('group') || method.startsWith('community')) {
+          await this.localReadService.invalidateByInstanceName(instanceName, [
+            'groupMetadata',
+            'groupRequestParticipantsList',
+            'groupInviteCode',
+            'groupGetInviteInfo',
+            'groupFetchAllParticipating',
+            'communityMetadata',
+            'communityFetchLinkedGroups',
+            'communityRequestParticipantsList',
+            'communityInviteCode',
+            'communityGetInviteInfo',
+            'communityFetchAllParticipating',
+            'group.findGroupInfos',
+            'group.fetchAllGroups',
+            'group.participants',
+          ]);
+        } else if (method.startsWith('newsletter')) {
+          await this.localReadService.invalidateByInstanceName(instanceName, [
+            'newsletterSubscribers',
+            'newsletterMetadata',
+            'newsletterFetchMessages',
+            'newsletterAdminCount',
+          ]);
+        } else if (method.startsWith('product') || method.startsWith('updateBussines')) {
+          await this.localReadService.invalidateByInstanceName(instanceName, [
+            'getOrderDetails',
+            'getCatalog',
+            'getCollections',
+            'getBusinessProfile',
+            'chat.fetchBusinessProfile',
+          ]);
+        } else if (method.startsWith('update')) {
+          await this.localReadService.invalidateByInstanceName(instanceName, [
+            'fetchPrivacySettings',
+            'fetchBlocklist',
+            'fetchStatus',
+            'fetchDisappearingDuration',
+            'getBusinessProfile',
+            'chat.fetchPrivacySettings',
+            'chat.fetchProfile',
+            'chat.fetchBusinessProfile',
+            'chat.fetchProfilePictureUrl',
+            'chat.whatsappNumbers',
+          ]);
+        }
       }
+    } catch {
+      cacheWarning = 'Local cache invalidation failed; use a live read to verify before another mutation.';
+      this.logger.warn('Baileys operation completed but local cache invalidation failed');
     }
 
-    return { response: read.value, source: read.source, ageSeconds: read.ageSeconds };
+    return {
+      response: read.value,
+      source: read.source,
+      ageSeconds: read.ageSeconds,
+      ...(cacheWarning ? { cacheWarning } : {}),
+    };
   }
 }

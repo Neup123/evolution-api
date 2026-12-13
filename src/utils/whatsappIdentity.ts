@@ -137,3 +137,57 @@ export function validateMessageKeyRemoteJid(value: string): MessageKeyValidation
       'remoteJid must be a full WhatsApp JID such as 15551234567@s.whatsapp.net, 153081895514146@lid, or 120363000000000000@g.us.',
   };
 }
+
+/** Native 7.x emits GroupParticipant objects; older consumers expect JID strings.
+ * Prefer socket-observed identity, and use matching metadata only for enrichment.
+ * Do not infer a phone number from LID digits or merge conflicting aliases.
+ */
+export function projectGroupParticipantEvent(participants: readonly unknown[], metadata: readonly unknown[] = []) {
+  const record = (value: unknown): Record<string, unknown> | undefined =>
+    typeof value === 'string'
+      ? { id: value }
+      : value && typeof value === 'object' && !Array.isArray(value)
+        ? (value as Record<string, unknown>)
+        : undefined;
+  const rows = new Map<string, Record<string, unknown>>();
+  for (const value of participants) {
+    const native = record(value);
+    if (!native || typeof native.id !== 'string' || !native.id) continue;
+    const observed = normalizeParticipantIdentity(native);
+    const matches = metadata.map(record).filter((candidate) => {
+      if (!candidate) return false;
+      const known = normalizeParticipantIdentity(candidate);
+      const same =
+        known.id === observed.id ||
+        (!!observed.lid && known.lid === observed.lid) ||
+        (!!observed.phoneNumber && known.phoneNumber === observed.phoneNumber);
+      return (
+        same &&
+        (!known.phoneNumber || !observed.phoneNumber || known.phoneNumber === observed.phoneNumber) &&
+        (!known.lid || !observed.lid || known.lid === observed.lid)
+      );
+    });
+    const extra = matches.length === 1 ? matches[0] : undefined;
+    const known = normalizeParticipantIdentity(extra);
+    const merged = {
+      ...extra,
+      ...native,
+      phoneNumber: observed.phoneNumber ?? known.phoneNumber,
+      lid: observed.lid ?? known.lid,
+      username: observed.username ?? known.username,
+    };
+    const identity = normalizeParticipantIdentity(merged, native.id);
+    // Keep distinct original JIDs unless an explicit PN/LID pair proves equivalence.
+    const key = identity.phoneNumber && identity.lid ? identity.phoneNumber + '|' + identity.lid : native.id;
+    const existing = rows.get(key);
+    const name = typeof native.name === 'string' && native.name.trim() ? native.name : extra?.name;
+    rows.set(key, {
+      ...identity,
+      jid: existing?.jid ?? native.id,
+      name: name ?? existing?.name,
+      imgUrl: native.imgUrl ?? extra?.imgUrl ?? existing?.imgUrl,
+    });
+  }
+  const participantsData = [...rows.values()];
+  return { participants: participantsData.map((item) => item.jid as string), participantsData };
+}
