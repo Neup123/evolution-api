@@ -92,3 +92,7 @@ For lock `afeee58aec8e0c6196b6641a1e3cc1235269e1fa9defd0d632c9960fc6ff6030`: the
 ### Completed post-parser-change PostgreSQL gate
 
 Deployment `d40zzkecbrykydfnl8dqfeyh`, exact source `8d288b16d2d522f0020a8a8642b69308eb1f6a45`, lock SHA-256 `afeee58aec8e0c6196b6641a1e3cc1235269e1fa9defd0d632c9960fc6ff6030`: all 34 provider steps passed, including build, native and pure feature tests, Redis auth, contracts, media, security and lint. PostgreSQL baseline migration 69 to 71, repeated deployment, preserved checksum history and sentinel, and independent backup restore all passed. Audit remains 9 moderate package records, zero high or critical; no exception approved. [Exact terminal evidence](../test/evidence/baileys-7.2.1-patched-lock-pg.json). This supersedes the pending PG checkpoint, not the remaining MySQL/Alpine or live gates.
+
+### Completed post-parser-change MySQL gate
+
+Deployment `gb11hvjdkzvqgittg5aovcmk`, exact source `8d288b16d2d522f0020a8a8642b69308eb1f6a45`, lock SHA-256 `afeee58aec8e0c6196b6641a1e3cc1235269e1fa9defd0d632c9960fc6ff6030`: all 11 provider steps passed. Both canonical and simulated historical-checksum baseline upgrade scenarios passed, with 29 existing migrations, four pending applied, unchanged prior checksums and sentinel, provider fixtures and repeat deployment unchanged. [Exact terminal evidence](../test/evidence/baileys-7.2.1-patched-lock-mysql.json). The simulated legacy case is not a reconstruction of unmodified historical SQL on strict MySQL 8.4. No production data or live account.

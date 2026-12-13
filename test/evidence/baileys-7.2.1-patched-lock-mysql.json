@@ -1,0 +1,130 @@
+{
+  "deployment": "gb11hvjdkzvqgittg5aovcmk",
+  "source": "8d288b16d2d522f0020a8a8642b69308eb1f6a45",
+  "lockSha256": "afeee58aec8e0c6196b6641a1e3cc1235269e1fa9defd0d632c9960fc6ff6030",
+  "gate": {
+    "sha": "8d288b16d2d522f0020a8a8642b69308eb1f6a45",
+    "results": [
+      {
+        "label": "mysql-generate",
+        "exit": 0,
+        "signal": null,
+        "ms": 1383
+      },
+      {
+        "label": "mysql-typecheck",
+        "exit": 0,
+        "signal": null,
+        "ms": 5696
+      },
+      {
+        "label": "mysql-migration",
+        "exit": 0,
+        "signal": null,
+        "ms": 8457
+      },
+      {
+        "label": "mysql-fixture-original-key",
+        "exit": 0,
+        "signal": null,
+        "ms": 3142
+      },
+      {
+        "label": "mysql-fixture-archive",
+        "exit": 0,
+        "signal": null,
+        "ms": 1048
+      },
+      {
+        "label": "mysql-fixture-queue",
+        "exit": 0,
+        "signal": null,
+        "ms": 588
+      },
+      {
+        "label": "mysql-fixture-safety",
+        "exit": 0,
+        "signal": null,
+        "ms": 699
+      },
+      {
+        "label": "fixture-mysql-migration-history",
+        "exit": 0,
+        "signal": null,
+        "ms": 395
+      },
+      {
+        "label": "fixture-native-security",
+        "exit": 0,
+        "signal": null,
+        "ms": 395
+      },
+      {
+        "label": "fixture-link-preview-security",
+        "exit": 0,
+        "signal": null,
+        "ms": 343
+      },
+      {
+        "label": "fixture-thumbnail-argv",
+        "exit": 0,
+        "signal": null,
+        "ms": 244
+      }
+    ],
+    "mysqlOnly": true,
+    "postgresOnly": false,
+    "loopback": true,
+    "excluded": [
+      "live WhatsApp account",
+      "live-read API audit",
+      "production image"
+    ],
+    "releaseApproved": false
+  },
+  "upgrade": {
+    "baseline": "ddc6e9c65d429bf53adffff6866916cabc06925d",
+    "candidate": "8d288b16d2d522f0020a8a8642b69308eb1f6a45",
+    "limitations": [
+      "synthetic database only",
+      "two known legacy SQL files executed in corrected form, historical checksums simulated in second scenario",
+      "no production data or live account"
+    ]
+  },
+  "scenarios": [
+    {
+      "mode": "canonical",
+      "baselineMigrations": 29,
+      "pendingApplied": [
+        "20261211010000_direct_receipt_played_at",
+        "20261211020000_archive_provider_parity",
+        "20261211030000_group_history_import_ledger",
+        "20261212010000_outbound_audit_millisecond_precision"
+      ],
+      "historyPreserved": true,
+      "sentinelPreserved": true,
+      "providerFixturePassed": true,
+      "repeatDeployUnchanged": true
+    },
+    {
+      "mode": "simulated-legacy-checksums",
+      "baselineMigrations": 29,
+      "pendingApplied": [
+        "20261211010000_direct_receipt_played_at",
+        "20261211020000_archive_provider_parity",
+        "20261211030000_group_history_import_ledger",
+        "20261212010000_outbound_audit_millisecond_precision"
+      ],
+      "historyPreserved": true,
+      "sentinelPreserved": true,
+      "providerFixturePassed": true,
+      "repeatDeployUnchanged": true
+    }
+  ],
+  "markers": [
+    "SOURCE=8d288b16d2d522f0020a8a8642b69308eb1f6a45",
+    "MYSQL_GATE_EXIT=0",
+    "MYSQL_UPGRADE_EXIT=0",
+    "MYSQL_GATE_END"
+  ]
+}
