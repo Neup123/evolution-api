@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { proto, getAggregateVotesInPollMessage } from 'baileys';
 import Long from 'long';
+import { contactDelta } from '../src/utils/app-state-cache-delta';
 import { status } from '../src/utils/renderStatus';
 import { inboundEventReplayKey, inboundReplayKey, RecentInboundReplayGuard } from '../src/utils/inbound-replay-guard';
 import { CallOfferDeduplicator } from '../src/utils/call-event-context';
@@ -283,6 +284,42 @@ async function main() {
     assert.deepEqual(ar.events.filter(e=>e.event==='messages.upsert').map(e=>e.payload.key.id),[...ids,'backlog-live']);
     assert.equal(await repository.message.count({where:{instanceId:b.id,waMessageId:{in:ids}}}),0);
     console.log('ARCHIVE_BACKLOG_PROVIDER_OK '+JSON.stringify({provider:process.env.DATABASE_PROVIDER,skippedVideo:true,missingMedia:true,decryptionFailure:true,subsequentMessage:true,replayDedup:true,liveAfterBacklog:true,tenantIsolation:true}));
+    const cacheInvalidations:any[] = [];
+    const contactEvents:any[] = [];
+    const ContactService = fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts',
+      'BaileysStartupService', ['contactHandle'], {
+        contactDelta, Events, localReadService:{invalidate:async(instance:string,methods:string[])=>{cacheInvalidations.push({instance,methods});}},
+      });
+    const contactService = Object.assign(new ContactService(),{
+      instanceId:a.id, prismaRepository:repository,
+      configService:{get:()=>({SAVE_DATA:{CONTACTS:true}})},
+      sendDataWebhook:async(event:string,payload:any)=>{contactEvents.push({event,payload});},
+    });
+    const names=['absent','changed','removed','null','new'].map(x=>x+'@lid');
+    for(const instanceId of [a.id,b.id])await repository.contact.createMany({data:names.map(remoteJid=>({instanceId,remoteJid,pushName:'Original',profilePicUrl:'https://fixture.invalid/original'}))});
+    await contactService.contactHandle['contacts.update']([
+      {id:names[0],name:'Updated'},
+      {id:names[1],imgUrl:'changed'},
+      {id:names[2],imgUrl:'removed'},
+      {id:names[3],imgUrl:null},
+      {id:names[4],imgUrl:'https://fixture.invalid/new'},
+      {name:'Malformed'},
+    ]);
+    const contacts=await repository.contact.findMany({where:{instanceId:a.id,remoteJid:{in:names}}});
+    const byId=(id:string)=>contacts.find(x=>x.remoteJid===id);
+    assert.equal(byId(names[0])?.pushName,'Updated');
+    assert.equal(byId(names[0])?.profilePicUrl,'https://fixture.invalid/original');
+    assert.equal(byId(names[1])?.profilePicUrl,'https://fixture.invalid/original');
+    assert.equal(byId(names[2])?.profilePicUrl,null);
+    assert.equal(byId(names[3])?.profilePicUrl,null);
+    assert.equal(byId(names[4])?.profilePicUrl,'https://fixture.invalid/new');
+    assert.equal(await repository.contact.count({where:{instanceId:b.id,remoteJid:{in:names},profilePicUrl:'https://fixture.invalid/original'}}),5);
+    assert.equal(contactEvents.length,1);
+    assert.equal(contactEvents[0].payload.length,5);
+    assert.equal(contactEvents[0].payload.find((c:any)=>c.remoteJid===names[1]).profilePictureChanged,true);
+    assert.deepEqual(cacheInvalidations.map(x=>x.instance),[a.id]);
+    assert.ok(cacheInvalidations[0].methods.includes('chat.fetchProfilePictureUrl'));
+    console.log('APP_STATE_CONTACT_PROVIDER_OK '+JSON.stringify({provider:process.env.DATABASE_PROVIDER,mixedDeltas:true,removed:true,changed:true,absent:true,invalidIgnored:true,tenantIsolation:true,scopedInvalidation:true}));
     console.log('ARCHIVE_EVENT_PROVIDER_OK '+JSON.stringify({provider:process.env.DATABASE_PROVIDER,canonicalReplay:true,collisionRace:true,distinctEdits:true,protocolDedup:true,originalTimestamp:true,parentSecret:true,eventResponses:true,reactionDedup:true,revokeDedup:true,tenantIsolation:true}));
 
     console.log('RECEIPT_PROVIDER_OK '+JSON.stringify({provider:process.env.DATABASE_PROVIDER,canonicalAlias:true,concurrent:true,groupRecipientOnly:true,duplicate:true,instanceIsolation:true,directionIsolation:true,originalTimestamp:true}));
