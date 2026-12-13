@@ -1,0 +1,8 @@
+{
+  "revision": "36c644287c1553ebe5182ec6d0f395b8fe5f0611",
+  "logs": "36c644287c1553ebe5182ec6d0f395b8fe5f0611\n30ecb2ab45f77fbdae60044cdb8f8f7b5d7e04f9762058d3da27ea86fdcead1e  package-lock.json\n(node:16) ExperimentalWarning: Module mocking is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n(node:16) DeprecationWarning: mock.module(): options.namedExports is deprecated. Use options.exports instead.\n✔ installed retry preserves original chat for own PN and LID devices only (20.079643ms)\n✔ installed status receive uses scoped decrypt and retains status classification live and offline (820.987615ms)\n(node:17) ExperimentalWarning: Module mocking is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n(node:17) DeprecationWarning: mock.module(): options.namedExports is deprecated. Use options.exports instead.\n✔ installed personal status publishes bounded mention metadata and independent group/user notices (15.703547ms)\nℹ tests 3\nℹ suites 0\nℹ pass 3\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 1095.450209\nSTATUS_RETRY_PASS\nSTATUS_RETRY_EXIT=0",
+  "limits": [
+    "Installed stable send/receive stack on synthetic transport; authored Signal encrypt/decrypt, no real sessions.",
+    "Self PN/LID and nonself/same-digit alias tested; group status live/offline scoped decrypt and refusal; personal mentions and notices; quoted reply recovery and group-status reply semantics remain open."
+  ]
+}
