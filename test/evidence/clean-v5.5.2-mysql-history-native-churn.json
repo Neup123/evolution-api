@@ -1,0 +1,51 @@
+{
+  "source": "8d8bb7094154834ea2912cf92db0f003195f8812",
+  "mysql": {
+    "app": "dpwbj6vertaethfogyjnypmk",
+    "failedDeployment": "6qxocvv4xyvzaq14cui9lyph",
+    "failure": "MySQL TCP connection refused by host authorization (1130), before integration fixture",
+    "deployment": "91uvfgb39nbyzeexuqi5la0b",
+    "status": "finished",
+    "finishedAt": "2026-12-13T06:37:17Z",
+    "evidence": "Docker build completed after required RUN commands for three Node test suites and isolated MySQL history fixture; runtime logs empty, individual markers not retained",
+    "limits": [
+      "synthetic baseline clone with Prisma resolve, not original incompatible SQL executed on MySQL 8.4",
+      "no real production data",
+      "no independent stage log retained",
+      "no provider parity rerun"
+    ]
+  },
+  "churn": {
+    "app": "ilqrnzgdjpgtyvi3yyzmw8gp",
+    "deployment": "9md6w99wut9puylwbmxhro1y",
+    "status": "finished",
+    "finishedAt": "2026-12-13T06:37:00Z",
+    "markers": [
+      "✔ installed native reconnect churn releases query listeners and terminal owners (860.390616ms)",
+      "ℹ tests 1",
+      "ℹ suites 0",
+      "ℹ pass 1",
+      "ℹ fail 0",
+      "ℹ cancelled 0",
+      "ℹ skipped 0",
+      "ℹ todo 0",
+      "ℹ duration_ms 1125.236464",
+      "NATIVE_CHURN_EXIT=0"
+    ],
+    "cycles": 25,
+    "terminalCycles": 25,
+    "finalSample": {
+      "rss": 112472064,
+      "heapUsed": 18562848,
+      "external": 13105999
+    },
+    "fullSampleAvailable": false,
+    "limits": [
+      "synthetic transport",
+      "no real handshake/account",
+      "no RC14 comparison",
+      "no peak memory or throughput"
+    ]
+  },
+  "releaseApproved": false
+}
