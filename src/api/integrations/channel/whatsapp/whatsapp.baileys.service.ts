@@ -141,7 +141,16 @@ import {
 import { selectGroupHistoryRows, validateHistorySelection } from '@utils/group-history-selection';
 import { httpContentType } from '@utils/http-content-type';
 import { inboundEventReplayKey, inboundReplayKey, RecentInboundReplayGuard } from '@utils/inbound-replay-guard';
-import { canonicalMediaParent, isLinkedMedia, normalizeLinkedMedia, validateLinkedMedia } from '@utils/linked-media';
+import {
+  canonicalMediaParent,
+  hasLegacyImagePoll,
+  hasLegacyLinkedMedia,
+  isLinkedMedia,
+  legacyImagePollContent,
+  legacyLinkedMediaContent,
+  normalizeLinkedMedia,
+  validateLinkedMedia,
+} from '@utils/linked-media';
 import {
   claimLinkedMediaPart,
   LinkedMediaClaim,
@@ -3333,7 +3342,12 @@ export class BaileysStartupService extends ChannelStartupService {
     }
   }
 
-  private async sendRawBaileysMessageWithSafety(sender: string, message: AnyMessageContent, options?: any) {
+  private async sendRawBaileysMessageWithSafety(
+    sender: string,
+    message: AnyMessageContent,
+    options?: any,
+    legacyRequest?: { settingsTemplateId?: string; delay?: number },
+  ) {
     if (typeof sender !== 'string' || sender.length === 0) throw new BadRequestException('A recipient JID is required');
     const recipient = sender.toLowerCase();
     validateStatusOptions(
@@ -3412,11 +3426,16 @@ export class BaileysStartupService extends ChannelStartupService {
         channelMutation = true;
       }
     }
+    const templateSettings = await this.settingsTemplates.resolve(
+      this.instanceId,
+      recipient,
+      legacyRequest?.settingsTemplateId,
+    );
     const safety = await this.outboundSafety.begin(
       this.instanceId,
       recipient,
       message,
-      this.localSettings.automationSafety,
+      templateSettings?.automationSafety ?? this.localSettings.automationSafety,
     );
     if (safety.allowed === false) {
       throw new TooManyRequestsException({
@@ -3430,9 +3449,10 @@ export class BaileysStartupService extends ChannelStartupService {
     let claim: LinkedMediaClaim | undefined;
     const ledger = part ? linkedMediaLedger(this.prismaRepository) : undefined;
     try {
+      const pacingDelay = Math.max(safety.delayMs, legacyRequest?.delay ?? 0);
       if (newsletter || groupStatus || recipient === 'status@broadcast') {
-        if (safety.delayMs > 0) await delay(safety.delayMs);
-      } else await this.applyOutboundPresence(recipient, safety.delayMs, safety.presence);
+        if (pacingDelay > 0) await delay(pacingDelay);
+      } else await this.applyOutboundPresence(recipient, pacingDelay, safety.presence);
       if (part && ledger) claim = await claimLinkedMediaPart(ledger, part);
       const result = await this.sendBaileysMessage(
         recipient,
@@ -3454,12 +3474,14 @@ export class BaileysStartupService extends ChannelStartupService {
       } catch (auditError) {
         this.logger.warn(['Could not update raw Baileys delivery audit', auditError?.message]);
       }
+      let legacyProjection: any;
       if (
         (linked || groupStatus || recipient === 'status@broadcast' || (newsletter && !channelMutation)) &&
         result?.key?.id
       ) {
         try {
           const raw = this.prepareMessage(result);
+          legacyProjection = raw;
           if (groupStatus) raw.statusKind = 'group';
           if (this.configService.get<Database>('DATABASE').SAVE_DATA.NEW_MESSAGE) {
             try {
@@ -3477,7 +3499,7 @@ export class BaileysStartupService extends ChannelStartupService {
           );
         }
       }
-      return result;
+      return legacyRequest ? (legacyProjection ?? result) : result;
     } catch (error) {
       // A channel publication waits for the real ACK. A timeout or lost
       // connection can follow a successful wire dispatch; never replay it.
@@ -3728,6 +3750,15 @@ export class BaileysStartupService extends ChannelStartupService {
   }
 
   public async pollMessage(data: SendPollDto) {
+    if (hasLegacyImagePoll(data)) {
+      let content: AnyMessageContent;
+      try {
+        content = legacyImagePollContent(data) as AnyMessageContent;
+      } catch (error) {
+        throw new BadRequestException(error.message);
+      }
+      return this.sendLegacyLinkedPublication(data, content);
+    }
     return await this.sendMessageWithTyping(
       data.number,
       { poll: { name: data.name, selectableCount: data.selectableCount, values: data.values } },
@@ -4096,7 +4127,32 @@ export class BaileysStartupService extends ChannelStartupService {
     return result;
   }
 
+  private async sendLegacyLinkedPublication(data: SendMediaDto | SendPollDto, content: AnyMessageContent) {
+    // Associations are exact archived identities, not new phone-number lookups.
+    if (!/^\d+(?:-\d+)?@(g\.us|lid|s\.whatsapp\.net)$/.test(data.number))
+      throw new BadRequestException('Linked media requires a full canonical recipient JID');
+    if (data.quoted || data.mentionsEveryOne || (data as any).everyOne || data.mentioned?.length)
+      throw new BadRequestException('Quotes and mentions are not supported on experimental linked publications');
+    if (data.delay !== undefined && (!Number.isSafeInteger(data.delay) || data.delay < 0))
+      throw new BadRequestException('Invalid linked publication delay');
+    return this.sendRawBaileysMessageWithSafety(
+      data.number,
+      content,
+      { ...(data.messageId !== undefined ? { messageId: data.messageId } : {}) },
+      { settingsTemplateId: data.settingsTemplateId, delay: data.delay },
+    );
+  }
+
   public async mediaMessage(data: SendMediaDto, file?: any, isIntegration = false) {
+    if (hasLegacyLinkedMedia(data)) {
+      let content: AnyMessageContent;
+      try {
+        content = legacyLinkedMediaContent(data, file) as AnyMessageContent;
+      } catch (error) {
+        throw new BadRequestException(error.message);
+      }
+      return this.sendLegacyLinkedPublication(data, content);
+    }
     const mediaData: SendMediaDto = { ...data };
 
     if (file) mediaData.media = file.buffer.toString('base64');

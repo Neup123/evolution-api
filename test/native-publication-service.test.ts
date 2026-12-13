@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createHash } from 'node:crypto';
 import { isJidNewsletter, jidNormalizedUser } from 'baileys';
-import { validateStatusOptions } from '../src/utils/baileys-status';
-import { canonicalMediaParent, isLinkedMedia, normalizeLinkedMedia, validateLinkedMedia } from '../src/utils/linked-media';
+import { canonicalGroupStatusTarget, validateStatusOptions } from '../src/utils/baileys-status';
+import { canonicalMediaParent, hasLegacyImagePoll, hasLegacyLinkedMedia, isLinkedMedia, legacyImagePollContent, legacyLinkedMediaContent, normalizeLinkedMedia, validateLinkedMedia } from '../src/utils/linked-media';
 import { canonicalNewsletterKey, newsletterMutationKey, validateNewsletterPublication } from '../src/utils/newsletter-send';
 import { DeliveryUnknownError } from '../src/utils/native-send-gate';
 import { claimLinkedMediaPart, linkedMediaParentPart, linkedMediaPart } from '../src/utils/linked-media-ledger';
@@ -12,9 +12,9 @@ import { fixtureClass } from './helpers/production-method-fixture';
 
 function fixture() {
   const env = { EVOLUTION_NATIVE_STATUS: 'true', EVOLUTION_NATIVE_LINKED_MEDIA: 'true', EVOLUTION_NATIVE_NEWSLETTER: 'true' };
-  const Fixture = fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts', 'BaileysStartupService', ['sendRawBaileysMessageWithSafety'], {
+  const Fixture = fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts', 'BaileysStartupService', ['sendRawBaileysMessageWithSafety','sendLegacyLinkedPublication','mediaMessage','pollMessage'], {
     process: { env }, BAILEYS_VERSION: '7.2.1', TARGET_NATIVE_BAILEYS_VERSION: '7.2.1', BadRequestException: Error, TooManyRequestsException: Error,
-    validateStatusOptions, canonicalMediaParent, isLinkedMedia, normalizeLinkedMedia, validateLinkedMedia, canonicalNewsletterKey,
+    canonicalGroupStatusTarget, validateStatusOptions, canonicalMediaParent, hasLegacyImagePoll, hasLegacyLinkedMedia, isLinkedMedia, legacyImagePollContent, legacyLinkedMediaContent, normalizeLinkedMedia, validateLinkedMedia, canonicalNewsletterKey,
     newsletterMutationKey, validateNewsletterPublication, isJidNewsletter, jidNormalizedUser,
     claimLinkedMediaPart, linkedMediaParentPart, linkedMediaPart, linkedMediaLedger,
     DeliveryUnknownError, delay: async () => {}, Events: { SEND_MESSAGE: 'SEND_MESSAGE' },
@@ -25,7 +25,7 @@ function fixture() {
   const result = { key: { id: 'accepted', remoteJid: '1@newsletter', fromMe: true } };
   const state = { archive: true, role: 'ADMIN', row: null as any, sendError: null as Error | null, webhookFailure: false, projectionFailure: false };
   const service = Object.assign(new Fixture(), {
-    instanceId: 'fixture', localSettings: {},
+    instanceId: 'fixture', localSettings: {}, settingsTemplates: { resolve: async () => undefined },
     client: { user: { id: '123@s.whatsapp.net' }, newsletterMetadata: async (_kind: string, id: string) => ({ id, viewer_metadata: { role: state.role } }) },
     configService: { get: () => ({ SAVE_DATA: { NEW_MESSAGE: state.archive } }) },
     prismaRepository: { message: { findUnique: async ({ where }: any) => {
@@ -220,4 +220,23 @@ test('album and image poll parent require stable ID and never redispatch across 
     await assert.rejects(f.service.sendRawBaileysMessageWithSafety('2@lid',parent,options),/already dispatched|outcome unknown/);
     assert.equal(f.sent.length,1);
   }
+});
+
+test('legacy image poll and album use the same durable native gate and request policy', async () => {
+  const f = fixture();
+  const template = { enabled: true };
+  const resolved: any[] = [];
+  f.service.settingsTemplates.resolve = async (...args: any[]) => { resolved.push(args); return { automationSafety: template }; };
+  f.service.outboundSafety.begin = async (_id: string, _jid: string, _msg: any, policy: any) => {
+    assert.equal(policy, template); f.calls.push('begin'); return {allowed:true,auditId:'fixture',delayMs:0};
+  };
+  await f.service.mediaMessage({ number:'1@lid', album:{expectedImageCount:2}, messageId:'album-a', settingsTemplateId:'template' });
+  assert.deepEqual(resolved[0],['fixture','1@lid','template']);
+  const digest = Buffer.alloc(32,7).toString('base64');
+  await f.service.pollMessage({ number:'1@lid', name:'Poll', values:['A','B'], selectableCount:1,
+    contentType:'IMAGE', optionImageHashes:[digest,digest], messageId:'poll-a', settingsTemplateId:'template' });
+  assert.equal((f.sent[1] as any).msg.poll.optionImageHashes[0].length,32);
+  assert.equal(f.claims.length,2);
+  await assert.rejects(f.service.mediaMessage({number:'1@lid',album:{expectedImageCount:2},messageId:'album-a'}),/already dispatched/);
+  assert.equal(f.sent.length,2);
 });

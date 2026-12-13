@@ -1,3 +1,4 @@
+import { hasLegacyLinkedMedia } from '../src/utils/linked-media';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { NativeSendGate, DeliveryUnknownError, MediaPreparationTimeoutError, SendBusyError, DELIVERY_UNKNOWN, isGatedApiTransport, queryFailureCode } from '../src/utils/native-send-gate';
@@ -112,7 +113,7 @@ function outgoingFixture() {
   const Fixture = fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts','BaileysStartupService',[
     'nativeSendGate','mediaPreparationGate','sendDeadlineMs','instanceMinimumGapMs','runNativeTransport','sendBaileysMessage',
     'prepareMediaMessage','prepareMediaMessageInternal','mediaMessage','mediaSticker','sendMessageWithTyping','sendMessage','buttonMessage','listMessage',
-  ], {
+  ], { hasLegacyLinkedMedia,
     process:{env}, BAILEYS_VERSION:'7.2.1', TARGET_NATIVE_BAILEYS_VERSION:'7.2.1', NativeSendGate, MediaPreparationTimeoutError, DeliveryUnknownError, SendBusyError, DELIVERY_UNKNOWN,
     BadRequestException:ApiError, TooManyRequestsException:ApiError, InternalServerErrorException:ApiError,
     normalizeVideoGifOptions, nativeMediaIdleTimeout, isURL, mimeTypes, generateWAMessageFromContent, isJidGroup,
