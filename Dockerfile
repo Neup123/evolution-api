@@ -20,6 +20,9 @@ COPY ./prisma ./prisma
 COPY ./manager ./manager
 COPY ./.env.example ./.env
 COPY ./runWithProvider.js ./
+COPY ./scripts/deploy-database.mjs ./scripts/deploy-database.mjs
+COPY ./scripts/prepare-mysql-migration-tree.mjs ./scripts/prepare-mysql-migration-tree.mjs
+COPY ./scripts/check-mysql-migration-history.mjs ./scripts/check-mysql-migration-history.mjs
 
 COPY ./Docker ./Docker
 
@@ -59,6 +62,9 @@ COPY --from=builder /evolution/docs ./docs
 COPY --from=builder /evolution/.env ./.env
 COPY --from=builder /evolution/Docker ./Docker
 COPY --from=builder /evolution/runWithProvider.js ./runWithProvider.js
+COPY --from=builder /evolution/scripts/deploy-database.mjs ./scripts/deploy-database.mjs
+COPY --from=builder /evolution/scripts/prepare-mysql-migration-tree.mjs ./scripts/prepare-mysql-migration-tree.mjs
+COPY --from=builder /evolution/scripts/check-mysql-migration-history.mjs ./scripts/check-mysql-migration-history.mjs
 COPY --from=builder /evolution/tsup.config.ts ./tsup.config.ts
 
 ENV DOCKER_ENV=true
