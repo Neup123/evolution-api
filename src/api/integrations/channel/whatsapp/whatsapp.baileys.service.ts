@@ -119,7 +119,7 @@ import { Instance } from '@prisma/client';
 import { contactDelta, scopedGroupCacheKey } from '@utils/app-state-cache-delta';
 import { boundedMediaRead, coalesceArchivedReupload, hydrateMediaBytes } from '@utils/archive-media-recovery';
 import { retryCacheOptions, retryCounterCacheOptions } from '@utils/baileys-retry-cache';
-import { statusKind, statusReadEnabled, validateStatusOptions } from '@utils/baileys-status';
+import { canonicalGroupStatusTarget, statusKind, statusReadEnabled, validateStatusOptions } from '@utils/baileys-status';
 import { boundedRead } from '@utils/bounded-read';
 import { CallOfferDeduplicator, callReplyRecipient } from '@utils/call-event-context';
 import { createJid } from '@utils/createJid';
@@ -3283,6 +3283,20 @@ export class BaileysStartupService extends ChannelStartupService {
       options,
       process.env.EVOLUTION_NATIVE_STATUS === 'true' && BAILEYS_VERSION === TARGET_NATIVE_BAILEYS_VERSION,
     );
+    const groupStatus = options?.groupStatus === true;
+    if (groupStatus) {
+      const raw = message as any;
+      const canonical = async (key: MessageKeyLike) => {
+        if (!key?.id || typeof key.fromMe !== 'boolean') throw new BadRequestException('Original group status key required');
+        const row = await this.prismaRepository.message.findUnique({
+          where: { instanceId_waMessageId: { instanceId: this.instanceId, waMessageId: key.id } },
+        });
+        return canonicalGroupStatusTarget(row, this.instanceId, recipient, key);
+      };
+      if (raw.delete) message = { ...raw, delete: await canonical(raw.delete) };
+      if (raw.react?.key) message = { ...raw, react: { ...raw.react, key: await canonical(raw.react.key) } };
+      if (options?.quoted?.key) options = { ...options, quoted: { ...options.quoted, key: await canonical(options.quoted.key) } };
+    }
     const linked = isLinkedMedia(message);
     const newsletter = isJidNewsletter(recipient);
     let channelMutation = false;
@@ -3344,7 +3358,7 @@ export class BaileysStartupService extends ChannelStartupService {
     let claim: LinkedMediaClaim | undefined;
     const ledger = part ? linkedMediaLedger(this.prismaRepository) : undefined;
     try {
-      if (newsletter) {
+      if (newsletter || groupStatus) {
         if (safety.delayMs > 0) await delay(safety.delayMs);
       } else await this.applyOutboundPresence(recipient, safety.delayMs, safety.presence);
       if (part && ledger) claim = await claimLinkedMediaPart(ledger, part);
@@ -3367,7 +3381,7 @@ export class BaileysStartupService extends ChannelStartupService {
       } catch (auditError) {
         this.logger.warn(['Could not update raw Baileys delivery audit', auditError?.message]);
       }
-      if ((linked || (newsletter && !channelMutation)) && result?.key?.id) {
+      if ((linked || groupStatus || (newsletter && !channelMutation)) && result?.key?.id) {
         try {
           const raw = this.prepareMessage(result);
           if (this.configService.get<Database>('DATABASE').SAVE_DATA.NEW_MESSAGE) {

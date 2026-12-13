@@ -11,7 +11,7 @@ export function statusReadEnabled(message: any, settings: { readMessages?: boole
   return statusKind(message) ? settings.readStatus === true : settings.readMessages === true;
 }
 export function validateStatusOptions(jid: string, message: any, options: any, enabled: boolean) {
-  if (!options?.groupStatus && options?.statusMentions === undefined) return;
+  if (options?.groupStatus === undefined && options?.statusMentions === undefined) return;
   if (!enabled) throw new Error('Experimental native status operations are disabled');
   if (options.groupStatus !== undefined && options.groupStatus !== true) throw new Error('groupStatus must be true');
   if (options.groupStatus && !/^\d+(?:-\d+)?@g\.us$/.test(jid)) throw new Error('Group status requires a group JID');
@@ -31,4 +31,20 @@ export function validateStatusOptions(jid: string, message: any, options: any, e
   for (const key of [message?.delete, message?.react?.key, options?.quoted?.key]) {
     if (key && key.remoteJid !== jid) throw new Error('Status target must belong to the destination');
   }
+}
+
+/** An explicit group-status operation may not mutate an ordinary group message. */
+export function canonicalGroupStatusTarget(row: any, instanceId: string, jid: string, requested: any) {
+  if (
+    !row ||
+    row.instanceId !== instanceId ||
+    row.key?.id !== requested?.id ||
+    row.key?.remoteJid !== jid ||
+    row.key?.fromMe !== requested?.fromMe ||
+    statusKind(row) !== 'group'
+  )
+    throw new Error('An archived group status with the original identity is required');
+  if (requested.participant && ![row.key.participant, row.key.participantAlt].includes(requested.participant))
+    throw new Error('Group status participant identity mismatch');
+  return row.key;
 }
