@@ -30,7 +30,7 @@
     "audit:runtime-openapi": "node scripts/generate-runtime-openapi.mjs --check && node scripts/audit-runtime-openapi.mjs",
     "audit:chat-docs": "node scripts/audit-chat-openapi.mjs",
     "audit:live-reads": "node scripts/audit-live-read-methods.mjs",
-    "postinstall": "node scripts/patch-libsignal-logging.mjs && node scripts/patch-baileys-stable-pairing.mjs && node scripts/patch-minio-query-decoder.mjs",
+    "postinstall": "node scripts/patch-libsignal-logging.mjs && node scripts/patch-baileys-stable-pairing.mjs && node scripts/patch-minio-query-decoder.mjs && node scripts/patch-minio-notification-parser.mjs",
     "commit": "cz",
     "commitlint": "commitlint --edit",
     "db:generate": "node runWithProvider.js \"npx prisma generate --schema ./prisma/DATABASE_PROVIDER-schema.prisma\"",
@@ -184,7 +184,8 @@
       "fast-xml-parser": "5.12.1"
     },
     "minio": {
-      "fast-xml-parser": "5.12.1"
+      "fast-xml-parser": "5.12.1",
+      "stream-json": "3.9.0"
     },
     "proxy-addr": "2.0.8",
     "engine.io-client": {
@@ -203,7 +204,8 @@
     "@prisma/config": {
       "deepmerge-ts": "8.0.0",
       "effect": "3.22.1"
-    }
+    },
+    "css-what": "8.1.0"
   },
   "optionalDependencies": {
     "baileys-voip": "0.1.1",
