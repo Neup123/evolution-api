@@ -116,7 +116,7 @@ test('native channel supported modes and subscriber option pass through safety w
       return send(jid, value);
     };
     await f.service.sendRawBaileysMessageWithSafety('1@newsletter', msg, options);
-    assert.deepEqual(forwarded, options);
+    assert.deepEqual(forwarded, { ...options, awaitServerAck: true });
     assert.deepEqual(f.calls, ['begin', 'send', 'sent', 'archive', 'webhook']);
     assert.deepEqual((f.sent[0] as any).msg, msg);
   }
@@ -157,4 +157,11 @@ test('album and image poll children require original acknowledged parents; uncer
     assert.equal(f.sent.length, 1);
     assert.deepEqual((f.sent[0] as any).msg.association.parent, key);
   }
+});
+
+test('native channel acknowledgement timeout is uncertain and cannot be retried automatically', async () => {
+  const f = fixture();
+  f.state.sendError = Object.assign(new Error('ACK timeout'), { output: { statusCode: 408 } });
+  await assert.rejects(f.service.sendRawBaileysMessageWithSafety('1@newsletter', { text: 'fixture' }), DeliveryUnknownError);
+  assert.deepEqual(f.calls, ['begin', 'send', 'uncertain']);
 });
