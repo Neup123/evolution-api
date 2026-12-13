@@ -645,3 +645,35 @@ test('installed prekey retry after socket replacement reuses persisted unacknowl
     assert.equal(next.sock.authState.creds.firstUnuploadedPreKeyId,5);
   }finally{await next.sock.end(undefined);}
 });
+
+
+test('installed offline catch-up interrupted mid-page starts a fresh sequence on reconnect',async()=>{
+  const f=setup(false);
+  try{
+    const first=f.sock.connect();const firstClosed=assert.rejects(first);
+    await sleep(10);
+    await f.receive([preview(250)]);
+    assert.equal(await f.batchRequests(),1);
+    await f.receive(stanzas(0,100));
+    assert.equal(await f.batchRequests(),2);
+    await f.receive(stanzas(100,20),0);
+    await f.sock.disconnect();
+    await firstClosed;
+    await sleep(OFFLINE_BATCH_DEBOUNCE_MS+100);
+    assert.equal(await f.batchRequests(),2);
+    assert.equal(f.updates.filter(x=>x.receivedPendingNotifications===true).length,0);
+    f.ws.sent.length=0;
+    const second=f.sock.connect();const secondClosed=assert.rejects(second);
+    await sleep(10);
+    assert.equal(f.ws.connects,2);
+    await f.receive([preview(150)]);
+    assert.equal(await f.batchRequests(),1);
+    await f.receive(stanzas(100,100));
+    assert.equal(await f.batchRequests(),2);
+    await f.receive([...stanzas(200,50),end(150)]);
+    assert.equal(f.updates.filter(x=>x.receivedPendingNotifications===true).length,1);
+    await f.receive(stanzas(250,10));
+    assert.equal(await f.batchRequests(),2);
+    await f.sock.destroy();await secondClosed;
+  }finally{await f.sock.destroy();}
+});
