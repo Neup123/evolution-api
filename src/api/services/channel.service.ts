@@ -210,7 +210,11 @@ export class ChannelStartupService {
     // Prisma preserves omitted update fields; the runtime must use the persisted row too.
     this.applyPersistedSettings(persisted);
 
-    if (data.wavoipToken !== undefined && this.localSettings.wavoipToken && this.localSettings.wavoipToken !== previousVoipToken) {
+    if (
+      data.wavoipToken !== undefined &&
+      this.localSettings.wavoipToken &&
+      this.localSettings.wavoipToken !== previousVoipToken
+    ) {
       this.client.ws.close();
       this.client.ws.connect();
     }
