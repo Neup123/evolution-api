@@ -6458,7 +6458,11 @@
           "type": "string"
         },
         "limit": {
-          "type": "number"
+          "type": "integer",
+          "minimum": 1
+        },
+        "cursor": {
+          "type": "string"
         }
       }
     },
@@ -6745,7 +6749,11 @@
                   "type": "string"
                 },
                 "limit": {
-                  "type": "number"
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "cursor": {
+                  "type": "string"
                 }
               }
             }
@@ -6758,7 +6766,11 @@
                   "type": "string"
                 },
                 "limit": {
-                  "type": "number"
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "cursor": {
+                  "type": "string"
                 }
               }
             }
@@ -6781,7 +6793,8 @@
           "type": "string"
         },
         "limit": {
-          "type": "number"
+          "type": "integer",
+          "minimum": 1
         }
       }
     },
@@ -7068,7 +7081,8 @@
                   "type": "string"
                 },
                 "limit": {
-                  "type": "number"
+                  "type": "integer",
+                  "minimum": 1
                 }
               }
             }
@@ -7081,7 +7095,8 @@
                   "type": "string"
                 },
                 "limit": {
-                  "type": "number"
+                  "type": "integer",
+                  "minimum": 1
                 }
               }
             }

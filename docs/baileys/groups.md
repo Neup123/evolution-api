@@ -477,14 +477,6 @@ Response `result` structure:
   "items": {
     "type": "object",
     "properties": {
-      "status": {
-        "type": "string",
-        "description": "WhatsApp operation, delivery, membership, catalog, or account state for this record."
-      },
-      "jid": {
-        "type": "string",
-        "description": "Full WhatsApp address including its @s.whatsapp.net, @lid, @g.us, or @newsletter suffix."
-      },
       "content": {
         "type": "object",
         "properties": {
@@ -525,17 +517,29 @@ Response `result` structure:
         ],
         "additionalProperties": false,
         "description": "BinaryNode"
+      },
+      "phoneNumber": {
+        "type": "string",
+        "description": "Full PN JID ending in @s.whatsapp.net, despite the historical field name."
+      },
+      "status": {
+        "type": "string",
+        "description": "WhatsApp operation, delivery, membership, catalog, or account state for this record."
+      },
+      "jid": {
+        "type": "string",
+        "description": "Full WhatsApp address including its @s.whatsapp.net, @lid, @g.us, or @newsletter suffix."
       }
     },
     "required": [
+      "content",
       "status",
-      "jid",
-      "content"
+      "jid"
     ],
     "additionalProperties": false,
-    "description": "{ status: string; jid: string; content: BinaryNode; }"
+    "description": "{ content: BinaryNode; phoneNumber?: string; status: string; jid: string; }"
   },
-  "description": "{ status: string; jid: string; content: BinaryNode; }[]"
+  "description": "{ content: BinaryNode; phoneNumber?: string; status: string; jid: string; }[]"
 }
 ```
 

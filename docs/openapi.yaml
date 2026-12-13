@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Evolution API – Baileys 7
-  version: 5.5.2-baileys-7.2.0
+  version: 5.5.2-baileys-7.2.1
   description: Typed, grouped HTTP routes for the Baileys WASocket API. Named request fields are generated from the installed Baileys TypeScript declarations. Before using Try it out, click Authorize and enter the Evolution API global API key; Swagger sends it in the apikey header.
 servers:
   - url: /
@@ -6530,12 +6530,6 @@ paths:
                     items:
                       type: object
                       properties:
-                        status:
-                          type: string
-                          description: WhatsApp operation, delivery, membership, catalog, or account state for this record.
-                        jid:
-                          type: string
-                          description: Full WhatsApp address including its @s.whatsapp.net, @lid, @g.us, or @newsletter suffix.
                         content:
                           type: object
                           properties:
@@ -6563,13 +6557,22 @@ paths:
                             - attrs
                           additionalProperties: false
                           description: BinaryNode
+                        phoneNumber:
+                          type: string
+                          description: Full PN JID ending in @s.whatsapp.net, despite the historical field name.
+                        status:
+                          type: string
+                          description: WhatsApp operation, delivery, membership, catalog, or account state for this record.
+                        jid:
+                          type: string
+                          description: Full WhatsApp address including its @s.whatsapp.net, @lid, @g.us, or @newsletter suffix.
                       required:
+                        - content
                         - status
                         - jid
-                        - content
                       additionalProperties: false
-                      description: "{ status: string; jid: string; content: BinaryNode; }"
-                    description: "{ status: string; jid: string; content: BinaryNode; }[]"
+                      description: "{ content: BinaryNode; phoneNumber?: string; status: string; jid: string; }"
+                    description: "{ content: BinaryNode; phoneNumber?: string; status: string; jid: string; }[]"
                   diagnostics:
                     type: object
                     description: Non-fatal explanation attached when an otherwise successful result is ambiguous.

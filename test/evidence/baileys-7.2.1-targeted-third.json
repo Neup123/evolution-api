@@ -1,0 +1,57 @@
+{
+  "date": "2026-12-13",
+  "testedCommit": "c12326abf3236f5fe928babbcc18bc81a3e501f6",
+  "lockSha256": "dce05e2ca5f634d9b55d5840d8bdb8f0164d433c1dfc37393f5bc0abc080b308",
+  "deployment": "qfcrnuzsxkgcblxv018floao",
+  "environment": "isolated Node 24 bookworm Coolify application, no real account",
+  "steps": {
+    "native": {
+      "exit": 0,
+      "tests": 50,
+      "pass": 50,
+      "fail": 0,
+      "skipped": 0
+    },
+    "selectedService": {
+      "exit": 0,
+      "tests": 49,
+      "pass": 49,
+      "fail": 0,
+      "skipped": 0
+    },
+    "postgresqlPrismaGenerate": {
+      "exit": 0
+    },
+    "typecheck": {
+      "exit": 0
+    },
+    "lint": {
+      "exit": 0
+    },
+    "offlineContractRepeatability": {
+      "exit": 0,
+      "fingerprint": "facf901c97168279b7c47da79b7e0da8de96913a3f12b03db3eacf1f777f151b",
+      "runtimeOperations": 206,
+      "validatorOperations": 124,
+      "chatOperations": 23,
+      "generatedBlobs": {
+        "docs/asyncapi.yaml": "d97ec48ca9b0b4401ba36db6f33f069ee0c23561",
+        "docs/baileys/contract-version.json": "63a6ccdd6d96e614d7b588eea2eed438d5dcfce3",
+        "docs/baileys/groups.md": "9dd4e490a90b95874e0e7a41b526560e5bbe4bd6",
+        "docs/openapi.yaml": "5f91ffec2b1edb351323cec12bd988ee712b7435",
+        "docs/runtime-routes.json": "25ddee635fde63a7ad366f62e9816bfebaafa40f",
+        "src/api/integrations/channel/whatsapp/baileys.generated.ts": "bf7d755ed09390f09ac11be4235cd7639b73dfae"
+      },
+      "exactBlobVerification": true
+    }
+  },
+  "exclusions": [
+    "full provider parity",
+    "live-read",
+    "real account",
+    "n8n compatibility",
+    "Alpine artifact",
+    "production release",
+    "additional test files introduced after tested commit"
+  ]
+}
