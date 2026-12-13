@@ -40,3 +40,7 @@ cannot create duplicate reviews. Inspect Coolify scheduled-task execution
 status and redacted logs after manual execution; disable the task to pause.
 A synthetic reporting test does not prove live write permission. Do not create
 a fake upstream issue simply to exercise permissions.
+
+### Coolify manual verification
+
+At `d7142bc2`, two manual scheduled-task executions succeeded (8/8 tests each). First run reported Baileys 7.2.1 and protococktail 3.1058448691.0; actual review issues #118/#119 were created through the authorized GitHub connector, with the same leading deduplication marker. The second manual run found no remaining candidates. No token was copied to the test container. The scheduled task was disabled and temporary resources are not an ongoing reporting service. The actual issue writer credential for a persistent Coolify task remains an operator prerequisite.

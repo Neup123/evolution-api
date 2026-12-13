@@ -1,0 +1,71 @@
+{
+  "lockSha256": "6bd4c8aa33dfd586f1a3b40b35d32ba6c648989786c2935f71f65e3ff6985f93",
+  "hybrid": {
+    "source": "6fef7733135636003a78867e70f1d6c9c22d576f",
+    "deployment": "ocfhq5mk58f2iwbqg6bdhkfl",
+    "markers": [
+      "PRISMA_NATIVE_SECRET_OK file own-poll concurrent flush restart expiry revoke clear logout direction tenant isolation",
+      "PRISMA_NATIVE_SECRET_OK hybrid own-poll concurrent flush restart expiry revoke clear logout direction tenant isolation",
+      "NATIVE_SECRET_RETENTION_OK restart expiry status delete-for-me revoke range clear cross-instance",
+      "REDIS_AUTH_FIXTURE_PASS {\"legacyDoubleEncoding\":true,\"prekeys\":812,\"restart\":true,\"separateInstances\":true,\"retention\":true,\"corruptCredsRejected\":true,\"elapsed\":{\"prekeysWriteMs\":16.91,\"prekeysReadMs\":12.41}}",
+      "HYBRID_AUTH_GATE_OK",
+      "HYBRID_RUNNER_PASS"
+    ],
+    "typecheck": true,
+    "lint": true,
+    "cleanTree": true
+  },
+  "remote": {
+    "source": "79a32e94149ef5c6a01fc1757ddcc3e699db7adc",
+    "tests": [
+      "✔ IDs preserve upstream escapes and reject traversal or unrelated categories (1.535165ms)",
+      "✔ file-backed secret records survive restart, enumerate and delete within one instance (14.026959ms)",
+      "✔ strict hash failures propagate safely and scan only requested prefix (0.971424ms)",
+      "✔ remote provider index is durable across restart and ordered around failures (1.489601ms)",
+      "✔ native secret retention and strict logout through actual HTTP auth adapter (315.914113ms)",
+      "✔ QR expiry is local-only, leaves registered sessions untouched, and clears stale QR (127.399254ms)",
+      "✔ native explicit logout cleans auth only after the remote operation and local disposal (78.620127ms)",
+      "✔ failed remote logout preserves auth and releases the operation fence (61.191221ms)",
+      "✔ failed auth cleanup or close persistence stays fenced and retry never repeats remote logout (92.80702ms)",
+      "✔ terminal removal stops the socket and refuses later logout without touching credentials (39.251321ms)",
+      "✔ monitor waits for native retirement and both cleanup phases; failure retains instance for retry (9.543108ms)"
+    ],
+    "marker": "REMOTE_AUTH_GATE_OK",
+    "backend": "actual production HTTP adapter with synthetic local HTTP server"
+  },
+  "watch": {
+    "source": "d7142bc297ee654b46ffdf74b7ad634209a0acd1",
+    "executions": [
+      {
+        "uuid": "ob4ofctmvtxfbn8r552xqimq",
+        "status": "success",
+        "markers": [
+          "ℹ pass 8",
+          "Upstream release review complete",
+          "COOLIFY_WATCH_MANUAL_PASS"
+        ]
+      },
+      {
+        "uuid": "izvjs1mko8y5pcfqxxt8yg7c",
+        "status": "success",
+        "markers": [
+          "ℹ pass 8",
+          "DRY RUN: Upstream stable baileys 7.2.1 - review for adoption",
+          "DRY RUN: Upstream stable protococktail 3.1058448691.0 - review for adoption",
+          "Upstream release review complete",
+          "COOLIFY_WATCH_MANUAL_PASS"
+        ]
+      }
+    ],
+    "createdViaConnector": [
+      118,
+      119
+    ],
+    "scheduledReportingEnabled": false
+  },
+  "limitations": [
+    "No real WhatsApp account, real external file-provider or production credentials",
+    "Coolify manual dispatch and actual connector writes verified, not container token-based recurring write permission",
+    "No dependency upgrade or release approval"
+  ]
+}
