@@ -99,3 +99,62 @@ test('post-acceptance webhook or projection failure cannot turn into send failur
     assert.ok(!f.calls.includes('failed') && !f.calls.includes('uncertain'));
   }
 });
+
+test('native channel supported modes and subscriber option pass through safety without ordinary chat presence', async () => {
+  for (const msg of [
+    { text: 'fixture' }, { image: Buffer.from('fixture') }, { video: Buffer.from('fixture') },
+    { audio: Buffer.from('fixture'), ptt: true }, { document: Buffer.from('fixture'), mimetype: 'application/pdf' },
+    { sticker: Buffer.from('fixture') }, { poll: { name: 'Question', values: ['A', 'B'] } },
+  ]) {
+    const f = fixture();
+    f.service.applyOutboundPresence = async () => { throw Error('ordinary chat presence is forbidden for channel'); };
+    const options = { newsletterSubscriberOnly: true };
+    let forwarded: unknown;
+    const send = f.service.sendBaileysMessage;
+    f.service.sendBaileysMessage = async (jid: string, value: unknown, opts: unknown) => {
+      forwarded = opts;
+      return send(jid, value);
+    };
+    await f.service.sendRawBaileysMessageWithSafety('1@newsletter', msg, options);
+    assert.deepEqual(forwarded, options);
+    assert.deepEqual(f.calls, ['begin', 'send', 'sent', 'archive', 'webhook']);
+    assert.deepEqual((f.sent[0] as any).msg, msg);
+  }
+});
+
+test('channel edit failure does not project an original post failure or dispatch twice', async () => {
+  const f = fixture();
+  const key = { id: 'post', fromMe: true, remoteJid: '1@newsletter' };
+  const msg = { text: 'updated', edit: key };
+  f.state.row = { instanceId: 'other', key: { ...key, server_id: '42' }, serverAcceptedAt: new Date() };
+  await assert.rejects(f.service.sendRawBaileysMessageWithSafety('1@newsletter', msg), /server_id/);
+  f.state.row.instanceId = 'fixture';
+  f.state.row.key.remoteJid = '2@newsletter';
+  await assert.rejects(f.service.sendRawBaileysMessageWithSafety('1@newsletter', msg), /server_id/);
+  assert.deepEqual(f.calls, []);
+  f.state.row.key.remoteJid = '1@newsletter';
+  f.state.sendError = Error('rejected mutation');
+  await assert.rejects(f.service.sendRawBaileysMessageWithSafety('1@newsletter', msg), /rejected mutation/);
+  assert.deepEqual(f.calls, ['begin', 'send', 'failed']);
+  assert.deepEqual((f.sent[0] as any).msg.edit, f.state.row.key);
+});
+
+test('album and image poll children require original acknowledged parents; uncertain child does not resend parent', async () => {
+  for (const [type, message, content] of [
+    ['MEDIA_ALBUM', { albumMessage: {} }, { video: Buffer.from('fixture') }],
+    ['MEDIA_POLL', { pollCreationMessageV3: {} }, { image: Buffer.from('fixture') }],
+  ] as const) {
+    const f = fixture();
+    const key = { id: 'parent', fromMe: true, remoteJid: '1@lid' };
+    const msg = { ...content, association: { type, parent: key } };
+    f.state.row = { instanceId: 'fixture', key, message, serverAcceptedAt: null };
+    await assert.rejects(f.service.sendRawBaileysMessageWithSafety('1@lid', msg), /server ACK/);
+    assert.deepEqual(f.calls, []);
+    f.state.row.serverAcceptedAt = new Date();
+    f.state.sendError = new DeliveryUnknownError();
+    await assert.rejects(f.service.sendRawBaileysMessageWithSafety('1@lid', msg), DeliveryUnknownError);
+    assert.deepEqual(f.calls, ['begin', 'send', 'uncertain']);
+    assert.equal(f.sent.length, 1);
+    assert.deepEqual((f.sent[0] as any).msg.association.parent, key);
+  }
+});
