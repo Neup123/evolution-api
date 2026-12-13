@@ -1,0 +1,15 @@
+{
+  "source": "ae55eed629c0980259b845a52fee6819c07b601a",
+  "manager": "cade71c4ec2f3ebdc08a894af029c76f2dba157e",
+  "deployment": "gwgwiz29mpodrj9lr6olvq6d",
+  "status": "finished",
+  "method": "Production Dockerfile commands with checkout-stage COPY adaptation and extra offline test stage; Alpine final base, application startup disabled",
+  "log": "798114a7e2c6bd3c0efcb75f5430e378f4e098ac01114520602a0db5ac96a219  package-lock.json\nFINAL_NATIVE_IMPORTS_OK\n✔ Chatwoot SDK retains JSON request, token header and response contract (47.352405ms)\n✔ Socket.IO actual WebSocket transport retains event and acknowledgement contract (33.883679ms)\nℹ tests 2\nℹ suites 0\nℹ pass 2\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 278.478959\n✔ saving unrelated settings keeps persisted outbound safety in the running instance (1.322671ms)\n✔ same explicit legacy VoIP token does not reconnect (0.192423ms)\n✔ changed explicit nonempty legacy VoIP token retains the existing reconnect behavior (0.186285ms)\n✔ persistence failure does not mutate live settings or reconnect (0.506176ms)\nℹ tests 4\nℹ suites 0\nℹ pass 4\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 722.491856\nFINAL_IMAGE_PROBE_EXIT=0",
+  "limits": [
+    "no actual runtime database/HTTP server startup",
+    "no registry digest or baseline image comparison",
+    "does not certify future lock changes",
+    "no real WhatsApp account"
+  ],
+  "releaseApproved": false
+}
