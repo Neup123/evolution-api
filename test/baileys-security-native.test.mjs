@@ -1,4 +1,4 @@
-// Synthetic regression fixtures against the exact installed Baileys 7.2.0 package.
+// Synthetic regression fixtures against the exact installed Baileys 7.2.1 package.
 // Certificate-chain cases adapted from WhiskeySockets/Baileys v7.2.0
 // packages/baileys/src/__tests__/Utils/noise-certificate.test.ts (MIT).
 import assert from 'node:assert/strict';
@@ -18,7 +18,7 @@ import { Curve } from 'baileys';
 const require = createRequire(import.meta.url);
 const root = dirname(require.resolve('baileys/package.json'));
 const lib = name => pathToFileURL(join(root, 'lib', name)).href;
-assert.equal(require('baileys/package.json').version, '7.2.0');
+assert.equal(require('baileys/package.json').version, '7.2.1');
 const { verifyNoiseCertificateChain } = await import(lib('Utils/noise-handler.js'));
 const { WebSocketClient } = await import(lib('Socket/Client/websocket.js'));
 

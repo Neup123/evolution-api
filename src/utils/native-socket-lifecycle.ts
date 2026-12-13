@@ -1,3 +1,6 @@
+// Experimental features require an explicitly reviewed, exact installed candidate.
+export const TARGET_NATIVE_BAILEYS_VERSION = '7.2.1';
+
 type NativeLifecycle = {
   connect(): Promise<void>;
   destroy(error?: Error): Promise<void>;
@@ -9,8 +12,8 @@ export function nativeLifecycleConfig(
   installedVersion: string,
 ): { autoConnect: false; reconnect: false } | undefined {
   if (flag !== 'true') return undefined;
-  if (installedVersion !== '7.2.0')
-    throw new Error('Native socket lifecycle requires the reviewed Baileys 7.2.0 candidate');
+  if (installedVersion !== TARGET_NATIVE_BAILEYS_VERSION)
+    throw new Error(`Native socket lifecycle requires the pinned Baileys ${TARGET_NATIVE_BAILEYS_VERSION} candidate`);
   return { autoConnect: false, reconnect: false };
 }
 

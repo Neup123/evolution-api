@@ -60,7 +60,7 @@ function fixture() {
     ['checkHistoryControlEnabled', 'historyMembership', 'importSelectedGroupHistory', 'setGroupHistoryPolicy', 'shareSelectedGroupHistory'],
     {
       process: { env: { EVOLUTION_NATIVE_GROUP_HISTORY: 'true', EVOLUTION_NATIVE_GROUP_HISTORY_CONTROL: 'true' } },
-      BAILEYS_VERSION: '7.2.0', BadRequestException: Error, TooManyRequestsException: Error,
+      BAILEYS_VERSION: '7.2.1', TARGET_NATIVE_BAILEYS_VERSION: '7.2.1', BadRequestException: Error, TooManyRequestsException: Error,
       dispatchHistoryOnce, prepareHistoryImport, requireHistoryMembership, validateHistoryImport, validateHistoryPolicy,
       selectGroupHistoryRows, validateHistorySelection, groupHistoryImportLedger: () => ledger,
       hydrateMediaBytes: (value: Uint8Array) => value, proto: { WebMessageInfo: { fromObject: (value: unknown) => value } },

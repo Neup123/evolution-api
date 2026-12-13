@@ -1,3 +1,4 @@
+import { TARGET_NATIVE_BAILEYS_VERSION } from './native-socket-lifecycle';
 import type { OptionalVoiceCalls } from './optional-voip';
 
 export type VoiceSocket = {
@@ -32,9 +33,11 @@ export class OptionalVoiceSocketOwner {
       !policy.enabled ||
       !policy.nativeLifecycle ||
       policy.legacyCallOwner ||
-      policy.installedBaileysVersion !== '7.2.0'
+      policy.installedBaileysVersion !== TARGET_NATIVE_BAILEYS_VERSION
     )
-      throw new Error('Native voice requires explicit opt-in and exclusive Baileys 7.2.0 socket ownership');
+      throw new Error(
+        `Native voice requires explicit opt-in and exclusive Baileys ${TARGET_NATIVE_BAILEYS_VERSION} socket ownership`,
+      );
     if (this.retired.has(socket) || socket.getStatus() === 'destroyed') throw new Error('Voice socket already retired');
     if (this.entry) {
       if (this.entry.socket === socket && this.entry.phase === 'attached') return;

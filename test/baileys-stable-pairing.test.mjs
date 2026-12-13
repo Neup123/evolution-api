@@ -25,7 +25,7 @@ test('missing native fixes or unexpected artifact fail closed', () => {
 });
 
 
-test('installed 7.2.0 artifact is compatible and install guard is idempotent', async () => { await installBaileysGuards(); await installBaileysGuards(); });
+test('installed 7.2.1 artifact is compatible and install guard is idempotent', async () => { await installBaileysGuards(); await installBaileysGuards(); });
 
 test('stable media transport selects the matching Node agent and remains idempotent', () => {
   const source = [

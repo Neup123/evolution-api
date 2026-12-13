@@ -113,7 +113,7 @@ function outgoingFixture() {
     'nativeSendGate','mediaPreparationGate','sendDeadlineMs','instanceMinimumGapMs','runNativeTransport','sendBaileysMessage',
     'prepareMediaMessage','prepareMediaMessageInternal','mediaMessage','mediaSticker','sendMessageWithTyping','sendMessage','buttonMessage','listMessage',
   ], {
-    process:{env}, BAILEYS_VERSION:'7.2.0', NativeSendGate, MediaPreparationTimeoutError, DeliveryUnknownError, SendBusyError, DELIVERY_UNKNOWN,
+    process:{env}, BAILEYS_VERSION:'7.2.1', TARGET_NATIVE_BAILEYS_VERSION:'7.2.1', NativeSendGate, MediaPreparationTimeoutError, DeliveryUnknownError, SendBusyError, DELIVERY_UNKNOWN,
     BadRequestException:ApiError, TooManyRequestsException:ApiError, InternalServerErrorException:ApiError,
     normalizeVideoGifOptions, nativeMediaIdleTimeout, isURL, mimeTypes, generateWAMessageFromContent, isJidGroup,
     createJid, validateOutboundIdentifier, applyMistakesToMessage, Long, nativeButtons, nativeList,

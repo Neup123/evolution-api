@@ -1,0 +1,50 @@
+{
+  "date": "2026-12-13",
+  "base": "b42e0653f9317d9f5a96e271da8f8b307742b6b9",
+  "target": "7.2.1",
+  "deployment": "bmv45qaxotvvesczefhmw591",
+  "source": "Isolated Coolify Dockerfile Application, Node 24 Bookworm; public repo checkout at exact base; no production data or secrets.",
+  "commands": [
+    "npm install --package-lock-only --ignore-scripts --save-exact --no-audit --no-fund --registry=https://registry.npmjs.org/ baileys@7.2.1",
+    "Adjust installer STABLE to 7.2.1 in disposable checkout",
+    "npm ci --no-audit --no-fund",
+    "node --experimental-test-module-mocks --test test/baileys-native-offline-query-lifecycle.test.mjs test/baileys-native-publication-wire.test.mjs test/baileys-security-native.test.mjs test/baileys-media-upload-transport.test.mjs test/baileys-thumbnail-argv.test.mjs"
+  ],
+  "lock": {
+    "sha256": "dce05e2ca5f634d9b55d5840d8bdb8f0164d433c1dfc37393f5bc0abc080b308",
+    "gitBlob": "9f6f63bd1bd7c7acc92a435dc203098c7b3e1ca0",
+    "manifestBlob": "5ff403e47b1fd86085b53799945092b2da525119",
+    "exactGitBlobMatch": true,
+    "versions": {
+      "baileys": "7.2.1",
+      "protococktail": "3.1058448691.0",
+      "libsignal": "7.0.1",
+      "baileys-core": "0.6.1",
+      "audio-decode": "2.2.3"
+    },
+    "removed": [
+      "media-typer",
+      "music-metadata",
+      "music-metadata/node_modules/content-type",
+      "win-guid"
+    ]
+  },
+  "results": {
+    "dockerBuild": "finished",
+    "npmCiAndPostinstall": "passed as chained Docker build step",
+    "initialTargetedTestExit": 1,
+    "failedFiles": [
+      "baileys-media-upload-transport.test.mjs",
+      "baileys-native-offline-query-lifecycle.test.mjs",
+      "baileys-native-publication-wire.test.mjs",
+      "baileys-security-native.test.mjs"
+    ],
+    "terminal": "LOCK_RESULT_END"
+  },
+  "limitations": [
+    "Four failed files contain explicit 7.2.0 version assertions; failure summaries do not establish that version assertions were the only cause.",
+    "Runtime opt-in gates and test version fixtures are corrected in candidate commit; actual rerun required.",
+    "No new security audit, contract generation, provider, Alpine, connected account or production staging acceptance.",
+    "No production change or release approval."
+  ]
+}

@@ -1,0 +1,20 @@
+# Baileys 7.2.1 candidate acceptance
+
+Target: exact Baileys 7.2.1 in draft PR #117. The tested 7.2.0 head `b42e0653f9317d9f5a96e271da8f8b307742b6b9` is retained as a historical comparator and rollback checkpoint only. There is no separate 7.2.0 release prerequisite. Earlier acceptance ledger and evidence retain their original source, lock and versions.
+
+## Dependency and compatibility baseline
+
+- npm-generated exact lock: Baileys 7.2.1, protococktail 3.1058448691.0, libsignal 7.0.1, baileys-core 0.6.1. The published Baileys 7.2.1 manifest requires protococktail ^3.1058448691.0; older protocol lock cannot satisfy that requirement. Do not mix independently upgraded packages.
+- npm removes music-metadata and three exclusively removed transitive entries. Keep the existing audio-decode 2.2.3 peer until a separately justified compatibility change.
+- The lock and manifest Git blobs match the isolated npm-generated artifacts byte for byte. First probe clean install and all version-guarded patch steps succeeded; four existing test files failed, with old explicit version assertions identified. See [first probe evidence](../test/evidence/baileys-7.2.1-lock-native-first.json). Updated exact version guards require retest.
+- Native lifecycle, voice, status, interactive, linked-media, newsletter and group-history feature opt-ins remain off by default. No state transition, API allowlist or permission expansion is introduced by this pin.
+- [Official release notes](https://github.com/WhiskeySockets/Baileys/blob/v7.2.1/docs/release-notes/v7-2-1.mdx), #63, #118, #119, #120–#125. Historical review/registry probe is not a full provenance or security certification.
+
+## Ordered acceptance
+
+1. Re-run installed native pairing/status/ACK/prekey/revoke/transport/security/voice and selected service regressions. Review actual 7.2.1 API/schema and protocol changes.
+2. #120 retry and LID, #121 media, #122 catalog, #123 groups/communities, #124 poll/presence, #125 newsletter. Fix actual fork gaps; reuse upstream implementation. Product writes still time out upstream and must not be presented as repaired.
+3. Regenerate versioned contracts deterministically and align n8n consumers; retain existing allowlisted methods and backward-compatible request shapes unless a reviewed migration is needed.
+4. Final combined provider parity, both existing-store migrations, exact lock audit, production-equivalent Alpine build and staging/rollback. Re-run shared disposable-account acceptance only with explicit approval at the end. No production rollout or merge approved.
+
+Historical results: [7.2.0 ledger](clean-v5.5.2-acceptance-matrix.md). New version results must identify exact source and lock.

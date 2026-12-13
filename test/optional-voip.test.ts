@@ -196,14 +196,14 @@ function socketFixture() {
   };
 }
 const policy: VoiceSocketPolicy = {
-  enabled: true, installedBaileysVersion: '7.2.0', nativeLifecycle: true, legacyCallOwner: false,
+  enabled: true, installedBaileysVersion: '7.2.1', nativeLifecycle: true, legacyCallOwner: false,
 };
 
 test('owner refuses disabled, incompatible and conflicting configurations before installing hooks', () => {
   const s = socketFixture();
   const owner = new OptionalVoiceSocketOwner(() => assert.fail('must not create adapter'));
   for (const override of [
-    { enabled: false }, { nativeLifecycle: false }, { legacyCallOwner: true }, { installedBaileysVersion: '7.0.0-rc14' },
+    { enabled: false }, { nativeLifecycle: false }, { legacyCallOwner: true }, { installedBaileysVersion: '7.0.0-rc14' }, { installedBaileysVersion: '7.2.0' },
   ]) assert.throws(() => owner.attach(s.socket, { ...policy, ...override }), /exclusive/);
   assert.equal(s.connections.length, 0);
   assert.equal(s.terminal.length, 0);

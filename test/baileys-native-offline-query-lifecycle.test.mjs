@@ -7,7 +7,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 const require = createRequire(import.meta.url);
 const root = dirname(require.resolve('baileys/package.json'));
 const lib = name => pathToFileURL(join(root, 'lib', name)).href;
-assert.equal(require('baileys/package.json').version, '7.2.0');
+assert.equal(require('baileys/package.json').version, '7.2.1');
 const { AbstractSocketClient } = await import(lib('Socket/Client/types.js'));
 let nextFrames = [];
 class FakeSocket extends AbstractSocketClient {
@@ -201,7 +201,7 @@ test('installed native reconnect churn releases query listeners and terminal own
     } finally { await current.sock.destroy(); }
   }
   for (const sample of retired) assert.deepEqual(sample.listeners, retired[0].listeners);
-  console.log('NATIVE_CHURN_RESULT ' + JSON.stringify({ node: process.version, baileys: '7.2.0', cycles, initial, snapshots, retired, final: sampleMemory(), exclusions: ['real handshake', 'connected account', 'RC14 baseline comparison', 'peak allocator memory', 'message throughput'] }));
+  console.log('NATIVE_CHURN_RESULT ' + JSON.stringify({ node: process.version, baileys: require('baileys/package.json').version, cycles, initial, snapshots, retired, final: sampleMemory(), exclusions: ['real handshake', 'connected account', 'RC14 baseline comparison', 'peak allocator memory', 'message throughput'] }));
 });
 
 // The real receive socket is instantiated on the same no-network transport.

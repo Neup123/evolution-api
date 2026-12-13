@@ -14,7 +14,7 @@ assert(process.argv.includes('--synthetic-transport'), 'Synthetic transport only
 assert(typeof global.gc === 'function', 'Run with --expose-gc');
 const require = createRequire(import.meta.url);
 const version = require('baileys/package.json').version;
-assert(['7.0.0-rc14', '7.2.0'].includes(version), 'Unreviewed dependency version');
+assert(['7.0.0-rc14', '7.2.0', '7.2.1'].includes(version), 'Unreviewed dependency version');
 const lib = name => pathToFileURL(join(dirname(require.resolve('baileys/package.json')), 'lib', name)).href;
 const { AbstractSocketClient } = await import(lib('Socket/Client/types.js'));
 class LoopbackTransport extends AbstractSocketClient {

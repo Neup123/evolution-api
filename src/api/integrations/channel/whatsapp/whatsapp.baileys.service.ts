@@ -151,6 +151,7 @@ import {
   NativeConstructionGate,
   NativeStopGate,
   restartNativeSocket,
+  TARGET_NATIVE_BAILEYS_VERSION,
 } from '@utils/native-socket-lifecycle';
 import { voiceCallId, voiceCommand } from '@utils/native-voice-command';
 import {
@@ -368,7 +369,7 @@ export class BaileysStartupService extends ChannelStartupService {
   private nativeLogoutCleanupPending = false;
   private nativeRetired = false;
   public nativeLifecycleEnabled() {
-    return process.env.EVOLUTION_NATIVE_SOCKET_LIFECYCLE === 'true' && BAILEYS_VERSION === '7.2.0';
+    return process.env.EVOLUTION_NATIVE_SOCKET_LIFECYCLE === 'true' && BAILEYS_VERSION === TARGET_NATIVE_BAILEYS_VERSION;
   }
   private nativeVoiceRequested() {
     return nativeVoiceRequested(this.instanceName);
@@ -2940,7 +2941,7 @@ export class BaileysStartupService extends ChannelStartupService {
     if (messageId) option.messageId = messageId;
 
     if (message.interactive || message.list) {
-      if (process.env.EVOLUTION_NATIVE_INTERACTIVE !== 'true' || BAILEYS_VERSION !== '7.2.0')
+      if (process.env.EVOLUTION_NATIVE_INTERACTIVE !== 'true' || BAILEYS_VERSION !== TARGET_NATIVE_BAILEYS_VERSION)
         throw new BadRequestException('Native interactive is disabled');
       return this.sendBaileysMessage(sender, message, { ...option, linkPreview });
     }
@@ -3411,13 +3412,13 @@ export class BaileysStartupService extends ChannelStartupService {
       recipient,
       message,
       options,
-      process.env.EVOLUTION_NATIVE_STATUS === 'true' && BAILEYS_VERSION === '7.2.0',
+      process.env.EVOLUTION_NATIVE_STATUS === 'true' && BAILEYS_VERSION === TARGET_NATIVE_BAILEYS_VERSION,
     );
     const linked = isLinkedMedia(message);
     const newsletter = isJidNewsletter(recipient);
     let channelMutation = false;
     if (linked) {
-      if (process.env.EVOLUTION_NATIVE_LINKED_MEDIA !== 'true' || BAILEYS_VERSION !== '7.2.0')
+      if (process.env.EVOLUTION_NATIVE_LINKED_MEDIA !== 'true' || BAILEYS_VERSION !== TARGET_NATIVE_BAILEYS_VERSION)
         throw new BadRequestException('Experimental linked media disabled');
       if (!this.configService.get<Database>('DATABASE').SAVE_DATA.NEW_MESSAGE)
         throw new BadRequestException('Local message archive required for linked media');
@@ -3433,7 +3434,7 @@ export class BaileysStartupService extends ChannelStartupService {
       }
     }
     if (newsletter) {
-      if (process.env.EVOLUTION_NATIVE_NEWSLETTER !== 'true' || BAILEYS_VERSION !== '7.2.0')
+      if (process.env.EVOLUTION_NATIVE_NEWSLETTER !== 'true' || BAILEYS_VERSION !== TARGET_NATIVE_BAILEYS_VERSION)
         throw new BadRequestException('Experimental native channel sending disabled');
       validateNewsletterPublication(message, options);
       const metadata: any = await this.client.newsletterMetadata('jid', recipient);
@@ -6446,7 +6447,7 @@ export class BaileysStartupService extends ChannelStartupService {
     if (
       process.env.EVOLUTION_NATIVE_GROUP_HISTORY !== 'true' ||
       process.env.EVOLUTION_NATIVE_GROUP_HISTORY_CONTROL !== 'true' ||
-      BAILEYS_VERSION !== '7.2.0'
+      BAILEYS_VERSION !== TARGET_NATIVE_BAILEYS_VERSION
     )
       throw new BadRequestException('Experimental group history control disabled');
   }
@@ -6531,7 +6532,7 @@ export class BaileysStartupService extends ChannelStartupService {
   }
 
   public async shareSelectedGroupHistory(data: unknown) {
-    if (process.env.EVOLUTION_NATIVE_GROUP_HISTORY !== 'true' || BAILEYS_VERSION !== '7.2.0')
+    if (process.env.EVOLUTION_NATIVE_GROUP_HISTORY !== 'true' || BAILEYS_VERSION !== TARGET_NATIVE_BAILEYS_VERSION)
       throw new BadRequestException('Experimental group history disabled');
     const selection = validateHistorySelection(data);
     const socket = this.client;

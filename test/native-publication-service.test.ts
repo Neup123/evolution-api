@@ -11,7 +11,7 @@ import { fixtureClass } from './helpers/production-method-fixture';
 function fixture() {
   const env = { EVOLUTION_NATIVE_STATUS: 'true', EVOLUTION_NATIVE_LINKED_MEDIA: 'true', EVOLUTION_NATIVE_NEWSLETTER: 'true' };
   const Fixture = fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts', 'BaileysStartupService', ['sendRawBaileysMessageWithSafety'], {
-    process: { env }, BAILEYS_VERSION: '7.2.0', BadRequestException: Error, TooManyRequestsException: Error,
+    process: { env }, BAILEYS_VERSION: '7.2.1', TARGET_NATIVE_BAILEYS_VERSION: '7.2.1', BadRequestException: Error, TooManyRequestsException: Error,
     validateStatusOptions, canonicalMediaParent, isLinkedMedia, validateLinkedMedia, canonicalNewsletterKey,
     newsletterMutationKey, validateNewsletterPublication, isJidNewsletter, jidNormalizedUser,
     DeliveryUnknownError, delay: async () => {}, Events: { SEND_MESSAGE: 'SEND_MESSAGE' },
