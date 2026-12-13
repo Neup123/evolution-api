@@ -231,3 +231,58 @@ test('installed receive socket ACKs ignored and malformed status before pairing 
     assert.ok(sent.some(a=>a.id==='receipt-next'));
   } finally { await f.sock.end(undefined); }
 });
+
+// Adapted to the existing isolated Node harness from the upstream 7.2.0
+// server-sync notification and chat-utils resilience fixtures. Real installed
+// parser, crypto, query/notification code; no real handshake or account.
+test('installed app-state notifications ACK before independent collection queries settle', async () => {
+  const f = setup(true, makeMessagesRecvSocket, {defaultQueryTimeoutMs:2000, markOnlineOnConnect:false});
+  f.sock.authState.creds.me = {id:'15550000001:1@s.whatsapp.net',name:'Synthetic'};
+  const decoded = async () => {
+    const out=[];
+    for (const data of f.ws.sent) { try {out.push(await decodeBinaryNode(data));} catch {} }
+    return out;
+  };
+  const queryName = n => n.content?.[0]?.content?.[0]?.attrs?.name;
+  const response = n => ({tag:'iq',attrs:{id:n.attrs.id,type:'result',from:'s.whatsapp.net'},
+    content:[{tag:'sync',attrs:{},content:[{tag:'collection',attrs:{name:queryName(n),version:'0'}}]}]});
+  try {
+    await f.receive([{tag:'notification',attrs:{id:'fixture-sync',from:'s.whatsapp.net',type:'server_sync',t:'1700000000'},
+      content:['regular','critical_block','regular'].map(name=>({tag:'collection',attrs:{name,version:'5'}}))}],100);
+    const sent=await decoded();
+    const queries=sent.filter(n=>n.tag==='iq' && n.attrs.xmlns==='w:sync:app:state');
+    assert.deepEqual(queries.map(queryName).sort(),['critical_block','regular']);
+    assert.equal(sent.filter(n=>n.tag==='ack' && n.attrs.id==='fixture-sync' && n.attrs.class==='notification').length,1);
+    // Finish one query while the other is still unanswered.
+    const fast=queries.find(n=>queryName(n)==='critical_block');
+    const slow=queries.find(n=>queryName(n)==='regular');
+    await f.receive([response(fast)],50);
+    assert.equal(f.ws.listenerCount('TAG:'+fast.attrs.id),0);
+    assert.ok(f.ws.listenerCount('TAG:'+slow.attrs.id)>0);
+    await f.receive([response(slow)],50);
+    assert.equal(f.ws.listenerCount('TAG:'+slow.attrs.id),0);
+  } finally {await f.sock.end(undefined);}
+});
+
+test('installed app-state decoder keeps valid records around a corrupted record', async () => {
+  const {encodeSyncdPatch, decodeSyncdMutations, newLTHashState} = await import(lib('Utils/chat-utils.js'));
+  const {proto} = await import('protococktail');
+  const id = Buffer.alloc(16, 5).toString('base64');
+  const key = {keyData:Buffer.alloc(32, 7), fingerprint:{rawId:1,currentIndex:0,deviceIndexes:[0]},timestamp:1700000000000};
+  const getKey = async keyId => keyId===id ? key : null;
+  const initial = newLTHashState();
+  const encode = (name,state) => encodeSyncdPatch({
+    type:'regular',index:['archive',name],syncAction:{archiveChatAction:{archived:true}},
+    apiVersion:0,operation:proto.SyncdMutation.SyncdOperation.SET,
+  },id,state,getKey);
+  const a=await encode('123@lid',initial);
+  const b=await encode('456@lid',a.state);
+  const first=a.patch.mutations[0].record;
+  const second=b.patch.mutations[0].record;
+  const tampered=Buffer.from(first.value.blob);
+  tampered[tampered.length-1]^=255;
+  const broken={keyId:first.keyId,value:{blob:tampered},index:{blob:Buffer.alloc(32,11)}};
+  const seen=[];
+  await decodeSyncdMutations([first,broken,second],initial,getKey,m=>seen.push(m.index),true);
+  assert.deepEqual(seen,[['archive','123@lid'],['archive','456@lid']]);
+});
