@@ -1,0 +1,43 @@
+{
+  "deployment": "ntkmersi5ytxewvt2b3npzpe",
+  "provider": "MySQL 8.4.13",
+  "baseline": "ddc6e9c65d429bf53adffff6866916cabc06925d",
+  "candidate": "0eb8ff52e9a429fa4626e1dd826a92f788c85a5f",
+  "limitations": [
+    "synthetic database only",
+    "two known legacy SQL files executed in corrected form, historical checksums simulated in second scenario",
+    "no production data or live account"
+  ],
+  "scenarios": [
+    {
+      "mode": "canonical",
+      "baselineMigrations": 29,
+      "pendingApplied": [
+        "20261211010000_direct_receipt_played_at",
+        "20261211020000_archive_provider_parity",
+        "20261211030000_group_history_import_ledger",
+        "20261212010000_outbound_audit_millisecond_precision"
+      ],
+      "historyPreserved": true,
+      "sentinelPreserved": true,
+      "providerFixturePassed": true,
+      "repeatDeployUnchanged": true
+    },
+    {
+      "mode": "simulated-legacy-checksums",
+      "baselineMigrations": 29,
+      "pendingApplied": [
+        "20261211010000_direct_receipt_played_at",
+        "20261211020000_archive_provider_parity",
+        "20261211030000_group_history_import_ledger",
+        "20261212010000_outbound_audit_millisecond_precision"
+      ],
+      "historyPreserved": true,
+      "sentinelPreserved": true,
+      "providerFixturePassed": true,
+      "repeatDeployUnchanged": true
+    }
+  ],
+  "exit": 0,
+  "releaseApproved": false
+}
