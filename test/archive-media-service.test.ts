@@ -167,3 +167,9 @@ test('sound sticker archive keeps original wrapper and embedded audio while down
   await assert.rejects(fixture([{...soundSticker,instanceId:'other'}]).service.getBase64FromMediaMessage({message:{key}}),/Media download/);
   assert.equal(requests,1);
 });
+
+test('a deleted archived message cannot trigger a media reupload', async () => {
+  const f = fixture([{...row,status:'DELETED',key:{...key,deleted:true}}]);
+  await assert.rejects(() => f.service.getBase64FromMediaMessage({message:{key}}), /deleted/i);
+  assert.deepEqual(f.calls, []);
+});

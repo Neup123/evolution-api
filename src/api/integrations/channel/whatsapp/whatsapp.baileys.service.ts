@@ -3417,7 +3417,7 @@ export class BaileysStartupService extends ChannelStartupService {
     let claim: LinkedMediaClaim | undefined;
     const ledger = part ? linkedMediaLedger(this.prismaRepository) : undefined;
     try {
-      if (newsletter || groupStatus) {
+      if (newsletter || groupStatus || recipient === 'status@broadcast') {
         if (safety.delayMs > 0) await delay(safety.delayMs);
       } else await this.applyOutboundPresence(recipient, safety.delayMs, safety.presence);
       if (part && ledger) claim = await claimLinkedMediaPart(ledger, part);
@@ -5215,6 +5215,7 @@ export class BaileysStartupService extends ChannelStartupService {
 
       if (!m?.key?.id) throw new BadRequestException('Message key is required');
       const archived = getBuffer ? undefined : ((await this.getMessage(m.key, true, true)) as proto.IWebMessageInfo);
+      if (isArchivedMessageDeleted(archived as any)) throw new BadRequestException('Original message was deleted');
       const trusted = Boolean(getBuffer && m.message) || Boolean(archived);
       // Raw client payloads may still be downloaded but cannot request a peer reupload.
       const source = archived ?? (m.message ? m : undefined);
@@ -6143,9 +6144,11 @@ export class BaileysStartupService extends ChannelStartupService {
       if (!this.pollChatMatches(canonical, key)) return [];
       const author = this.pollAuthorCandidates(key)[0];
       if (!author || !Array.isArray(update?.vote?.selectedOptions)) return [];
-      const selectedOptions = update.vote.selectedOptions.filter(
-        (option) => option instanceof Uint8Array && validHashes.has(Buffer.from(option).toString('hex')),
-      );
+      // Baileys compares byte hashes via Buffer.toString(); Uint8Array.toString()
+      // produces comma-separated numbers instead. Normalize before aggregation.
+      const selectedOptions = update.vote.selectedOptions
+        .filter((option) => option instanceof Uint8Array && validHashes.has(Buffer.from(option).toString('hex')))
+        .map((option) => Buffer.from(option));
       // The native aggregate prioritizes alternate identifiers. Use only the
       // validated direction-aware author instead of an unrelated alternate.
       return [{
@@ -6324,7 +6327,7 @@ export class BaileysStartupService extends ChannelStartupService {
             SELECT COUNT(*) AS count FROM \`Message\`
             WHERE \`instanceId\` = ${this.instanceId}
               AND \`statusKind\` IS NULL
-            AND BINARY JSON_UNQUOTE(JSON_EXTRACT(\`key\`, '$.remoteJid')) = BINARY ${remoteJid}
+              AND BINARY JSON_UNQUOTE(JSON_EXTRACT(\`key\`, '$.remoteJid')) = BINARY ${remoteJid}
               AND JSON_TYPE(JSON_EXTRACT(\`key\`, '$.fromMe')) = 'BOOLEAN'
               AND JSON_UNQUOTE(JSON_EXTRACT(\`key\`, '$.fromMe')) = 'false'
               AND \`status\` = ${status[3]}
@@ -6333,7 +6336,7 @@ export class BaileysStartupService extends ChannelStartupService {
         SELECT COUNT(*)::int as count FROM "Message"
         WHERE "instanceId" = ${this.instanceId}
         AND "statusKind" IS NULL
-      AND "key"->>'remoteJid' = ${remoteJid}
+        AND "key"->>'remoteJid' = ${remoteJid}
         AND ("key"->>'fromMe')::boolean = false
         AND "status" = ${status[3]}
       `,

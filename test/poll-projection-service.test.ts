@@ -95,3 +95,11 @@ test('aggregate ignores malformed hashes and deduplicates replayed voter entries
     {name:'A',voters:[user]},{name:'B',voters:[]},
   ]);
 });
+
+test('native protobuf Uint8Array vote hashes aggregate exactly like Buffer hashes',async()=>{
+  const f=fixture(creation('pollCreationMessageV6'));
+  const typedVote={pollUpdateMessageKey:received.key,vote:{selectedOptions:[Uint8Array.from(selection)]}};
+  assert.deepEqual(await f.service.projectPollAggregate(key,[typedVote]),[
+    {name:'A',voters:[user]},{name:'B',voters:[]},
+  ]);
+});
