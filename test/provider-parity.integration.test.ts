@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { EventEmitter } from 'node:events';
-import { proto, getAggregateVotesInPollMessage } from 'baileys';
+import { proto, getAggregateVotesInPollMessage, jidNormalizedUser, decryptPollVote } from 'baileys';
 import Long from 'long';
 import { contactDelta } from '../src/utils/app-state-cache-delta';
 import { status } from '../src/utils/renderStatus';
@@ -212,7 +212,7 @@ async function main() {
       'BaileysStartupService', ['getMessage','persistArchivedMessage','pollCreationForProjection','isPollVoter','projectIncomingPollVote','projectPollAggregate','messageHandle','eventHandler'], {
         directReceiptEvidence, selectArchivedMessage, hydrateArchivedMessageSecret, reconcileArchivedKey,
         acknowledgementTimestamps, alternateJid, messageArchiveStateFromStatus, mergeMessageArchiveState,
-        messageUpdateIdentity, inboundEventReplayKey, inboundReplayKey, getAggregateVotesInPollMessage, mergeNewsletterAckKey, createHash,
+        messageUpdateIdentity, inboundEventReplayKey, inboundReplayKey, getAggregateVotesInPollMessage, mergeNewsletterAckKey, createHash, jidNormalizedUser, decryptPollVote,
         status, proto, Events, Long, saveOnWhatsappCache:async()=>{},
         statusKind:()=>undefined, statusReadEnabled:()=>false, sendTelemetry:()=>{},
         getInteractiveResponse:()=>undefined, chatbotController:{emit:async()=>{}},
@@ -221,7 +221,7 @@ async function main() {
       const events:any[] = [], warnings:string[] = [], cache = new Map<string,any>();
       let receiver:any;
       const service = Object.assign(new ArchiveService(),{
-        instanceId, instance:{id:instanceId,name:'fixture',authState:{}}, prismaRepository:repository,
+        instanceId, instance:{id:instanceId,name:'fixture',authState:{},wuid:'222@s.whatsapp.net'}, prismaRepository:repository,
         configService:{get:(name:string)=>name==='DATABASE'?{PROVIDER:process.env.DATABASE_PROVIDER,SAVE_DATA:{NEW_MESSAGE:true,MESSAGE_UPDATE:true}}:name==='S3'?{ENABLE:true,SAVE_VIDEO:false}:{ENABLED:false}},
         inboundReplay:new RecentInboundReplayGuard(),
         baileysCache:{get:async(key:string)=>cache.get(key),set:async(key:string,value:any)=>{cache.set(key,value);}},
@@ -321,6 +321,30 @@ async function main() {
     assert.deepEqual(ar.events.filter(e=>e.event==='messages.upsert').map(e=>e.payload.key.id),[...ids,'backlog-live']);
     assert.equal(await repository.message.count({where:{instanceId:b.id,waMessageId:{in:ids}}}),0);
     console.log('ARCHIVE_BACKLOG_PROVIDER_OK '+JSON.stringify({provider:process.env.DATABASE_PROVIDER,skippedVideo:true,missingMedia:true,decryptionFailure:true,subsequentMessage:true,replayDedup:true,liveAfterBacklog:true,tenantIsolation:true}));
+    // Exercise the new poll projections through the actual provider-backed
+    // service methods; hidden parents must not generate derived voter lists.
+    const pollChat='15550000008@s.whatsapp.net';
+    const selection=createHash('sha256').update('A').digest();
+    for(const hidden of [false,true]){
+      const parentKey={id:'provider-poll-v6-'+hidden,remoteJid:pollChat,fromMe:true};
+      const creation={pollCreationMessageV6:{options:[{optionName:'A'},{optionName:'B'}],hideParticipantName:hidden}};
+      await ar.service.persistArchivedMessage(raw(parentKey,creation),'WHATSAPP_EVENT');
+      const voteKey={id:'provider-poll-vote-'+hidden,remoteJid:pollChat,fromMe:false};
+      const vote={selectedOptions:[selection]};
+      const expected=hidden?undefined:[{name:'A',voters:[pollChat]},{name:'B',voters:[]}];
+      const rawVote:any={messageType:'pollUpdateMessage',message:{pollUpdateMessage:{pollCreationMessageKey:parentKey,vote:{selectedOptions:[Buffer.from(selection)]}}}};
+      await ar.service.projectIncomingPollVote({key:voteKey},rawVote);
+      assert.deepEqual(rawVote.pollUpdates,expected);
+      if(hidden)assert.deepEqual(rawVote.message.pollUpdateMessage.vote.selectedOptions,[selection]);
+      const updates=[{pollUpdateMessageKey:voteKey,vote}];
+      assert.deepEqual(await ar.service.projectPollAggregate(parentKey,updates),expected);
+      assert.equal(await otherArchive.service.projectPollAggregate(parentKey,updates),undefined);
+      await ar.receive({'messages.update':[{key:parentKey,update:{pollUpdates:updates}}]});
+      const projected=ar.events.filter(e=>e.event==='messages.update'&&e.payload.keyId===parentKey.id).at(-1);
+      assert.ok(projected);
+      assert.deepEqual(projected.payload.pollUpdates,expected);
+    }
+    console.log('POLL_V6_PROVIDER_OK '+JSON.stringify({provider:process.env.DATABASE_PROVIDER,visible:true,hiddenDerivedVotersSuppressed:true,instanceIsolation:true}));
     const cacheInvalidations:any[] = [];
     const contactEvents:any[] = [];
     const ContactService = fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts',
