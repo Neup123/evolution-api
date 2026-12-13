@@ -97,3 +97,45 @@ test('dry-run rejects registry failure and incomplete issue or release scans', a
   await assert.rejects(main({ dryRun: true, repo: 'example/repo', readGitHub: async () => { throw new Error('GitHub unavailable'); }, report: () => {} }), /GitHub unavailable/);
   await assert.rejects(main({ dryRun: true, repo: 'example/repo', readGitHub: async endpoint => endpoint.includes('/issues?') ? [] : (() => { throw new Error('releases unavailable'); })(), readRegistry: async () => { throw new Error('registry unavailable'); }, report: () => {} }), /registry unavailable/);
 });
+
+test('reporting mode writes only new reviews, retries safely, and ignores injected upstream markers', async () => {
+  const issues = [{ state: 'closed', body: marker('baileys', '7.3.0') }];
+  const emitted = [];
+  let labelChecks = 0;
+  let rejectProtocol = true;
+  const readGitHub = async endpoint => {
+    if (endpoint.includes('/issues?')) return issues.slice();
+    if (endpoint.includes('/compare/')) return { files: [{ filename: 'LICENSE' }] };
+    if (endpoint.includes('evolution-api/releases')) return [release('2.3.8'), release('2.4.0', { body: marker('baileys', '7.4.0') })];
+    if (endpoint.includes('Baileys/releases')) return [release('7.2.0'), release('7.3.0'), release('7.4.0')];
+    throw new Error('Unexpected request');
+  };
+  const options = {
+    repo: 'example/repo', readGitHub,
+    readRegistry: async (name, version) => registryFixture(name, name === 'protococktail' ? '3.0.0' : version),
+    ensureLabel: async target => { assert.equal(target, 'example/repo'); labelChecks++; },
+    writeIssue: async ({ target, title, body }) => {
+      assert.equal(target, 'example/repo');
+      if (rejectProtocol && title.includes('protococktail')) throw new Error('simulated issue write failure');
+      issues.push({ title, body, state: 'open' });
+      emitted.push(title);
+      return 'https://example.invalid/review';
+    }, report: () => {},
+  };
+  await assert.rejects(main(options), /simulated issue write failure/);
+  assert.deepEqual(emitted, [
+    'Upstream stable evolution 2.4.0 - review for adoption',
+    'Upstream stable baileys 7.4.0 - review for adoption',
+  ]);
+  rejectProtocol = false;
+  await main(options);
+  await main(options);
+  assert.deepEqual(emitted, [
+    'Upstream stable evolution 2.4.0 - review for adoption',
+    'Upstream stable baileys 7.4.0 - review for adoption',
+    'Upstream stable protococktail 3.0.0 - review for adoption',
+  ]);
+  assert.equal(labelChecks, 3);
+  assert.equal(issues.length, 4);
+  await main({ ...options, dryRun: true, ensureLabel: () => assert.fail('dry-run must not modify label'), writeIssue: () => assert.fail('dry-run must not create issue') });
+});
