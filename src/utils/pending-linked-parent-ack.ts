@@ -10,7 +10,8 @@ export class PendingLinkedParentAcks {
   private readonly pending = new Map<string, PendingParent>();
 
   begin(socket: object, jid: string, id: string): PendingParent {
-    if (this.pending.size >= 16 || this.pending.has(id)) throw new Error('Pending linked parent capacity or identity conflict');
+    if (this.pending.size >= 16 || this.pending.has(id))
+      throw new Error('Pending linked parent capacity or identity conflict');
     const entry = { socket, jid, id, updates: [] };
     this.pending.set(id, entry);
     return entry;

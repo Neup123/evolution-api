@@ -3486,6 +3486,7 @@ export class BaileysStartupService extends ChannelStartupService {
         (linked || groupStatus || recipient === 'status@broadcast' || (newsletter && !channelMutation)) &&
         result?.key?.id
       ) {
+        let archived = false;
         try {
           const raw = this.prepareMessage(result);
           legacyProjection = raw;
@@ -3493,19 +3494,7 @@ export class BaileysStartupService extends ChannelStartupService {
           if (this.configService.get<Database>('DATABASE').SAVE_DATA.NEW_MESSAGE) {
             try {
               await this.persistArchivedMessage(raw, 'LOCAL_OUTBOUND');
-              if (pendingParent) {
-                const parent = pendingParent;
-                const deferred = this.pendingLinkedParentAcks.finish(parent);
-                pendingParent = undefined;
-                if (deferred.length && parent.socket === this.client) {
-                  try {
-                    const settings = await this.findSettings();
-                    if (parent.socket === this.client) await this.messageHandle['messages.update'](deferred, settings);
-                  } catch {
-                    this.logger.warn('Early linked parent ACK could not be archived; inspect before sending children');
-                  }
-                }
-              }
+              archived = true;
             } catch {
               this.logger.warn('Native publication sent but archive write failed; do not retry automatically');
             }
@@ -3517,6 +3506,20 @@ export class BaileysStartupService extends ChannelStartupService {
           this.logger.warn(
             'Native publication sent but local projection or webhook failed; do not retry automatically',
           );
+        } finally {
+          if (pendingParent && archived) {
+            const parent = pendingParent;
+            const deferred = this.pendingLinkedParentAcks.finish(parent);
+            pendingParent = undefined;
+            if (deferred.length && parent.socket === this.client) {
+              try {
+                const settings = await this.findSettings();
+                if (parent.socket === this.client) await this.messageHandle['messages.update'](deferred, settings);
+              } catch {
+                this.logger.warn('Early linked parent ACK could not be archived; inspect before sending children');
+              }
+            }
+          }
         }
       }
       return legacyRequest ? (legacyProjection ?? result) : result;

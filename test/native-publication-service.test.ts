@@ -254,6 +254,6 @@ test('native parent ACK arriving before archive is replayed only after archive w
     return send(jid, msg, opts);
   };
   await f.service.sendRawBaileysMessageWithSafety('1@lid', {album:{expectedImageCount:2}}, {messageId:key.id});
-  assert.deepEqual(f.calls, ['begin','send','sent','archive','ack','webhook']);
+  assert.deepEqual(f.calls, ['begin','send','sent','archive','webhook','ack']);
   assert.equal(f.service.pendingLinkedParentAcks.defer(f.service.client,key,{status:2}),false);
 });
