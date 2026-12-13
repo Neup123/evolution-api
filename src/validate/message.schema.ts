@@ -171,7 +171,7 @@ export const mediaMessageSchema: JSONSchema7 = {
     },
   },
   required: ['number'],
-  anyOf: [{ required: ['mediatype'] }, { required: ['album'] }],
+  anyOf: [{ required: ['mediatype'] }, { required: ['album', 'messageId'] }],
 };
 
 export const ptvMessageSchema: JSONSchema7 = {
