@@ -27,17 +27,17 @@
 
 ## Issue-by-issue status
 
-Current status after ninth-lock acceptance; the earlier sections below are historical evidence, not the current gate summary. All entries remain open pending their acceptance criteria. Passing a unit fixture is not proof of complete socket/application behavior. Runtime additions are separately gated where documented; new experimental outbound features and native lifecycle are disabled by default.
+Current status after tenth-lock acceptance; the earlier sections below are historical evidence, not the current gate summary. All entries remain open pending their acceptance criteria. Passing a unit fixture is not proof of complete socket/application behavior. Runtime additions are separately gated where documented; new experimental outbound features and native lifecycle are disabled by default.
 
 | Issue | Candidate work/evidence | Still required before closure |
 |---|---|---|
-| #61 | Single per-instance process-local native send lease, queue restart fencing, explicit cooldown, Manager source/browser form and staging settings CRUD; final provider gates passed | Cross-process ownership if deployed with multiple workers; full browser-to-API and opaque raw transport policy verification |
+| #61 | Single per-instance process-local native send lease, queue restart fencing, explicit cooldown, Manager source/browser form and actual staging browser-to-API settings CRUD; final provider gates passed | Cross-process ownership if deployed with multiple workers; opaque raw transport policy verification |
 | #62 | Installed 7.2.0 receive socket ACK fixture passed 9/9 lifecycle/native cases, including ignored/malformed pre-pair status and ACK-write failure followed by normal traffic | Disposable account/server inbound ACK and backlog delivery parity; stable promotion before retiring rc14 patch |
-| #63 | Exact ninth lock and source 77e79b39: clean install, 45/45 PG/MySQL gates, both historical MySQL rehearsal modes, Alpine staging 8/8, contracts repeatable | Final security disposition, published image digest, disposable account and release approval |
+| #63 | Exact tenth lock and source fd3650d7: clean install, 45/45 PG/MySQL gates, both historical MySQL rehearsal modes, Alpine staging 9/9 including real Manager browser CRUD; earlier contract repeatability | Final security disposition, published image digest, disposable account and release approval |
 | #64 | Paired RC14 -> stable -> RC14: all 10 legacy key categories plus credentials on real Redis and PostgreSQL Prisma/file-backed stores, separate 812-key batch, restart and corrupt credential rejection | Real session reconnect/encrypt/decrypt and rollback of new-only key formats |
 | #65 | Stable guarded QR/pairing patch and native refusal fixtures passed final native gate | Disposable QR and code pairing with registered-session preservation |
 | #66 | Local opt-in monotonic resolver, concurrent single fetch, timeout/backoff/cache/restart and malformed-cache fixtures passed | Live protocol compatibility and actual production cache migration/network behavior |
-| #67 | Fresh exact ninth-lock audit 0 critical / 0 high / 13 moderate, installed native TLS/Noise/FFmpeg and preview security, redaction, clean Alpine staging | Residual moderate risk disposition, complete retry/security acceptance, no approved exceptions |
+| #67 | Fresh exact tenth-lock audit 0 critical / 0 high / 10 moderate, installed native TLS/Noise/FFmpeg and preview security, redaction, clean Alpine staging | Residual moderate risk disposition, complete retry/security acceptance, no approved exceptions |
 | #68 | Opt-in native owner/stop/restart, transport cleanup, stale QR fencing, native churn/ACK and provider/build/staging passed | Real reconnect/session persistence, production process topology and transport/DB race verification |
 | #69 | Installed native pagination/ACK/lifecycle; actual selected service archive and event routing with both real DB providers passed mixed skipped-video/unavailable-media/decrypt-failure backlog, replay dedup and live-after-backlog counts | Combined native socket/service interrupt-resume on a disposable account; durable webhook dedup across restart not established |
 | #70 | Installed native collection ACK/decoder fixtures and actual contact update service against both DB providers: mixed deltas, avatar absent/changed/removed/null/new, invalid contact ignored, scoped cache invalidation and tenant isolation | Combined native encrypted collection-to-service persistence and connected account/group metadata acceptance |
@@ -58,7 +58,7 @@ Current status after ninth-lock acceptance; the earlier sections below are histo
 | #85 | 135 allowlisted methods, 206 runtime routes, 49 webhook channels; all three generators twice, all five offline audits, no drift, n8n metadata matched | Live-read audit, connected consumer authorization/end-to-end |
 | #86 | Eight watch tests plus two actual Coolify manual scheduled-task executions passed; real upstream candidates reported via GitHub connector as #118/#119; repeat found no unreviewed candidates | Continuous reporting task requires securely configured repository-scoped write credential and exclusive scheduler; no Actions run required for manual evidence |
 | #87 | Paired 50-cycle installed socket, crypto benchmark and 812-key Redis old/new batch with measured regressions, native churn gate passed | Actual throughput, peak allocator memory, published image size and representative production workload |
-| #88 | Final ninth-lock provider parity, historical rehearsal, real Alpine HTTP staging 8/8, backup/restore runbook, exact source and lock evidence | Published image digest, connected disposable account, live-read/n8n and security acceptance; no release approval |
+| #88 | Final tenth-lock provider parity, historical rehearsal, real Alpine HTTP/browser staging 9/9, backup/restore runbook, exact source and lock evidence | Published image digest, connected disposable account, live-read/n8n and security acceptance; no release approval |
 
 ## MySQL blocker
 
@@ -246,3 +246,7 @@ The exact npm-generated tenth lock upgrades i18next to 27.2.12 and node-cron to 
 ### Manager target picker (#39)
 
 [Manager draft #8](https://github.com/Neup123/evolution-manager-v2/pull/8), stacked on #7, adds instance-scoped saved contact/group search by name or actual phone, explicit exact JIDs and manual fallback, readable binding labels, and validated IANA timezone suggestions. Exact `c28b43a86952f417765fce9e24db9c4a54e54109` passed 5/5 unit and 2/2 Chromium component/form tests, production build and ESLint with zero errors (11 warnings in unchanged files), tracked tree unchanged. [Evidence](https://github.com/Neup123/evolution-manager-v2/blob/fix/template-target-picker-39/docs/evidence/template-target-picker-39-retest.json). Existing API image still pins earlier Manager source; no integration/release or general UI issue closure claimed.
+
+### Actual Manager browser-to-API staging
+
+The second disposable Alpine runner used shallow exact-SHA fetch over HTTP/1.1 after the original clone failed. At `fd3650d7`, all **9/9** staging checks passed, including real Chromium login, create/persist single-send policy, edit after reload, duplicate and delete via actual API. External browser requests to evolution-api.com were blocked; fixture used only loopback DB/Redis and synthetic API key. Terminal exit zero. [Evidence](../test/evidence/clean-v5.5.2-tenth-lock-manager-staging.json). This verifies prior Manager revision `cade71c4`; verified target-picker revision `c28b43a8` subsequently pinned at `e02ab310` and requires integrated retest. No release, live WhatsApp or registry publication.
