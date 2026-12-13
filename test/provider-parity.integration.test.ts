@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { proto } from 'baileys';
 
 import { PrismaRepository } from '../src/api/repository/repository.service';
 import { groupHistoryImportLedger } from '../src/api/services/group-history-import-ledger';
@@ -104,6 +108,70 @@ async function main() {
     await receipt({id:keyId,remoteJid:'room@g.us',participant:'1@lid',fromMe:false},{readTimestamp:sent+70});
     assert.equal((await repository.message.findUniqueOrThrow({where:{id:inbound.id}})).readAt,null);
     assert.equal((await repository.message.findUniqueOrThrow({where:{id:direct.id}})).readAt?.getTime(),(sent+20)*1000);
+    // Older rows can predate the native secret store; its addon resolver
+    // must use the exact same scoped archive lookup as the production socket.
+    const require = createRequire(import.meta.url);
+    const root = dirname(require.resolve('baileys/package.json'));
+    const nativeModule = (name: string) => import(pathToFileURL(join(root, 'lib/Utils', name + '.js')).href);
+    const { decryptMessageAddon, makeAddonParentLookup } = await nativeModule('message-addon');
+    const { nodeMessageSecretCrypto } = await nativeModule('message-secret-crypto');
+    const creator = '15550000001@s.whatsapp.net', creatorLid = '111@lid';
+    const voter = '15550000002@s.whatsapp.net', voterLid = '222@lid';
+    const group = '12345@g.us';
+    const parentKey = { id: 'legacy-addon-parent', remoteJid: group, fromMe: false, participant: creator, participantAlt: creatorLid };
+    const secret = Buffer.alloc(32, 19);
+    await repository.message.create({ data: {
+      ...base, instanceId:a.id, key:parentKey, waMessageId:parentKey.id,
+      remoteJid:group, participant:creator,
+      message:{ conversation:'synthetic parent', messageContextInfo:{ messageSecret:secret.toString('base64') } },
+    } });
+    // The same key exists in another tenant with an intentionally different key.
+    await repository.message.create({ data: {
+      ...base, instanceId:b.id, key:parentKey, waMessageId:parentKey.id,
+      remoteJid:group, participant:creator,
+      message:{ conversation:'other tenant', messageContextInfo:{ messageSecret:Buffer.alloc(32,20).toString('base64') } },
+    } });
+    const target = { ...parentKey, participant:creatorLid };
+    const deps = {
+      me:{ id:'15550000009@s.whatsapp.net', lid:'999@lid' },
+      getStoredParent:async()=>undefined,
+      getParent:makeAddonParentLookup((key: any)=>receiptService.getMessage(key,false,true)),
+      lidMapping:{
+        getPNForLID:async(jid:string)=>({[creatorLid]:creator,[voterLid]:voter})[jid]??null,
+        getLIDForPN:async(jid:string)=>({[creator]:creatorLid,[voter]:voterLid})[jid]??null,
+      },
+    };
+    const addon = (id: string, participant = voterLid) => ({id,remoteJid:group,fromMe:false,participant});
+    const envelope = (plaintext: Uint8Array, useCase: string, sender = voterLid) => {
+      const encIv = Buffer.alloc(12, 3);
+      return {encIv,encPayload:nodeMessageSecretCrypto.encryptAddon(plaintext,secret,encIv,parentKey.id,{originalSender:creatorLid,addonSender:sender},useCase)};
+    };
+    const selected = createHash('sha256').update('synthetic option').digest();
+    const poll = { pollUpdateMessage:{pollCreationMessageKey:target,vote:envelope(proto.Message.PollVoteMessage.encode({selectedOptions:[selected]}).finish(),'Poll Vote')} };
+    const vote = await decryptMessageAddon({key:addon('vote'),message:poll},deps);
+    assert.equal(vote.ok,true);
+    assert.equal(vote.kind,'pollVote');
+    assert.deepEqual(Buffer.from(vote.message.selectedOptions[0]),selected);
+    const reaction = await decryptMessageAddon({key:addon('reaction'),message:{encReactionMessage:{targetMessageKey:target,...envelope(proto.Message.ReactionMessage.encode({text:'ok',senderTimestampMs:1700000000100}).finish(),'Enc Reaction')}}},deps);
+    assert.equal(reaction.ok,true);
+    assert.equal(reaction.kind,'encReaction');
+    assert.equal(reaction.message.text,'ok');
+    const event = await decryptMessageAddon({key:addon('event'),message:{encEventResponseMessage:{eventCreationMessageKey:target,...envelope(proto.Message.EventResponseMessage.encode({response:1}).finish(),'Event Response')}}},deps);
+    assert.equal(event.ok,true);
+    assert.equal(event.kind,'eventResponse');
+    assert.equal(event.message.response,1);
+    // Wrong direction, wrong chat and wrong tenant must not reveal the parent.
+    assert.equal(await receiptService.getMessage({...target,fromMe:true},false,true),undefined);
+    assert.equal(await receiptService.getMessage({...target,remoteJid:'other@g.us'},false,true),undefined);
+    const foreignService = Object.assign(new ReceiptService(), {
+      instanceId:b.id, prismaRepository:repository,
+      configService:receiptService.configService, logger:receiptService.logger,
+    });
+    const foreignVote = await decryptMessageAddon({key:addon('foreign'),message:poll},{...deps,getParent:makeAddonParentLookup((key:any)=>foreignService.getMessage(key,false,true))});
+    assert.equal(foreignVote.ok,false);
+    assert.equal(foreignVote.reason,'decrypt-failed');
+    console.log('ARCHIVE_NATIVE_ADDON_OK '+JSON.stringify({provider:process.env.DATABASE_PROVIDER,poll:true,reaction:true,event:true,legacyBase64:true,participantAlias:true,instanceIsolation:true,directionIsolation:true}));
+
     console.log('RECEIPT_PROVIDER_OK '+JSON.stringify({provider:process.env.DATABASE_PROVIDER,canonicalAlias:true,concurrent:true,groupRecipientOnly:true,duplicate:true,instanceIsolation:true,directionIsolation:true,originalTimestamp:true}));
     console.log('provider-parity: original JSON key type/case, tenant isolation, labels, chat uniqueness and durable history claim passed');
   } finally {
