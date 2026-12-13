@@ -1130,21 +1130,33 @@ export class BaileysStartupService extends ChannelStartupService {
   private readonly contactHandle = {
     'contacts.upsert': async (contacts: Contact[]) => {
       try {
-        const contactsRaw: any = contacts.map((contact) => ({
-          remoteJid: contact.id,
-          pushName: contact?.name || contact?.verifiedName || contact.id.split('@')[0],
-          profilePicUrl: null,
-          instanceId: this.instanceId,
+        const deltas = contacts.map((contact) => contactDelta(contact, this.instanceId)).filter(Boolean);
+        let contactsRaw: { remoteJid: string; pushName: string | null; profilePicUrl: string | null; instanceId: string }[] = deltas.map(({ data }) => ({
+          remoteJid: data.remoteJid,
+          pushName: data.pushName ?? data.remoteJid.split('@')[0],
+          profilePicUrl: data.profilePicUrl ?? null,
+          instanceId: data.instanceId,
         }));
 
         if (contactsRaw.length > 0) {
+          // Native contactAction emits contacts.upsert for both new and changed
+          // records. Preserve existing names/photos when the event omits them.
+          if (this.configService.get<Database>('DATABASE').SAVE_DATA.CONTACTS) {
+            contactsRaw = await this.prismaRepository.$transaction(
+              deltas.map(({ data }, index) =>
+                this.prismaRepository.contact.upsert({
+                  where: { remoteJid_instanceId: { remoteJid: data.remoteJid, instanceId: this.instanceId } },
+                  create: contactsRaw[index],
+                  update: data,
+                  select: { remoteJid: true, pushName: true, profilePicUrl: true, instanceId: true },
+                }),
+              ),
+            );
+          }
           this.sendDataWebhook(Events.CONTACTS_UPSERT, contactsRaw);
 
-          if (this.configService.get<Database>('DATABASE').SAVE_DATA.CONTACTS)
-            await this.prismaRepository.contact.createMany({ data: contactsRaw, skipDuplicates: true });
-
           const usersContacts = contactsRaw.filter((c) => c.remoteJid.includes('@s.whatsapp'));
-          if (usersContacts) {
+          if (usersContacts.length) {
             await saveOnWhatsappCache(
               usersContacts.map((c) => ({ remoteJid: c.remoteJid })),
               this.instanceId,

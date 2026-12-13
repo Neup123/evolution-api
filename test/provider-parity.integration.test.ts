@@ -3,6 +3,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { EventEmitter } from 'node:events';
 import { proto, getAggregateVotesInPollMessage } from 'baileys';
 import Long from 'long';
 import { contactDelta } from '../src/utils/app-state-cache-delta';
@@ -340,6 +341,63 @@ async function main() {
     assert.deepEqual(cacheInvalidations.map(x=>x.instance),[a.id]);
     assert.ok(cacheInvalidations[0].methods.includes('chat.fetchProfilePictureUrl'));
     console.log('APP_STATE_CONTACT_PROVIDER_OK '+JSON.stringify({provider:process.env.DATABASE_PROVIDER,mixedDeltas:true,removed:true,changed:true,absent:true,invalidIgnored:true,tenantIsolation:true,scopedInvalidation:true}));
+
+    // Native encrypted contactAction mutations emit contacts.upsert even for
+    // existing rows. Decode the actual installed protocol and persist through
+    // the selected production contact handler, with a bad record between valid ones.
+    const { encodeSyncdPatch, decodeSyncdMutations, newLTHashState, processSyncAction } = await nativeModule('chat-utils');
+    const syncLogger = { level:'silent',trace(){},debug(){},info(){},warn(){},error(){},fatal(){},child(){return this;} };
+    const syncKeyId = Buffer.alloc(16, 5).toString('base64');
+    const syncKey = { keyData:Buffer.alloc(32,7),fingerprint:{rawId:1,currentIndex:0,deviceIndexes:[0]},timestamp:1700000000000 };
+    const getSyncKey = async (id:string) => id===syncKeyId ? syncKey : null;
+    const existingPn = '15550000031@s.whatsapp.net', newLid = '320@lid';
+    const explicitLid = '310@lid';
+    for (const id of [a.id,b.id]) await repository.contact.create({ data:{instanceId:id,remoteJid:existingPn,pushName:'Original synced',profilePicUrl:'https://fixture.invalid/retained'} });
+    const encodeContact = (jid:string, value:any, state:any) => encodeSyncdPatch({
+      type:'critical_unblock_low',index:['contact',jid],syncAction:{contactAction:value},apiVersion:2,
+      operation:proto.SyncdMutation.SyncdOperation.SET,
+    },syncKeyId,state,getSyncKey);
+    const initialSync = newLTHashState();
+    const firstContact = await encodeContact(existingPn,{fullName:'Renamed by sync',lidJid:explicitLid},initialSync);
+    const secondContact = await encodeContact(newLid,{fullName:'New synced contact'},firstContact.state);
+    const firstRecord = firstContact.patch.mutations[0].record;
+    const secondRecord = secondContact.patch.mutations[0].record;
+    const damaged = Buffer.from(firstRecord.value.blob); damaged[damaged.length-1]^=255;
+    const brokenRecord = {keyId:firstRecord.keyId,value:{blob:damaged},index:{blob:Buffer.alloc(32,11)}};
+    const ev = new EventEmitter(), pendingContacts:any[][] = [], mappings:any[] = [];
+    ev.on('contacts.upsert', rows=>pendingContacts.push(rows));
+    ev.on('lid-mapping.update', row=>mappings.push(row));
+    await decodeSyncdMutations([firstRecord,brokenRecord,secondRecord],initialSync,getSyncKey,
+      (mutation:any)=>processSyncAction(mutation,ev,{id:'fixture@s.whatsapp.net'},undefined,syncLogger),true);
+    assert.deepEqual(pendingContacts.map(rows=>rows[0].id),[existingPn,newLid]);
+    assert.deepEqual(mappings,[{lid:explicitLid,pn:existingPn}]);
+    const syncEffects:any[] = [], syncCache:any[] = [];
+    const SyncedContacts = fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts',
+      'BaileysStartupService', ['contactHandle'], {
+        contactDelta,Events,
+        saveOnWhatsappCache:async(rows:any[],instanceId:string)=>syncCache.push({rows,instanceId}),
+        localReadService:{invalidate:async(instanceId:string)=>assert.equal(instanceId,a.id)},
+      });
+    const syncService = Object.assign(new SyncedContacts(),{
+      instanceId:a.id,prismaRepository:repository,
+      configService:{get:(name:string)=>name==='DATABASE'?{SAVE_DATA:{CONTACTS:true}}:{ENABLED:false}},
+      sendDataWebhook:async(event:string,payload:any)=>syncEffects.push({event,payload}),
+      logger:{error:(error:any)=>{throw Error(String(error));}},
+    });
+    for(const rows of pendingContacts) await syncService.contactHandle['contacts.upsert'](rows);
+    await syncService.contactHandle['contacts.upsert']([{id:existingPn}]);
+    await syncService.contactHandle['contacts.upsert'](pendingContacts[0]);
+    const savedSync = await repository.contact.findUniqueOrThrow({where:{remoteJid_instanceId:{remoteJid:existingPn,instanceId:a.id}}});
+    const foreignSync = await repository.contact.findUniqueOrThrow({where:{remoteJid_instanceId:{remoteJid:existingPn,instanceId:b.id}}});
+    assert.equal(savedSync.pushName,'Renamed by sync');
+    assert.equal(savedSync.profilePicUrl,'https://fixture.invalid/retained');
+    assert.equal(foreignSync.pushName,'Original synced');
+    assert.equal((await repository.contact.findUniqueOrThrow({where:{remoteJid_instanceId:{remoteJid:newLid,instanceId:a.id}}})).pushName,'New synced contact');
+    assert.equal(await repository.contact.count({where:{remoteJid:newLid,instanceId:b.id}}),0);
+    assert.ok(syncCache.every(x=>x.instanceId===a.id));
+    assert.equal(syncEffects[0].payload[0].profilePicUrl,'https://fixture.invalid/retained');
+    console.log('APP_STATE_ENCRYPTED_CONTACT_PROVIDER_OK '+JSON.stringify({provider:process.env.DATABASE_PROVIDER,validAfterCorrupt:true,updatedExisting:true,retainedAvatar:true,missingName:true,duplicate:true,aliasMapping:true,tenantIsolation:true}));
+
     console.log('ARCHIVE_EVENT_PROVIDER_OK '+JSON.stringify({provider:process.env.DATABASE_PROVIDER,canonicalReplay:true,collisionRace:true,distinctEdits:true,protocolDedup:true,originalTimestamp:true,parentSecret:true,eventResponses:true,reactionDedup:true,revokeDedup:true,tenantIsolation:true}));
 
     console.log('RECEIPT_PROVIDER_OK '+JSON.stringify({provider:process.env.DATABASE_PROVIDER,canonicalAlias:true,concurrent:true,groupRecipientOnly:true,duplicate:true,instanceIsolation:true,directionIsolation:true,originalTimestamp:true}));
