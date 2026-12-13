@@ -1,0 +1,14 @@
+{
+  "source": "a2f53a5f4f4cbeef540ded7d076f800bd7580f28",
+  "deployment": "jka1ovzk2ypugrnor9t7wprv",
+  "lockSha256": "6bd4c8aa33dfd586f1a3b40b35d32ba6c648989786c2935f71f65e3ff6985f93",
+  "tests": [
+    "✔ installed app-state notifications ACK before independent collection queries settle (218.264689ms)",
+    "✔ installed app-state decoder keeps valid records around a corrupted record (5.811375ms)"
+  ],
+  "terminal": "APP_STATE_EXIT=0",
+  "limitations": [
+    "Synthetic transport and local key storage",
+    "No full service or account"
+  ]
+}

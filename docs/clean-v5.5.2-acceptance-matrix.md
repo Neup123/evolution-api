@@ -40,7 +40,7 @@ Current status after ninth-lock acceptance; the earlier sections below are histo
 | #67 | Fresh exact ninth-lock audit 0 critical / 0 high / 13 moderate, installed native TLS/Noise/FFmpeg and preview security, redaction, clean Alpine staging | Residual moderate risk disposition, complete retry/security acceptance, no approved exceptions |
 | #68 | Opt-in native owner/stop/restart, transport cleanup, stale QR fencing, native churn/ACK and provider/build/staging passed | Real reconnect/session persistence, production process topology and transport/DB race verification |
 | #69 | Installed native pagination/ACK/lifecycle and inbound replay/archive fixtures passed | Mixed backlog canonical archive/webhook end-to-end interrupt/resume/live-after-backlog count |
-| #70 | App-state cache delta including explicit avatar removed sentinel, instance-scoped local-read and provider/contract tests passed | Mixed malformed/valid native sync and prompt multi-collection ACK through service |
+| #70 | App-state cache delta including explicit avatar removed sentinel, instance-scoped local-read and provider/contract tests; installed native notification ACK before independent collection queries settle and mixed valid/corrupted encrypted mutation decoder passed | Actual mixed collection persistence through service and connected account |
 | #71 | Native lease/deadline/unknown-delivery restart fencing and queue provider suites passed | Multi-host/proxy/cancel scenarios and real transport unknown outcomes |
 | #72 | Installed native downloader selected production methods 404/410, canonical reupload, integrity/corruption/refusal and wrong instance/chat tests passed; abort signal and overlapping reupload coalescing with owner/socket/key isolation verified 7/7 plus TypeScript/lint | Disposable real expired media where possible; process-local coalescing only |
 | #73 | Message identity/replay, canonical original key, delete and archive provider fixtures passed | Recovered edit/reaction/revoke end-to-end and real delete confirmation; do not close #22 |
@@ -206,3 +206,7 @@ At `ea2350fc` all seven archive-media regression cases passed, including concurr
 ### Direct receipts on both actual providers (#75)
 
 At `79e72bbf` the expanded provider fixture passed with real PostgreSQL and MySQL after fresh migrations. It exercises the exact selected production lookup and receipt persistence methods against the real Prisma repository (rather than a mocked update), including three concurrent out-of-order observations and duplicate receipts. Original message timestamp, PN/LID alias scope, direction, instance isolation and group recipient semantics were verified. [Evidence](../test/evidence/clean-v5.5.2-receipt-providers.json). No real server or n8n consumer used.
+
+### Native app-state ACK and decoder (#70)
+
+At `a2f53a5f` the installed 7.2.0 socket acknowledges the multi-collection notification before either query completes, deduplicates the repeated collection, and allows one collection to settle while the other remains pending. Installed native encoder/decoder retains both valid records surrounding one tampered HMAC record. Both selected tests exited zero. [Evidence](../test/evidence/clean-v5.5.2-native-app-state.json). These are isolated socket and crypto fixtures, not a live-account or database mutation test.
