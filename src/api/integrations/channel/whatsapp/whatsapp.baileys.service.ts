@@ -3386,7 +3386,9 @@ export class BaileysStartupService extends ChannelStartupService {
         } catch {
           // The provider already accepted this publication. A local projection
           // or webhook failure must not turn it into a retryable send failure.
-          this.logger.warn('Native publication sent but local projection or webhook failed; do not retry automatically');
+          this.logger.warn(
+            'Native publication sent but local projection or webhook failed; do not retry automatically',
+          );
         }
       }
       return result;
