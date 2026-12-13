@@ -13,3 +13,10 @@ export function retryCacheOptions(env: Record<string, string | undefined> = proc
     ttlMs: integer('EVOLUTION_RETRY_CACHE_TTL_MS', 300000, 1000, 3600000),
   };
 }
+
+/** Keep retry counters across socket reconnects, but never let untrusted message IDs grow the store forever.
+ * One hour matches Baileys' native counter lifetime. Capacity failure is fail-closed, not a reset of existing counters.
+ */
+export function retryCounterCacheOptions() {
+  return { stdTTL: 3600, checkperiod: 60, maxKeys: 16384, useClones: false };
+}

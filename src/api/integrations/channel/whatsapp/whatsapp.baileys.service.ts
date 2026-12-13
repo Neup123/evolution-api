@@ -118,7 +118,7 @@ import { createId as cuid } from '@paralleldrive/cuid2';
 import { Instance } from '@prisma/client';
 import { contactDelta, scopedGroupCacheKey } from '@utils/app-state-cache-delta';
 import { boundedMediaRead, coalesceArchivedReupload, hydrateMediaBytes } from '@utils/archive-media-recovery';
-import { retryCacheOptions } from '@utils/baileys-retry-cache';
+import { retryCacheOptions, retryCounterCacheOptions } from '@utils/baileys-retry-cache';
 import { statusKind, statusReadEnabled, validateStatusOptions } from '@utils/baileys-status';
 import { boundedRead } from '@utils/bounded-read';
 import { CallOfferDeduplicator, callReplyRecipient } from '@utils/call-event-context';
@@ -344,7 +344,7 @@ export class BaileysStartupService extends ChannelStartupService {
   }
 
   private authStateProvider: AuthStateProvider;
-  private readonly msgRetryCounterCache: CacheStore = new NodeCache();
+  private readonly msgRetryCounterCache: CacheStore = new NodeCache(retryCounterCacheOptions());
   private readonly userDevicesCache: CacheStore = new NodeCache({ stdTTL: 300000, useClones: false });
   private endSession = false;
   private logBaileys = this.configService.get<Log>('LOG').BAILEYS;
