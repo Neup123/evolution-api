@@ -698,21 +698,25 @@ test('installed retry preserves original chat for own PN and LID devices only',a
   const chat='222222222222222@lid';
   f.sock.authState.creds.me={id:'5511999999999:4@s.whatsapp.net',lid:'123456789012345:4@lid',name:'Synthetic'};
   try{
-    for(const [index,[jid,own]] of [
+    for(const [index,[jid,own,remote]] of [
       ['5511999999999:7@s.whatsapp.net',true],
       ['123456789012345:7@lid',true],
       ['222222222222222:3@lid',false],
       ['5511999999999:7@lid',false],
+      ['222222222222222:3@lid',false,'120363000000000001@g.us'],
     ].entries()){
       encrypted.length=0;f.ws.sent.length=0;
       const id='synthetic-retry-'+index;
-      await f.sock.relayMessage(chat,{conversation:'fixture'},{messageId:id,participant:{jid,count:1}});
+      await f.sock.relayMessage(remote??chat,{conversation:'fixture'},{messageId:id,participant:{jid,count:1}});
       const nodes=await Promise.all(f.ws.sent.map(decodeBinaryNode));
       const stanza=nodes.find(node=>node.tag==='message'&&node.attrs.id===id);
       assert.ok(stanza);
-      assert.equal(stanza.attrs.to,jid);
-      assert.equal(stanza.attrs.recipient,own?chat:undefined);
-      assert.ok(encrypted.length>0);
+      assert.equal(stanza.attrs.to,remote??jid);
+      if(!remote)assert.equal(stanza.attrs.recipient,own?chat:undefined);
+      assert.deepEqual(encrypted.map(item=>item.jid),[jid]);
+      assert.equal(stanza.content.filter(node=>node.tag==='enc').length,1);
+      assert.equal(stanza.content.some(node=>node.tag==='participants'),false);
+      assert.equal(stanza.content.find(node=>node.tag==='enc').attrs.count,'1');
       for(const {message} of encrypted){
         if(own){
           assert.equal(message.deviceSentMessage?.destinationJid,chat);
@@ -769,4 +773,69 @@ test('installed status receive uses scoped decrypt and retains status classifica
       }
     }finally{await f.sock.end(undefined);}
   }
+});
+
+// Adapted from upstream v7.2.1 retry-budget and presence-on-creds-update
+// regressions. Real installed receipt/relay code; no network or account.
+for (const max of [1,4]) {
+  test('installed receipt retry budget charges each accepted ID once, max='+max,{timeout:15000},async()=>{
+    const device='222222222222222:3@lid';
+    const creds=initAuthCreds();
+    creds.me={id:'5511999999999:4@s.whatsapp.net',lid:'123456789012345:4@lid',name:'Synthetic'};
+    const lookups=[];
+    const f=setup(true,makeMessagesRecvSocket,{
+      auth:{creds,keys:{get:async()=>({}),set:async()=>{}}},
+      markOnlineOnConnect:false,defaultQueryTimeoutMs:500,maxMsgRetryCount:max,enableRecentMessageCache:false,
+      getMessage:async key=>{
+        lookups.push(key);
+        return key.fromMe&&key.remoteJid===device&&['A','B','C'].includes(key.id)?{conversation:'fixture'}:undefined;
+      },
+      makeSignalRepository:(auth,log,lookup)=>({
+        ...DEFAULT_CONNECTION_CONFIG.makeSignalRepository(auth,log,lookup),
+        validateSession:async()=>({exists:true}),
+        encryptMessage:async()=>({type:'msg',ciphertext:Uint8Array.from([1,2,3])}),
+      }),
+    });
+    let stopped=false;
+    const nodes=[],answered=new Set();
+    const pump=async()=>{
+      while(nodes.length<f.ws.sent.length)nodes.push(await decodeBinaryNode(f.ws.sent[nodes.length]));
+      for(const node of nodes){
+        const id=node.attrs.id;
+        if(node.tag!=='iq'||!id||answered.has(id))continue;
+        answered.add(id);
+        f.ws.emit('TAG:'+id,{tag:'iq',attrs:{id,type:'result',from:'s.whatsapp.net'},content:[{tag:'list',attrs:{}}]});
+      }
+    };
+    const responder=(async()=>{while(!stopped){await pump();await sleep(2);}})();
+    const receipt=(id,count,more=[],attrs={})=>({tag:'receipt',attrs:{from:device,id,type:'retry',t:'1700000000',...attrs},content:[
+      ...(more.length?[{tag:'list',attrs:{},content:more.map(item=>({tag:'item',attrs:{id:item}}))}]:[]),
+      {tag:'retry',attrs:{id,count:String(count),t:'1700000000',v:'1'}},
+    ]});
+    const [handle]=f.ws.listeners('CB:receipt');
+    try{
+      assert.equal(typeof handle,'function');
+      for(let count=1;count<=max+2;count++)await handle(receipt('A',count));
+      await handle(receipt('A',max+3,['B','C','missing']));
+      await handle(receipt('missing',1));
+      await handle(receipt('B',1,[],{recipient:'another@s.whatsapp.net'}));
+      await pump();
+      assert.deepEqual(nodes.filter(n=>n.tag==='message').map(n=>n.attrs.id),[...Array(max).fill('A'),'B','C']);
+      assert.ok(lookups.every(k=>k.fromMe&&k.remoteJid===device));
+    }finally{stopped=true;await responder;await f.sock.end(undefined);}
+  });
+}
+test('installed offline-presence preference ignores partial credentials and sends a real changed name',async()=>{
+  const creds=initAuthCreds();creds.me={id:'100000000001:1@s.whatsapp.net',name:'Old Name'};
+  const f=setup(true,makeMessagesRecvSocket,{markOnlineOnConnect:false,auth:{creds,keys:{get:async()=>({}),set:async()=>{}}}});
+  try{
+    f.ws.sent.length=0;
+    for(const update of [{lastAccountSyncTimestamp:1},{me:{id:creds.me.id}},{me:{id:creds.me.id,name:'Old Name'}}]){
+      f.sock.ev.emit('creds.update',update);await sleep(20);
+      assert.equal(f.ws.sent.length,0);
+    }
+    f.sock.ev.emit('creds.update',{me:{id:creds.me.id,name:'New Name'}});await sleep(20);
+    const nodes=await Promise.all(f.ws.sent.map(decodeBinaryNode));
+    assert.equal(nodes.length,1);assert.equal(nodes[0].tag,'presence');assert.equal(nodes[0].attrs.name,'New Name');
+  }finally{await f.sock.end(undefined);}
 });
