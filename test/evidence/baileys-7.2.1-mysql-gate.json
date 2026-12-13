@@ -1,0 +1,91 @@
+{
+  "deployment": "jhwcmqdhaw8w9f75wi09mkv8",
+  "lockSha256": "dce05e2ca5f634d9b55d5840d8bdb8f0164d433c1dfc37393f5bc0abc080b308",
+  "result": {
+    "sha": "4148ba666919097222074ded6b825f1ef4405ca2",
+    "results": [
+      {
+        "label": "mysql-generate",
+        "exit": 0,
+        "signal": null,
+        "ms": 2289
+      },
+      {
+        "label": "mysql-typecheck",
+        "exit": 0,
+        "signal": null,
+        "ms": 8844
+      },
+      {
+        "label": "mysql-migration",
+        "exit": 0,
+        "signal": null,
+        "ms": 18014
+      },
+      {
+        "label": "mysql-fixture-original-key",
+        "exit": 0,
+        "signal": null,
+        "ms": 3698
+      },
+      {
+        "label": "mysql-fixture-archive",
+        "exit": 0,
+        "signal": null,
+        "ms": 1046
+      },
+      {
+        "label": "mysql-fixture-queue",
+        "exit": 0,
+        "signal": null,
+        "ms": 464
+      },
+      {
+        "label": "mysql-fixture-safety",
+        "exit": 0,
+        "signal": null,
+        "ms": 551
+      },
+      {
+        "label": "fixture-mysql-migration-history",
+        "exit": 0,
+        "signal": null,
+        "ms": 284
+      },
+      {
+        "label": "fixture-native-security",
+        "exit": 0,
+        "signal": null,
+        "ms": 323
+      },
+      {
+        "label": "fixture-link-preview-security",
+        "exit": 0,
+        "signal": null,
+        "ms": 272
+      },
+      {
+        "label": "fixture-thumbnail-argv",
+        "exit": 0,
+        "signal": null,
+        "ms": 206
+      }
+    ],
+    "mysqlOnly": true,
+    "postgresOnly": false,
+    "loopback": true,
+    "excluded": [
+      "live WhatsApp account",
+      "live-read API audit",
+      "production image"
+    ],
+    "releaseApproved": false
+  },
+  "markers": [
+    "SOURCE=4148ba666919097222074ded6b825f1ef4405ca2",
+    "MYSQL_GATE_EXIT=0"
+  ],
+  "limitations": [
+    "isolated synthetic fixture only"
+  ]
+}
