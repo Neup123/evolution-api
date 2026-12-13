@@ -843,3 +843,89 @@ test('installed offline-presence preference ignores partial credentials and send
     }finally{await f.sock.end(undefined);}
   }
 });
+
+// Adapted from upstream refused-prekeys-send and enc-mediatype. Preserve
+// real native device fan-out, encryption routing and protobuf wrapping.
+async function deviceFixture(refused=[],group=false){
+  const creds=initAuthCreds();creds.me={id:'5511999999999:4@s.whatsapp.net',name:'Synthetic'};
+  const primary='5550001111@s.whatsapp.net',companion='5550001111:5@s.whatsapp.net';
+  const lid='100000000000001@lid',groupJid='120363000000000001@g.us';
+  const devices=new Map([['5550001111',[{user:'5550001111',server:'s.whatsapp.net',device:0},{user:'5550001111',server:'s.whatsapp.net',device:5}]],['5511999999999',[]]]);
+  const store=new Map([['tctoken:'+lid,{token:Buffer.alloc(0),senderTimestamp:Math.floor(Date.now()/1000)}]]);
+  const keys={
+    get:async(type,ids)=>Object.fromEntries(ids.filter(id=>store.has(type+':'+id)).map(id=>[id,store.get(type+':'+id)])),
+    set:async(data)=>{for(const [type,entries] of Object.entries(data))for(const [id,value] of Object.entries(entries))store.set(type+':'+id,value);},
+  };
+  const {WAMessageAddressingMode}=await import(lib('Types/index.js'));
+  const encrypted=[];
+  const f=setup(true,makeMessagesRecvSocket,{auth:{creds,keys},markOnlineOnConnect:false,defaultQueryTimeoutMs:500,
+    userDevicesCache:{get:key=>devices.get(key),set:async(key,value)=>void devices.set(key,value),del:async key=>void devices.delete(key),flushAll:async()=>devices.clear()},
+    cachedGroupMetadata:async jid=>jid===groupJid?{id:groupJid,subject:'fixture',addressingMode:WAMessageAddressingMode.PN,participants:[{id:primary},{id:'5511999999999@s.whatsapp.net'}]}:undefined,
+    makeSignalRepository:(auth,log,lookup)=>({...DEFAULT_CONNECTION_CONFIG.makeSignalRepository(auth,log,lookup),
+      validateSession:async jid=>({exists:!refused.includes(jid)}),
+      encryptMessage:async({jid,data})=>{if(refused.includes(jid))throw Error('No session');encrypted.push({jid,data});return {type:'msg',ciphertext:Uint8Array.from([1,2,3])};},
+    }),
+  });
+  await f.sock.signalRepository.lidMapping.storeLIDPNMappings([{lid,pn:primary}]);
+  return {...f,primary,companion,groupJid,encrypted,to:group?groupJid:primary};
+}
+for(const [mode,all,group] of [['user',false,false],['iq',false,false],['user',true,false],['user',false,true]]){
+  test('installed refused prekeys '+mode+' all='+all+' group='+group,{timeout:10000},async()=>{
+    const primary='5550001111@s.whatsapp.net',companion='5550001111:5@s.whatsapp.net';
+    const f=await deviceFixture(all?[primary,companion]:[companion],group);
+    const {getBinaryNodeChild,getBinaryNodeChildren}=await import(lib('WABinary/index.js'));
+    let stopped=false;const nodes=[],answered=new Set();
+    const pump=async()=>{
+      while(nodes.length<f.ws.sent.length)nodes.push(await decodeBinaryNode(f.ws.sent[nodes.length]));
+      for(const node of nodes){
+        const id=node.attrs.id;
+        if(node.tag!=='iq'||!id||answered.has(id))continue;
+        answered.add(id);
+        const users=getBinaryNodeChildren(getBinaryNodeChild(node,'key'),'user');
+        const fetch=node.attrs.xmlns==='encrypt'&&users.length>0;
+        const error={tag:'error',attrs:{code:'406',text:'not-acceptable'}};
+        f.ws.emit('TAG:'+id,{tag:'iq',attrs:{id,type:fetch&&mode==='iq'?'error':'result',from:'s.whatsapp.net'},
+          content:!fetch?[{tag:'list',attrs:{}}]:mode==='iq'?[error]:[{tag:'list',attrs:{},content:users.map(user=>({tag:'user',attrs:{jid:user.attrs.jid},content:[error]}))}],
+        });
+      }
+    };
+    const responder=(async()=>{while(!stopped){await pump();await sleep(2);}})();
+    try{
+      const send=f.sock.relayMessage(f.to,{conversation:'fixture'},{messageId:'fanout'});
+      if(all)await assert.rejects(send,/not-acceptable/);else await send;
+      await pump();
+      const messages=nodes.filter(n=>n.tag==='message'&&n.attrs.id==='fanout');
+      assert.equal(messages.length,all?0:1);
+      assert.equal(nodes.filter(n=>n.tag==='iq'&&n.attrs.xmlns==='encrypt').length,1);
+      if(!all){
+        assert.deepEqual(f.encrypted.map(x=>x.jid),[primary]);
+        assert.deepEqual(getBinaryNodeChildren(getBinaryNodeChild(messages[0],'participants'),'to').map(n=>n.attrs.jid),[primary]);
+        if(group)assert.deepEqual(getBinaryNodeChildren(messages[0],'enc').map(n=>n.attrs.type),['skmsg']);
+      }
+    }finally{stopped=true;await responder;await f.sock.end(undefined);}
+  });
+}
+test('installed wrapped media has correct enc mediatype without stripping original wrappers',async()=>{
+  const {proto}=await import('protococktail');
+  const {unpadRandomMax16}=await import(lib('Utils/generics.js'));
+  const f=await deviceFixture();
+  const cases=[
+    [{viewOnceMessage:{message:{imageMessage:{mimetype:'image/jpeg'}}}},'image','viewOnceMessage'],
+    [{ephemeralMessage:{message:{viewOnceMessage:{message:{videoMessage:{mimetype:'video/mp4'}}}}}},'video','ephemeralMessage'],
+    [{documentWithCaptionMessage:{message:{documentMessage:{mimetype:'application/pdf'}}}},'document','documentWithCaptionMessage'],
+    [{viewOnceMessageV2Extension:{message:{audioMessage:{ptt:true}}}},'ptt','viewOnceMessageV2Extension'],
+  ];
+  try{
+    for(const [index,[message,mediatype,wrapper]] of cases.entries()){
+      f.ws.sent.length=0;f.encrypted.length=0;
+      const id='wrapped-'+index;
+      await f.sock.relayMessage(f.primary,message,{messageId:id,participant:{jid:f.primary,count:1}});
+      const nodes=await Promise.all(f.ws.sent.map(decodeBinaryNode));
+      const stanza=nodes.find(n=>n.tag==='message'&&n.attrs.id===id);
+      assert.ok(stanza);
+      assert.equal(stanza.content.find(n=>n.tag==='enc').attrs.mediatype,mediatype);
+      assert.ok(f.encrypted.length);
+      for(const item of f.encrypted)assert.ok(proto.Message.decode(unpadRandomMax16(item.data))[wrapper]);
+    }
+  }finally{await f.sock.end(undefined);}
+});
