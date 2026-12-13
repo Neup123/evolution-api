@@ -94,7 +94,7 @@
     "@hapi/boom": "^10.0.1",
     "@paralleldrive/cuid2": "^2.2.2",
     "@prisma/client": "^6.16.2",
-    "@sentry/node": "^10.12.0",
+    "@sentry/node": "10.78.0",
     "@types/uuid": "^10.0.0",
     "amqplib": "^0.10.5",
     "audio-decode": "^2.2.3",
@@ -146,7 +146,7 @@
     "swagger-ui-express": "^5.0.1",
     "tsup": "^8.3.5",
     "undici": "^7.16.0",
-    "uuid": "^13.0.0"
+    "uuid": "13.0.2"
   },
   "devDependencies": {
     "@commitlint/cli": "^19.8.1",
