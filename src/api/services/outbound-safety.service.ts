@@ -86,7 +86,7 @@ export function extractOutboundText(message: unknown, includeMediaCaptions = tru
   const hasMedia = messageHasMedia(message);
 
   const visit = (value: unknown, key = '') => {
-    if (typeof value === 'string' && /^(conversation|text|caption|description|title|footer(Text)?)$/i.test(key)) {
+    if (typeof value === 'string' && /^(conversation|text|caption|description|title|body|footer(Text)?)$/i.test(key)) {
       if (includeMediaCaptions || !hasMedia || !/caption/i.test(key)) fragments.push(value);
       return;
     }
