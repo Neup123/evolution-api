@@ -1,0 +1,18 @@
+{
+  "deployment": "z6pm2kwvvoexmahjc5tmhvn3",
+  "result": {
+    "baseline": "ddc6e9c65d429bf53adffff6866916cabc06925d",
+    "candidate": "113ce9df414e89ca96fbea2f1d6b9f0cf3d38bfe",
+    "baselineMigrations": 69,
+    "candidateMigrations": 71,
+    "historyPreserved": true,
+    "sentinelPreserved": true,
+    "providerFixturePassed": true,
+    "repeatDeployUnchanged": true,
+    "baselineBackupRestoreVerified": true,
+    "scope": "Synthetic fixture cluster only; no live auth or production data"
+  },
+  "exit": 0,
+  "scenarios": [],
+  "scope": "synthetic local DB only"
+}
