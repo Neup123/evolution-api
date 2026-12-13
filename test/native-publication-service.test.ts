@@ -9,6 +9,7 @@ import { DeliveryUnknownError } from '../src/utils/native-send-gate';
 import { claimLinkedMediaPart, linkedMediaParentPart, linkedMediaPart } from '../src/utils/linked-media-ledger';
 import { linkedMediaLedger } from '../src/api/services/linked-media-ledger';
 import { fixtureClass } from './helpers/production-method-fixture';
+import { PendingLinkedParentAcks } from '../src/utils/pending-linked-parent-ack';
 
 function fixture() {
   const env = { EVOLUTION_NATIVE_STATUS: 'true', EVOLUTION_NATIVE_LINKED_MEDIA: 'true', EVOLUTION_NATIVE_NEWSLETTER: 'true' };
@@ -26,6 +27,8 @@ function fixture() {
   const state = { archive: true, role: 'ADMIN', row: null as any, sendError: null as Error | null, webhookFailure: false, projectionFailure: false };
   const service = Object.assign(new Fixture(), {
     instanceId: 'fixture', localSettings: {}, settingsTemplates: { resolve: async () => undefined },
+    pendingLinkedParentAcks: new PendingLinkedParentAcks(), findSettings: async () => ({}),
+    messageHandle: { 'messages.update': async () => { calls.push('ack'); } },
     client: { user: { id: '123@s.whatsapp.net' }, newsletterMetadata: async (_kind: string, id: string) => ({ id, viewer_metadata: { role: state.role } }) },
     configService: { get: () => ({ SAVE_DATA: { NEW_MESSAGE: state.archive } }) },
     prismaRepository: { message: { findUnique: async ({ where }: any) => {
@@ -239,4 +242,18 @@ test('legacy image poll and album use the same durable native gate and request p
   assert.equal(f.claims.length,2);
   await assert.rejects(f.service.mediaMessage({number:'1@lid',album:{expectedImageCount:2},messageId:'album-a'}),/already dispatched/);
   assert.equal(f.sent.length,2);
+});
+
+test('native parent ACK arriving before archive is replayed only after archive write', async () => {
+  const f = fixture();
+  const key = { id: 'early-parent', remoteJid: '1@lid', fromMe: true };
+  const send = f.service.sendBaileysMessage;
+  f.service.sendBaileysMessage = async (jid: string, msg: unknown, opts: any) => {
+    assert.equal(f.service.pendingLinkedParentAcks.defer(f.service.client, key, {status:2}), true);
+    assert.equal(f.service.pendingLinkedParentAcks.defer({}, key, {status:2}), false);
+    return send(jid, msg, opts);
+  };
+  await f.service.sendRawBaileysMessageWithSafety('1@lid', {album:{expectedImageCount:2}}, {messageId:key.id});
+  assert.deepEqual(f.calls, ['begin','send','sent','archive','ack','webhook']);
+  assert.equal(f.service.pendingLinkedParentAcks.defer(f.service.client,key,{status:2}),false);
 });

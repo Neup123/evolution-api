@@ -117,7 +117,10 @@ export function canonicalMediaParent(
     row.key?.fromMe !== true ||
     !row.serverAcceptedAt ||
     row.key?.deleted === true ||
-    row.status === 'DELETED'
+    row.status === 'DELETED' ||
+    row.status === 'ERROR' ||
+    row.status === 'FAILED' ||
+    row.archiveState === 'FAILED'
   )
     throw new Error('Confirmed same-instance parent required; wait for server ACK');
   const expected =

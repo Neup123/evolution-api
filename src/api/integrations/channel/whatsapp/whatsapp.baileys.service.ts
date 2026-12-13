@@ -187,6 +187,7 @@ import {
 import { getOnWhatsappCache, saveOnWhatsappCache } from '@utils/onWhatsappCache';
 import { OptionalVoiceSocketOwner } from '@utils/optional-voip-owner';
 import { assertNativeVoicePolicy, loadNativeVoiceOwner, nativeVoiceRequested } from '@utils/optional-voip-runtime';
+import { PendingLinkedParentAcks } from '@utils/pending-linked-parent-ack';
 import { status } from '@utils/renderStatus';
 import { sendTelemetry } from '@utils/sendTelemetry';
 import useMultiFileAuthStatePrisma from '@utils/use-multi-file-auth-state-prisma';
@@ -371,6 +372,7 @@ export class BaileysStartupService extends ChannelStartupService {
   private logBaileys = this.configService.get<Log>('LOG').BAILEYS;
   private eventProcessingQueue: Promise<void> = Promise.resolve();
   private readonly inboundReplay = new RecentInboundReplayGuard();
+  private readonly pendingLinkedParentAcks = new PendingLinkedParentAcks();
   private readonly callOffers = new CallOfferDeduplicator();
   private outboundQueueTimer?: NodeJS.Timeout;
   private outboundQueueProcessing = false;
@@ -1971,6 +1973,7 @@ export class BaileysStartupService extends ChannelStartupService {
           if (settings?.groupsIgnore && key.remoteJid?.includes('@g.us')) continue;
           if (!key.id || !key.remoteJid || typeof key.fromMe !== 'boolean') continue;
 
+          if (!protocol && this.pendingLinkedParentAcks?.defer(this.client, key, update)) continue;
           const configDatabaseData = this.configService.get<Database>('DATABASE').SAVE_DATA;
           let findMessage: any;
           if (configDatabaseData.HISTORIC || configDatabaseData.NEW_MESSAGE) {
@@ -3447,6 +3450,7 @@ export class BaileysStartupService extends ChannelStartupService {
 
     let delivered = false;
     let claim: LinkedMediaClaim | undefined;
+    let pendingParent: ReturnType<PendingLinkedParentAcks['begin']> | undefined;
     const ledger = part ? linkedMediaLedger(this.prismaRepository) : undefined;
     try {
       const pacingDelay = Math.max(safety.delayMs, legacyRequest?.delay ?? 0);
@@ -3454,6 +3458,9 @@ export class BaileysStartupService extends ChannelStartupService {
         if (pacingDelay > 0) await delay(pacingDelay);
       } else await this.applyOutboundPresence(recipient, pacingDelay, safety.presence);
       if (part && ledger) claim = await claimLinkedMediaPart(ledger, part);
+      if (linked && !(message as any).association && options?.messageId) {
+        pendingParent = this.pendingLinkedParentAcks.begin(this.client, recipient, options.messageId);
+      }
       const result = await this.sendBaileysMessage(
         recipient,
         message,
@@ -3486,6 +3493,19 @@ export class BaileysStartupService extends ChannelStartupService {
           if (this.configService.get<Database>('DATABASE').SAVE_DATA.NEW_MESSAGE) {
             try {
               await this.persistArchivedMessage(raw, 'LOCAL_OUTBOUND');
+              if (pendingParent) {
+                const parent = pendingParent;
+                const deferred = this.pendingLinkedParentAcks.finish(parent);
+                pendingParent = undefined;
+                if (deferred.length && parent.socket === this.client) {
+                  try {
+                    const settings = await this.findSettings();
+                    if (parent.socket === this.client) await this.messageHandle['messages.update'](deferred, settings);
+                  } catch {
+                    this.logger.warn('Early linked parent ACK could not be archived; inspect before sending children');
+                  }
+                }
+              }
             } catch {
               this.logger.warn('Native publication sent but archive write failed; do not retry automatically');
             }
@@ -3521,6 +3541,8 @@ export class BaileysStartupService extends ChannelStartupService {
         }
       }
       throw failure;
+    } finally {
+      if (pendingParent) this.pendingLinkedParentAcks.finish(pendingParent);
     }
   }
 
