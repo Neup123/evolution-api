@@ -16,6 +16,7 @@ import { ConfigService } from '../src/config/env.config';
 import { directReceiptEvidence, acknowledgementTimestamps, alternateJid, messageArchiveStateFromStatus, mergeMessageArchiveState, messageUpdateIdentity } from '../src/api/services/message-archive.service';
 import { selectArchivedMessage, hydrateArchivedMessageSecret, reconcileArchivedKey } from '../src/api/services/message-key.service';
 import { fixtureClass } from './helpers/production-method-fixture';
+import { scopedMediaWhere } from '../src/api/integrations/storage/s3/services/media-scope';
 
 async function main() {
   const repository = new PrismaRepository(new ConfigService());
@@ -28,6 +29,25 @@ async function main() {
     const base = { messageType: 'conversation', message: { conversation: 'synthetic' }, source: 'web' as const, messageTimestamp: 1700000000 };
     const inbound = await repository.message.create({ data: { ...base, instanceId: a.id, key: { id: keyId, fromMe: false, remoteJid: 'room@g.us', remoteJidAlt: 'alternate@lid', participant: '1@lid' } } });
     const foreign = await repository.message.create({ data: { ...base, instanceId: b.id, key: { id: keyId, fromMe: false } } });
+    const mediaA = await repository.media.create({ data: { instanceId: a.id, messageId: inbound.id, fileName: 'a.png', type: 'image', mimetype: 'image/png' } });
+    const mediaB = await repository.media.create({ data: { instanceId: b.id, messageId: foreign.id, fileName: 'b.png', type: 'image', mimetype: 'image/png' } });
+    const inconsistentMessage = await repository.message.create({ data: { ...base, instanceId: b.id, key: { id: 'media-inconsistent', fromMe: false } } });
+    await repository.media.create({ data: { instanceId: a.id, messageId: inconsistentMessage.id, fileName: 'inconsistent.png', type: 'image', mimetype: 'image/png' } });
+    const signed: string[] = [];
+    const ScopedMedia = fixtureClass('src/api/integrations/storage/s3/services/s3.service.ts', 'S3Service', ['getMedia', 'getMediaUrl'], {
+      scopedMediaWhere, BadRequestException: Error,
+      getObjectUrl: async (name: string) => { signed.push(name); return 'https://fixture.invalid/signed'; },
+    });
+    const scopedMedia = Object.assign(new ScopedMedia(), { prismaRepository: repository });
+    const instanceA = { instanceName: a.name, instanceId: b.id };
+    const injected = { instanceId: b.id, OR: [{}], type: 'image' };
+    assert.deepEqual((await scopedMedia.getMedia(instanceA, injected)).map((row: any) => row.id), [mediaA.id]);
+    assert.deepEqual((await scopedMedia.getMedia({ instanceName: b.name }, {})).map((row: any) => row.id), [mediaB.id]);
+    await assert.rejects(scopedMedia.getMediaUrl(instanceA, { id: mediaB.id }), /Media not found/);
+    assert.deepEqual(signed, []);
+    await scopedMedia.getMediaUrl(instanceA, { id: mediaA.id });
+    assert.deepEqual(signed, ['a.png']);
+    console.log('S3_MEDIA_SCOPE_PROVIDER_OK ' + JSON.stringify({ provider: process.env.DATABASE_PROVIDER, scope: true, relatedMessageScope: true, signedUrlScope: true }));
     await repository.message.create({ data: { ...base, instanceId: a.id, key: { id: keyId.toLowerCase(), fromMe: 'false' } } });
     await repository.message.create({ data: { ...base, instanceId: a.id, key: { id: 'outbound', fromMe: true } } });
     const find = async (instanceId: string, field: 'id' | 'fromMe', value: string | boolean) =>
