@@ -199,6 +199,10 @@
     "lodash": "4.18.1",
     "query-string": {
       "decode-uri-component": "0.5.1"
+    },
+    "@prisma/config": {
+      "deepmerge-ts": "8.0.0",
+      "effect": "3.22.1"
     }
   },
   "optionalDependencies": {
