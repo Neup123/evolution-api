@@ -30,7 +30,7 @@ test('installed Node upload uses the configured CONNECT proxy, retries an idle h
   let nodeAgent,fetchAgent;
   try{
     const certPath=join(dir,'cert.pem'),keyPath=join(dir,'key.pem'),file=join(dir,'media.bin');
-    execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=127.0.0.1','-addext','subjectAltName=IP:127.0.0.1','-keyout',keyPath,'-out',certPath],{stdio:'ignore'});
+    execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=127.0.0.1','-addext','subjectAltName=IP:127.0.0.1,DNS:localhost','-keyout',keyPath,'-out',certPath],{stdio:'ignore'});
     const cert=await readFile(certPath),key=await readFile(keyPath);
     const bytes=Buffer.from('synthetic media upload payload');
     await writeFile(file,bytes);
@@ -73,7 +73,7 @@ test('installed Node upload uses the configured CONNECT proxy, retries an idle h
     // Keep certificate verification enabled. Trust only the synthetic CA for
     // target TLS over the actual HttpsProxyAgent CONNECT tunnel.
     class FixtureProxyAgent extends HttpsProxyAgent{
-      connect(req,opts){return super.connect(req,{...opts,ca:cert});}
+      connect(req,opts){return super.connect(req,{...opts,ca:cert,servername:'localhost'});}
     }
     nodeAgent=new FixtureProxyAgent('http://127.0.0.1:'+proxyPort);
     fetchAgent=new ProxyAgent('http://127.0.0.1:'+proxyPort);
