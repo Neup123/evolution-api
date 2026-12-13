@@ -3428,7 +3428,7 @@ export class BaileysStartupService extends ChannelStartupService {
         });
         message = {
           ...message,
-          association: canonicalMediaParent(row, this.instanceId, recipient, association),
+          association: canonicalMediaParent(row, this.instanceId, recipient, association, message),
         } as AnyMessageContent;
       }
     }
