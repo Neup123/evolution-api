@@ -121,7 +121,7 @@ export function patchStableNewsletterAck(source) {
     ['sendWithAckTracking(stanza, !!newsletterMutation, trackParentAck)', 'sendWithAckTracking(stanza, !!newsletterMutation, trackParentAck, awaitServerAck === true)'],
     ['const sendWithAckTracking = async (stanza, mutation, trackParentAck) => {', 'const sendWithAckTracking = async (stanza, mutation, trackParentAck, waitForPublicationAck = false) => {'],
     ['await (mutation ? Promise.all([sending, waitForAck(entry)]) : sending);', 'await (mutation || waitForPublicationAck ? Promise.all([sending, waitForAck(entry)]) : sending);'],
-    ['newsletterMessage: fullMsg', 'newsletterMessage: fullMsg,\n                    awaitServerAck: options.awaitServerAck === true'],
+    ['newsletterMessage: fullMsg', 'newsletterMessage: fullMsg,\n                    awaitServerAck: isJidNewsletter(jid) && options.awaitServerAck === true'],
   ];
   let patched = source;
   for (const [before, after] of replacements) {
