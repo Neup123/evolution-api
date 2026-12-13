@@ -87,7 +87,7 @@ for (const [provider, uri] of Object.entries(providers)) {
     for (const name of ['local-read','log-redaction','message-archive','outbound-safety','outbound-queue','delete-message','settings-templates','review-surfaces','mistakes-generator']) {
       step('fixture-' + name, 'npm', ['run', 'test:' + name], e);
     }
-    const tests = ['auth-state-durability','auth-message-secret-store','archive-message-key-resolution','direct-receipt-evidence','archive-media-recovery','app-state-cache-delta','inbound-replay-guard','call-event-context','wa-web-version','baileys-retry-cache','native-send-gate','baileys-status','native-interactive','linked-media','newsletter-send','group-history-selection','group-history-control','group-history-service','http-content-type','instance-route-context','native-voice-command','native-voice-service','optional-voip','native-socket-lifecycle','native-lifecycle-service','media-gif-options','channel-settings-persistence'];
+    const tests = ['auth-state-durability','auth-message-secret-store','archive-message-key-resolution','direct-receipt-evidence','archive-media-recovery','app-state-cache-delta','inbound-replay-guard','call-event-context','wa-web-version','baileys-retry-cache','native-send-gate','baileys-status','native-interactive','linked-media','newsletter-send','native-publication-service','group-history-selection','group-history-control','group-history-service','http-content-type','instance-route-context','native-voice-command','native-voice-service','optional-voip','native-socket-lifecycle','native-lifecycle-service','media-gif-options','channel-settings-persistence'];
     step('fixture-pure-features', tsx, ['--test', ...tests.map((name) => 'test/' + name + '.test.ts')], e);
     step('fixture-native', process.execPath, ['--experimental-test-module-mocks','--test','test/baileys-native-offline-query-lifecycle.test.mjs','test/baileys-stable-pairing.test.mjs'], e);
     step('fixture-critical-dependencies', process.execPath, ['--test','test/critical-dependency-regression.test.mjs'], e);
@@ -101,6 +101,7 @@ for (const [provider, uri] of Object.entries(providers)) {
 }
 step('fixture-mysql-migration-history', process.execPath, ['--test','test/check-mysql-migration-history.test.mjs','test/prepare-mysql-migration-tree.test.mjs','test/deploy-database.test.mjs']);
 step('fixture-native-security', process.execPath, ['--test','test/baileys-security-native.test.mjs']);
+step('fixture-link-preview-security', process.execPath, ['--test','test/baileys-link-preview-security.test.mjs']);
 step('fixture-thumbnail-argv', process.execPath, ['--experimental-test-module-mocks','--test','test/baileys-thumbnail-argv.test.mjs']);
 console.log('PROVIDER_GATE_RESULT ' + JSON.stringify({ sha, results, mysqlOnly, postgresOnly, loopback, excluded: ['live WhatsApp account','live-read API audit','production image'], releaseApproved: false }));
 if (results.some((r) => r.exit !== 0)) process.exitCode = 1;
