@@ -66,12 +66,11 @@ test('i18next retains bundled translation and fallback behavior', async () => {
     resources[language] = { translation: JSON.parse(await readFile(new URL('../src/utils/translations/' + language + '.json', import.meta.url), 'utf8')) };
   }
   const leaves = (object, prefix = '') => Object.entries(object).flatMap(([key, value]) =>
-    typeof value === 'string' ? [prefix + key] : value && typeof value === 'object' ? leaves(value, prefix + key + '.') : []);
+    typeof value === 'string' ? [[prefix + key, value]] : value && typeof value === 'object' ? leaves(value, prefix + key + '.') : []);
   for (const lng of languages) {
     const i18n = createInstance();
     await i18n.init({ resources: structuredClone(resources), fallbackLng: 'en', lng, debug: false, interpolation: { escapeValue: false } });
-    for (const key of leaves(resources[lng].translation)) {
-      const expected = key.split('.').reduce((value, part) => value[part], resources[lng].translation);
+    for (const [key, expected] of leaves(resources[lng].translation)) {
       assert.equal(i18n.t(key), expected, lng + ':' + key);
     }
     assert.equal(i18n.t('nonexistent.fixture.key'), 'nonexistent.fixture.key');
