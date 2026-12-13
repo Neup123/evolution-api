@@ -83,7 +83,7 @@ function setup(autoConnect = true, factory = makeSocket, extra = {}) {
     assert.ok(requests.every(count=>count==='100'));
     return requests.length;
   };
-  return { sock,ws,updates,receive,batchRequests };
+  return { sock,ws,updates,receive,batchRequests,keys };
 }
 for(const count of [0,100,101,250]) {
   test('installed native offline pagination '+count+' stanzas', async () => {
@@ -554,4 +554,94 @@ test('installed malformed companion identity notification is acked without mutat
     for(const b of f.ws.sent){try{const n=await decodeBinaryNode(b);if(n.tag==='ack'&&n.attrs.id==='missing-primary')ack=true;}catch{}}
     assert.equal(ack,true);
   }finally{await f.sock.end(undefined);}
+});
+
+
+async function fixtureEncryptQueries(f, type) {
+  const out=[];
+  for(const bytes of f.ws.sent){
+    try{const n=await decodeBinaryNode(bytes);if(n.tag==='iq'&&n.attrs.xmlns==='encrypt'&&n.attrs.type===type)out.push(n);}catch{}
+  }
+  return out;
+}
+async function waitEncryptQuery(f,type,count=1){
+  for(const deadline=Date.now()+4000;Date.now()<deadline;){
+    const queries=await fixtureEncryptQueries(f,type);
+    if(queries.length>=count)return queries[count-1];
+    await sleep(10);
+  }
+  throw Error('Synthetic encrypt IQ missing');
+}
+const prekeyList=n=>n.content.find(c=>c.tag==='list').content;
+const iqResult=(id,content=[])=>({tag:'iq',attrs:{id,type:'result',from:'s.whatsapp.net'},content});
+
+test('installed prekey deadline retains upload ownership, prevents late retry and releases on settlement',async(t)=>{
+  const {UPLOAD_TIMEOUT}=await import(lib('Defaults/index.js'));
+  const timer=globalThis.setTimeout;
+  t.mock.method(globalThis,'setTimeout',(fn,ms,...args)=>timer(fn,ms===UPLOAD_TIMEOUT?200:ms,...args));
+  const f=setup(true,makeSocket,{defaultQueryTimeoutMs:5000});
+  try {
+    const first=f.sock.uploadPreKeys(4);
+    const rejected=assert.rejects(first,/Pre-key upload timeout/);
+    const sent=await waitEncryptQuery(f,'set');
+    await rejected;
+    const creds=f.sock.authState.creds;
+    assert.equal(creds.nextPreKeyId,5);
+    assert.equal(creds.firstUnuploadedPreKeyId,1);
+    await assert.rejects(f.sock.uploadPreKeys(4),/Pre-key upload timeout/);
+    assert.equal((await fixtureEncryptQueries(f,'set')).length,1);
+    await f.receive([{tag:'iq',attrs:{id:sent.attrs.id,type:'error',from:'s.whatsapp.net'},content:[{tag:'error',attrs:{code:'500',text:'fixture'}}]}],30);
+    assert.equal(creds.firstUnuploadedPreKeyId,1);
+    const retry=f.sock.uploadPreKeys(4);
+    const retryNode=await waitEncryptQuery(f,'set',2);
+    assert.deepEqual(prekeyList(retryNode),prekeyList(sent));
+    await f.receive([iqResult(retryNode.attrs.id)],10);
+    await retry;
+    assert.equal(creds.firstUnuploadedPreKeyId,5);
+    await sleep(1050);
+    assert.equal((await fixtureEncryptQueries(f,'set')).length,2);
+  } finally {await f.sock.end(undefined);}
+});
+
+test('installed missing last uploaded prekey triggers refill despite high server count',async()=>{
+  const f=setup(true,makeSocket,{defaultQueryTimeoutMs:5000});
+  const creds=f.sock.authState.creds;
+  creds.nextPreKeyId=5;creds.firstUnuploadedPreKeyId=5;
+  try {
+    const refill=f.sock.uploadPreKeysToServerIfRequired();
+    const count=await waitEncryptQuery(f,'get');
+    await f.receive([iqResult(count.attrs.id,[{tag:'count',attrs:{value:'5000'}}])],10);
+    const upload=await waitEncryptQuery(f,'set');
+    assert.equal(prekeyList(upload).length,812);
+    const old=await f.sock.authState.keys.get('pre-key',['4']);
+    assert.ok(!old['4']);
+    assert.equal(creds.nextPreKeyId,817);
+    assert.equal(creds.firstUnuploadedPreKeyId,5);
+    await f.receive([iqResult(upload.attrs.id)],10);
+    await refill;
+    assert.equal(creds.firstUnuploadedPreKeyId,817);
+  }finally{await f.sock.end(undefined);}
+});
+
+test('installed prekey retry after socket replacement reuses persisted unacknowledged range',async()=>{
+  const f=setup(true,makeSocket,{defaultQueryTimeoutMs:5000});
+  let previous,first;
+  try {
+    first=f.sock.uploadPreKeys(4);
+    void first.catch(()=>{});
+    previous=await waitEncryptQuery(f,'set');
+    assert.equal(f.sock.authState.creds.firstUnuploadedPreKeyId,1);
+    await f.sock.end(undefined);
+    await assert.rejects(first);
+  }finally{await f.sock.end(undefined);}
+  const next=setup(true,makeSocket,{defaultQueryTimeoutMs:5000,auth:{creds:f.sock.authState.creds,keys:f.keys}});
+  try{
+    const pending=next.sock.uploadPreKeys(4);
+    const sent=await waitEncryptQuery(next,'set');
+    assert.deepEqual(prekeyList(sent),prekeyList(previous));
+    assert.equal(next.sock.authState.creds.nextPreKeyId,5);
+    await next.receive([iqResult(sent.attrs.id)],10);
+    await pending;
+    assert.equal(next.sock.authState.creds.firstUnuploadedPreKeyId,5);
+  }finally{await next.sock.end(undefined);}
 });
