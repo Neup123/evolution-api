@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { BufferJSON } from 'baileys';
 import { isDeepStrictEqual } from 'node:util';
 import { performance } from 'node:perf_hooks';
 import { execFileSync } from 'node:child_process';
@@ -37,7 +38,7 @@ async function run() {
     if (phase !== 'baseline') {
       assert.equal(auth.state.creds.registered, true);
       assert.equal(auth.state.creds.nextPreKeyId, phase === 'candidate' ? 813 : 814);
-      assert.ok(isDeepStrictEqual(await auth.state.keys.get('pre-key', keys), prekeys));
+      assert.ok(isDeepStrictEqual(await auth.state.keys.get('pre-key', keys), prekeys), 'previous-version prekey mismatch');
     }
     if (phase !== 'rollback') {
       auth.state.creds.registered = true;
@@ -49,15 +50,16 @@ async function run() {
         const written = performance.now();
         const read = await auth.state.keys.get('pre-key', keys);
         const ended = performance.now();
-        assert.ok(isDeepStrictEqual(read, prekeys));
+        assert.ok(isDeepStrictEqual(read, prekeys), 'written prekey mismatch');
         if (i>0) times.push({writeMs: written-start, readMs: ended-written});
       }
       assert.equal(await client.hLen(raw), 813);
       assert.equal(await client.ttl(raw), -1);
     }
     const restarted = await useMultiFileAuthStateRedisDb(instance, cache);
-    assert.ok(isDeepStrictEqual(restarted.state.creds, auth.state.creds));
-    assert.ok(isDeepStrictEqual(await restarted.state.keys.get('pre-key', keys), prekeys));
+    const expectedStored = JSON.parse(JSON.stringify(auth.state.creds, BufferJSON.replacer), BufferJSON.reviver);
+    assert.ok(isDeepStrictEqual(restarted.state.creds, expectedStored), 'persisted credential round-trip mismatch');
+    assert.ok(isDeepStrictEqual(await restarted.state.keys.get('pre-key', keys), prekeys), 'restarted prekey mismatch');
     console.log('PAIRED_REDIS_AUTH ' + JSON.stringify({
       phase, revision: execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),
       lockSha256: createHash('sha256').update(readFileSync('package-lock.json')).digest('hex'),
