@@ -1,0 +1,10 @@
+{
+  "revision": "9481e80ca242325a064740ce2e2582df9c3e0b81",
+  "deployment": "qstnirdo3fok3kegwr08dscs",
+  "log": "9481e80ca242325a064740ce2e2582df9c3e0b81\n30ecb2ab45f77fbdae60044cdb8f8f7b5d7e04f9762058d3da27ea86fdcead1e  package-lock.json\n✔ deadline does not release the native lease or start a duplicate (7.010384ms)\n✔ settled rejection releases gate and query failures are distinct (0.515853ms)\n✔ instance cooldown is independent of recipient, and failures release the same lease (24.886222ms)\n✔ different instance gates do not block one another (0.441619ms)\n✔ all explicit raw transports share the instance send lease, protocol ACKs do not (0.146393ms)\n✔ actual transport wrappers share a single instance lease despite disabled policy; ACKs remain independent (193.294049ms)\n✔ timeout preserves ownership; stale socket after cooldown cannot send (89.644005ms)\n✔ legacy policy and template values cannot raise maximum concurrency (0.400157ms)\nℹ tests 8\nℹ suites 0\nℹ pass 8\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 798.379931\nNATIVE_SEND_PASS\nNATIVE_SEND_EXIT=0",
+  "limits": [
+    "Exact selected production method bodies, synthetic native transport",
+    "Single-process instance lease; not distributed worker coordination or real WhatsApp delivery",
+    "Prior real provider queue/safety and Manager staging gates at f672b80d remain applicable; this commit adds tests only"
+  ]
+}
