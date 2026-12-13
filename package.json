@@ -186,7 +186,16 @@
     "minio": {
       "fast-xml-parser": "4.5.7"
     },
-    "proxy-addr": "2.0.8"
+    "proxy-addr": "2.0.8",
+    "engine.io-client": {
+      "ws": "8.23.2"
+    },
+    "socket.io-adapter": {
+      "ws": "8.23.2"
+    },
+    "@figuro/chatwoot-sdk": {
+      "axios": "1.22.0"
+    }
   },
   "optionalDependencies": {
     "baileys-voip": "0.1.1",
