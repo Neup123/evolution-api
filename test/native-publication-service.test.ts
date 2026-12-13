@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { createHash } from 'node:crypto';
 import { isJidNewsletter, jidNormalizedUser } from 'baileys';
 import { validateStatusOptions } from '../src/utils/baileys-status';
 import { canonicalMediaParent, isLinkedMedia, validateLinkedMedia } from '../src/utils/linked-media';
@@ -140,9 +141,12 @@ test('channel edit failure does not project an original post failure or dispatch
 });
 
 test('album and image poll children require original acknowledged parents; uncertain child does not resend parent', async () => {
+  const image = Buffer.from('fixture');
+  const digest = createHash('sha256').update(image).digest('base64');
+  const optionHash = createHash('sha256').update(createHash('sha256').update('A').digest('hex') + digest).digest('hex');
   for (const [type, message, content] of [
     ['MEDIA_ALBUM', { albumMessage: {} }, { video: Buffer.from('fixture') }],
-    ['MEDIA_POLL', { pollCreationMessageV3: {} }, { image: Buffer.from('fixture') }],
+    ['MEDIA_POLL', { pollCreationMessageV3: { options: [{ optionName: 'A', optionHash }] } }, { image, caption: 'A' }],
   ] as const) {
     const f = fixture();
     const key = { id: 'parent', fromMe: true, remoteJid: '1@lid' };
