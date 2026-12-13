@@ -183,7 +183,9 @@ export function projectGroupParticipantEvent(participants: readonly unknown[], m
     const name = typeof native.name === 'string' && native.name.trim() ? native.name : extra?.name;
     rows.set(key, {
       ...identity,
-      ...(existing ? { id: existing.id, identifierType: existing.identifierType, participantDigits: existing.participantDigits } : {}),
+      ...(existing
+        ? { id: existing.id, identifierType: existing.identifierType, participantDigits: existing.participantDigits }
+        : {}),
       jid: existing?.jid ?? native.id,
       name: name ?? existing?.name,
       imgUrl: native.imgUrl ?? extra?.imgUrl ?? existing?.imgUrl,

@@ -1598,46 +1598,49 @@ export class BaileysStartupService extends ChannelStartupService {
               received.messageTimestamp = received.messageTimestamp?.toNumber();
             }
 
-            const activityTimestamp = Number(received.messageTimestamp);
-            let engagementRecipient = received.key.remoteJid;
-            if (engagementRecipient?.endsWith('@lid')) {
-              engagementRecipient =
-                (await this.client.signalRepository.lidMapping.getPNForLID(engagementRecipient).catch(() => null)) ??
-                engagementRecipient;
-            }
-            await this.outboundSafety.recordActivity(
-              this.instanceId,
-              engagementRecipient ?? '',
-              Boolean(received.key.fromMe),
-              Number.isFinite(activityTimestamp) ? new Date(activityTimestamp * 1000) : new Date(),
-            );
-
             if (settings?.groupsIgnore && received.key.remoteJid.includes('@g.us')) {
               continue;
             }
 
-            const existingChat = await this.prismaRepository.chat.findFirst({
-              where: { instanceId: this.instanceId, remoteJid: received.key.remoteJid },
-              select: { id: true, name: true },
-            });
+            const publicationKind = statusKind(received);
+            if (!publicationKind) {
+              const activityTimestamp = Number(received.messageTimestamp);
+              let engagementRecipient = received.key.remoteJid;
+              if (engagementRecipient?.endsWith('@lid')) {
+                engagementRecipient =
+                  (await this.client.signalRepository.lidMapping.getPNForLID(engagementRecipient).catch(() => null)) ??
+                  engagementRecipient;
+              }
+              await this.outboundSafety.recordActivity(
+                this.instanceId,
+                engagementRecipient ?? '',
+                Boolean(received.key.fromMe),
+                Number.isFinite(activityTimestamp) ? new Date(activityTimestamp * 1000) : new Date(),
+              );
 
-            if (
-              existingChat &&
-              received.pushName &&
-              existingChat.name !== received.pushName &&
-              received.pushName.trim().length > 0 &&
-              !received.key.fromMe &&
-              !received.key.remoteJid.includes('@g.us')
-            ) {
-              this.sendDataWebhook(Events.CHATS_UPSERT, [{ ...existingChat, name: received.pushName }]);
-              if (this.configService.get<Database>('DATABASE').SAVE_DATA.CHATS) {
-                try {
-                  await this.prismaRepository.chat.update({
-                    where: { id: existingChat.id },
-                    data: { name: received.pushName },
-                  });
-                } catch {
-                  console.log(`Chat insert record ignored: ${received.key.remoteJid} - ${this.instanceId}`);
+              const existingChat = await this.prismaRepository.chat.findFirst({
+                where: { instanceId: this.instanceId, remoteJid: received.key.remoteJid },
+                select: { id: true, name: true },
+              });
+
+              if (
+                existingChat &&
+                received.pushName &&
+                existingChat.name !== received.pushName &&
+                received.pushName.trim().length > 0 &&
+                !received.key.fromMe &&
+                !received.key.remoteJid.includes('@g.us')
+              ) {
+                this.sendDataWebhook(Events.CHATS_UPSERT, [{ ...existingChat, name: received.pushName }]);
+                if (this.configService.get<Database>('DATABASE').SAVE_DATA.CHATS) {
+                  try {
+                    await this.prismaRepository.chat.update({
+                      where: { id: existingChat.id },
+                      data: { name: received.pushName },
+                    });
+                  } catch {
+                    console.log(`Chat insert record ignored: ${received.key.remoteJid} - ${this.instanceId}`);
+                  }
                 }
               }
             }
@@ -1658,7 +1661,6 @@ export class BaileysStartupService extends ChannelStartupService {
 
             const isVideo = received?.message?.videoMessage;
 
-            const publicationKind = statusKind(received);
             if (statusReadEnabled(received, this.localSettings)) {
               await this.client.readMessages([received.key]);
             }
@@ -1701,31 +1703,33 @@ export class BaileysStartupService extends ChannelStartupService {
                 'WHATSAPP_EVENT',
               );
 
-              const { remoteJid } = received.key;
-              const timestamp = msg.messageTimestamp;
-              const fromMe = received.key.fromMe.toString();
-              const messageKey = `${remoteJid}_${timestamp}_${fromMe}`;
+              if (!publicationKind) {
+                const { remoteJid } = received.key;
+                const timestamp = msg.messageTimestamp;
+                const fromMe = received.key.fromMe.toString();
+                const messageKey = `${remoteJid}_${timestamp}_${fromMe}`;
 
-              const cachedTimestamp = await this.baileysCache.get(messageKey);
+                const cachedTimestamp = await this.baileysCache.get(messageKey);
 
-              if (!cachedTimestamp) {
-                if (!received.key.fromMe) {
-                  if (msg.status === status[3]) {
-                    this.logger.log(`Update not read messages ${remoteJid}`);
-                    await this.updateChatUnreadMessages(remoteJid);
-                  } else if (msg.status === status[4]) {
+                if (!cachedTimestamp) {
+                  if (!received.key.fromMe) {
+                    if (msg.status === status[3]) {
+                      this.logger.log(`Update not read messages ${remoteJid}`);
+                      await this.updateChatUnreadMessages(remoteJid);
+                    } else if (msg.status === status[4]) {
+                      this.logger.log(`Update readed messages ${remoteJid} - ${timestamp}`);
+                      await this.updateMessagesReadedByTimestamp(remoteJid, timestamp);
+                    }
+                  } else {
+                    // is send message by me
                     this.logger.log(`Update readed messages ${remoteJid} - ${timestamp}`);
                     await this.updateMessagesReadedByTimestamp(remoteJid, timestamp);
                   }
-                } else {
-                  // is send message by me
-                  this.logger.log(`Update readed messages ${remoteJid} - ${timestamp}`);
-                  await this.updateMessagesReadedByTimestamp(remoteJid, timestamp);
-                }
 
-                await this.baileysCache.set(messageKey, true, this.MESSAGE_CACHE_TTL_SECONDS);
-              } else {
-                this.logger.info(`Update readed messages duplicated ignored [avoid deadlock]: ${messageKey}`);
+                  await this.baileysCache.set(messageKey, true, this.MESSAGE_CACHE_TTL_SECONDS);
+                } else {
+                  this.logger.info(`Update readed messages duplicated ignored [avoid deadlock]: ${messageKey}`);
+                }
               }
 
               if (isMedia) {
@@ -2219,7 +2223,8 @@ export class BaileysStartupService extends ChannelStartupService {
       // socket emits objects. A failed enrichment must not discard native PN/LID.
       let metadata: unknown[] = [];
       try {
-        metadata = (await this.findParticipants({ groupJid: participantsUpdate.id }))?.participants ?? [];
+        const resolved = (await this.findParticipants({ groupJid: participantsUpdate.id }))?.participants;
+        metadata = Array.isArray(resolved) ? resolved : [];
       } catch {
         this.logger.warn('Group participant metadata unavailable; preserving socket-observed identities');
       }
@@ -4851,7 +4856,11 @@ export class BaileysStartupService extends ChannelStartupService {
       const socket = this.client;
       const assertCurrentSocket = () => {
         if (this.client !== socket)
-          throw new BadRequestException({ code: 'SOCKET_REPLACED', message: 'Connection changed before deletion.', retryable: false });
+          throw new BadRequestException({
+            code: 'SOCKET_REPLACED',
+            message: 'Connection changed before deletion.',
+            retryable: false,
+          });
       };
       const jsonPath = this.configService.get<Database>('DATABASE').PROVIDER === 'mysql' ? '$.id' : ['id'];
       const candidates = await this.prismaRepository.message.findMany({
@@ -5071,7 +5080,8 @@ export class BaileysStartupService extends ChannelStartupService {
           { messageId: revokeMessageId },
         );
       } catch (error) {
-        if (error instanceof SendBusyError) throw new TooManyRequestsException({ code: error.code, retryAfterSeconds: 1 });
+        if (error instanceof SendBusyError)
+          throw new TooManyRequestsException({ code: error.code, retryAfterSeconds: 1 });
         throw new BadRequestException({
           code: DELIVERY_UNKNOWN,
           message: 'Revoke outcome is unknown; inspect the original message before retrying.',
