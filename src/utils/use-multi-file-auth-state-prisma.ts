@@ -67,16 +67,6 @@ export async function getAuthKey(sessionId: string): Promise<any> {
   }
 }
 
-async function deleteAuthKey(sessionId: string): Promise<any> {
-  try {
-    const register = await keyExists(sessionId);
-    if (!register) return;
-    await prismaRepository.session.delete({ where: { sessionId: sessionId } });
-  } catch {
-    return;
-  }
-}
-
 const logger = new Logger('useMultiFileAuthStatePrisma');
 
 export default async function useMultiFileAuthStatePrisma(
@@ -142,30 +132,23 @@ export default async function useMultiFileAuthStatePrisma(
     else await fs.rm(localFile(key), { force: true });
   }
 
-  async function removeCreds(): Promise<any> {
-    const cacheConfig = configService.get<CacheConf>('CACHE');
-
-    // Redis
-    try {
-      if (cacheConfig.REDIS.ENABLED) {
-        await cache.delete(sessionId);
-        logger.info({ action: 'redis.delete', sessionId });
-
-        return;
+  async function removeCreds(): Promise<void> {
+    await serialize(async () => {
+      try {
+        // Hybrid mode holds the credentials in Prisma and the keys in Redis.
+        // Delete both; an early return would leave a registered session behind.
+        if (redis) await cache.deleteStrict(sessionId);
+        else {
+          for await (const id of messageSecrets.listIds(MESSAGE_SECRET_CATEGORY)) {
+            await messageSecrets.set(id, null);
+          }
+        }
+        await prismaRepository.session.deleteMany({ where: { sessionId } });
+      } catch {
+        throw new Error('Auth credential removal failed');
       }
-    } catch (err) {
-      logger.warn({ action: 'redis.delete', sessionId, err });
-    }
-
-    // New message secrets follow the lifetime of the auth instance.
-    if (!cacheConfig.REDIS.ENABLED) {
-      for await (const id of messageSecrets.listIds(MESSAGE_SECRET_CATEGORY)) {
-        await messageSecrets.set(id, null);
-      }
-    }
-    logger.info({ action: 'auth.key.delete', sessionId });
-
-    await deleteAuthKey(sessionId);
+      logger.info({ action: 'auth.key.delete', sessionId });
+    });
   }
 
   let creds = await readData('creds');

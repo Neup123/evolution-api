@@ -12,6 +12,7 @@ export interface ICache {
   hGetStrict?(key: string, field: string): Promise<any>;
   hSetStrict?(key: string, field: string, value: any): Promise<void>;
   hDeleteStrict?(key: string, field: string): Promise<void>;
+  deleteStrict?(key: string): Promise<void>;
   hFields?(key: string, prefix: string): AsyncIterable<string>;
 
   has(key: string): Promise<boolean>;

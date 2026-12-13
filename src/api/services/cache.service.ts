@@ -34,6 +34,11 @@ export class CacheService {
     await this.cache.hSetStrict(key, field, JSON.stringify(value, BufferJSON.replacer));
   }
 
+  async deleteStrict(key: string): Promise<void> {
+    if (!this.cache?.deleteStrict) throw new Error('Strict cache delete unavailable');
+    await this.cache.deleteStrict(key);
+  }
+
   async hDeleteStrict(key: string, field: string): Promise<void> {
     if (!this.cache?.hDeleteStrict) throw new Error('Strict hash delete unavailable');
     await this.cache.hDeleteStrict(key, field);

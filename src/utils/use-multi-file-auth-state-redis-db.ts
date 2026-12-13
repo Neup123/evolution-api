@@ -25,14 +25,15 @@ export async function useMultiFileAuthStateRedisDb(
   const readData = async (key: string) => cache.hGetStrict(instanceName, key);
   const removeData = async (key: string) => cache.hDeleteStrict(instanceName, key);
 
-  async function removeCreds(): Promise<any> {
-    try {
+  async function removeCreds(): Promise<void> {
+    await serialize(async () => {
+      try {
+        await cache.deleteStrict(instanceName);
+      } catch {
+        throw new Error('Auth credential removal failed');
+      }
       logger.warn({ action: 'redis.delete', instanceName });
-
-      return await cache.delete(instanceName);
-    } catch {
-      return;
-    }
+    });
   }
 
   const storedCreds = await readData('creds');

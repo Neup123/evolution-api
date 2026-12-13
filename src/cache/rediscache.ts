@@ -35,6 +35,10 @@ export class RedisCache implements ICache {
     await this.client.hSet(this.buildKey(key), field, JSON.stringify(value, BufferJSON.replacer));
   }
 
+  async deleteStrict(key: string): Promise<void> {
+    await this.client.del(this.buildKey(key));
+  }
+
   async hDeleteStrict(key: string, field: string): Promise<void> {
     await this.client.hDel(this.buildKey(key), field);
   }
