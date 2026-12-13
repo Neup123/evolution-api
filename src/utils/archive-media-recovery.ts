@@ -29,10 +29,7 @@ export function hydrateMediaBytes(value: unknown, length = 32): Uint8Array {
   return bytes;
 }
 
-export function boundedMediaRead<T>(
-  operation: (signal: AbortSignal) => Promise<T>,
-  timeoutMs = 60_000,
-): Promise<T> {
+export function boundedMediaRead<T>(operation: (signal: AbortSignal) => Promise<T>, timeoutMs = 60_000): Promise<T> {
   return boundedRead(operation, timeoutMs, 'Media download deadline exceeded');
 }
 
