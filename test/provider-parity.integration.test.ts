@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { proto, getAggregateVotesInPollMessage } from 'baileys';
+import Long from 'long';
 import { status } from '../src/utils/renderStatus';
 import { inboundEventReplayKey, inboundReplayKey, RecentInboundReplayGuard } from '../src/utils/inbound-replay-guard';
 import { CallOfferDeduplicator } from '../src/utils/call-event-context';
@@ -181,7 +182,7 @@ async function main() {
     const Events = {
       MESSAGES_UPDATE:'messages.update', MESSAGES_EDITED:'messages.edited',
       MESSAGES_DELETE:'messages.delete', MESSAGES_REACTION:'messages.reaction',
-      CHATS_UPSERT:'chats.upsert', CONTACTS_UPDATE:'contacts.update', CALL:'call',
+      CHATS_UPSERT:'chats.upsert', CONTACTS_UPDATE:'contacts.update', CONTACTS_UPSERT:'contacts.upsert', MESSAGES_UPSERT:'messages.upsert', CALL:'call',
       LABELS_ASSOCIATION:'labels.association', LABELS_EDIT:'labels.edit',
     };
     const ArchiveService = fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts',
@@ -189,17 +190,21 @@ async function main() {
         directReceiptEvidence, selectArchivedMessage, hydrateArchivedMessageSecret, reconcileArchivedKey,
         acknowledgementTimestamps, alternateJid, messageArchiveStateFromStatus, mergeMessageArchiveState,
         messageUpdateIdentity, inboundEventReplayKey, inboundReplayKey, getAggregateVotesInPollMessage,
-        status, proto, Events, saveOnWhatsappCache:async()=>{},
+        status, proto, Events, Long, saveOnWhatsappCache:async()=>{},
+        statusKind:()=>undefined, statusReadEnabled:()=>false, sendTelemetry:()=>{},
+        getInteractiveResponse:()=>undefined, chatbotController:{emit:async()=>{}},
       });
     const makeArchive = (instanceId:string) => {
       const events:any[] = [], warnings:string[] = [], cache = new Map<string,any>();
       let receiver:any;
       const service = Object.assign(new ArchiveService(),{
         instanceId, instance:{id:instanceId,name:'fixture',authState:{}}, prismaRepository:repository,
-        configService:{get:(name:string)=>name==='DATABASE'?{PROVIDER:process.env.DATABASE_PROVIDER,SAVE_DATA:{NEW_MESSAGE:true,MESSAGE_UPDATE:true}}:{ENABLED:false}},
+        configService:{get:(name:string)=>name==='DATABASE'?{PROVIDER:process.env.DATABASE_PROVIDER,SAVE_DATA:{NEW_MESSAGE:true,MESSAGE_UPDATE:true}}:name==='S3'?{ENABLE:true,SAVE_VIDEO:false}:{ENABLED:false}},
         inboundReplay:new RecentInboundReplayGuard(),
         baileysCache:{get:async(key:string)=>cache.get(key),set:async(key:string,value:any)=>{cache.set(key,value);}},
-        prepareMessage:(msg:any)=>({message:msg.message,messageType:'conversation'}),
+        prepareMessage:(msg:any)=>({message:msg.message,messageType:Object.keys(msg.message)[0],key:{...msg.key},messageTimestamp:Number(msg.messageTimestamp),source:'web',status:'SERVER_ACK',instanceId}),
+        outboundSafety:{recordActivity:async()=>{}},localSettings:{},localWebhook:{enabled:false},
+        hasValidMediaContent:()=>true,getBase64FromMediaMessage:async()=>undefined,MESSAGE_CACHE_TTL_SECONDS:60,
         sendDataWebhook:async(event:string,payload:any)=>{events.push({event,payload});},
         logger:{warn:(msg:string)=>warnings.push(msg),verbose(){},info(){},log(){},error:(error:any)=>{throw error;}},
         updateChatUnreadMessages:async()=>{},updateMessagesReadedByTimestamp:async()=>{},
@@ -263,6 +268,21 @@ async function main() {
     // A non-edit protocol envelope must not erase the existing message.
     await ar.receive({'messages.upsert':{messages:[{key:{...groupKey,id:'nonedit'},message:{protocolMessage:{key:groupKey,type:proto.Message.ProtocolMessage.Type.REVOKE}}}],type:'notify'}});
     assert.equal((await repository.message.findUniqueOrThrow({where:{id:groupParent.id}})).message && ((await repository.message.findUniqueOrThrow({where:{id:groupParent.id}})).message as any).conversation,'group');
+    const backlog=(id:string,message:any)=>({key:{id,remoteJid:'15550000008@s.whatsapp.net',fromMe:false},message,messageTimestamp:sent+90,pushName:'Fixture'});
+    const video=backlog('backlog-video',{videoMessage:{caption:'not uploaded'}});
+    const image=backlog('backlog-image',{imageMessage:{caption:'unavailable media'}});
+    const normal=backlog('backlog-text',{conversation:'after skipped media'});
+    const broken={...backlog('backlog-broken',{}),messageStubParameters:['Bad MAC']};
+    await ar.receive({'messages.upsert':{messages:[broken,video,image,normal,normal],type:'append'}});
+    const ids=['backlog-video','backlog-image','backlog-text'];
+    const archived=await repository.message.findMany({where:{instanceId:a.id,waMessageId:{in:ids}}});
+    assert.equal(archived.length,3);
+    assert.deepEqual(ar.events.filter(e=>e.event==='messages.upsert').map(e=>e.payload.key.id),ids);
+    assert.equal(await repository.message.count({where:{instanceId:a.id,waMessageId:'backlog-broken'}}),0);
+    await ar.receive({'messages.upsert':{messages:[video,image,normal,backlog('backlog-live',{conversation:'live'})],type:'notify'}});
+    assert.deepEqual(ar.events.filter(e=>e.event==='messages.upsert').map(e=>e.payload.key.id),[...ids,'backlog-live']);
+    assert.equal(await repository.message.count({where:{instanceId:b.id,waMessageId:{in:ids}}}),0);
+    console.log('ARCHIVE_BACKLOG_PROVIDER_OK '+JSON.stringify({provider:process.env.DATABASE_PROVIDER,skippedVideo:true,missingMedia:true,decryptionFailure:true,subsequentMessage:true,replayDedup:true,liveAfterBacklog:true,tenantIsolation:true}));
     console.log('ARCHIVE_EVENT_PROVIDER_OK '+JSON.stringify({provider:process.env.DATABASE_PROVIDER,canonicalReplay:true,collisionRace:true,distinctEdits:true,protocolDedup:true,originalTimestamp:true,parentSecret:true,eventResponses:true,reactionDedup:true,revokeDedup:true,tenantIsolation:true}));
 
     console.log('RECEIPT_PROVIDER_OK '+JSON.stringify({provider:process.env.DATABASE_PROVIDER,canonicalAlias:true,concurrent:true,groupRecipientOnly:true,duplicate:true,instanceIsolation:true,directionIsolation:true,originalTimestamp:true}));
