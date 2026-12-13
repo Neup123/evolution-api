@@ -94,3 +94,21 @@ test('sound sticker wire round trip preserves embedded audio and is recognized a
   assert.equal(message.audioStickerMessage.message.stickerMessage.audioMessage.directPath,'/v/audio');
   assert.equal(message.messageContextInfo.messageSecret.length,32);
 });
+
+test('installed animated WebP detection covers bytes, stream, file, channel and explicit override',async()=>{
+  const {isAnimatedWebp}=await import(lib('Utils/messages-media.js'));
+  const vp8x=flags=>{
+    const bytes=Buffer.alloc(30);bytes.write('RIFF',0,'latin1');bytes.writeUInt32LE(22,4);bytes.write('WEBP',8,'latin1');bytes.write('VP8X',12,'latin1');bytes.writeUInt32LE(10,16);bytes[20]=flags;return bytes;
+  };
+  const animated=vp8x(0x02),staticBytes=vp8x(0x10);
+  assert.equal(isAnimatedWebp(animated),true);assert.equal(isAnimatedWebp(staticBytes),false);assert.equal(isAnimatedWebp(animated.subarray(0,20)),false);
+  const file=join(dir,'animated.webp');await writeFile(file,animated);
+  for(const [input,jid] of [[animated,undefined],[{stream:Readable.from([animated])},undefined],[{url:file},undefined],[animated,'120363000000000000@newsletter']]){
+    let uploads=0;
+    const result=await prepareWAMessageMedia({sticker:input},{jid,upload:async()=>{uploads++;return upload();}});
+    assert.equal(result.stickerMessage.isAnimated,true);assert.equal(uploads,1);
+  }
+  assert.equal(Boolean((await prepareWAMessageMedia({sticker:staticBytes},{upload})).stickerMessage.isAnimated),false);
+  assert.equal((await prepareWAMessageMedia({sticker:staticBytes,isAnimated:true},{upload})).stickerMessage.isAnimated,true);
+  assert.equal((await prepareWAMessageMedia({sticker:animated,isAnimated:false},{upload})).stickerMessage.isAnimated,false);
+});

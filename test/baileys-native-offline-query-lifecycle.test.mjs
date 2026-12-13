@@ -929,3 +929,51 @@ test('installed wrapped media has correct enc mediatype without stripping origin
     }
   }finally{await f.sock.end(undefined);}
 });
+
+// Adapted from upstream 7.2.1 messages-send.usync-sessions (MIT). The
+// native USync parser and identity mapping run against synthetic replies.
+for(const initial of ['unmapped','same','changed']){
+  test('installed USync refreshes only a new or changed LID: '+initial,{timeout:10000},async()=>{
+    const pn='5511888888888@s.whatsapp.net',lid='222222222222222@lid';
+    const creds=initAuthCreds();creds.me={id:'5511999999999:4@s.whatsapp.net',lid:'123456789012345:4@lid',name:'Synthetic'};
+    const data=new Map();
+    const keys={
+      get:async(type,ids)=>Object.fromEntries(ids.filter(id=>data.has(type+':'+id)).map(id=>[id,data.get(type+':'+id)])),
+      set:async(values)=>{for(const [type,records] of Object.entries(values))for(const [id,value] of Object.entries(records)){if(value==null)data.delete(type+':'+id);else data.set(type+':'+id,value);}},
+    };
+    const f=setup(true,makeMessagesRecvSocket,{auth:{creds,keys},markOnlineOnConnect:false,defaultQueryTimeoutMs:500,
+      makeSignalRepository:(auth,log,lookup)=>({...DEFAULT_CONNECTION_CONFIG.makeSignalRepository(auth,log,lookup),validateSession:async()=>({exists:true})}),
+    });
+    const {getBinaryNodeChild,getBinaryNodeChildren}=await import(lib('WABinary/index.js'));
+    const nodes=[],answered=new Set(),fetches=[];let stopped=false;
+    const pump=async()=>{
+      while(nodes.length<f.ws.sent.length)nodes.push(await decodeBinaryNode(f.ws.sent[nodes.length]));
+      for(const node of nodes){
+        const id=node.attrs.id;
+        if(node.tag!=='iq'||!id||answered.has(id))continue;
+        answered.add(id);
+        const usync=getBinaryNodeChild(node,'usync');
+        let content=[{tag:'list',attrs:{}}];
+        if(usync){
+          const users=getBinaryNodeChildren(getBinaryNodeChild(usync,'list'),'user');
+          content=[{tag:'usync',attrs:{},content:[{tag:'list',attrs:{},content:users.map(user=>({tag:'user',attrs:{jid:user.attrs.jid},content:[
+            {tag:'devices',attrs:{},content:[{tag:'device-list',attrs:{},content:[{tag:'device',attrs:{id:'0'}}]}]},
+            {tag:'lid',attrs:{val:lid}},
+          ]}))}]}];
+        }else if(node.attrs.xmlns==='encrypt'){
+          const users=getBinaryNodeChildren(getBinaryNodeChild(node,'key'),'user');
+          fetches.push(users.map(user=>({jid:user.attrs.jid,reason:user.attrs.reason})));
+        }
+        f.ws.emit('TAG:'+id,{tag:'iq',attrs:{id,type:'result',from:'s.whatsapp.net'},content});
+      }
+    };
+    const responder=(async()=>{while(!stopped){await pump();await sleep(2);}})();
+    try{
+      if(initial!=='unmapped')await f.sock.signalRepository.lidMapping.storeLIDPNMappings([{lid:initial==='same'?lid:'333333333333333@lid',pn}]);
+      for(let i=0;i<3;i++)await f.sock.getUSyncDevices([pn],false,false);
+      await pump();
+      assert.deepEqual(fetches,initial==='same'?[]:[[{jid:lid,reason:'identity'}]]);
+      assert.equal(await f.sock.signalRepository.lidMapping.getLIDForPN(pn,{useUSync:false}),lid);
+    }finally{stopped=true;await responder;await f.sock.end(undefined);}
+  });
+}
