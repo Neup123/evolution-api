@@ -1,0 +1,14 @@
+{
+  "commit": "95fe88af75249c82d6bb2d8233b39fe5fb9d60e2",
+  "deployment": "nxmftshub1hwdukojo9wzknm",
+  "lockSha256": "dce05e2ca5f634d9b55d5840d8bdb8f0164d433c1dfc37393f5bc0abc080b308",
+  "media": {
+    "passed": 7,
+    "failed": 0
+  },
+  "prismaPostgresqlGenerate": "pass",
+  "typecheck": "pass",
+  "lint": "pass",
+  "archive": "not executed: incorrect test path; correct suite included in provider parity",
+  "scope": "isolated, no live account"
+}
