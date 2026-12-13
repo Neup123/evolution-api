@@ -169,3 +169,25 @@ test('invalid dedicated limits reject before owner lookup', async () => {
   await assert.rejects(service.fetchCollections('fixture', { number: '456', limit: 0 }), /positive integer/);
   assert.deepEqual(calls, []);
 });
+
+test('actual business profile method does not fall back to number lookup after its deadline', async () => {
+  const Fixture = fixtureClass(path, 'BaileysStartupService', ['fetchBusinessProfile'], {
+    createJid,
+    InternalServerErrorException: Error,
+  });
+  let resolve!: (value: any) => void;
+  let fallbacks = 0;
+  const service = Object.assign(new Fixture(), {
+    client: { getBusinessProfile: () => new Promise((done) => { resolve = done; }) },
+    whatsappNumber: async () => { fallbacks++; return []; },
+  });
+  const result = boundedRead(
+    (signal) => service.fetchBusinessProfile('123@s.whatsapp.net', false, () => signal.throwIfAborted()),
+    20,
+    'Business catalog read deadline exceeded',
+  );
+  await assert.rejects(result, /deadline exceeded/);
+  resolve(undefined);
+  await new Promise((done) => setImmediate(done));
+  assert.equal(fallbacks, 0);
+});
