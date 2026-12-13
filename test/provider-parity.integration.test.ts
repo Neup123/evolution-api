@@ -13,6 +13,8 @@ import { CallOfferDeduplicator } from '../src/utils/call-event-context';
 
 import { PrismaRepository } from '../src/api/repository/repository.service';
 import { groupHistoryImportLedger } from '../src/api/services/group-history-import-ledger';
+import { linkedMediaLedger } from '../src/api/services/linked-media-ledger';
+import { claimLinkedMediaPart, linkedMediaPart } from '../src/utils/linked-media-ledger';
 import { ConfigService } from '../src/config/env.config';
 import { directReceiptEvidence, acknowledgementTimestamps, alternateJid, messageArchiveStateFromStatus, mergeMessageArchiveState, messageUpdateIdentity } from '../src/api/services/message-archive.service';
 import { selectArchivedMessage, hydrateArchivedMessageSecret, reconcileArchivedKey } from '../src/api/services/message-key.service';
@@ -89,6 +91,32 @@ async function main() {
     const otherImport = { ...importKey, instanceId: b.id };
     assert.equal(await ledger.claim(otherImport), true);
     assert.equal(await ledger.claim({ ...importKey, bundleId: 'BUNDLE' }), true);
+
+    // Same durable claims through the real provider (independent adapter
+    // instances share only the database). Unique slots cap album capacity.
+    const albumParent = { message: { albumMessage: { expectedImageCount: 2, expectedVideoCount: 1 } } };
+    const association = { type: 'MEDIA_ALBUM', parent: { id: 'fixture-parent' } };
+    const makePart = (id: string, instanceId = a.id, kind = 'image') =>
+      linkedMediaPart(instanceId, '12345@g.us', { [kind]: Buffer.from(id), association }, albumParent)!;
+    const reserve = (id: string, instanceId = a.id, kind = 'image') =>
+      claimLinkedMediaPart(linkedMediaLedger(repository), makePart(id, instanceId, kind));
+    const first = await reserve('first');
+    const concurrent = await Promise.allSettled([reserve('first'), reserve('second'), reserve('third')]);
+    assert.equal(concurrent.filter(x => x.status === 'fulfilled').length, 1);
+    assert.equal(await repository.linkedMediaDispatch.count({ where: { instanceId: a.id } }), 2);
+    await linkedMediaLedger(repository).finish(first, 'DISPATCHED', 'fixture-child');
+    await assert.rejects(reserve('first'), /already dispatched.*fixture-child/);
+    await assert.rejects(linkedMediaLedger(repository).finish(first, 'UNCERTAIN', null));
+    const video = await reserve('video', a.id, 'video');
+    await linkedMediaLedger(repository).finish(video, 'UNCERTAIN', null);
+    await assert.rejects(reserve('video', a.id, 'video'), /outcome unknown/);
+    await assert.rejects(reserve('extra-video', a.id, 'video'), /No unused/);
+    await reserve('first', b.id);
+    assert.equal(await repository.linkedMediaDispatch.count({ where: { instanceId: b.id } }), 1);
+    console.log('LINKED_MEDIA_LEDGER_PROVIDER_OK ' + JSON.stringify({
+      provider: process.env.DATABASE_PROVIDER, concurrentCapacity: true, replay: true,
+      terminalFence: true, uncertain: true, tenantIsolation: true,
+    }));
 
     // Exercise actual selected receipt persistence and canonical lookup methods
     // against this provider, not a mock of the Prisma mutation.
