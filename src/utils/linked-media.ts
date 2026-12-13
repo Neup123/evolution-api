@@ -24,10 +24,34 @@ export function validateLinkedMedia(jid: string, message: any) {
   message = normalizeLinkedMedia(message);
   if (!isLinkedMedia(message)) return undefined;
   const contentKeys = [
-    'text', 'image', 'video', 'audio', 'document', 'sticker', 'album', 'poll', 'event', 'contacts', 'location',
-    'react', 'delete', 'forward', 'buttonReply', 'replyButtons', 'template', 'list', 'interactive',
-    'nativeFlowResponse', 'listReply', 'pin', 'product', 'groupInvite', 'sharePhoneNumber', 'requestPhoneNumber',
-    'limitSharing', 'disappearingMessagesInChat',
+    'text',
+    'image',
+    'video',
+    'audio',
+    'document',
+    'sticker',
+    'album',
+    'poll',
+    'event',
+    'contacts',
+    'location',
+    'react',
+    'delete',
+    'forward',
+    'buttonReply',
+    'replyButtons',
+    'template',
+    'list',
+    'interactive',
+    'nativeFlowResponse',
+    'listReply',
+    'pin',
+    'product',
+    'groupInvite',
+    'sharePhoneNumber',
+    'requestPhoneNumber',
+    'limitSharing',
+    'disappearingMessagesInChat',
   ];
   if (contentKeys.filter((key) => message[key] !== undefined && message[key] !== null).length !== 1 || message.edit)
     throw new Error('Linked media requires exactly one new message content type');
@@ -137,16 +161,27 @@ export function hasLegacyImagePoll(data: any) {
 export function legacyLinkedMediaContent(data: any, file?: { buffer?: Buffer }) {
   if (data.album !== undefined) {
     if (
-      !data.album || typeof data.album !== 'object' || data.mediatype || data.media || file ||
-      data.association !== undefined || data.albumParentKey !== undefined || data.caption ||
-      data.gifPlayback !== undefined || data.gifAttribution !== undefined
+      !data.album ||
+      typeof data.album !== 'object' ||
+      data.mediatype ||
+      data.media ||
+      file ||
+      data.association !== undefined ||
+      data.albumParentKey !== undefined ||
+      data.caption ||
+      data.gifPlayback !== undefined ||
+      data.gifAttribution !== undefined
     )
       throw new Error('An album parent contains only expected media counts');
     return { album: data.album };
   }
   if (!data.association && !data.albumParentKey)
     throw new Error('messageId on sendMedia requires an album or associated child');
-  if (!['image', 'video'].includes(data.mediatype) || data.gifPlayback !== undefined || data.gifAttribution !== undefined)
+  if (
+    !['image', 'video'].includes(data.mediatype) ||
+    data.gifPlayback !== undefined ||
+    data.gifAttribution !== undefined
+  )
     throw new Error('Associated media requires a regular image or video');
   let media: Buffer | { url: string };
   if (file?.buffer?.length) media = file.buffer;
@@ -168,8 +203,10 @@ export function legacyImagePollContent(data: any) {
   if (data.contentType !== 'IMAGE' || !Array.isArray(data.optionImageHashes))
     throw new Error('Image polls require contentType IMAGE and one hash per option');
   if (
-    !Number.isInteger(data.selectableCount) || data.selectableCount < 0 ||
-    !Array.isArray(data.values) || data.selectableCount > data.values.length
+    !Number.isInteger(data.selectableCount) ||
+    data.selectableCount < 0 ||
+    !Array.isArray(data.values) ||
+    data.selectableCount > data.values.length
   )
     throw new Error('Invalid poll selectable count');
   return {
