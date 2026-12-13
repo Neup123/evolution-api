@@ -27,6 +27,7 @@ const mysql = (sql, db) => run('mysql', ['--protocol=socket', '--socket=' + sock
 const history = (db) => mysql('SELECT migration_name, checksum FROM _prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name', db).split('\n').filter(Boolean).map(line => line.split('\t'));
 const staged = mkdtempSync(join(tmpdir(), 'evolution-baseline-upgrade-'));
 const dbs = [];
+const users = [];
 try {
   const files = git('ls-tree', '-r', '--name-only', baseline, '--', 'prisma/mysql-migrations').split('\n').filter(Boolean);
   assert(files.length > 10, 'Baseline migration tree unavailable');
@@ -56,7 +57,12 @@ try {
     assert(/^evolution_upgrade_[a-f0-9]{16}$/.test(db));
     mysql('CREATE DATABASE `' + db + '` CHARACTER SET utf8mb4');
     dbs.push(db);
-    const e = { DATABASE_PROVIDER: 'mysql', DATABASE_CONNECTION_URI: 'mysql://root@127.0.0.1:3306/' + db };
+    const user = 'fixture_' + randomBytes(8).toString('hex');
+    const password = randomBytes(24).toString('hex');
+    mysql("CREATE USER '" + user + "'@'127.0.0.1' IDENTIFIED BY '" + password + "'");
+    users.push(user);
+    mysql("GRANT ALL PRIVILEGES ON `" + db + "`.* TO '" + user + "'@'127.0.0.1'");
+    const e = { DATABASE_PROVIDER: 'mysql', DATABASE_CONNECTION_URI: 'mysql://' + user + ':' + password + '@127.0.0.1:3306/' + db };
     run(process.execPath, [resolve('node_modules/prisma/build/index.js'), 'migrate', 'deploy', '--schema', schema], e);
     assert.equal(history(db).length, files.filter(f => f.endsWith('/migration.sql')).length);
     mysql("INSERT INTO Instance (id,name) VALUES ('upgrade-sentinel','synthetic-upgrade-sentinel')", db);
@@ -82,6 +88,7 @@ try {
   }
   console.log('MYSQL_BASELINE_UPGRADE_OK ' + JSON.stringify({ baseline, candidate: git('rev-parse', 'HEAD'), limitations: ['synthetic database only', 'two known legacy SQL files executed in corrected form, historical checksums simulated in second scenario', 'no production data or live account'] }));
 } finally {
+  for (const user of users) mysql("DROP USER IF EXISTS '" + user + "'@'127.0.0.1'");
   for (const db of dbs) mysql('DROP DATABASE `' + db + '`');
   rmSync(staged, { recursive: true, force: true });
 }
