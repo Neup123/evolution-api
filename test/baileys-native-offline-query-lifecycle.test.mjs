@@ -423,6 +423,8 @@ test('installed group member-label protocol events preserve aliases and explicit
 test('installed prekey count notifications acknowledge independently and reuse persisted unuploaded keys',async(t)=>{
   const {UPLOAD_TIMEOUT}=await import(lib('Defaults/index.js'));
   const {Curve}=await import(lib('Utils/crypto.js'));
+  const {S_WHATSAPP_NET}=await import(lib('WABinary/index.js'));
+  assert.equal(typeof S_WHATSAPP_NET,'string');
   const timer=globalThis.setTimeout;
   t.mock.method(globalThis,'setTimeout',(fn,ms,...args)=>{const x=timer(fn,ms,...args);if(ms===UPLOAD_TIMEOUT)x.unref();return x;});
   const diagnostic=[];
@@ -437,7 +439,7 @@ test('installed prekey count notifications acknowledge independently and reuse p
   await f.sock.authState.keys.set({'pre-key':keys});
   const decoded=async()=>{const out=[];for(const b of f.ws.sent){try{out.push(await decodeBinaryNode(b));}catch{}}return out;};
   const uploads=async()=> (await decoded()).filter(n=>n.tag==='iq'&&n.attrs.xmlns==='encrypt'&&n.attrs.type==='set');
-  const notification=(id,content)=>({tag:'notification',attrs:{id,from:'s.whatsapp.net',type:'encrypt',t:'1700000000'},content});
+  const notification=(id,content)=>({tag:'notification',attrs:{id,from:S_WHATSAPP_NET,type:'encrypt',t:'1700000000'},content});
   try{
     const handle=f.ws.listeners('CB:notification')[0];
     assert.equal(typeof handle,'function');
@@ -454,7 +456,7 @@ test('installed prekey count notifications acknowledge independently and reuse p
     const stored=await f.sock.authState.keys.get('pre-key',Array.from({length:812},(_,i)=>String(i+1)));
     assert.equal(Object.keys(stored).length,812);
     for(let i=1;i<=100;i++)assert.deepEqual(Buffer.from(stored[i].public),Buffer.from(keys[i].public));
-    await f.receive([{tag:'iq',attrs:{id:sent[0].attrs.id,type:'result',from:'s.whatsapp.net'}}],100);
+    await f.receive([{tag:'iq',attrs:{id:sent[0].attrs.id,type:'result',from:S_WHATSAPP_NET}}],100);
     assert.equal(creds.firstUnuploadedPreKeyId,813);
     assert.equal((await uploads()).length,1);
   }finally{await f.sock.end(undefined);}
