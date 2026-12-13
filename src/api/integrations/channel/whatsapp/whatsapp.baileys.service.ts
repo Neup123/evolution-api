@@ -1,4 +1,4 @@
-import { getCollectionsDto } from '@api/dto/business.dto';
+import { getCatalogDto, getCollectionsDto } from '@api/dto/business.dto';
 import { NativeVoiceCommandDto, NativeVoiceReceiveDto, OfferCallDto } from '@api/dto/call.dto';
 import {
   ArchiveChatDto,
@@ -6723,8 +6723,7 @@ export class BaileysStartupService extends ChannelStartupService {
                     ? 'group'
                     : 'unknown',
           explanation:
-            'WhatsApp returned no commerce records. Catalog methods require the business profile owner JID; group JIDs are not catalog owners. Baileys also has a known upstream empty-after-timeout catalog issue.',
-          upstreamIssue: 'https://github.com/WhiskeySockets/Baileys/issues/2717',
+            'WhatsApp returned an empty catalog or collection. Catalog methods require a business profile owner JID, not a group JID. Query failures are returned separately.',
         };
       }
       return response;
@@ -6761,55 +6760,62 @@ export class BaileysStartupService extends ChannelStartupService {
     }
   }
 
-  // Business controller compatibility methods.
-  public async fetchCatalog(instanceName: string, data: getCollectionsDto) {
-    const jid = data.number ? createJid(data.number) : this.client?.user?.id;
-    const limit = data.limit || 10;
-    const cursor = null;
+  // Business controller compatibility methods. Native 7.2.1 catalog reads
+  // use MEX and an opaque cursor; never decode or rewrite the server cursor.
+  private async resolveCatalogOwner(number?: string) {
+    const connected = this.client?.user?.id ? createJid(this.client.user.id) : undefined;
+    if (!connected) throw new BadRequestException('WhatsApp account is not connected');
 
-    const onWhatsapp = (await this.whatsappNumber({ numbers: [jid] }))?.shift();
-
-    if (!onWhatsapp.exists) {
-      throw new BadRequestException(onWhatsapp);
+    const supplied = number ? createJid(number) : connected;
+    const validOwner = (jid: string) => /^\\d+@(s\\.whatsapp\\.net|lid)$/.test(jid);
+    if (!validOwner(supplied)) throw new BadRequestException('Catalog owner must be a user PN or LID');
+    const ownLid = this.client.authState.creds.me?.lid;
+    if (!number || supplied === connected || (ownLid && supplied === createJid(ownLid))) {
+      // Omitting the native owner lets Baileys choose the connected account LID.
+      return { wuid: supplied, queryJid: undefined, name: this.client.user?.name };
     }
 
-    try {
-      const info = (await this.whatsappNumber({ numbers: [jid] }))?.shift();
-      const business = await this.fetchBusinessProfile(info?.jid);
+    const info = (await this.whatsappNumber({ numbers: [supplied] }))?.[0];
+    if (!info?.exists || !info.jid) throw new BadRequestException('Catalog owner was not found');
+    const wuid = createJid(info.jid);
+    const lid = info.lid ? createJid(info.lid) : undefined;
+    const queryJid = lid && /^\\d+@lid$/.test(lid) ? lid : wuid;
+    if (!validOwner(wuid) || !validOwner(queryJid)) throw new BadRequestException('Invalid catalog owner identity');
+    return { wuid, queryJid, name: info.name };
+  }
 
-      let catalog = await this.getCatalog({ jid: info?.jid, limit, cursor });
-      let nextPageCursor = catalog.nextPageCursor;
-      let nextPageCursorJson = nextPageCursor ? JSON.parse(atob(nextPageCursor)) : null;
-      let pagination = nextPageCursorJson?.pagination_cursor
-        ? JSON.parse(atob(nextPageCursorJson.pagination_cursor))
-        : null;
-      let fetcherHasMore = pagination?.fetcher_has_more === true ? true : false;
+  public async fetchCatalog(instanceName: string, data: getCatalogDto) {
+    const owner = await this.resolveCatalogOwner(data.number);
+    const limit = data.limit ?? 10;
+    if (!Number.isSafeInteger(limit) || limit < 1) throw new BadRequestException('Catalog limit must be a positive integer');
+    const business = await this.fetchBusinessProfile(owner.wuid);
+    const products: Product[] = [];
+    const seen = new Set<string>();
+    let cursor = data.cursor || undefined;
 
-      let productsCatalog = catalog.products || [];
-      let countLoops = 0;
-      while (fetcherHasMore && countLoops < 4) {
-        catalog = await this.getCatalog({ jid: info?.jid, limit, cursor: nextPageCursor });
-        nextPageCursor = catalog.nextPageCursor;
-        nextPageCursorJson = nextPageCursor ? JSON.parse(atob(nextPageCursor)) : null;
-        pagination = nextPageCursorJson?.pagination_cursor
-          ? JSON.parse(atob(nextPageCursorJson.pagination_cursor))
-          : null;
-        fetcherHasMore = pagination?.fetcher_has_more === true ? true : false;
-        productsCatalog = [...productsCatalog, ...catalog.products];
-        countLoops++;
+    // Preserve the historical maximum of five pages per compatibility request.
+    // The returned cursor allows callers to continue a larger catalog.
+    for (let page = 0; page < 5; page++) {
+      if (cursor) {
+        if (seen.has(cursor)) throw new BadRequestException('Catalog pagination cursor repeated');
+        seen.add(cursor);
       }
-
-      return {
-        wuid: info?.jid || jid,
-        numberExists: info?.exists,
-        isBusiness: business.isBusiness,
-        catalogLength: productsCatalog.length,
-        catalog: productsCatalog,
-      };
-    } catch (error) {
-      console.log(error);
-      return { wuid: jid, name: null, isBusiness: false };
+      const result = await this.getCatalog({ jid: owner.queryJid, limit, cursor });
+      products.push(...result.products);
+      cursor = result.nextPageCursor;
+      if (!cursor) break;
     }
+    if (cursor && seen.has(cursor)) throw new BadRequestException('Catalog pagination cursor repeated');
+
+    return {
+      wuid: owner.wuid,
+      numberExists: true,
+      isBusiness: business.isBusiness,
+      catalogLength: products.length,
+      catalog: products,
+      catalogComplete: !cursor,
+      nextPageCursor: cursor,
+    };
   }
 
   public async getCatalog({
@@ -6817,63 +6823,37 @@ export class BaileysStartupService extends ChannelStartupService {
     limit,
     cursor,
   }: GetCatalogOptions): Promise<{ products: Product[]; nextPageCursor: string | undefined }> {
-    try {
-      jid = jid ? createJid(jid) : this.instance.wuid;
-
-      const catalog = await this.client.getCatalog({ jid, limit: limit, cursor: cursor });
-
-      if (!catalog) {
-        return { products: undefined, nextPageCursor: undefined };
-      }
-
-      return catalog;
-    } catch (error) {
-      throw new InternalServerErrorException('Error getCatalog', error.toString());
+    const catalog = await this.client.getCatalog({ jid: jid ? createJid(jid) : undefined, limit, cursor });
+    if (!Array.isArray(catalog?.products) || (catalog.nextPageCursor != null && typeof catalog.nextPageCursor !== 'string')) {
+      throw new InternalServerErrorException('Invalid WhatsApp catalog response');
     }
+    return { products: catalog.products, nextPageCursor: catalog.nextPageCursor || undefined };
   }
 
   public async fetchCollections(instanceName: string, data: getCollectionsDto) {
-    const jid = data.number ? createJid(data.number) : this.client?.user?.id;
-    // WhatsApp caps collection queries at 20 items in this compatibility route.
-    const limit = data.limit <= 20 ? data.limit : 20;
-
-    const onWhatsapp = (await this.whatsappNumber({ numbers: [jid] }))?.shift();
-
-    if (!onWhatsapp.exists) {
-      throw new BadRequestException(onWhatsapp);
+    const owner = await this.resolveCatalogOwner(data.number);
+    const requested = data.limit ?? 20;
+    if (!Number.isSafeInteger(requested) || requested < 1) {
+      throw new BadRequestException('Collection limit must be a positive integer');
     }
+    // Preserve the existing compatibility cap.
+    const limit = Math.min(requested, 20);
+    const business = await this.fetchBusinessProfile(owner.wuid);
+    const collections = await this.getCollections(owner.queryJid, limit);
 
-    try {
-      const info = (await this.whatsappNumber({ numbers: [jid] }))?.shift();
-      const business = await this.fetchBusinessProfile(info?.jid);
-      const collections = await this.getCollections(info?.jid, limit);
-
-      return {
-        wuid: info?.jid || jid,
-        name: info?.name,
-        numberExists: info?.exists,
-        isBusiness: business.isBusiness,
-        collectionsLength: collections?.length,
-        collections: collections,
-      };
-    } catch {
-      return { wuid: jid, name: null, isBusiness: false };
-    }
+    return {
+      wuid: owner.wuid,
+      name: owner.name,
+      numberExists: true,
+      isBusiness: business.isBusiness,
+      collectionsLength: collections.length,
+      collections,
+    };
   }
 
-  public async getCollections(jid?: string | undefined, limit?: number): Promise<CatalogCollection[]> {
-    try {
-      jid = jid ? createJid(jid) : this.instance.wuid;
-
-      const result = await this.client.getCollections(jid, limit);
-
-      if (!result) {
-        return [{ id: undefined, name: undefined, products: [], status: undefined }];
-      }
-
-      return result.collections;
-    } catch (error) {
-      throw new InternalServerErrorException('Error getCatalog', error.toString());
-    }
+  public async getCollections(jid?: string, limit?: number): Promise<CatalogCollection[]> {
+    const result = await this.client.getCollections(jid ? createJid(jid) : undefined, limit);
+    if (!Array.isArray(result?.collections)) throw new InternalServerErrorException('Invalid WhatsApp collections response');
+    return result.collections;
   }
 }

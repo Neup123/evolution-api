@@ -18,3 +18,7 @@ Target: exact Baileys 7.2.1 in draft PR #117. The tested 7.2.0 head `b42e0653f93
 4. Final combined provider parity, both existing-store migrations, exact lock audit, production-equivalent Alpine build and staging/rollback. Re-run shared disposable-account acceptance only with explicit approval at the end. No production rollout or merge approved.
 
 Historical results: [7.2.0 ledger](clean-v5.5.2-acceptance-matrix.md). New version results must identify exact source and lock.
+
+## Business catalog compatibility (#122)
+
+The existing POST /business/getCatalog/{instanceName} accepts optional number, positive integer limit (default 10 per page), and optional opaque cursor. Omit number to use the connected account's native LID. The adapter returns at most five pages per request, preserving catalog, catalogLength, wuid, numberExists and isBusiness; catalogComplete indicates completion and nextPageCursor (when present) resumes an incomplete result. A repeated cursor, invalid owner or native query error fails explicitly rather than returning an empty/non-business success. POST /business/getCollections/{instanceName} accepts optional number and limit (default and cap 20). Empty successful arrays are distinct from errors. The generic /baileys/business methods remain available. Upstream productCreate, productUpdate and productDelete still time out in 7.2.1; do not retry an uncertain product mutation blindly. No real catalog or product mutation has been performed by the isolated fixtures.
