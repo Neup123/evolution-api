@@ -3576,8 +3576,9 @@ export class BaileysStartupService extends ChannelStartupService {
       try {
         const payload = queued.payload as unknown as { data?: SendTextDto; isIntegration?: boolean } & SendTextDto;
         await this.textMessage(payload.data ?? payload, payload.isIntegration ?? false, true);
-        await this.outboundMessageQueue.complete(queued.id);
-        this.logger.info(`Delivered outbound queue item ${queued.id}`);
+        const completed = await this.outboundMessageQueue.complete(queued.id);
+        if (completed) this.logger.info(`Delivered outbound queue item ${queued.id}`);
+        else this.logger.warn(`Outbound queue item ${queued.id} lost its claim before completion; no automatic replay`);
       } catch (error) {
         const safetyError = this.parseOutboundSafetyError(error);
         if (safetyError && QUEUEABLE_OUTBOUND_SAFETY_CODES.has(safetyError.code)) {
@@ -3591,6 +3592,8 @@ export class BaileysStartupService extends ChannelStartupService {
             this.logger.info(
               `Rescheduled outbound queue item ${queued.id} after ${safetyError.code} for ${safetyError.retryAfterSeconds}s`,
             );
+          } else if (retry.claimLost) {
+            this.logger.warn(`Outbound queue item ${queued.id} lost its claim; no automatic replay`);
           } else {
             this.logger.warn(
               `Rejected outbound queue item ${queued.id} after policy recheck: ${retry.rejection?.message}`,
