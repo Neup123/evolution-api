@@ -113,6 +113,25 @@ export function patchStablePreKeyDeadline(source) {
   return source.slice(0,start) + body + source.slice(end);
 }
 
+// The guarded channel route needs the publish ACK/server_id before it
+// archives the post. Upstream waits only for mutations; opt in for a
+// publication without marking it as a mutation in the receive ACK handler.
+export function patchStableNewsletterAck(source) {
+  const replacements = [
+    ['sendWithAckTracking(stanza, !!newsletterMutation, trackParentAck)', 'sendWithAckTracking(stanza, !!newsletterMutation, trackParentAck, awaitServerAck === true)'],
+    ['const sendWithAckTracking = async (stanza, mutation, trackParentAck) => {', 'const sendWithAckTracking = async (stanza, mutation, trackParentAck, waitForPublicationAck = false) => {'],
+    ['await (mutation ? Promise.all([sending, waitForAck(entry)]) : sending);', 'await (mutation || waitForPublicationAck ? Promise.all([sending, waitForAck(entry)]) : sending);'],
+    ['newsletterMessage: fullMsg', 'newsletterMessage: fullMsg,\n                    awaitServerAck: options.awaitServerAck === true'],
+  ];
+  let patched = source;
+  for (const [before, after] of replacements) {
+    if (patched.split(after).length === 2) continue;
+    if (patched.split(before).length !== 2) throw new Error('Unexpected stable newsletter ACK anchor: ' + before);
+    patched = patched.replace(before, after);
+  }
+  return patched;
+}
+
 export async function installBaileysGuards(root = process.cwd()) {
   const pkg = JSON.parse(await readFile(join(root, 'node_modules/baileys/package.json'), 'utf8'));
   if (pkg.version !== STABLE) throw new Error('Unsupported Baileys version: ' + pkg.version);
@@ -128,10 +147,14 @@ export async function installBaileysGuards(root = process.cwd()) {
   const mediaOriginal = await readFile(media, 'utf8');
   const mediaPatched = patchStableMediaTransport(mediaOriginal);
   if (mediaPatched !== mediaOriginal) await writeFile(media, mediaPatched);
+  const send = join(root, 'node_modules/baileys/lib/Socket/messages-send.js');
+  const sendOriginal = await readFile(send, 'utf8');
+  const sendPatched = patchStableNewsletterAck(sendOriginal);
+  if (sendPatched !== sendOriginal) await writeFile(send, sendPatched);
   const processMessage = join(root, 'node_modules/baileys/lib/Utils/process-message.js');
   const processOriginal = await readFile(processMessage, 'utf8');
   const processPatched = patchStableRevokeTarget(processOriginal);
   if (processPatched !== processOriginal) await writeFile(processMessage, processPatched);
-  console.log('Stable Baileys native status, pairing, media transport, prekey deadline and revoke target guards verified');
+  console.log('Stable Baileys native status, pairing, media transport, prekey deadline, newsletter ACK and revoke target guards verified');
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await installBaileysGuards();
