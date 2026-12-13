@@ -255,9 +255,9 @@ async function main() {
     const response=(id:string)=>({key:editKey,update:{eventResponses:[{eventResponseMessageKey:{...editKey,id},response:{response:1},senderTimestampMs:sent*1000}]}});
     await ar.receive({'messages.update':[response('response-a'),response('response-b'),response('response-b')]});
     assert.equal(ar.events.filter(e=>e.event==='messages.update'&&e.payload.eventResponses).length,2);
-    const reaction={key:editKey,reaction:{key:{...editKey,id:'reaction-a'},text:'ok',senderTimestampMs:sent*1000}};
-    await ar.receive({'messages.reaction':[reaction,reaction]});
-    await ar.receive({'messages.reaction':[reaction]});
+    const reactionEvent={key:editKey,reaction:{key:{...editKey,id:'reaction-a'},text:'ok',senderTimestampMs:sent*1000}};
+    await ar.receive({'messages.reaction':[reactionEvent,reactionEvent]});
+    await ar.receive({'messages.reaction':[reactionEvent]});
     assert.equal(ar.events.filter(e=>e.event==='messages.reaction').length,1);
     const groupKey={id:'group-parent',remoteJid:'room@g.us',participant:'111@lid',fromMe:false};
     const groupParent=await ar.service.persistArchivedMessage(raw(groupKey,{conversation:'group'}),'WHATSAPP_EVENT');
