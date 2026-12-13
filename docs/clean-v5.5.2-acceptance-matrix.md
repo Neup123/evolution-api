@@ -186,3 +186,7 @@ The exact RC14 rollback tree and ninth-lock candidate ran real auth adapters aga
 ### Ninth-lock MySQL acceptance
 
 The exact same application source and ninth lock passed **11/11** MySQL 8.4.13 gates, including generation, TypeScript, fresh migrations, provider fixtures and native security. Both canonical and simulated legacy-checksum baseline upgrade scenarios again passed (29 preserved historical rows, four new migrations, preserved sentinel, idempotent repeat); all terminal exits zero and tracked tree unchanged. [Evidence](../test/evidence/clean-v5.5.2-ninth-lock-mysql.json). Together with the ninth-lock PostgreSQL suite, 45/45 executions (41 distinct labels). Historical SQL compatibility is simulated as documented, not an actual production migration. #63/#64/#88.
+
+### Ninth-lock contract repeatability and fresh security inventory
+
+Exact source `77e79b39` ran all three HTTP/runtime/webhook generators twice (6/6 invocations), with zero tracked changes after each round, all five contract audits passed, and a fresh `npm audit --omit=dev` returned 0 high, 0 critical, 13 moderate package records. Exact installed versions, paths and advisory URLs are recorded. [Evidence](../test/evidence/clean-v5.5.2-ninth-lock-contract-security.json). Live-read audit and real connected n8n consumers remain unverified. No exceptions or release approved. #67/#85.
