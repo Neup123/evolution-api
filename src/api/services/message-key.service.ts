@@ -247,8 +247,7 @@ export function reconcileArchivedKey(row: ArchivedKeyRow, observed: MessageKeyLi
  * the target participant; the admin's own identity is not the target author. */
 export function revokeArchiveLookup(outer: MessageKeyLike, target: MessageKeyLike): MessageKeyLike | undefined {
   if (!outer?.remoteJid || !target?.id || typeof outer.fromMe !== 'boolean') return undefined;
-  if (!outer.remoteJid.endsWith('@g.us'))
-    return { id: target.id, remoteJid: outer.remoteJid, fromMe: outer.fromMe };
+  if (!outer.remoteJid.endsWith('@g.us')) return { id: target.id, remoteJid: outer.remoteJid, fromMe: outer.fromMe };
   if (target.remoteJid && target.remoteJid !== outer.remoteJid) return undefined;
   const participant = target.participant || outer.participant;
   if (participant) return { id: target.id, remoteJid: outer.remoteJid, participant };

@@ -167,10 +167,7 @@ export class BaileysRouter extends RouterBroker {
 
   public readonly router: Router = Router();
 
-  private setReadHeaders(
-    res: Response,
-    invocation: { source: string; ageSeconds?: number; cacheWarning?: string },
-  ) {
+  private setReadHeaders(res: Response, invocation: { source: string; ageSeconds?: number; cacheWarning?: string }) {
     res.setHeader('X-Evolution-Data-Source', invocation.source);
     if (invocation.cacheWarning) res.setHeader('X-Evolution-Cache-Warning', invocation.cacheWarning);
     if (invocation.ageSeconds !== undefined) res.setHeader('X-Evolution-Data-Age', invocation.ageSeconds.toString());

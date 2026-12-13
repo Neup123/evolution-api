@@ -121,7 +121,12 @@ import { Instance } from '@prisma/client';
 import { contactDelta, scopedGroupCacheKey } from '@utils/app-state-cache-delta';
 import { boundedMediaRead, coalesceArchivedReupload, hydrateMediaBytes } from '@utils/archive-media-recovery';
 import { retryCacheOptions, retryCounterCacheOptions } from '@utils/baileys-retry-cache';
-import { canonicalGroupStatusTarget, statusKind, statusReadEnabled, validateStatusOptions } from '@utils/baileys-status';
+import {
+  canonicalGroupStatusTarget,
+  statusKind,
+  statusReadEnabled,
+  validateStatusOptions,
+} from '@utils/baileys-status';
 import { boundedRead } from '@utils/bounded-read';
 import { CallOfferDeduplicator, callReplyRecipient } from '@utils/call-event-context';
 import { createJid } from '@utils/createJid';
@@ -1955,8 +1960,7 @@ export class BaileysStartupService extends ChannelStartupService {
       for await (const { key, update, protocol } of args) {
         try {
           if (settings?.groupsIgnore && key.remoteJid?.includes('@g.us')) continue;
-          if (!key.id || !key.remoteJid || typeof key.fromMe !== 'boolean')
-            continue;
+          if (!key.id || !key.remoteJid || typeof key.fromMe !== 'boolean') continue;
 
           const configDatabaseData = this.configService.get<Database>('DATABASE').SAVE_DATA;
           let findMessage: any;
@@ -2089,7 +2093,11 @@ export class BaileysStartupService extends ChannelStartupService {
             });
             if (replayKey) this.inboundReplay.remember(replayKey);
 
-            if (!publicationKind && this.configService.get<Chatwoot>('CHATWOOT').ENABLED && this.localChatwoot?.enabled) {
+            if (
+              !publicationKind &&
+              this.configService.get<Chatwoot>('CHATWOOT').ENABLED &&
+              this.localChatwoot?.enabled
+            ) {
               this.chatwootService.eventWhatsapp(
                 Events.MESSAGES_DELETE,
                 { instanceName: this.instance.name, instanceId: this.instanceId },
@@ -2182,7 +2190,11 @@ export class BaileysStartupService extends ChannelStartupService {
               ...(Number(update.messageTimestamp) > 0 ? { timestampMs: Number(update.messageTimestamp) * 1000 } : {}),
             };
             await this.sendDataWebhook(Events.MESSAGES_EDITED, editEvent);
-            if (!publicationKind && this.configService.get<Chatwoot>('CHATWOOT').ENABLED && this.localChatwoot?.enabled) {
+            if (
+              !publicationKind &&
+              this.configService.get<Chatwoot>('CHATWOOT').ENABLED &&
+              this.localChatwoot?.enabled
+            ) {
               this.chatwootService.eventWhatsapp(
                 'messages.edit',
                 { instanceName: this.instance.name, instanceId: this.instanceId },
@@ -3334,7 +3346,8 @@ export class BaileysStartupService extends ChannelStartupService {
     if (groupStatus) {
       const raw = message as any;
       const canonical = async (key: MessageKeyLike) => {
-        if (!key?.id || typeof key.fromMe !== 'boolean') throw new BadRequestException('Original group status key required');
+        if (!key?.id || typeof key.fromMe !== 'boolean')
+          throw new BadRequestException('Original group status key required');
         const row = await this.prismaRepository.message.findUnique({
           where: { instanceId_waMessageId: { instanceId: this.instanceId, waMessageId: key.id } },
         });
@@ -3441,7 +3454,10 @@ export class BaileysStartupService extends ChannelStartupService {
       } catch (auditError) {
         this.logger.warn(['Could not update raw Baileys delivery audit', auditError?.message]);
       }
-      if ((linked || groupStatus || recipient === 'status@broadcast' || (newsletter && !channelMutation)) && result?.key?.id) {
+      if (
+        (linked || groupStatus || recipient === 'status@broadcast' || (newsletter && !channelMutation)) &&
+        result?.key?.id
+      ) {
         try {
           const raw = this.prepareMessage(result);
           if (groupStatus) raw.statusKind = 'group';
@@ -6150,16 +6166,18 @@ export class BaileysStartupService extends ChannelStartupService {
         .map((option) => Buffer.from(option));
       // The native aggregate prioritizes alternate identifiers. Use only the
       // validated direction-aware author instead of an unrelated alternate.
-      return [{
-        ...update,
-        vote: { ...update.vote, selectedOptions },
-        pollUpdateMessageKey: {
-          ...key,
-          participant: author,
-          participantAlt: undefined,
-          remoteJidAlt: undefined,
+      return [
+        {
+          ...update,
+          vote: { ...update.vote, selectedOptions },
+          pollUpdateMessageKey: {
+            ...key,
+            participant: author,
+            participantAlt: undefined,
+            remoteJidAlt: undefined,
+          },
         },
-      }];
+      ];
     });
     return getAggregateVotesInPollMessage({ message, pollUpdates: verified }, this.instance.wuid).map((option) => ({
       ...option,

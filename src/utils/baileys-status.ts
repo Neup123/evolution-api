@@ -2,11 +2,7 @@ type StatusKind = 'personal' | 'group' | 'channel';
 export function statusKind(message: any): StatusKind | undefined {
   if (message?.statusKind === 'personal' || message?.statusKind === 'group' || message?.statusKind === 'channel')
     return message.statusKind;
-  if (
-    message?.isGroupStatus === true ||
-    message?.message?.groupStatusMessageV2 ||
-    message?.message?.groupStatusMessage
-  )
+  if (message?.isGroupStatus === true || message?.message?.groupStatusMessageV2 || message?.message?.groupStatusMessage)
     return 'group';
   if (message?.key?.remoteJid === 'status@broadcast') return 'personal';
   return undefined;
