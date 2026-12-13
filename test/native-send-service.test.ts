@@ -81,6 +81,7 @@ test('media preparation times out before dispatch and keeps its lease until sett
   let release: () => void = () => {};
   const Fixture = fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts', 'BaileysStartupService',
     ['mediaPreparationGate', 'prepareMediaMessage', 'mediaMessage'], {
+      hasLegacyLinkedMedia,
       NativeSendGate, MediaPreparationTimeoutError, SendBusyError, BadRequestException: ApiError, TooManyRequestsException: ApiError,
     });
   const service = Object.assign(new Fixture(), {
