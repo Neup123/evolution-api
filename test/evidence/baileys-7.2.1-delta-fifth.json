@@ -1,0 +1,24 @@
+{
+  "date": "2026-12-13",
+  "testedCommit": "a71c0756d5cd4aef034474f16f9600d7a34f4f7d",
+  "lockSha256": "dce05e2ca5f634d9b55d5840d8bdb8f0164d433c1dfc37393f5bc0abc080b308",
+  "deployment": "s1ibydzsh7keky5evczuemh5",
+  "environment": "Node 24.24.0 Bookworm isolated application; synthetic transport",
+  "delta": {
+    "exit": 0,
+    "tests": 8,
+    "pass": 8,
+    "fail": 0,
+    "skip": 0,
+    "community": 3,
+    "newsletter": 3,
+    "pollV6": 2
+  },
+  "exclusions": [
+    "real WhatsApp account",
+    "full fork integration and hidden-voter projection",
+    "real provider database",
+    "n8n",
+    "release approval"
+  ]
+}
