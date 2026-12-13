@@ -29,3 +29,21 @@ export function validateNewsletterPublication(message: any, options: any) {
   if (message?.association || message?.album || options?.groupStatus || options?.statusMentions)
     throw new Error('Unsupported channel publication option');
 }
+
+/** Accept only the socket-observed ACK for the original own channel post. */
+export function mergeNewsletterAckKey(canonical: any, observed: any) {
+  if (!canonical?.remoteJid?.endsWith('@newsletter') || observed?.server_id === undefined) return undefined;
+  if (
+    canonical.fromMe !== true ||
+    observed.fromMe !== true ||
+    canonical.id !== observed.id ||
+    canonical.remoteJid !== observed.remoteJid ||
+    typeof observed.server_id !== 'string' ||
+    !observed.server_id.trim() ||
+    observed.server_id.length > 128 ||
+    /\s/.test(observed.server_id) ||
+    (canonical.server_id && canonical.server_id !== observed.server_id)
+  )
+    throw new Error('Conflicting channel acknowledgement identity');
+  return { ...canonical, server_id: observed.server_id };
+}
