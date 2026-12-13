@@ -826,16 +826,20 @@ for (const max of [1,4]) {
   });
 }
 test('installed offline-presence preference ignores partial credentials and sends a real changed name',async()=>{
-  const creds=initAuthCreds();creds.me={id:'100000000001:1@s.whatsapp.net',name:'Old Name'};
-  const f=setup(true,makeMessagesRecvSocket,{markOnlineOnConnect:false,auth:{creds,keys:{get:async()=>({}),set:async()=>{}}}});
-  try{
-    f.ws.sent.length=0;
-    for(const update of [{lastAccountSyncTimestamp:1},{me:{id:creds.me.id}},{me:{id:creds.me.id,name:'Old Name'}}]){
+  for(const [update,expected] of [
+    [{lastAccountSyncTimestamp:1},false],
+    [{me:{id:'100000000001:1@s.whatsapp.net'}},false],
+    [{me:{id:'100000000001:1@s.whatsapp.net',name:'Old Name'}},false],
+    [{me:{id:'100000000001:1@s.whatsapp.net',name:'New Name'}},true],
+  ]){
+    const creds=initAuthCreds();creds.me={id:'100000000001:1@s.whatsapp.net',name:'Old Name'};
+    const f=setup(true,makeMessagesRecvSocket,{markOnlineOnConnect:false,auth:{creds,keys:{get:async()=>({}),set:async()=>{}}}});
+    try{
+      f.ws.sent.length=0;
       f.sock.ev.emit('creds.update',update);await sleep(20);
-      assert.equal(f.ws.sent.length,0);
-    }
-    f.sock.ev.emit('creds.update',{me:{id:creds.me.id,name:'New Name'}});await sleep(20);
-    const nodes=await Promise.all(f.ws.sent.map(decodeBinaryNode));
-    assert.equal(nodes.length,1);assert.equal(nodes[0].tag,'presence');assert.equal(nodes[0].attrs.name,'New Name');
-  }finally{await f.sock.end(undefined);}
+      const nodes=await Promise.all(f.ws.sent.map(decodeBinaryNode));
+      assert.equal(nodes.length,expected?1:0);
+      if(expected){assert.equal(nodes[0].tag,'presence');assert.equal(nodes[0].attrs.name,'New Name');}
+    }finally{await f.sock.end(undefined);}
+  }
 });
