@@ -67,6 +67,7 @@ import {
   acknowledgementTimestamps,
   alternateJid,
   directReceiptEvidence,
+  isArchivedMessageDeleted,
   mergeMessageArchiveState,
   messageArchiveStateFromStatus,
   messageUpdateIdentity,
@@ -79,6 +80,7 @@ import {
   reconcileArchivedKey,
   resolveDeleteMessageOwnership,
   resolveMaximumDeleteScope,
+  revokeArchiveLookup,
   selectArchivedMessage,
 } from '@api/services/message-key.service';
 import { applyMistakesToMessage } from '@api/services/mistakes-generator.service';
@@ -836,6 +838,7 @@ export class BaileysStartupService extends ChannelStartupService {
       const stored = selectArchivedMessage(rows, this.instanceId, key, requireCompleteIdentity);
       if (!stored) return undefined;
       if (full) return stored as unknown as proto.IWebMessageInfo;
+      if (isArchivedMessageDeleted(stored)) return undefined;
       return hydrateArchivedMessageSecret(stored.message as unknown as proto.IMessage);
     } catch {
       return undefined;
@@ -1297,6 +1300,7 @@ export class BaileysStartupService extends ChannelStartupService {
       const existing = await this.prismaRepository.message.findUnique({ where });
       const archivedKey = existing ? reconcileArchivedKey(existing, messageRaw.key) : messageRaw.key;
       if (!archivedKey) throw new Error('Conflicting archived message identity');
+      if (isArchivedMessageDeleted(existing)) return existing;
       const remoteJid = archivedKey.remoteJid ?? observedRemoteJid;
       const remoteJidAlt = archivedKey.remoteJidAlt;
       const archiveState = mergeMessageArchiveState(existing?.archiveState, incomingState);
@@ -1573,9 +1577,18 @@ export class BaileysStartupService extends ChannelStartupService {
               received?.message?.protocolMessage || received?.message?.editedMessage?.message?.protocolMessage;
 
             if (protocol) {
-              // Non-edit protocol messages (including revoke and app-state
-              // messages) must not overwrite an archived message as an edit.
-              if (protocol.key?.id && protocol.editedMessage) {
+              // A native revoke update may carry the admin's outer key, not
+              // the original author's key. Resolve the raw target in this chat.
+              if (protocol.type === proto.Message.ProtocolMessage.Type.REVOKE) {
+                const lookup = revokeArchiveLookup(received.key, protocol.key);
+                const row = lookup && ((await this.getMessage(lookup, true)) as any);
+                if (row?.key && typeof row.key.fromMe === 'boolean') {
+                  await this.messageHandle['messages.update'](
+                    [{ key: row.key, update: { message: null, key: received.key }, protocol }],
+                    settings,
+                  );
+                }
+              } else if (protocol.key?.id && protocol.editedMessage) {
                 const timestamp = protocol.timestampMs
                   ? Math.floor(Number(protocol.timestampMs) / 1000)
                   : received.messageTimestamp;
@@ -1712,6 +1725,7 @@ export class BaileysStartupService extends ChannelStartupService {
                 'WHATSAPP_EVENT',
               );
 
+              if (isArchivedMessageDeleted(msg)) continue;
               if (!publicationKind) {
                 const { remoteJid } = received.key;
                 const timestamp = msg.messageTimestamp;
@@ -1954,6 +1968,7 @@ export class BaileysStartupService extends ChannelStartupService {
               continue;
             }
           }
+          if (isArchivedMessageDeleted(findMessage)) continue;
           const canonical = (findMessage?.key ?? key) as WAMessageKey;
           const publicationKind = statusKind(findMessage) ?? statusKind({ ...update, key: canonical });
           const edited = update.message?.editedMessage?.message;
@@ -2041,6 +2056,20 @@ export class BaileysStartupService extends ChannelStartupService {
           }
 
           if (deleted) {
+            if (findMessage?.id) {
+              // Single conditional transition; later delivery/edit/replay cannot
+              // restore the visible status or resend the retained payload.
+              const changed = await this.prismaRepository.message.updateMany({
+                where: {
+                  id: findMessage.id,
+                  instanceId: this.instanceId,
+                  status: findMessage.status,
+                  key: { equals: findMessage.key },
+                },
+                data: { key: { ...canonical, deleted: true, deletionScope: 'EVERYONE' }, status: 'DELETED' },
+              });
+              if (changed.count !== 1) continue;
+            }
             if (findMessage?.id && configDatabaseData.MESSAGE_UPDATE)
               await this.prismaRepository.messageUpdate.upsert({
                 where: {
@@ -6037,6 +6066,7 @@ export class BaileysStartupService extends ChannelStartupService {
     const pollUpdate = messageRaw.message?.pollUpdateMessage;
     if (!pollUpdate?.vote) return;
     const pollMessage = (await this.getMessage(pollUpdate.pollCreationMessageKey, true, true)) as proto.IWebMessageInfo;
+    if (isArchivedMessageDeleted(pollMessage as any)) return;
     const creation = this.pollCreationForProjection(pollMessage?.message);
     if (!creation || !this.pollChatMatches(pollMessage?.key, received.key)) return;
 
@@ -6226,7 +6256,7 @@ export class BaileysStartupService extends ChannelStartupService {
     if (!this.configService.get<Database>('DATABASE').SAVE_DATA.MESSAGE_UPDATE) return;
     for (let attempt = 0; attempt < 3; attempt++) {
       const row = (await this.getMessage(event.key, true, true)) as any;
-      if (!row?.id) return;
+      if (!row?.id || isArchivedMessageDeleted(row)) return;
       const evidence = directReceiptEvidence(event.key, event.receipt, row, Number(row.messageTimestamp));
       if (!evidence) return;
       const result = await this.prismaRepository.message.updateMany({
@@ -6256,6 +6286,7 @@ export class BaileysStartupService extends ChannelStartupService {
           UPDATE \`Message\`
           SET \`status\` = ${status[4]}
           WHERE \`instanceId\` = ${this.instanceId}
+            AND \`statusKind\` IS NULL
             AND BINARY JSON_UNQUOTE(JSON_EXTRACT(\`key\`, '$.remoteJid')) = BINARY ${remoteJid}
             AND JSON_TYPE(JSON_EXTRACT(\`key\`, '$.fromMe')) = 'BOOLEAN'
             AND JSON_UNQUOTE(JSON_EXTRACT(\`key\`, '$.fromMe')) = 'false'
@@ -6266,6 +6297,7 @@ export class BaileysStartupService extends ChannelStartupService {
       UPDATE "Message"
       SET "status" = ${status[4]}
       WHERE "instanceId" = ${this.instanceId}
+      AND "statusKind" IS NULL
       AND "key"->>'remoteJid' = ${remoteJid}
       AND ("key"->>'fromMe')::boolean = false
       AND "messageTimestamp" <= ${timestamp}
@@ -6291,7 +6323,8 @@ export class BaileysStartupService extends ChannelStartupService {
         ? this.prismaRepository.$queryRaw<{ count: bigint }[]>`
             SELECT COUNT(*) AS count FROM \`Message\`
             WHERE \`instanceId\` = ${this.instanceId}
-              AND BINARY JSON_UNQUOTE(JSON_EXTRACT(\`key\`, '$.remoteJid')) = BINARY ${remoteJid}
+              AND \`statusKind\` IS NULL
+            AND BINARY JSON_UNQUOTE(JSON_EXTRACT(\`key\`, '$.remoteJid')) = BINARY ${remoteJid}
               AND JSON_TYPE(JSON_EXTRACT(\`key\`, '$.fromMe')) = 'BOOLEAN'
               AND JSON_UNQUOTE(JSON_EXTRACT(\`key\`, '$.fromMe')) = 'false'
               AND \`status\` = ${status[3]}
@@ -6299,7 +6332,8 @@ export class BaileysStartupService extends ChannelStartupService {
         : this.prismaRepository.$queryRaw<{ count: number }[]>`
         SELECT COUNT(*)::int as count FROM "Message"
         WHERE "instanceId" = ${this.instanceId}
-        AND "key"->>'remoteJid' = ${remoteJid}
+        AND "statusKind" IS NULL
+      AND "key"->>'remoteJid' = ${remoteJid}
         AND ("key"->>'fromMe')::boolean = false
         AND "status" = ${status[3]}
       `,

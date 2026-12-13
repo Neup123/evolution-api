@@ -1,3 +1,4 @@
+import { isArchivedMessageDeleted } from '../src/api/services/message-archive.service';
 import assert from 'node:assert/strict';
 import { randomUUID, createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
@@ -17,7 +18,7 @@ import { linkedMediaLedger } from '../src/api/services/linked-media-ledger';
 import { claimLinkedMediaPart, linkedMediaPart } from '../src/utils/linked-media-ledger';
 import { ConfigService } from '../src/config/env.config';
 import { directReceiptEvidence, acknowledgementTimestamps, alternateJid, messageArchiveStateFromStatus, mergeMessageArchiveState, messageUpdateIdentity } from '../src/api/services/message-archive.service';
-import { selectArchivedMessage, hydrateArchivedMessageSecret, reconcileArchivedKey } from '../src/api/services/message-key.service';
+import { selectArchivedMessage, hydrateArchivedMessageSecret, reconcileArchivedKey, revokeArchiveLookup } from '../src/api/services/message-key.service';
 import { statusKind } from '../src/utils/baileys-status';
 import { fixtureClass } from './helpers/production-method-fixture';
 import { mergeNewsletterAckKey } from '../src/utils/newsletter-send';
@@ -123,7 +124,7 @@ async function main() {
     // against this provider, not a mock of the Prisma mutation.
     const ReceiptService = fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts',
       'BaileysStartupService', ['getMessage','persistDirectReceipt'], {
-        directReceiptEvidence, selectArchivedMessage, hydrateArchivedMessageSecret,
+        directReceiptEvidence, isArchivedMessageDeleted, selectArchivedMessage, hydrateArchivedMessageSecret,
       });
     const receiptService = Object.assign(new ReceiptService(), {
       instanceId: a.id, prismaRepository: repository,
@@ -239,7 +240,7 @@ async function main() {
     };
     const ArchiveService = fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts',
       'BaileysStartupService', ['getMessage','persistArchivedMessage','pollCreationForProjection','isPollVoter','pollAuthorCandidates','pollChatMatches','projectIncomingPollVote','projectPollAggregate','messageHandle','eventHandler'], {
-        directReceiptEvidence, selectArchivedMessage, hydrateArchivedMessageSecret, reconcileArchivedKey,
+        directReceiptEvidence, isArchivedMessageDeleted, selectArchivedMessage, hydrateArchivedMessageSecret, reconcileArchivedKey, revokeArchiveLookup,
         acknowledgementTimestamps, alternateJid, messageArchiveStateFromStatus, mergeMessageArchiveState,
         messageUpdateIdentity, inboundEventReplayKey, inboundReplayKey, getAggregateVotesInPollMessage, mergeNewsletterAckKey, createHash, jidNormalizedUser, decryptPollVote,
         status, proto, Events, Long, saveOnWhatsappCache:async()=>{},
@@ -317,6 +318,14 @@ async function main() {
     await ar.receive({'messages.update':[revoke,revoke]});
     assert.equal(ar.events.filter(e=>e.event==='messages.delete').length,1);
     assert.equal(await repository.messageUpdate.count({where:{messageId:groupParent.id,status:'DELETED'}}),1);
+    assert.equal((await repository.message.findUniqueOrThrow({where:{id:groupParent.id}})).status,'DELETED');
+    assert.equal(await ar.service.getMessage(groupKey,false,true),undefined);
+    await ar.service.persistArchivedMessage(raw(groupKey,{conversation:'late replay'}),'WHATSAPP_EVENT');
+    assert.equal((await repository.message.findUniqueOrThrow({where:{id:groupParent.id}})).status,'DELETED');
+    const adminTarget={...groupKey,id:'admin-target',participant:'333@lid'};
+    const adminParent=await ar.service.persistArchivedMessage(raw(adminTarget,{conversation:'target'}),'WHATSAPP_EVENT');
+    await ar.receive({'messages.upsert':{messages:[{key:{...groupKey,id:'admin-revoke',participant:'444@lid'},message:{protocolMessage:{key:adminTarget,type:proto.Message.ProtocolMessage.Type.REVOKE}}}],type:'notify'}});
+    assert.equal((await repository.message.findUniqueOrThrow({where:{id:adminParent.id}})).status,'DELETED');
     // A non-edit protocol envelope must not erase the existing message.
     await ar.receive({'messages.upsert':{messages:[{key:{...groupKey,id:'nonedit'},message:{protocolMessage:{key:groupKey,type:proto.Message.ProtocolMessage.Type.REVOKE}}}],type:'notify'}});
     assert.equal((await repository.message.findUniqueOrThrow({where:{id:groupParent.id}})).message && ((await repository.message.findUniqueOrThrow({where:{id:groupParent.id}})).message as any).conversation,'group');

@@ -79,12 +79,14 @@ export function directReceiptEvidence(
   current: {
     archiveState?: string | null;
     status?: string | null;
+    key?: unknown;
     deliveredAt?: Date | null;
     readAt?: Date | null;
     playedAt?: Date | null;
   },
   messageTimestamp: number,
 ) {
+  if (isArchivedMessageDeleted(current)) return undefined;
   if (typeof key.fromMe !== 'boolean' || !/^[^@]+@(s\.whatsapp\.net|lid)$/.test(key.remoteJid ?? '')) return undefined;
   const parse = (value: unknown): Date | undefined => {
     if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0 || value < messageTimestamp)
@@ -107,4 +109,10 @@ export function directReceiptEvidence(
     readAt: first(current.readAt, read),
     playedAt: first(current.playedAt, played),
   };
+}
+
+/** DELETED is terminal for local content visibility, independent of receipt
+ * evidence. Keep the archived row for reconciliation but never resend it. */
+export function isArchivedMessageDeleted(row?: { status?: string | null; key?: unknown } | null): boolean {
+  return row?.status === 'DELETED' || (row?.key as { deleted?: boolean } | undefined)?.deleted === true;
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { hydrateArchivedMessageSecret, selectArchivedMessage } from '../src/api/services/message-key.service.ts';
+import { hydrateArchivedMessageSecret, revokeArchiveLookup, selectArchivedMessage } from '../src/api/services/message-key.service.ts';
 
 const pn = '15551234567@s.whatsapp.net';
 const lid = '123456789@lid';
@@ -49,4 +49,11 @@ test('Prisma numeric byte objects and Buffer JSON recover the original secret wi
   }
   const invalid = { messageContextInfo: { messageSecret: { 0: 29, 1: 300 } } };
   assert.equal(hydrateArchivedMessageSecret(invalid), invalid);
+});
+
+test('raw admin revoke resolves the target participant rather than the revoker', () => {
+  const outer = { id: 'revoke', remoteJid: group, participant: '987@lid', fromMe: false };
+  assert.deepEqual(revokeArchiveLookup(outer, { id: 'message-id', remoteJid: group, participant: pn }), { id: 'message-id', remoteJid: group, participant: pn });
+  assert.equal(revokeArchiveLookup(outer, { id: 'message-id', remoteJid: '456@g.us', participant: pn }), undefined);
+  assert.deepEqual(revokeArchiveLookup({ id: 'r', remoteJid: lid, fromMe: false }, { id: 'm', fromMe: true }), { id: 'm', remoteJid: lid, fromMe: false });
 });

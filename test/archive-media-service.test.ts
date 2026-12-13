@@ -4,6 +4,7 @@ import { createCipheriv, createHmac, createHash } from 'node:crypto';
 import { downloadMediaMessage, getMediaKeys, getContentType } from 'baileys';
 import { boundedMediaRead, coalesceArchivedReupload, hydrateMediaBytes } from '../src/utils/archive-media-recovery';
 import { selectArchivedMessage, hydrateArchivedMessageSecret } from '../src/api/services/message-key.service';
+import { isArchivedMessageDeleted } from '../src/api/services/message-archive.service';
 import { fixtureClass } from './helpers/production-method-fixture';
 import { MessageSubtype, TypeMediaMessage } from '../src/api/types/wa.types';
 
@@ -20,7 +21,7 @@ async function encryptedFixture(type: 'image' | 'sticker' = 'image') {
 }
 function fixture(rows: any[] = [row]) {
   const Fixture = fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts', 'BaileysStartupService', ['getMessage','getBase64FromMediaMessage'], {
-    boundedMediaRead, coalesceArchivedReupload, hydrateMediaBytes, selectArchivedMessage, hydrateArchivedMessageSecret, downloadMediaMessage, getContentType,
+    boundedMediaRead, coalesceArchivedReupload, hydrateMediaBytes, selectArchivedMessage, hydrateArchivedMessageSecret, isArchivedMessageDeleted, downloadMediaMessage, getContentType,
     TypeMediaMessage, MessageSubtype,
     mimeTypes: { extension: () => 'png' }, P: () => ({ info() {} }), BadRequestException: Error,
   });

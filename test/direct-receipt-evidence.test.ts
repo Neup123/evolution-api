@@ -38,3 +38,8 @@ test('direct PN and LID receipts accept either direction; group receipts remain 
   }
   assert.equal(directReceiptEvidence({ remoteJid: key.remoteJid }, { readTimestamp: t + 1 }, {}, t), undefined);
 });
+
+test('late direct receipts cannot revive deleted archive content', () => {
+  assert.equal(directReceiptEvidence(key, { playedTimestamp: t + 5 }, { status: 'DELETED' }, t), undefined);
+  assert.equal(directReceiptEvidence(key, { readTimestamp: t + 5 }, { key: { deleted: true } }, t), undefined);
+});
