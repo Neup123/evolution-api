@@ -383,7 +383,12 @@ export class OutboundMessageQueueService {
     reason: string,
     retryAfterSeconds: number,
     lastError?: string,
-  ): Promise<{ rescheduled: boolean; scheduledAt?: Date; rejection?: OutboundQueueWaitTooLongError; claimLost?: boolean }> {
+  ): Promise<{
+    rescheduled: boolean;
+    scheduledAt?: Date;
+    rejection?: OutboundQueueWaitTooLongError;
+    claimLost?: boolean;
+  }> {
     const now = new Date();
     const requestedSendAt = new Date(now.getTime() + Math.max(1, retryAfterSeconds) * 1000);
     const item = await this.repository.outboundMessageQueue.findUnique({
