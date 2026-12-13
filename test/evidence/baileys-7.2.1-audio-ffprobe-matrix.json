@@ -1,0 +1,331 @@
+{
+  "source": "481acdccc086cf8209cb9b17bb3333c99b73c690",
+  "lockSha256": "3e6cf6fd2817206970799c87074e031a33ac7f5a4d2aa0922273100192c218fe",
+  "application": "6ok2slbqwkb9gypie2xmx4s8",
+  "deployment": "9eapyt4kui20hrccwbwrugtl",
+  "ffmpeg": "5.1.9-0+deb12u1",
+  "ffprobe": "5.1.9-0+deb12u1",
+  "groups": [
+    {
+      "version": "2.2.3",
+      "resolved": "/work/node_modules/audio-decode/audio-decode.js",
+      "comparisons": [
+        {
+          "name": "pcm.wav",
+          "expected": 2.3,
+          "actual": [
+            2.3,
+            2.3,
+            2.3
+          ]
+        },
+        {
+          "name": "opus.ogg",
+          "expected": 2.3065,
+          "actual": [
+            2.3,
+            2.3,
+            2.3
+          ]
+        },
+        {
+          "name": "vorbis.ogg",
+          "expected": 2.3,
+          "actual": [
+            2.3,
+            2.3,
+            2.3
+          ]
+        },
+        {
+          "name": "flac.flac",
+          "expected": 2.3,
+          "actual": [
+            2.3,
+            2.3,
+            2.3
+          ]
+        },
+        {
+          "name": "cbr.mp3",
+          "expected": 2.328,
+          "actual": [
+            2.328,
+            2.328,
+            2.328
+          ]
+        },
+        {
+          "name": "vbr.mp3",
+          "expected": 2.328,
+          "actual": [
+            2.328,
+            2.328,
+            2.328
+          ]
+        },
+        {
+          "name": "adts.aac",
+          "expected": 2.308076,
+          "actual": [
+            2.3253333333333335,
+            2.3253333333333335,
+            2.3253333333333335
+          ]
+        },
+        {
+          "name": "ordinary.m4a",
+          "expected": 2.3,
+          "actual": [
+            2.3,
+            2.3,
+            2.3
+          ]
+        },
+        {
+          "name": "fragmented.mp4",
+          "expected": 2.321333,
+          "actual": [
+            2.3213333333333335,
+            2.3213333333333335,
+            2.3213333333333335
+          ]
+        }
+      ],
+      "summary": [
+        "ℹ tests 18",
+        "ℹ pass 18",
+        "ℹ fail 0",
+        "ℹ cancelled 0",
+        "ℹ skipped 0",
+        "AUDIO_MAJOR_2=0"
+      ]
+    },
+    {
+      "version": "3.12.0",
+      "resolved": "/work/node_modules/audio-decode/audio-decode.js",
+      "comparisons": [
+        {
+          "name": "pcm.wav",
+          "expected": 2.3,
+          "actual": [
+            2.3,
+            2.3,
+            2.3
+          ]
+        },
+        {
+          "name": "opus.ogg",
+          "expected": 2.3065,
+          "actual": [
+            2.3,
+            2.3,
+            2.3
+          ]
+        },
+        {
+          "name": "vorbis.ogg",
+          "expected": 2.3,
+          "actual": [
+            2.3,
+            2.3,
+            2.3
+          ]
+        },
+        {
+          "name": "flac.flac",
+          "expected": 2.3,
+          "actual": [
+            2.3,
+            2.3,
+            2.3
+          ]
+        },
+        {
+          "name": "cbr.mp3",
+          "expected": 2.328,
+          "actual": [
+            2.328,
+            2.328,
+            2.328
+          ]
+        },
+        {
+          "name": "vbr.mp3",
+          "expected": 2.328,
+          "actual": [
+            2.328,
+            2.328,
+            2.328
+          ]
+        },
+        {
+          "name": "adts.aac",
+          "expected": 2.308076,
+          "actual": [
+            2.3253333333333335,
+            2.3253333333333335,
+            2.3253333333333335
+          ]
+        },
+        {
+          "name": "ordinary.m4a",
+          "expected": 2.3,
+          "actual": [
+            2.3,
+            2.3,
+            2.3
+          ]
+        },
+        {
+          "name": "fragmented.mp4",
+          "expected": 2.321333,
+          "actual": [
+            2.3213333333333335,
+            2.3213333333333335,
+            2.3213333333333335
+          ]
+        }
+      ],
+      "summary": [
+        "ℹ tests 18",
+        "ℹ pass 18",
+        "ℹ fail 0",
+        "ℹ cancelled 0",
+        "ℹ skipped 0",
+        "AUDIO_MAJOR_3=0"
+      ]
+    },
+    {
+      "version": "4.3.1",
+      "resolved": "/work/node_modules/audio-decode/audio-decode.js",
+      "comparisons": [
+        {
+          "name": "pcm.wav",
+          "expected": 2.3,
+          "actual": [
+            2.3,
+            2.3,
+            2.3
+          ]
+        },
+        {
+          "name": "opus.ogg",
+          "expected": 2.3065,
+          "actual": [
+            2.3,
+            2.3,
+            2.3
+          ]
+        },
+        {
+          "name": "vorbis.ogg",
+          "expected": 2.3,
+          "actual": [
+            2.3,
+            2.3,
+            2.3
+          ]
+        },
+        {
+          "name": "flac.flac",
+          "expected": 2.3,
+          "actual": [
+            2.3,
+            2.3,
+            2.3
+          ]
+        },
+        {
+          "name": "cbr.mp3",
+          "expected": 2.328,
+          "actual": [
+            2.328,
+            2.328,
+            2.328
+          ]
+        },
+        {
+          "name": "vbr.mp3",
+          "expected": 2.328,
+          "actual": [
+            2.328,
+            2.328,
+            2.328
+          ]
+        },
+        {
+          "name": "adts.aac",
+          "expected": 2.308076,
+          "actual": [
+            2.3253333333333335,
+            2.3253333333333335,
+            2.3253333333333335
+          ]
+        },
+        {
+          "name": "ordinary.m4a",
+          "expected": 2.3,
+          "actual": [
+            2.3,
+            2.3,
+            2.3
+          ]
+        },
+        {
+          "name": "fragmented.mp4",
+          "expected": 2.321333,
+          "actual": [
+            2.3213333333333335,
+            2.3213333333333335,
+            2.3213333333333335
+          ]
+        }
+      ],
+      "summary": [
+        "ℹ tests 18",
+        "ℹ pass 18",
+        "ℹ fail 0",
+        "ℹ cancelled 0",
+        "ℹ skipped 0",
+        "AUDIO_MAJOR_4=0"
+      ]
+    }
+  ],
+  "terminal": [
+    "SOURCE=481acdccc086cf8209cb9b17bb3333c99b73c690",
+    "3e6cf6fd2817206970799c87074e031a33ac7f5a4d2aa0922273100192c218fe  package-lock.json",
+    "ffmpeg version 5.1.9-0+deb12u1 Copyright (c) 2000-2026 the FFmpeg developers",
+    "ffprobe version 5.1.9-0+deb12u1 Copyright (c) 2007-2026 the FFmpeg developers",
+    "AUDIO_ARTIFACT {\"version\":\"2.2.3\",\"resolved\":\"/work/node_modules/audio-decode/audio-decode.js\"}",
+    "ℹ tests 18",
+    "ℹ pass 18",
+    "ℹ fail 0",
+    "ℹ cancelled 0",
+    "ℹ skipped 0",
+    "AUDIO_MAJOR_2=0",
+    "AUDIO_INSTALL_MAJOR_3=0",
+    "AUDIO_ARTIFACT {\"version\":\"3.12.0\",\"resolved\":\"/work/node_modules/audio-decode/audio-decode.js\"}",
+    "ℹ tests 18",
+    "ℹ pass 18",
+    "ℹ fail 0",
+    "ℹ cancelled 0",
+    "ℹ skipped 0",
+    "AUDIO_MAJOR_3=0",
+    "AUDIO_INSTALL_MAJOR_4=0",
+    "AUDIO_ARTIFACT {\"version\":\"4.3.1\",\"resolved\":\"/work/node_modules/audio-decode/audio-decode.js\"}",
+    "ℹ tests 18",
+    "ℹ pass 18",
+    "ℹ fail 0",
+    "ℹ cancelled 0",
+    "ℹ skipped 0",
+    "AUDIO_MAJOR_4=0",
+    "AUDIO_GATE_END=0"
+  ],
+  "limitations": [
+    "Baseline exact locked 2.2.3; alternate major versions installed only in disposable checkout without writing lock or adopting dependencies",
+    "Synthetic playable sine files, not a connected WhatsApp client",
+    "Alternate decoder 4.3.1 registry install warned deprecated; no adoption",
+    "Bookworm glibc probe; locked Alpine compatibility established separately"
+  ]
+}
