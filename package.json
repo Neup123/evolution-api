@@ -30,7 +30,7 @@
     "audit:runtime-openapi": "node scripts/generate-runtime-openapi.mjs --check && node scripts/audit-runtime-openapi.mjs",
     "audit:chat-docs": "node scripts/audit-chat-openapi.mjs",
     "audit:live-reads": "node scripts/audit-live-read-methods.mjs",
-    "postinstall": "node scripts/patch-libsignal-logging.mjs && node scripts/patch-baileys-stable-pairing.mjs",
+    "postinstall": "node scripts/patch-libsignal-logging.mjs && node scripts/patch-baileys-stable-pairing.mjs && node scripts/patch-minio-query-decoder.mjs",
     "commit": "cz",
     "commitlint": "commitlint --edit",
     "db:generate": "node runWithProvider.js \"npx prisma generate --schema ./prisma/DATABASE_PROVIDER-schema.prisma\"",
@@ -196,7 +196,10 @@
     "@figuro/chatwoot-sdk": {
       "axios": "1.22.0"
     },
-    "lodash": "4.18.1"
+    "lodash": "4.18.1",
+    "query-string": {
+      "decode-uri-component": "0.5.1"
+    }
   },
   "optionalDependencies": {
     "baileys-voip": "0.1.1",

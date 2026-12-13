@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { test } from 'node:test';
 import sharp from 'sharp';
+import { patchQueryDecoder } from '../scripts/patch-minio-query-decoder.mjs';
 
 const require = createRequire(import.meta.url);
 const minioRequire = createRequire(require.resolve('minio'));
@@ -54,4 +55,17 @@ test('MinIO lists synthetic bucket objects using the actual encoded query path',
   assert.equal(requests.length, 1);
   assert.equal(requests[0].searchParams.get('list-type'), '2');
   assert.equal(requests[0].searchParams.get('prefix'), 'prefix/');
+});
+
+test('reviewed decoder bridge is idempotent and fails closed on unknown source', () => {
+  const old = "const decodeComponent = require('decode-uri-component');";
+  const updated = "const decodeComponent = require('decode-uri-component').default;";
+  assert.equal(patchQueryDecoder(old), updated);
+  assert.equal(patchQueryDecoder(updated), updated);
+  assert.throws(() => patchQueryDecoder('unexpected'), /Unsupported/);
+  assert.throws(() => patchQueryDecoder(old + old), /Unsupported/);
+  const query = minioRequire('query-string');
+  assert.equal(query.parse('x=a%20b').x, 'a b');
+  assert.equal(query.parse('x=%').x, '%');
+  assert.equal(query.stringify({ prefix: 'a b/+%' }), 'prefix=a%20b%2F%2B%25');
 });
