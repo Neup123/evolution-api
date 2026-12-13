@@ -1,3 +1,14 @@
+# Build Manager from its reviewed source rather than the historical embedded bundle.
+FROM node:24-bookworm AS manager-builder
+WORKDIR /manager
+RUN git clone --no-checkout https://github.com/Neup123/evolution-manager-v2.git . && \
+    git checkout --detach cade71c4ec2f3ebdc08a894af029c76f2dba157e && \
+    test "$(git rev-parse HEAD)" = "cade71c4ec2f3ebdc08a894af029c76f2dba157e"
+RUN npm ci --no-audit --no-fund && \
+    node --test scripts/test-mistakes-settings.mjs && \
+    npm run build
+RUN git rev-parse HEAD > /manager/dist/source-revision.txt
+
 FROM node:24-alpine AS builder
 
 RUN apk update && \
@@ -17,7 +28,7 @@ COPY ./src ./src
 COPY ./public ./public
 COPY ./docs ./docs
 COPY ./prisma ./prisma
-COPY ./manager ./manager
+COPY --from=manager-builder /manager/dist ./manager/dist
 COPY ./.env.example ./.env
 COPY ./runWithProvider.js ./
 COPY ./scripts/deploy-database.mjs ./scripts/deploy-database.mjs
