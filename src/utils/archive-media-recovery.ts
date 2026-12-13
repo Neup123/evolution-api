@@ -27,7 +27,10 @@ export function hydrateMediaBytes(value: unknown, length = 32): Uint8Array {
   return bytes;
 }
 
-export async function boundedMediaRead<T>(operation: (signal: AbortSignal) => Promise<T>, timeoutMs = 60_000): Promise<T> {
+export async function boundedMediaRead<T>(
+  operation: (signal: AbortSignal) => Promise<T>,
+  timeoutMs = 60_000,
+): Promise<T> {
   let timer: ReturnType<typeof setTimeout>;
   const controller = new AbortController();
   try {
