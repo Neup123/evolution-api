@@ -91,15 +91,17 @@ export class AuthStateProvider {
     });
 
     const removeCreds = async () => {
-      const [response, error] = await this.providerFiles.removeSession(instance);
-      if (error) {
-        // this.logger.error(['removeData', error?.message, error?.stack]);
-        return;
-      }
-
-      logger.info({ action: 'remove.session', instance, response });
-
-      return;
+      await serialize(async () => {
+        const [response, error] = await this.providerFiles.removeSession(instance);
+        if (
+          response?.status !== 404 &&
+          (error || !response || response.status < 200 || response.status >= 300)
+        ) {
+          throw new Error('Remote auth credential removal failed');
+        }
+        // Provider response bodies can contain auth material.
+        this.logger.info({ action: 'remove.session', instance });
+      });
     };
 
     const storedCreds = await readData('creds');
@@ -157,4 +159,3 @@ export class AuthStateProvider {
   }
 }
 
-const logger = new Logger('useMultiFileAuthStatePrisma');
