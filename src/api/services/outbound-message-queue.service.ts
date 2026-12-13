@@ -1,6 +1,7 @@
 import { SendTextDto } from '@api/dto/sendMessage.dto';
 import { AutomationSafetySettings } from '@api/dto/settings.dto';
 import { PrismaRepository } from '@api/repository/repository.service';
+import { DELIVERY_UNKNOWN } from '@utils/native-send-gate';
 
 import { normalizeAutomationSafety } from './outbound-safety.service';
 
@@ -339,15 +340,25 @@ export class OutboundMessageQueueService {
     };
   }
 
+  // PENDING -> PROCESSING (conditional claim).
+  // PROCESSING -> PENDING only after a known pre-send refusal.
+  // PROCESSING -> FAILED on definitive failure or uncertain delivery.
+  // PROCESSING -> deleted only after confirmed send acceptance.
+  // FAILED is terminal unless explicitly cleared; never automatically replay it.
   public async claimNext(instanceId: string) {
     const now = new Date();
     await this.repository.outboundMessageQueue.updateMany({
       where: {
         instanceId,
         status: 'PROCESSING',
-        lockedAt: { lt: new Date(now.getTime() - 300_000) },
+        OR: [{ lockedAt: { lt: new Date(now.getTime() - 300_000) } }, { lockedAt: null }],
       },
-      data: { status: 'PENDING', lockedAt: null },
+      data: {
+        status: 'FAILED',
+        reason: DELIVERY_UNKNOWN,
+        lockedAt: null,
+        lastError: 'Previous worker lost its claim. Delivery is unknown; reconcile before sending again.',
+      },
     });
     const candidate = await this.repository.outboundMessageQueue.findFirst({
       where: { instanceId, status: 'PENDING', scheduledAt: { lte: now } },
@@ -362,8 +373,9 @@ export class OutboundMessageQueueService {
     return this.repository.outboundMessageQueue.findUnique({ where: { id: candidate.id } });
   }
 
-  public async complete(id: string): Promise<void> {
-    await this.repository.outboundMessageQueue.deleteMany({ where: { id } });
+  public async complete(id: string): Promise<boolean> {
+    const result = await this.repository.outboundMessageQueue.deleteMany({ where: { id, status: 'PROCESSING' } });
+    return result.count === 1;
   }
 
   public async rescheduleOrReject(
@@ -371,14 +383,14 @@ export class OutboundMessageQueueService {
     reason: string,
     retryAfterSeconds: number,
     lastError?: string,
-  ): Promise<{ rescheduled: boolean; scheduledAt?: Date; rejection?: OutboundQueueWaitTooLongError }> {
+  ): Promise<{ rescheduled: boolean; scheduledAt?: Date; rejection?: OutboundQueueWaitTooLongError; claimLost?: boolean }> {
     const now = new Date();
     const requestedSendAt = new Date(now.getTime() + Math.max(1, retryAfterSeconds) * 1000);
     const item = await this.repository.outboundMessageQueue.findUnique({
       where: { id },
-      select: { instanceId: true },
+      select: { instanceId: true, status: true },
     });
-    if (!item) throw new Error(`Outbound queue item ${id} was not found.`);
+    if (item?.status !== 'PROCESSING') return { rescheduled: false, claimLost: true };
     const queueTail = await this.repository.outboundMessageQueue.findFirst({
       where: { instanceId: item.instanceId, status: 'PENDING' },
       orderBy: { scheduledAt: 'desc' },
@@ -394,7 +406,7 @@ export class OutboundMessageQueueService {
         gapSeconds: Math.ceil(gapMs / 1000),
         maxGapSeconds: Math.floor(this.maxTailGapMs / 1000),
       });
-      await this.fail(
+      const failed = await this.fail(
         id,
         JSON.stringify({
           code: rejection.code,
@@ -405,11 +417,11 @@ export class OutboundMessageQueueService {
         }),
         rejection.code,
       );
-      return { rescheduled: false, rejection };
+      return failed ? { rescheduled: false, rejection } : { rescheduled: false, claimLost: true };
     }
 
-    await this.repository.outboundMessageQueue.updateMany({
-      where: { id },
+    const result = await this.repository.outboundMessageQueue.updateMany({
+      where: { id, status: 'PROCESSING' },
       data: {
         status: 'PENDING',
         reason,
@@ -418,13 +430,16 @@ export class OutboundMessageQueueService {
         lastError: lastError?.slice(0, 4000) ?? null,
       },
     });
-    return { rescheduled: true, scheduledAt: requestedSendAt };
+    return result.count === 1
+      ? { rescheduled: true, scheduledAt: requestedSendAt }
+      : { rescheduled: false, claimLost: true };
   }
 
-  public async fail(id: string, error: string, reason?: string): Promise<void> {
-    await this.repository.outboundMessageQueue.updateMany({
-      where: { id },
+  public async fail(id: string, error: string, reason?: string): Promise<boolean> {
+    const result = await this.repository.outboundMessageQueue.updateMany({
+      where: { id, status: 'PROCESSING' },
       data: { status: 'FAILED', reason, lockedAt: null, lastError: error.slice(0, 4000) },
     });
+    return result.count === 1;
   }
 }
