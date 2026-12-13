@@ -71,8 +71,7 @@ test('refused, cross-instance, wrong-chat and unarchived media never request an 
   const f = fixture(); f.refuse();
   await assert.rejects(f.service.getBase64FromMediaMessage({message:{key}}), /Media download/);
   assert.deepEqual(f.calls, [key]); assert.equal(requests, 1);
-  for (const candidate of [fixture([{...row, instanceId:'other'}]), fixture()]) {
-    const requested = {...key, remoteJid:'other@lid'};
+  for (const [candidate, requested] of [[fixture([{...row, instanceId:'other'}]), key], [fixture(), {...key, remoteJid:'other@lid'}]] as const) {
     await assert.rejects(candidate.service.getBase64FromMediaMessage({message:{key:requested}}), /Media download/);
     assert.deepEqual(candidate.calls, []);
   }
