@@ -1,0 +1,26 @@
+{
+  "source": "a606a27d3ec166a623808373727d4b2dd8cdce7f",
+  "deployment": "oyhryi12imskh2cmgbhipqlm",
+  "committedLock": "3d3a6b2831dc691bf5db7d3f279faf8006a9eb67",
+  "lockBlob": "e0b201d291debc9cb96b7591060f4484ece83fbc",
+  "lockSha256": "f9b184fbd5f21b0fde802b5d2bb0e6d235939169314931b2a67b509252a08150",
+  "productionAudit": {
+    "high": 8,
+    "moderate": 23,
+    "critical": 0
+  },
+  "commands": [
+    "npm ci",
+    "media dependency compatibility tests 2/2",
+    "Prisma generate",
+    "TypeScript noEmit",
+    "npm audit --omit=dev"
+  ],
+  "log": "{\"metadata\":{\"info\":0,\"low\":0,\"moderate\":23,\"high\":8,\"critical\":0,\"total\":31},\"high\":[\"@prisma/config\",\"decode-uri-component\",\"deepmerge-ts\",\"effect\",\"link-preview-js\",\"minio\",\"prisma\",\"query-string\"]}\nf9b184fbd5f21b0fde802b5d2bb0e6d235939169314931b2a67b509252a08150  package-lock.json\ne0b201d291debc9cb96b7591060f4484ece83fbc\nMEDIA_DEPENDENCY_GATE_EXIT=0\n✔ installed image decoder converts a synthetic image to JPEG and WebP (7.474329ms)\n✔ MinIO resolves Lodash and retains client construction and signing behavior (66.167526ms)\nℹ tests 2\nℹ suites 0\nℹ pass 2\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 183.610857",
+  "deltaCount": 32,
+  "limits": [
+    "Debian image; final Alpine native decoder not yet revalidated",
+    "no real media, S3 or connected account"
+  ],
+  "releaseApproved": false
+}
