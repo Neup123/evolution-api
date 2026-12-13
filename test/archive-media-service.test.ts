@@ -5,14 +5,15 @@ import { downloadMediaMessage, getMediaKeys, getContentType } from 'baileys';
 import { boundedMediaRead, coalesceArchivedReupload, hydrateMediaBytes } from '../src/utils/archive-media-recovery';
 import { selectArchivedMessage, hydrateArchivedMessageSecret } from '../src/api/services/message-key.service';
 import { fixtureClass } from './helpers/production-method-fixture';
+import { MessageSubtype, TypeMediaMessage } from '../src/api/types/wa.types';
 
 const mediaKey = Buffer.alloc(32, 7);
 const body = Buffer.from('synthetic media integrity fixture');
 const key = { id: 'media-id', remoteJid: '123@lid', fromMe: false };
 const row = { instanceId: 'fixture', waMessageId: key.id, remoteJid: key.remoteJid, key,
   message: { imageMessage: { url: 'https://mmg.whatsapp.net/expired', mediaKey: mediaKey.toString('base64'), mimetype: 'image/png' } } };
-async function encryptedFixture() {
-  const { iv, cipherKey, macKey } = await getMediaKeys(mediaKey, 'image');
+async function encryptedFixture(type: 'image' | 'sticker' = 'image') {
+  const { iv, cipherKey, macKey } = await getMediaKeys(mediaKey, type);
   const cipher = createCipheriv('aes-256-cbc', cipherKey, iv);
   const bytes = Buffer.concat([cipher.update(body), cipher.final()]);
   return Buffer.concat([bytes, createHmac('sha256', macKey).update(iv).update(bytes).digest().subarray(0, 10)]);
@@ -20,7 +21,7 @@ async function encryptedFixture() {
 function fixture(rows: any[] = [row]) {
   const Fixture = fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts', 'BaileysStartupService', ['getMessage','getBase64FromMediaMessage'], {
     boundedMediaRead, coalesceArchivedReupload, hydrateMediaBytes, selectArchivedMessage, hydrateArchivedMessageSecret, downloadMediaMessage, getContentType,
-    TypeMediaMessage: ['imageMessage'], MessageSubtype: [],
+    TypeMediaMessage, MessageSubtype,
     mimeTypes: { extension: () => 'png' }, P: () => ({ info() {} }), BadRequestException: Error,
   });
   const calls: any[] = [];
@@ -135,4 +136,33 @@ test('reupload lease distinguishes canonical sender and chat, and releases on re
   await Promise.all([first,...separate]);
   await assert.rejects(coalesceArchivedReupload(owner,socket,key,async()=>{throw Error('refused');}),/refused/);
   assert.equal(await coalesceArchivedReupload(owner,socket,key,async()=>42),42);
+});
+
+test('sound sticker archive keeps original wrapper and embedded audio while downloading sticker bytes',async(t)=>{
+  const encrypted=await encryptedFixture('sticker');
+  const originalFetch=globalThis.fetch;
+  t.after(()=>{globalThis.fetch=originalFetch;});
+  let requests=0;
+  globalThis.fetch=async(input:any)=>{
+    assert.equal(String(input),'https://mmg.whatsapp.net/sticker-fixture');
+    requests++;
+    return new Response(Uint8Array.from(encrypted));
+  };
+  const soundSticker={
+    ...row,
+    message:{audioStickerMessage:{message:{stickerMessage:{
+      url:'https://mmg.whatsapp.net/sticker-fixture',mediaKey:mediaKey.toString('base64'),mimetype:'image/webp',
+      audioMessage:{url:'https://mmg.whatsapp.net/audio-fixture',mimetype:'audio/ogg',mediaKey:mediaKey.toString('base64'),seconds:5},
+    }}}},
+  };
+  const before=structuredClone(soundSticker.message);
+  const f=fixture([soundSticker]);
+  const result=await f.service.getBase64FromMediaMessage({message:{key}});
+  assert.equal(result.mediaType,'stickerMessage');
+  assert.equal(result.base64,body.toString('base64'));
+  assert.equal(requests,1);
+  assert.deepEqual(f.calls,[]);
+  assert.deepEqual(soundSticker.message,before);
+  await assert.rejects(fixture([{...soundSticker,instanceId:'other'}]).service.getBase64FromMediaMessage({message:{key}}),/Media download/);
+  assert.equal(requests,1);
 });

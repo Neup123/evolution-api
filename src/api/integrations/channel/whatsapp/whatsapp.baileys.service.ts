@@ -1646,6 +1646,7 @@ export class BaileysStartupService extends ChannelStartupService {
               received?.message?.imageMessage ||
               received?.message?.videoMessage ||
               received?.message?.stickerMessage ||
+              received?.message?.audioStickerMessage?.message?.stickerMessage ||
               received?.message?.documentMessage ||
               received?.message?.documentWithCaptionMessage ||
               received?.message?.ptvMessage ||
@@ -3133,6 +3134,7 @@ export class BaileysStartupService extends ChannelStartupService {
         messageSent?.message?.imageMessage ||
         messageSent?.message?.videoMessage ||
         messageSent?.message?.stickerMessage ||
+        messageSent?.message?.audioStickerMessage?.message?.stickerMessage ||
         messageSent?.message?.ptvMessage ||
         messageSent?.message?.documentMessage ||
         messageSent?.message?.documentWithCaptionMessage ||

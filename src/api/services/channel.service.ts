@@ -879,6 +879,10 @@ export class ChannelStartupService {
       'audioMessage',
     ];
 
-    return mediaTypes.some((type) => msg[type] && Object.keys(msg[type]).length > 0);
+    const soundSticker = msg.audioStickerMessage?.message?.stickerMessage;
+    return (
+      mediaTypes.some((type) => msg[type] && Object.keys(msg[type]).length > 0) ||
+      Boolean(soundSticker && Object.keys(soundSticker).length > 0)
+    );
   }
 }
