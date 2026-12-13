@@ -65,7 +65,9 @@ test('other business uses one authorized lookup and known LID, not group identit
     ['profile', '456@s.whatsapp.net'],
     ['catalog', { jid: '987@lid', limit: 4, cursor: 'resume' }],
   ]);
-  await assert.rejects(service.fetchCatalog('fixture', { number: '12@g.us' }), /user PN or LID/);
+  for (const number of ['12@g.us', '456@newsletter', '456@unknown.test', 'bad456']) {
+    await assert.rejects(service.fetchCatalog('fixture', { number }), /user PN or LID/);
+  }
   assert.equal(calls.length, 3);
 });
 

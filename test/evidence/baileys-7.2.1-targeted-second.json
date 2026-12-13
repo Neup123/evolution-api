@@ -1,0 +1,45 @@
+{
+  "date": "2026-12-13",
+  "testedCommit": "1039699e4820f069937a0d0b551d091d39848ec8",
+  "lockSha256": "dce05e2ca5f634d9b55d5840d8bdb8f0164d433c1dfc37393f5bc0abc080b308",
+  "environment": "isolated Coolify Dockerfile application; Node 24 bookworm; no real WhatsApp account",
+  "deployment": "2dwijnypx7f2ekqhbodzo9yl",
+  "steps": {
+    "native": {
+      "exit": 0,
+      "files": 7,
+      "failed": 0,
+      "skipped": 0
+    },
+    "prismaPostgresqlGenerate": {
+      "exit": 0
+    },
+    "selectedService": {
+      "exit": 1,
+      "observedFailure": "catalog owner validator had double-escaped regex literals; native catalog tests added in a later commit were not in this run"
+    },
+    "typecheck": {
+      "exit": 0
+    },
+    "lint": {
+      "exit": 1,
+      "prettierErrors": 4
+    },
+    "contracts": {
+      "exit": 0,
+      "fingerprint": "facf901c97168279b7c47da79b7e0da8de96913a3f12b03db3eacf1f777f151b",
+      "changedFiles": 6,
+      "liveRead": "NOT_RUN",
+      "tracked": "pending"
+    },
+    "npmAuditOmitDev": {
+      "info": 0,
+      "low": 0,
+      "moderate": 10,
+      "high": 0,
+      "critical": 0,
+      "total": 10
+    }
+  },
+  "scope": "Observed second-run results, not full parity or release approval. Source changes after this run require retest."
+}

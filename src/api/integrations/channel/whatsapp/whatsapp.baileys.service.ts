@@ -369,7 +369,9 @@ export class BaileysStartupService extends ChannelStartupService {
   private nativeLogoutCleanupPending = false;
   private nativeRetired = false;
   public nativeLifecycleEnabled() {
-    return process.env.EVOLUTION_NATIVE_SOCKET_LIFECYCLE === 'true' && BAILEYS_VERSION === TARGET_NATIVE_BAILEYS_VERSION;
+    return (
+      process.env.EVOLUTION_NATIVE_SOCKET_LIFECYCLE === 'true' && BAILEYS_VERSION === TARGET_NATIVE_BAILEYS_VERSION
+    );
   }
   private nativeVoiceRequested() {
     return nativeVoiceRequested(this.instanceName);
@@ -6766,8 +6768,10 @@ export class BaileysStartupService extends ChannelStartupService {
     const connected = this.client?.user?.id ? createJid(this.client.user.id) : undefined;
     if (!connected) throw new BadRequestException('WhatsApp account is not connected');
 
+    if (number && !/^\d+(?::\d+)?@(s\.whatsapp\.net|lid)$/.test(number) && !/^\+?[\d\s()-]+$/.test(number))
+      throw new BadRequestException('Catalog owner must be a user PN or LID');
     const supplied = number ? createJid(number) : connected;
-    const validOwner = (jid: string) => /^\\d+@(s\\.whatsapp\\.net|lid)$/.test(jid);
+    const validOwner = (jid: string) => /^\d+@(s\.whatsapp\.net|lid)$/.test(jid);
     if (!validOwner(supplied)) throw new BadRequestException('Catalog owner must be a user PN or LID');
     const ownLid = this.client.authState.creds.me?.lid;
     if (!number || supplied === connected || (ownLid && supplied === createJid(ownLid))) {
@@ -6779,7 +6783,7 @@ export class BaileysStartupService extends ChannelStartupService {
     if (!info?.exists || !info.jid) throw new BadRequestException('Catalog owner was not found');
     const wuid = createJid(info.jid);
     const lid = info.lid ? createJid(info.lid) : undefined;
-    const queryJid = lid && /^\\d+@lid$/.test(lid) ? lid : wuid;
+    const queryJid = lid && /^\d+@lid$/.test(lid) ? lid : wuid;
     if (!validOwner(wuid) || !validOwner(queryJid)) throw new BadRequestException('Invalid catalog owner identity');
     return { wuid, queryJid, name: info.name };
   }
@@ -6787,7 +6791,8 @@ export class BaileysStartupService extends ChannelStartupService {
   public async fetchCatalog(instanceName: string, data: getCatalogDto) {
     const owner = await this.resolveCatalogOwner(data.number);
     const limit = data.limit ?? 10;
-    if (!Number.isSafeInteger(limit) || limit < 1) throw new BadRequestException('Catalog limit must be a positive integer');
+    if (!Number.isSafeInteger(limit) || limit < 1)
+      throw new BadRequestException('Catalog limit must be a positive integer');
     const business = await this.fetchBusinessProfile(owner.wuid);
     const products: Product[] = [];
     const seen = new Set<string>();
@@ -6824,7 +6829,10 @@ export class BaileysStartupService extends ChannelStartupService {
     cursor,
   }: GetCatalogOptions): Promise<{ products: Product[]; nextPageCursor: string | undefined }> {
     const catalog = await this.client.getCatalog({ jid: jid ? createJid(jid) : undefined, limit, cursor });
-    if (!Array.isArray(catalog?.products) || (catalog.nextPageCursor != null && typeof catalog.nextPageCursor !== 'string')) {
+    if (
+      !Array.isArray(catalog?.products) ||
+      (catalog.nextPageCursor != null && typeof catalog.nextPageCursor !== 'string')
+    ) {
       throw new InternalServerErrorException('Invalid WhatsApp catalog response');
     }
     return { products: catalog.products, nextPageCursor: catalog.nextPageCursor || undefined };
@@ -6853,7 +6861,8 @@ export class BaileysStartupService extends ChannelStartupService {
 
   public async getCollections(jid?: string, limit?: number): Promise<CatalogCollection[]> {
     const result = await this.client.getCollections(jid ? createJid(jid) : undefined, limit);
-    if (!Array.isArray(result?.collections)) throw new InternalServerErrorException('Invalid WhatsApp collections response');
+    if (!Array.isArray(result?.collections))
+      throw new InternalServerErrorException('Invalid WhatsApp collections response');
     return result.collections;
   }
 }
