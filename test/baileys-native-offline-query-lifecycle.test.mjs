@@ -286,3 +286,88 @@ test('installed app-state decoder keeps valid records around a corrupted record'
   await decodeSyncdMutations([first,broken,second],initial,getKey,m=>seen.push(m.index),true);
   assert.deepEqual(seen,[['archive','123@lid'],['archive','456@lid']]);
 });
+
+test('installed prekey upload coalesces concurrent calls and retries the same durable key range', async (t) => {
+  const {UPLOAD_TIMEOUT, INITIAL_PREKEY_COUNT} = await import(lib('Defaults/index.js'));
+  assert.equal(INITIAL_PREKEY_COUNT,812);
+  // Upstream leaves its 30s watchdog timer alive after success. Unref only
+  // that timer for test-process shutdown, without changing its delay or retry.
+  const realTimeout = globalThis.setTimeout;
+  t.mock.method(globalThis,'setTimeout',(fn,ms,...args)=>{
+    const timer=realTimeout(fn,ms,...args);
+    if(ms===UPLOAD_TIMEOUT)timer.unref();
+    return timer;
+  });
+  const f=setup(true,makeSocket,{defaultQueryTimeoutMs:5000});
+  const creds=f.sock.authState.creds;
+  const start=creds.nextPreKeyId;
+  const initialUnuploaded=creds.firstUnuploadedPreKeyId;
+  const uploads=async()=>{
+    const result=[];
+    for(const bytes of f.ws.sent){
+      try{const n=await decodeBinaryNode(bytes);if(n.tag==='iq'&&n.attrs.xmlns==='encrypt'&&n.attrs.type==='set')result.push(n);}catch{}
+    }
+    return result;
+  };
+  const waitUpload=async count=>{
+    for(let i=0;i<200;i++){
+      const sent=await uploads();if(sent.length>=count)return sent[count-1];
+      await sleep(20);
+    }
+    throw Error('Prekey IQ not sent');
+  };
+  const list=n=>n.content.find(c=>c.tag==='list').content;
+  let one,two;
+  try{
+    one=f.sock.uploadPreKeys();
+    two=f.sock.uploadPreKeys();
+    const settled=Promise.all([one,two]);
+    void settled.catch(()=>{});
+    const first=await waitUpload(1);
+    assert.equal(creds.nextPreKeyId,start+812);
+    assert.equal(creds.firstUnuploadedPreKeyId,initialUnuploaded);
+    assert.equal(list(first).length,812);
+    const ids=Array.from({length:812},(_,i)=>String(start+i));
+    const stored=await f.sock.authState.keys.get('pre-key',ids);
+    assert.equal(Object.keys(stored).length,812);
+    assert.equal(new Set(Object.values(stored).map(k=>Buffer.from(k.public).toString('base64'))).size,812);
+    await f.receive([{tag:'iq',attrs:{id:first.attrs.id,from:'s.whatsapp.net',type:'error'},content:[{tag:'error',attrs:{code:'500',text:'fixture'}}]}],30);
+    assert.equal(creds.firstUnuploadedPreKeyId,initialUnuploaded);
+    const retry=await waitUpload(2);
+    assert.deepEqual(list(retry),list(first));
+    assert.equal(creds.nextPreKeyId,start+812);
+    await f.receive([{tag:'iq',attrs:{id:retry.attrs.id,from:'s.whatsapp.net',type:'result'}}],30);
+    await settled;
+    assert.equal(creds.firstUnuploadedPreKeyId,start+812);
+    assert.equal((await uploads()).length,2);
+  }finally{await f.sock.end(undefined);if(one||two)await Promise.allSettled([one,two]);}
+});
+
+test('installed receipt routing reports PN/LID/group evidence separately from send timestamps', async () => {
+  const f=setup(true,makeMessagesRecvSocket,{markOnlineOnConnect:false});
+  f.sock.authState.creds.me={id:'15550000001:1@s.whatsapp.net',lid:'111:1@lid',name:'Synthetic'};
+  const receipts=[],updates=[];
+  f.sock.ev.on('message-receipt.update', batch=>receipts.push(...batch));
+  f.sock.ev.on('messages.update', batch=>updates.push(...batch));
+  const frame=(id,from,type,t,participant)=>({tag:'receipt',attrs:{id,from,type,...(t==null?{}:{t:String(t)}),...(participant?{participant}:{})}});
+  try{
+    await f.receive([
+      frame('pn','15550000002@s.whatsapp.net','read',1700000095),
+      frame('lid','222@lid','played',1700000096),
+      frame('group','123@g.us','read',1700000097,'222@lid'),
+      frame('missing','15550000003@s.whatsapp.net','read',undefined),
+    ],100);
+    f.sock.ev.flush();
+    await sleep(30);
+    const byId=id=>receipts.find(x=>x.key.id===id);
+    assert.equal(byId('pn')?.receipt.readTimestamp,1700000095);
+    assert.equal(byId('lid')?.receipt.playedTimestamp,1700000096);
+    assert.equal(byId('group')?.receipt.userJid,'222@lid');
+    assert.equal(byId('group')?.receipt.readTimestamp,1700000097);
+    assert.equal(byId('missing'),undefined);
+    assert.equal(updates.some(x=>x.key.id==='group'),false);
+    assert.ok(updates.some(x=>x.key.id==='pn'));
+    assert.ok(updates.some(x=>x.key.id==='lid'));
+    assert.ok(updates.every(x=>!Object.hasOwn(x.update,'messageTimestamp')));
+  }finally{await f.sock.end(undefined);}
+});
