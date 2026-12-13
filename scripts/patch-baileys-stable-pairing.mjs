@@ -69,13 +69,60 @@ export function patchStableRevokeTarget(source) {
   return source.slice(0, start) + body.replace(old, replacement) + source.slice(end);
 }
 
+// A timed-out caller must not release the physical upload owner while native
+// storage/query work is still running. A confirmed late ACK may commit, but an
+// expired operation must not start another query or retry.
+export function patchStablePreKeyDeadline(source) {
+  const start = source.indexOf('const uploadPreKeys = async (count = INITIAL_PREKEY_COUNT)');
+  const end = source.indexOf('const verifyCurrentPreKeyExists =', start);
+  if (start < 0 || end < 0) throw new Error('Unsupported stable prekey upload source');
+  let body = source.slice(start, end);
+  const marker = '// Evolution: retain prekey upload ownership until native settlement.';
+  if (body.includes(marker)) {
+    if (!body.includes('void work.then(release, release)') || !body.includes('!deadlineExpired && retryCount < 3') ||
+        !body.includes('if (deadlineExpired)')) throw new Error('Incomplete stable prekey deadline guard');
+    return source;
+  }
+  const pending = /let pendingCommit;/;
+  const beforeQuery = /if \(!ws\.isOpen\) \{/;
+  const retry = /if \(retryCount < 3\) \{/;
+  const race = /\/\/ Add timeout protection[\s\S]*?finally\s*\{\s*uploadPreKeysPromise = null;\s*\}\s*\};/;
+  if (![pending,beforeQuery,retry,race].every(pattern => pattern.test(body)))
+    throw new Error('Unexpected stable prekey deadline anchor');
+  body = body.replace(pending, 'let pendingCommit;\n        let deadlineExpired = false;')
+    .replace(beforeQuery, "if (deadlineExpired) throw new Boom('Pre-key upload timeout', { statusCode: 408 });\n            if (!ws.isOpen) {")
+    .replace(retry, 'if (!deadlineExpired && retryCount < 3) {')
+    .replace(race, `// Evolution: retain prekey upload ownership until native settlement.
+        let timer;
+        const work = uploadLogic(0);
+        const deadline = new Promise((_, reject) => {
+            timer = setTimeout(() => {
+                deadlineExpired = true;
+                reject(new Boom('Pre-key upload timeout', { statusCode: 408 }));
+            }, UPLOAD_TIMEOUT);
+        });
+        const result = Promise.race([work, deadline]);
+        uploadPreKeysPromise = result;
+        const release = () => {
+            clearTimeout(timer);
+            if (uploadPreKeysPromise === result) uploadPreKeysPromise = null;
+        };
+        void work.then(release, release);
+        await result;
+    };`);
+  return source.slice(0,start) + body + source.slice(end);
+}
+
 export async function installBaileysGuards(root = process.cwd()) {
   const pkg = JSON.parse(await readFile(join(root, 'node_modules/baileys/package.json'), 'utf8'));
   if (pkg.version !== STABLE) throw new Error('Unsupported Baileys version: ' + pkg.version);
   const receive = join(root, 'node_modules/baileys/lib/Socket/messages-recv.js');
   const socket = join(root, 'node_modules/baileys/lib/Socket/socket.js');
   const original = await readFile(receive, 'utf8');
-  const patched = patchStablePairing(original, await readFile(socket, 'utf8'));
+  const socketOriginal = await readFile(socket, 'utf8');
+  const patched = patchStablePairing(original, socketOriginal);
+  const socketPatched = patchStablePreKeyDeadline(socketOriginal);
+  if (socketPatched !== socketOriginal) await writeFile(socket, socketPatched);
   if (patched !== original) await writeFile(receive, patched);
   const media = join(root, 'node_modules/baileys/lib/Utils/messages-media.js');
   const mediaOriginal = await readFile(media, 'utf8');
@@ -85,6 +132,6 @@ export async function installBaileysGuards(root = process.cwd()) {
   const processOriginal = await readFile(processMessage, 'utf8');
   const processPatched = patchStableRevokeTarget(processOriginal);
   if (processPatched !== processOriginal) await writeFile(processMessage, processPatched);
-  console.log('Stable Baileys native status, pairing, media transport and revoke target guards verified');
+  console.log('Stable Baileys native status, pairing, media transport, prekey deadline and revoke target guards verified');
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await installBaileysGuards();
