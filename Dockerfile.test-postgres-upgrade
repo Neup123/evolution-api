@@ -9,8 +9,9 @@ RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && \
     rm -rf /var/lib/apt/lists/*
 WORKDIR /evolution-test
 # Upgrade fixtures need baseline Git history; .dockerignore excludes .git.
-ARG TEST_SOURCE_REVISION=604283f4d65f42dcab47958688dcfe60ddd5976c
-RUN git clone --no-checkout https://github.com/Neup123/evolution-api.git . && \
+ARG TEST_SOURCE_REVISION
+ENV TEST_SOURCE_REVISION=$TEST_SOURCE_REVISION
+RUN test -n "$TEST_SOURCE_REVISION" && git clone --no-checkout https://github.com/Neup123/evolution-api.git . && \
     git checkout --detach "$TEST_SOURCE_REVISION" && test "$(git rev-parse HEAD)" = "$TEST_SOURCE_REVISION"
 RUN test ! -e .env && npm ci --no-audit --no-fund
-ENTRYPOINT ["/bin/bash","-c","set -euo pipefail\ntest ! -e /tmp/pg-fixture\ninstall -d -o postgres -g postgres /tmp/pg-fixture /var/run/postgresql\nrunuser -u postgres -- initdb -D /tmp/pg-fixture --auth-local=trust --auth-host=trust >/dev/null\nrunuser -u postgres -- pg_ctl -D /tmp/pg-fixture -o \"-h 127.0.0.1 -p 5432 -k /var/run/postgresql\" -w start >/dev/null\nset +e\nnode scripts/test-postgresql-baseline-upgrade.mjs --disposable-compose\nresult=$?\nrunuser -u postgres -- pg_ctl -D /tmp/pg-fixture -w stop >/dev/null\necho BASELINE_UPGRADE_EXIT=$result\nsleep 600\nexit \"$result\""]
+ENTRYPOINT ["/bin/bash", "/evolution-test/scripts/run-disposable-baseline-upgrade.sh", "postgresql"]
