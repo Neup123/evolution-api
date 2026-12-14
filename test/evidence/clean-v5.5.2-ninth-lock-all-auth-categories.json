@@ -1,0 +1,72 @@
+{
+  "deployment": "6vpqdqp8br85lmktlpadku8h",
+  "source": "d63107e1a261105c067623915423078346f2851f",
+  "baseline": "ddc6e9c65d429bf53adffff6866916cabc06925d",
+  "lockSha256": "6bd4c8aa33dfd586f1a3b40b35d32ba6c648989786c2935f71f65e3ff6985f93",
+  "phases": [
+    {
+      "source": "ddc6e9c65d429bf53adffff6866916cabc06925d",
+      "phase": "baseline",
+      "mode": "redis",
+      "categoryCount": 10,
+      "lockSha256": "7e8f6c2d96641d5898a674d21c1655260fb065a380461b038954f5efe4562e2d"
+    },
+    {
+      "source": "d63107e1a261105c067623915423078346f2851f",
+      "phase": "candidate",
+      "mode": "redis",
+      "categoryCount": 10,
+      "lockSha256": "6bd4c8aa33dfd586f1a3b40b35d32ba6c648989786c2935f71f65e3ff6985f93"
+    },
+    {
+      "source": "ddc6e9c65d429bf53adffff6866916cabc06925d",
+      "phase": "rollback",
+      "mode": "redis",
+      "categoryCount": 10,
+      "lockSha256": "7e8f6c2d96641d5898a674d21c1655260fb065a380461b038954f5efe4562e2d"
+    },
+    {
+      "source": "ddc6e9c65d429bf53adffff6866916cabc06925d",
+      "phase": "baseline",
+      "mode": "prisma",
+      "categoryCount": 10,
+      "lockSha256": "7e8f6c2d96641d5898a674d21c1655260fb065a380461b038954f5efe4562e2d"
+    },
+    {
+      "source": "d63107e1a261105c067623915423078346f2851f",
+      "phase": "candidate",
+      "mode": "prisma",
+      "categoryCount": 10,
+      "lockSha256": "6bd4c8aa33dfd586f1a3b40b35d32ba6c648989786c2935f71f65e3ff6985f93"
+    },
+    {
+      "source": "ddc6e9c65d429bf53adffff6866916cabc06925d",
+      "phase": "rollback",
+      "mode": "prisma",
+      "categoryCount": 10,
+      "lockSha256": "7e8f6c2d96641d5898a674d21c1655260fb065a380461b038954f5efe4562e2d"
+    }
+  ],
+  "categories": [
+    "pre-key",
+    "session",
+    "sender-key",
+    "sender-key-memory",
+    "app-state-sync-key",
+    "app-state-sync-version",
+    "lid-mapping",
+    "device-list",
+    "tctoken",
+    "identity-key"
+  ],
+  "corruptPrismaCredentialsRejected": true,
+  "terminal": [
+    "ALL_CATEGORIES_GATE_OK",
+    "ALL_CATEGORIES_RUNNER_EXIT=0"
+  ],
+  "limitations": [
+    "Synthetic bytes are not valid live libsignal sessions",
+    "Real Redis, PostgreSQL Prisma session rows and shared file-backed auth keys; server module aliased only to isolated real PrismaClient",
+    "No production data, real encryption/reconnect, or new-only key rollback claims"
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "revision": "e02ab310240397f6390ee7934c93d8e561b7ee4f",
+  "manager": "c28b43a86952f417765fce9e24db9c4a54e54109",
+  "application": "tuotq4ggu5kfrvoayxdruz1b",
+  "markers": [
+    "STAGING_CHECK production-entrypoint-and-migrations",
+    "STAGING_CHECK actual-runtime-contracts",
+    "STAGING_CHECK actual-manager-built-assets",
+    "STAGING_CHECK authorization-and-empty-instance-isolation",
+    "MANAGER_BROWSER_CHECK actual-login-with-fixture-api-key",
+    "MANAGER_BROWSER_CHECK actual-create-and-persist-one-send-policy",
+    "MANAGER_BROWSER_CHECK actual-edit-after-reload",
+    "MANAGER_BROWSER_CHECK actual-duplicate",
+    "MANAGER_BROWSER_CHECK actual-delete-and-empty-list",
+    "MANAGER_BROWSER_GATE_OK {\"checks\":[\"actual-login-with-fixture-api-key\",\"actual-create-and-persist-one-send-policy\",\"actual-edit-after-reload\",\"actual-duplicate\",\"actual-delete-and-empty-list\"],\"blockedExternalOrigins\":[\"https://evolution-api.com\"],\"noExternalTraffic\":true}",
+    "STAGING_CHECK actual-manager-browser-to-api-crud",
+    "STAGING_CHECK metrics-forwarded-header-cannot-bypass-peer-allowlist",
+    "STAGING_CHECK actual-api-settings-create",
+    "STAGING_CHECK metrics-valid-peer-and-basic-auth",
+    "STAGING_CHECK actual-api-persistence-restart-edit-duplicate-delete",
+    "STAGING_HTTP_GATE_OK {\"source\":\"e02ab310240397f6390ee7934c93d8e561b7ee4f\",\"managerRevision\":\"c28b43a86952f417765fce9e24db9c4a54e54109\",\"lockSha256\":\"30ecb2ab45f77fbdae60044cdb8f8f7b5d7e04f9762058d3da27ea86fdcead1e\",\"checks\":[\"production-entrypoint-and-migrations\",\"actual-runtime-contracts\",\"actual-manager-built-assets\",\"authorization-and-empty-instance-isolation\",\"actual-manager-browser-to-api-crud\",\"metrics-forwarded-header-cannot-bypass-peer-allowlist\",\"actual-api-settings-create\",\"metrics-valid-peer-and-basic-auth\",\"actual-api-persistence-restart-edit-duplicate-delete\"],\"limitations\":[\"test-only Alpine overlay adds local PostgreSQL/Redis\",\"no connected WhatsApp account\",\"no registry digest\"]}",
+    "STAGING_RUNNER_EXIT=0"
+  ],
+  "limitations": [
+    "Synthetic DB and API key only",
+    "Browser CRUD of settings templates, not full assignment UI workflow",
+    "No real WhatsApp account or registry publication"
+  ],
+  "releaseApproved": false
+}

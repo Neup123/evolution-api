@@ -755,13 +755,7 @@ export class BusinessStartupService extends ChannelStartupService {
           }
           if (key.remoteJid !== 'status@broadcast' && !key?.remoteJid?.match(/(:\d+)/)) {
             const findMessage = await this.prismaRepository.message.findFirst({
-              where: {
-                instanceId: this.instanceId,
-                key: {
-                  path: ['id'],
-                  equals: key.id,
-                },
-              },
+              where: await this.prismaRepository.messageKeyWhere(this.instanceId, 'id', key.id, { first: true }),
             });
 
             if (!findMessage) {

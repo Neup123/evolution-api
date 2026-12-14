@@ -1,0 +1,35 @@
+import { execFileSync, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+if (!process.argv.includes('--disposable-container') || fs.existsSync('.env')) throw new Error('Disposable clean checkout required');
+const run=(label,cmd,args=[])=>{const r=spawnSync(cmd,args,{encoding:'utf8',maxBuffer:32*1024*1024,timeout:600000,env:{...process.env,DATABASE_PROVIDER:'postgresql'}});console.log('STEP '+JSON.stringify({label,exit:r.status,signal:r.signal})); if(r.status!==0) console.log((r.stdout||'').slice(-4000)+(r.stderr||'').slice(-4000)); return r.status;};
+const pkg=JSON.parse(fs.readFileSync('package.json','utf8'));
+pkg.overrides={...pkg.overrides,'@aws-sdk/xml-builder':{'fast-xml-parser':'5.12.1'},minio:{'fast-xml-parser':'4.5.7'},'proxy-addr':'2.0.8'};
+fs.writeFileSync('package.json',JSON.stringify(pkg,null,2)+'\n');
+assert.equal(run('resolve-critical-overrides','npm',['install','--package-lock-only','--ignore-scripts','--no-audit','--no-fund']),0);
+assert.equal(run('npm-ci','npm',['ci','--no-audit','--no-fund']),0);
+assert.equal(run('critical-regression',process.execPath,['--test','test/critical-dependency-regression.test.mjs']),0);
+const audit=spawnSync('npm',['audit','--omit=dev','--json'],{encoding:'utf8',maxBuffer:16*1024*1024});
+const report=JSON.parse(audit.stdout);
+console.log('AUDIT '+JSON.stringify({summary:report.metadata?.vulnerabilities,critical:Object.entries(report.vulnerabilities||{}).filter(([k,v])=>v.severity==='critical').map(([k,v])=>({name:k,range:v.range})),high:Object.entries(report.vulnerabilities||{}).filter(([k,v])=>v.severity==='high').map(([k,v])=>({name:k,range:v.range,fix:v.fixAvailable}))}));
+assert.equal(report.metadata.vulnerabilities.critical,0);
+assert.equal(run('format','npm',['run','lint']),0);
+assert.equal(run('lint-check','npm',['run','lint:check']),0);
+assert.equal(run('prisma-generate','npm',['run','db:generate']),0);
+assert.equal(run('typecheck','node_modules/.bin/tsc',['--noEmit']),0);
+assert.equal(run('native-fixtures',process.execPath,['--experimental-test-module-mocks','--test','test/baileys-native-offline-query-lifecycle.test.mjs','test/baileys-stable-pairing.test.mjs']),0);
+const tests=['auth-state-durability','auth-message-secret-store','archive-message-key-resolution','direct-receipt-evidence','archive-media-recovery','app-state-cache-delta','inbound-replay-guard','call-event-context','wa-web-version','baileys-retry-cache','native-send-gate','baileys-status','native-interactive','linked-media','newsletter-send','group-history-selection','optional-voip','native-socket-lifecycle'];
+assert.equal(run('pure-fixtures','node_modules/.bin/tsx',['--test',...tests.map(x=>'test/'+x+'.test.ts')]),0);
+assert.equal(run('contract','node',['scripts/check-baileys-contract-repeatable.mjs','--offline']),0);
+const files=execFileSync('git',['diff','--name-only','-z'],{encoding:'utf8'}).split('\0').filter(Boolean);
+const untracked=execFileSync('git',['ls-files','--others','--exclude-standard','-z'],{encoding:'utf8'}).split('\0').filter(Boolean);
+for(const path of [...files,...untracked]) {
+  if(!/^(src\/|docs\/|package(?:-lock)?\.json$)/.test(path))throw Error('Unexpected artifact '+path);
+  const bytes=files.includes(path)?execFileSync('git',['diff','--no-ext-diff','--unified=0','--',path],{maxBuffer:32*1024*1024}):fs.readFileSync(path);
+  const encoded=bytes.toString('base64');
+  const hash=execFileSync('git',['hash-object',path],{encoding:'utf8'}).trim();
+  const total=Math.ceil(encoded.length/2000);
+  console.log('ARTIFACT '+JSON.stringify({path,kind:files.includes(path)?'patch':'file',hash,total}));
+  for(let n=0;n<total;n++)console.log('CHUNK '+JSON.stringify({path,n,data:encoded.slice(n*2000,(n+1)*2000)}));
+}
+console.log('EXPORT_COMPLETE '+JSON.stringify({files:files.length+untracked.length,source:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()}));

@@ -1,0 +1,29 @@
+{
+  "deployment": "uwvx9unapu6d11cwtzhzip8n",
+  "source": "c6020f96e75893cdaf54ee146e88238a22d6ee32",
+  "lockSha256": "aadce2ef80df87361ed190d21092c91491fc178328f4485e94308a723c0b45b3",
+  "tests": [
+    "✔ avatar change, explicit removal and unrelated contact updates differ (3.244908ms)",
+    "✔ group cache cannot share across instances (0.43153ms)",
+    "✔ archive binary representations produce identical bytes (6.162046ms)",
+    "✔ bounded read propagates errors and never retries a stalled operation (16.064556ms)",
+    "✔ media deadline cancels the underlying fetch signal (17.422686ms)",
+    "✔ installed media downloader recovers archived 404 and 410 with one canonical reupload and checks integrity (228.866136ms)",
+    "✔ refused, cross-instance, wrong-chat and unarchived media never request an unauthorized reupload (125.14696ms)",
+    "✔ preserve LID and accept explicit PN only (14.871216ms)",
+    "✔ offer effects only once per call, bounded and instance-local (0.659771ms)",
+    "✔ actual event adapter keeps call batch order, group metadata, and bounded offer side effects (333.461859ms)",
+    "✔ one failed call webhook does not discard the remainder of an event batch (72.828676ms)"
+  ],
+  "terminal": [
+    "TARGETED_FEATURE_EXIT=0",
+    "GENERATE_EXIT=0",
+    "TYPECHECK_EXIT=0",
+    "LINT_EXIT=1"
+  ],
+  "lintFailure": "Two Prettier wrapping errors in metrics-peer-allowed.ts and archive-media-recovery.ts; separate style fixes after tested revision",
+  "limitations": [
+    "synthetic fetch/transport and database adapters",
+    "no live WhatsApp or production account"
+  ]
+}

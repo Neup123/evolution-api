@@ -1,0 +1,26 @@
+{
+  "source": "b8afbc242e016e4e7cf461194a7c0016a313094e",
+  "deployment": "g52v6lqtektwntie5gfctcnc",
+  "results": {
+    "generation": 0,
+    "migrations": 0,
+    "typecheck": 0,
+    "queueUnit": 0,
+    "queueDatabase": 0,
+    "lint": 1
+  },
+  "lintCorrection": "faf188b0da34760f1ac5b490149852601ae4e5d0",
+  "evidence": [
+    "#13 25.17 All migrations have been successfully applied.",
+    "#13 25.17 outbound-message-queue-tests-pass",
+    "#13 25.17 outbound-message-queue-postgres-tests-pass",
+    "#13 25.17   386:15  error  Replace `·rescheduled:·boolean;·scheduledAt?:·Date;·rejection?:·OutboundQueueWaitTooLongError;·claimLost?:·boolean` with `⏎····rescheduled:·boolean;⏎····scheduledAt?:·Date;⏎····rejection?:·OutboundQueueWaitTooLongError;⏎····claimLost?:·boolean;⏎·`  prettier/prettier",
+    "25.17 outbound-message-queue-postgres-tests-pass",
+    "25.17   386:15  error  Replace `·rescheduled:·boolean;·scheduledAt?:·Date;·rejection?:·OutboundQueueWaitTooLongError;·claimLost?:·boolean` with `⏎····rescheduled:·boolean;⏎····scheduledAt?:·Date;⏎····rejection?:·OutboundQueueWaitTooLongError;⏎····claimLost?:·boolean;⏎·`  prettier/prettier"
+  ],
+  "limitations": [
+    "No connected account; simulated expired claim only",
+    "Format-only lint failure corrected separately",
+    "Cross-process socket ownership remains unproven"
+  ]
+}

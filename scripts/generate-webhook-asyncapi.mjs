@@ -3,6 +3,10 @@ import path from 'node:path';
 
 import YAML from 'yaml';
 
+const manifest = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+const installed = JSON.parse(fs.readFileSync('node_modules/baileys/package.json', 'utf8'));
+if (manifest.dependencies.baileys !== installed.version) throw new Error('Installed Baileys does not match exact pin');
+
 const jid = (description) => ({
   type: 'string',
   description,
@@ -141,6 +145,9 @@ const schemas = {
         description:
           'Evolution-derived principal message type, for example conversation, imageMessage, or reactionMessage.',
       },
+      statusKind: { type: 'string', enum: ['personal', 'group', 'channel'], description: 'Present for recognized status publications.' },
+      isGroupStatus: { type: 'boolean', description: 'True for group status publications.' },
+      interactiveResponse: { type: 'object', additionalProperties: true, description: 'Normalized native interactive response when recognized.' },
       messageTimestamp: {
         oneOf: [{ type: 'integer' }, { type: 'string' }],
         description: 'Unix time in seconds; large protobuf Long values may serialize as strings.',
@@ -544,6 +551,7 @@ const schemas = {
       author: { $ref: '#/components/schemas/Jid' },
       authorPn: { $ref: '#/components/schemas/Jid' },
       authorUsername: { type: 'string' },
+      authorPushName: { type: 'string', description: 'Optional author display name supplied by WhatsApp; not a verified identity.' },
       participant: { $ref: '#/components/schemas/Jid' },
       participantPn: { $ref: '#/components/schemas/Jid' },
       action: { type: 'string', enum: ['created', 'revoked', 'rejected'] },
@@ -1235,7 +1243,7 @@ const document = {
   id: 'https://github.com/Neup123/evolution-api/docs/asyncapi.yaml',
   info: {
     title: 'Evolution API Webhook Events',
-    version: '3.0.0-baileys-7.0.0-rc14',
+    version: `3.0.0-baileys-${installed.version}`,
     description: [
       'Consumer-facing contract for webhook HTTP POST requests emitted by this Evolution API fork.',
       '',
@@ -1265,7 +1273,18 @@ const document = {
 };
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
-fs.writeFileSync(path.join(repoRoot, 'docs', 'asyncapi.yaml'), YAML.stringify(document, { lineWidth: 120 }));
+const checkOnly = process.argv.includes('--check');
+function writeGenerated(target, value) {
+  if (!checkOnly) {
+    fs.writeFileSync(target, value);
+    return;
+  }
+  const normalized = (text) => text.replace(/\r\n/g, '\n');
+  if (!fs.existsSync(target) || normalized(fs.readFileSync(target, 'utf8')) !== normalized(value)) {
+    throw new Error(path.relative(repoRoot, target) + ' is stale. Run npm run generate:webhook-docs.');
+  }
+}
+writeGenerated(path.join(repoRoot, 'docs', 'asyncapi.yaml'), YAML.stringify(document, { lineWidth: 120 }));
 
 const table = events
   .map(
@@ -1340,6 +1359,7 @@ ${table}
 
 - \`MESSAGES_UPSERT\` delivers one Evolution-prepared message in \`data\`, rather than the raw Baileys \`{ messages, type }\` batch.
 - \`GROUP_PARTICIPANTS_UPDATE\` keeps \`participants: string[]\` and adds optional identity-safe \`participantsData\`. \`phoneNumber\` is a full verified PN JID or null; LID digits are exposed only as \`participantDigits\` and must not be treated as a telephone number.
+- \`GROUP_JOIN_REQUEST\` can contain \`authorPushName\` when a nonblank display name is supplied. Use \`author\`/\`authorPn\` for identity; the display name is not verified and does not replace a known contact name.
 - \`CREDS_UPDATE\` never exposes Baileys credentials; only instance metadata is sent.
 - \`CONTACTS_SET\` remains selectable for compatibility, but Baileys 7 currently does not emit it.
 - Protobuf/WhatsApp payloads evolve. Documented objects allow additional fields; workflows should read the fields they need and tolerate unknown fields.
@@ -1378,6 +1398,6 @@ The former flat compatibility route was removed in v3. Baileys normalizes the JI
 
 Blocking is account-wide and should not be used merely to reject a group join request unless the same person should also be blocked from direct contact with the connected WhatsApp account.
 `;
-fs.writeFileSync(path.join(repoRoot, 'docs', 'webhooks.md'), markdown);
+writeGenerated(path.join(repoRoot, 'docs', 'webhooks.md'), markdown);
 
-console.log(`Generated AsyncAPI documentation for ${events.length} webhook events.`);
+console.log(`${checkOnly ? 'Verified' : 'Generated'} AsyncAPI documentation for ${events.length} webhook events.`);

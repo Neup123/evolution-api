@@ -125,8 +125,8 @@ export class ArchiveService {
       const decoded = Buffer.from(this.config.MASTER_KEY, 'base64');
       this.key = decoded.length === 32 ? decoded : undefined;
     }
-    if (this.config.ENABLED && this.provider !== 'postgresql' && this.provider !== 'psql_bouncer') {
-      this.logger.warn('WhatsApp archive is PostgreSQL-only; capture is disabled for this provider.');
+    if (this.config.ENABLED && !['postgresql', 'psql_bouncer', 'mysql'].includes(this.provider)) {
+      this.logger.warn('WhatsApp archive capture is disabled for this provider.');
     }
     if (this.config.ENABLED && !this.key) {
       this.logger.error('ARCHIVE_MASTER_KEY must be a base64-encoded 32-byte key; archive capture will fail closed.');
@@ -134,7 +134,7 @@ export class ArchiveService {
   }
 
   public isEnabled() {
-    return this.config.ENABLED && (this.provider === 'postgresql' || this.provider === 'psql_bouncer');
+    return this.config.ENABLED && ['postgresql', 'psql_bouncer', 'mysql'].includes(this.provider);
   }
 
   public async authorize(key: string | undefined, requiredScope: string) {
@@ -177,9 +177,9 @@ export class ArchiveService {
 
     const raw = firstObject(input.data);
     const entityType = entityFor(input.event);
-    const entityJid = this.extractJid(raw);
+    const entityJid = this.extractJid(raw, entityType);
     const messageId = raw?.key?.id || raw?.id || raw?.messageId || null;
-    const occurredAt = this.extractDate(raw, input.dateTime);
+    const occurredAt = this.extractDate(raw, input.dateTime, entityType);
     const account = await this.prisma.archiveAccount.upsert({
       where: { instanceName: input.instanceName },
       create: { id: randomUUID(), instanceName: input.instanceName, ownerJid: input.sender || null },
@@ -198,14 +198,24 @@ export class ArchiveService {
     const encrypted = retain ? this.encrypt(serialized) : undefined;
 
     await this.prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${account.id}))`;
-      // The account checkpoint remains immutable across purges. Reading the
-      // last retained row would restart the sequence when a purge removed the
-      // archive tail (or every event), invalidating the tombstone-covered chain.
-      const checkpoint = await tx.archiveAccount.findUniqueOrThrow({
-        where: { id: account.id },
-        select: { lastSequence: true, headHash: true },
-      });
+      // Lock and read the current checkpoint, not a MySQL repeatable-read snapshot.
+      // Keep PostgreSQL's existing transaction-scoped advisory lock.
+      let checkpoint: { lastSequence: bigint; headHash: string | null };
+      if (this.provider === 'mysql') {
+        const [locked] = await tx.$queryRaw<{ lastSequence: bigint; headHash: string | null }[]>`
+          SELECT \`lastSequence\`, \`headHash\` FROM \`ArchiveAccount\`
+          WHERE \`id\` = ${account.id} FOR UPDATE
+        `;
+        if (!locked) throw new Error('Archive account checkpoint missing');
+        checkpoint = locked;
+      } else {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${account.id}))`;
+        checkpoint = await tx.archiveAccount.findUniqueOrThrow({
+          where: { id: account.id },
+          select: { lastSequence: true, headHash: true },
+        });
+      }
+      // Never derive the next sequence from the last retained row: purge can remove the tail.
       const sequence = checkpoint.lastSequence + 1n;
       const eventId = randomUUID();
       const recordHash = this.chainDigest(
@@ -915,15 +925,29 @@ export class ArchiveService {
       }
     }
     if (entityType === 'call') {
+      const callId = raw.id || raw.callId;
+      const peerJid = raw.from || raw.peerJid;
+      const groupJid = raw.groupJid || (raw.chatId?.endsWith?.('@g.us') ? raw.chatId : null);
+      const status = raw.status;
+      // Raw CB:call packets are retained in the event chain, not projected as
+      // separate calls. Do not invent identity or lifecycle state.
+      if (typeof callId !== 'string' || typeof peerJid !== 'string' || typeof status !== 'string') return;
+      const identity = { accountId, callId, peerJid, groupJid, status };
+      // The enclosing account checkpoint lock serializes projection writes on
+      // both providers. Preserve every raw observation, but avoid duplicate
+      // lifecycle rows after replay/reconnect. Transport/latency observations
+      // may legitimately occur more than once.
+      if (
+        !['transport', 'relaylatency'].includes(status) &&
+        (await tx.archiveCall.findFirst({ where: identity, select: { id: true } }))
+      ) {
+        return;
+      }
       await tx.archiveCall.create({
         data: {
           id: randomUUID(),
-          accountId,
           eventId,
-          callId: raw.id || raw.callId || null,
-          peerJid: raw.from || raw.peerJid || entityJid,
-          groupJid: raw.groupJid || null,
-          status: raw.status || raw.event || null,
+          ...identity,
           video: raw.isVideo ?? raw.video ?? null,
           occurredAt,
         },
@@ -1009,13 +1033,18 @@ export class ArchiveService {
     };
   }
 
-  private extractJid(raw: Record<string, any>): string | null {
+  private extractJid(raw: Record<string, any>, entityType?: string): string | null {
+    if (entityType === 'call') return raw.groupJid || raw.chatId || raw.from || raw.peerJid || null;
     return (
       raw?.key?.remoteJid || raw?.remoteJid || raw?.groupJid || raw?.jid || (raw?.id?.includes?.('@') ? raw.id : null)
     );
   }
 
-  private extractDate(raw: Record<string, any>, fallback?: string) {
+  private extractDate(raw: Record<string, any>, fallback?: string, entityType?: string) {
+    if (entityType === 'call' && (raw.date instanceof Date || typeof raw.date === 'string')) {
+      const callDate = new Date(raw.date);
+      if (!Number.isNaN(callDate.getTime())) return callDate;
+    }
     const timestamp = raw.messageTimestamp || raw.timestamp;
     if (timestamp) {
       const numeric = Number(timestamp);

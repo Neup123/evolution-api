@@ -1,0 +1,240 @@
+{
+  "service": "f2fwofsivszankhy4r9vherj",
+  "testedCommit": "c3245521a5fb70650177973f1627e85f33140acc",
+  "result": {
+    "sha": "c3245521a5fb70650177973f1627e85f33140acc",
+    "results": [
+      {
+        "label": "mysql-generate",
+        "exit": 0,
+        "signal": null,
+        "ms": 1749
+      },
+      {
+        "label": "mysql-typecheck",
+        "exit": 0,
+        "signal": null,
+        "ms": 5672
+      },
+      {
+        "label": "mysql-migration",
+        "exit": 1,
+        "signal": null,
+        "ms": 2709
+      },
+      {
+        "label": "postgresql-generate",
+        "exit": 0,
+        "signal": null,
+        "ms": 1384
+      },
+      {
+        "label": "postgresql-typecheck",
+        "exit": 0,
+        "signal": null,
+        "ms": 4003
+      },
+      {
+        "label": "postgresql-migration",
+        "exit": 0,
+        "signal": null,
+        "ms": 1444
+      },
+      {
+        "label": "postgresql-fixture-original-key",
+        "exit": 0,
+        "signal": null,
+        "ms": 577
+      },
+      {
+        "label": "postgresql-fixture-archive",
+        "exit": 0,
+        "signal": null,
+        "ms": 667
+      },
+      {
+        "label": "postgresql-fixture-queue",
+        "exit": 0,
+        "signal": null,
+        "ms": 461
+      },
+      {
+        "label": "postgresql-fixture-safety",
+        "exit": 0,
+        "signal": null,
+        "ms": 477
+      },
+      {
+        "label": "postgresql-build",
+        "exit": 0,
+        "signal": null,
+        "ms": 7083
+      },
+      {
+        "label": "fixture-local-read",
+        "exit": 0,
+        "signal": null,
+        "ms": 373
+      },
+      {
+        "label": "fixture-log-redaction",
+        "exit": 0,
+        "signal": null,
+        "ms": 434
+      },
+      {
+        "label": "fixture-message-archive",
+        "exit": 0,
+        "signal": null,
+        "ms": 348
+      },
+      {
+        "label": "fixture-outbound-safety",
+        "exit": 0,
+        "signal": null,
+        "ms": 355
+      },
+      {
+        "label": "fixture-outbound-queue",
+        "exit": 0,
+        "signal": null,
+        "ms": 368
+      },
+      {
+        "label": "fixture-delete-message",
+        "exit": 0,
+        "signal": null,
+        "ms": 306
+      },
+      {
+        "label": "fixture-settings-templates",
+        "exit": 0,
+        "signal": null,
+        "ms": 329
+      },
+      {
+        "label": "fixture-review-surfaces",
+        "exit": 0,
+        "signal": null,
+        "ms": 342
+      },
+      {
+        "label": "fixture-mistakes-generator",
+        "exit": 0,
+        "signal": null,
+        "ms": 350
+      },
+      {
+        "label": "fixture-pure-features",
+        "exit": 0,
+        "signal": null,
+        "ms": 721
+      },
+      {
+        "label": "fixture-native",
+        "exit": 0,
+        "signal": null,
+        "ms": 4353
+      },
+      {
+        "label": "fixture-critical-dependencies",
+        "exit": 0,
+        "signal": null,
+        "ms": 231
+      },
+      {
+        "label": "fixture-watch",
+        "exit": 0,
+        "signal": null,
+        "ms": 116
+      },
+      {
+        "label": "fixture-redis-auth",
+        "exit": 0,
+        "signal": null,
+        "ms": 1702
+      },
+      {
+        "label": "audit:archive-docs",
+        "exit": 0,
+        "signal": null,
+        "ms": 257
+      },
+      {
+        "label": "audit:runtime-openapi",
+        "exit": 0,
+        "signal": null,
+        "ms": 890
+      },
+      {
+        "label": "audit:chat-docs",
+        "exit": 0,
+        "signal": null,
+        "ms": 121
+      },
+      {
+        "label": "audit:baileys-docs",
+        "exit": 0,
+        "signal": null,
+        "ms": 260
+      },
+      {
+        "label": "audit:webhook-docs",
+        "exit": 0,
+        "signal": null,
+        "ms": 208
+      },
+      {
+        "label": "lint",
+        "exit": 0,
+        "signal": null,
+        "ms": 7213
+      }
+    ],
+    "releaseApproved": false
+  },
+  "failures": [
+    {
+      "label": "mysql-migration",
+      "output": "\n> evolution-api@5.5.2 db:deploy\n> node runWithProvider.js \"rm -rf ./prisma/migrations && cp -r ./prisma/DATABASE_PROVIDER-migrations ./prisma/migrations && npx prisma migrate deploy --schema ./prisma/DATABASE_PROVIDER-schema.prisma\"\n\nPrisma schema loaded from prisma/mysql-schema.prisma\nDatasource \"db\": MySQL database \"evolution_test\" at \"mysql-test:3306\"\n\n31 migrations found in prisma/migrations\n\nApplying migration `20240809105427_init`\nApplying migration `20240813153900_add_unique_index_for_remoted_jid_and_instance_in_contacts`\nApplying migration `20240814173138_add_ignore_jids_chatwoot`\nApplying migration `20240814214314_integrations_unification`\nApplying migration `20240821203259_add_postgres_migrations`\nApplying migration `20240824162012_add_type_on_integration_sessions`\nApplying migration `20240825131301_change_to_evolution_bot`\nApplying migration `20241001172800_add_message_status`\nApplying migration `20241108101333_fix_message_status_as_string`\nApplying migration `20250214181954_add_wavoip_token_column`\nApplying migration `20250225180031_add_nats_integration`\nApplying migration `20250510035200_add_wavoip_token_to_settings_table`\nApplying migration `20250514232744_add_n8n_table`\nApplying migration `20250515211815_add_evoai_table`\nApplying migration `20250516012152_remove_unique_atribute_for_file_name_in_media`\nApplying migration `20250612155048_add_coluns_trypebot_tables`\nApplying migration `20250613143000_add_lid_column_to_is_onwhatsapp`\nApplying migration `20250918183910_add_kafka_integration`\nApplying migration `20260906030000_add_webhook_endpoints`\nApplying migration `20260907010000_add_webhook_endpoint_name`\nApplying migration `20260909010000_add_local_read_through`\nApplying migration `20260910010000_instance_local_read_ttl`\nApplying migration `20260914010000_outbound_automation_safety`\nApplying migration `20260914020000_recipient_engagement`\nError: P3018\n\nA migration failed to apply. New migrations cannot be applied before the error is recovered from. Read more about how to resolve migration issues in a production database: https://pris.ly/d/migrate-resolve\n\nMigration name: 20260914020000_recipient_engagement\n\nDatabase error code: 1055\n\nDatabase error:\nExpression #1 of SELECT list is not in GROUP BY clause and contains nonaggregated column 'evolution_test.Message.key' which is not functionally dependent on columns in GROUP BY clause; this is incompatible with sql_mode=only_full_group_by\n\nPlease check the query number 3 from the migration file.\n\n\nError executing command: rm -rf ./prisma/migrations && cp -r ./prisma/mysql-migrations ./prisma/migrations && npx prisma migrate deploy --schema ./prisma/mysql-schema.prisma\n"
+    }
+  ],
+  "passes": [
+    {
+      "label": "postgresql-migration",
+      "output": "sql\n  └─ 20250612155048_add_coluns_trypebot_tables/\n    └─ migration.sql\n  └─ 20250613143000_add_lid_column_to_is_onwhatsapp/\n    └─ migration.sql\n  └─ 20250918182355_add_kafka_integration/\n    └─ migration.sql\n  └─ 20251122003044_add_chat_instance_remotejid_unique/\n    └─ migration.sql\n  └─ 20260906030000_add_webhook_endpoints/\n    └─ migration.sql\n  └─ 20260907010000_add_webhook_endpoint_name/\n    └─ migration.sql\n  └─ 20260909010000_add_local_read_through/\n    └─ migration.sql\n  └─ 20260909020000_add_whatsapp_archive/\n    └─ migration.sql\n  └─ 20260910010000_instance_local_read_ttl/\n    └─ migration.sql\n  └─ 20260914010000_outbound_automation_safety/\n    └─ migration.sql\n  └─ 20260914020000_recipient_engagement/\n    └─ migration.sql\n  └─ 20260916010000_message_archive_integrity/\n    └─ migration.sql\n  └─ 20260916020000_fuzzy_duplicate_similarity/\n    └─ migration.sql\n  └─ 20260920010000_settings_template_hierarchy/\n    └─ migration.sql\n  └─ 20260922010000_mistakes_generator/\n    └─ migration.sql\n  └─ 20260923010000_outbound_message_queue/\n    └─ migration.sql\n  └─ 20261211010000_direct_receipt_played_at/\n    └─ migration.sql\n      \nAll migrations have been successfully applied.\n"
+    },
+    {
+      "label": "postgresql-fixture-original-key",
+      "output": "provider-parity: original JSON key type/case, tenant isolation, labels and chat uniqueness passed\n"
+    },
+    {
+      "label": "postgresql-fixture-archive",
+      "output": "\n> evolution-api@5.5.2 test:archive\n> tsx ./test/archive.test.ts\n\nArchive capture, encryption, policy, purge, tamper detection, and integrity tests passed.\n"
+    },
+    {
+      "label": "fixture-message-archive",
+      "output": "\n> evolution-api@5.5.2 test:message-archive\n> tsx ./test/message-archive.test.ts\n\nmessage archive tests passed\n"
+    },
+    {
+      "label": "fixture-pure-features",
+      "output": "lock one another (0.394369ms)\n✔ disabled by default and RC14 cannot enable native lifecycle (2.950035ms)\n✔ reuse only registered closed native socket of the active generation (0.515604ms)\n✔ single native reconnect policy handles transient, terminal and restart grace cases (0.866639ms)\n✔ simultaneous initial construction shares one promise and failures release it (0.45655ms)\n✔ channel mutation requires original confirmed same-instance key (1.140815ms)\n✔ reject invalid combinations (0.26646ms)\n✔ disabled adapter cannot attach (0.888961ms)\n✔ only explicit answer and instance-local call; destroy manager (1.234502ms)\n✔ cold start, offline fallback, persisted restart and server rollback (18.594028ms)\n✔ concurrent calls serialize and use a single fresh fetch (9.467517ms)\n✔ malformed cache and unsupported protocol are not accepted (3.498273ms)\n✔ fetch timeout and retry budget are enforced even if fetch ignores abort (12.303028ms)\n✔ write failure is observable and never prevents version resolution (1.804095ms)\n✔ failed upstream fallback is not mistaken for a verified live fetch (1.636357ms)\nℹ tests 53\nℹ suites 0\nℹ pass 53\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 633.129974\n"
+    },
+    {
+      "label": "fixture-native",
+      "output": "re and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n(node:2022) DeprecationWarning: mock.module(): options.namedExports is deprecated. Use options.exports instead.\n✔ installed native offline pagination 0 stanzas (610.457529ms)\n✔ installed native offline pagination 100 stanzas (604.130748ms)\n✔ installed native offline pagination 101 stanzas (807.929666ms)\n✔ installed native offline pagination 250 stanzas (1009.529294ms)\n✔ installed socket retries failed offline request and stops on close (806.753882ms)\n✔ installed query rejects duplicate and timeout instead of ambiguous undefined (203.994765ms)\n✔ installed manual socket lifecycle closes/reopens and terminal destroy rejects reuse (21.331091ms)\n✔ stable patch only adds the missing guard and is idempotent (0.605433ms)\n✔ missing native fixes or unexpected artifact fail closed (0.318378ms)\nStable Baileys native status and pairing guards verified\nStable Baileys native status and pairing guards verified\n✔ installed 7.2.0 artifact is compatible and install guard is idempotent (5.510943ms)\nℹ tests 10\nℹ suites 0\nℹ pass 10\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 4312.904598\n"
+    },
+    {
+      "label": "fixture-redis-auth",
+      "output": "[Evolution API]  2080 - Fri Dec 11 2026 11:06:35   VERBOSE  [CacheService] [string] cacheservice created using cache engine: RedisCache\n[Evolution API]  2080 - Fri Dec 11 2026 11:06:35   VERBOSE  [Redis] [string] redis connecting\n[Evolution API]  2080 - Fri Dec 11 2026 11:06:35   VERBOSE  [Redis] [string] redis ready\n[Evolution API]  2080 - Fri Dec 11 2026 11:06:35   WARN  [useMultiFileAuthStateRedisDb] [object] {\n  action: 'redis.delete',\n  instanceName: 'fixture-b-48e0421d-38fe-490a-9d0b-1d7c2de11e78'\n}\nREDIS_AUTH_FIXTURE_PASS {\"legacyDoubleEncoding\":true,\"prekeys\":812,\"restart\":true,\"separateInstances\":true,\"retention\":true,\"corruptCredsRejected\":true,\"elapsed\":{\"prekeysWriteMs\":12.95,\"prekeysReadMs\":11.26}}\n[Evolution API]  2080 - Fri Dec 11 2026 11:06:35   VERBOSE  [Redis] [string] redis connection ended\n"
+    }
+  ],
+  "terminal": [
+    "NPM_CI_PASS",
+    "TEST_SOURCE {\"sha\":\"c3245521a5fb70650177973f1627e85f33140acc\",\"node\":\"v24.24.0\",\"baileys\":\"7.2.0\"}",
+    "PARITY_RUN_EXIT=1"
+  ],
+  "limitations": [
+    "No real WhatsApp account or production data. Both generated clients typecheck. MySQL migration still fails at historical recipient-engagement grouping. Live-read audit requires a separate running service and was excluded."
+  ]
+}

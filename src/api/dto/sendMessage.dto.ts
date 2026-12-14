@@ -25,6 +25,8 @@ export class MediaMessage {
   fileName?: string;
   // url or base64
   media: string;
+  gifPlayback?: boolean | string;
+  gifAttribution?: number | string;
 }
 
 export class StatusMessage {
@@ -68,6 +70,9 @@ export class SendStatusDto extends Metadata {
 }
 
 export class SendPollDto extends Metadata {
+  contentType?: 'TEXT' | 'IMAGE';
+  optionImageHashes?: string[];
+  messageId?: string;
   name: string;
   selectableCount: number;
   values: string[];
@@ -76,7 +81,16 @@ export class SendPollDto extends Metadata {
 
 export type MediaType = 'image' | 'document' | 'video' | 'audio' | 'ptv';
 
+export type LinkedMediaAssociation = {
+  type: 'MEDIA_ALBUM' | 'MEDIA_POLL' | 'HD_IMAGE_DUAL_UPLOAD' | 'HD_VIDEO_DUAL_UPLOAD';
+  parent: proto.IMessageKey;
+};
+
 export class SendMediaDto extends Metadata {
+  association?: LinkedMediaAssociation;
+  albumParentKey?: proto.IMessageKey;
+  album?: { expectedImageCount?: number; expectedVideoCount?: number };
+  messageId?: string;
   mediatype: MediaType;
   mimetype?: string;
   caption?: string;
@@ -84,6 +98,8 @@ export class SendMediaDto extends Metadata {
   fileName?: string;
   // url or base64
   media: string;
+  gifPlayback?: boolean | string;
+  gifAttribution?: number | string;
 }
 
 export class SendPtvDto extends Metadata {

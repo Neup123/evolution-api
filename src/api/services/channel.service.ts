@@ -12,7 +12,7 @@ import { Events, wa } from '@api/types/wa.types';
 import { Auth, Chatwoot, ConfigService, HttpServer, Proxy } from '@config/env.config';
 import { Logger } from '@config/logger.config';
 import { NotFoundException } from '@exceptions';
-import { Contact, Message, Prisma } from '@prisma/client';
+import { Contact, Message, Prisma, Setting } from '@prisma/client';
 import { createJid } from '@utils/createJid';
 import { WASocket } from 'baileys';
 import { isArray } from 'class-validator';
@@ -154,6 +154,10 @@ export class ChannelStartupService {
       },
     });
 
+    this.applyPersistedSettings(data);
+  }
+
+  private applyPersistedSettings(data: Setting | null) {
     this.localSettings.rejectCall = data?.rejectCall;
     this.localSettings.msgCall = data?.msgCall;
     this.localSettings.groupsIgnore = data?.groupsIgnore;
@@ -167,7 +171,8 @@ export class ChannelStartupService {
   }
 
   public async setSettings(data: SettingsDto) {
-    await this.prismaRepository.setting.upsert({
+    const previousVoipToken = this.localSettings.wavoipToken;
+    const persisted = await this.prismaRepository.setting.upsert({
       where: {
         instanceId: this.instanceId,
       },
@@ -202,18 +207,14 @@ export class ChannelStartupService {
       },
     });
 
-    this.localSettings.rejectCall = data?.rejectCall;
-    this.localSettings.msgCall = data?.msgCall;
-    this.localSettings.groupsIgnore = data?.groupsIgnore;
-    this.localSettings.alwaysOnline = data?.alwaysOnline;
-    this.localSettings.readMessages = data?.readMessages;
-    this.localSettings.readStatus = data?.readStatus;
-    this.localSettings.syncFullHistory = data?.syncFullHistory;
-    this.localSettings.wavoipToken = data?.wavoipToken;
-    this.localSettings.automationSafety = data?.automationSafety;
-    this.localSettings.mistakesGenerator = data?.mistakesGenerator;
+    // Prisma preserves omitted update fields; the runtime must use the persisted row too.
+    this.applyPersistedSettings(persisted);
 
-    if (this.localSettings.wavoipToken && this.localSettings.wavoipToken.length > 0) {
+    if (
+      data.wavoipToken !== undefined &&
+      this.localSettings.wavoipToken &&
+      this.localSettings.wavoipToken !== previousVoipToken
+    ) {
       this.client.ws.close();
       this.client.ws.connect();
     }
@@ -650,105 +651,33 @@ export class ChannelStartupService {
       participant?: string;
     };
 
-    const timestampFilter = {};
-    if (query?.where?.messageTimestamp) {
-      if (query.where.messageTimestamp['gte'] && query.where.messageTimestamp['lte']) {
-        timestampFilter['messageTimestamp'] = {
-          gte: Math.floor(new Date(query.where.messageTimestamp['gte']).getTime() / 1000),
-          lte: Math.floor(new Date(query.where.messageTimestamp['lte']).getTime() / 1000),
-        };
-      }
-    }
+    const range = query?.where?.messageTimestamp;
+    const timestamp =
+      range?.['gte'] && range?.['lte']
+        ? {
+            gte: Math.floor(new Date(range['gte']).getTime() / 1000),
+            lte: Math.floor(new Date(range['lte']).getTime() / 1000),
+          }
+        : undefined;
 
-    const count = await this.prismaRepository.message.count({
-      where: {
-        instanceId: this.instanceId,
+    if (!query?.offset) query.offset = 50;
+    if (!query?.page) query.page = 1;
+    const { count, ids } = await this.prismaRepository.messagePageIds(
+      this.instanceId,
+      {
         id: query?.where?.id,
         source: query?.where?.source,
         messageType: query?.where?.messageType,
-        ...timestampFilter,
-        AND: [
-          keyFilters?.id ? { key: { path: ['id'], equals: keyFilters?.id } } : {},
-          keyFilters?.fromMe !== undefined ? { key: { path: ['fromMe'], equals: keyFilters.fromMe } } : {},
-          keyFilters?.participant ? { key: { path: ['participant'], equals: keyFilters?.participant } } : {},
-          ...(keyFilters?.remoteJid || keyFilters?.remoteJidAlt
-            ? [
-                {
-                  OR: [
-                    ...(keyFilters.remoteJid
-                      ? [
-                          { key: { path: ['remoteJid'], equals: keyFilters.remoteJid } },
-                          { key: { path: ['remoteJidAlt'], equals: keyFilters.remoteJid } },
-                          { remoteJid: keyFilters.remoteJid },
-                          { remoteJidAlt: keyFilters.remoteJid },
-                        ]
-                      : []),
-                    ...(keyFilters.remoteJidAlt
-                      ? [
-                          { key: { path: ['remoteJid'], equals: keyFilters.remoteJidAlt } },
-                          { key: { path: ['remoteJidAlt'], equals: keyFilters.remoteJidAlt } },
-                          { remoteJid: keyFilters.remoteJidAlt },
-                          { remoteJidAlt: keyFilters.remoteJidAlt },
-                        ]
-                      : []),
-                  ],
-                },
-              ]
-            : []),
-        ],
+        timestamp,
+        key: keyFilters,
       },
-    });
-
-    if (!query?.offset) {
-      query.offset = 50;
-    }
-
-    if (!query?.page) {
-      query.page = 1;
-    }
+      query.offset * (query.page - 1),
+      Number(query.offset),
+    );
 
     const messages = await this.prismaRepository.message.findMany({
-      where: {
-        instanceId: this.instanceId,
-        id: query?.where?.id,
-        source: query?.where?.source,
-        messageType: query?.where?.messageType,
-        ...timestampFilter,
-        AND: [
-          keyFilters?.id ? { key: { path: ['id'], equals: keyFilters?.id } } : {},
-          keyFilters?.fromMe !== undefined ? { key: { path: ['fromMe'], equals: keyFilters.fromMe } } : {},
-          keyFilters?.participant ? { key: { path: ['participant'], equals: keyFilters?.participant } } : {},
-          ...(keyFilters?.remoteJid || keyFilters?.remoteJidAlt
-            ? [
-                {
-                  OR: [
-                    ...(keyFilters.remoteJid
-                      ? [
-                          { key: { path: ['remoteJid'], equals: keyFilters.remoteJid } },
-                          { key: { path: ['remoteJidAlt'], equals: keyFilters.remoteJid } },
-                          { remoteJid: keyFilters.remoteJid },
-                          { remoteJidAlt: keyFilters.remoteJid },
-                        ]
-                      : []),
-                    ...(keyFilters.remoteJidAlt
-                      ? [
-                          { key: { path: ['remoteJid'], equals: keyFilters.remoteJidAlt } },
-                          { key: { path: ['remoteJidAlt'], equals: keyFilters.remoteJidAlt } },
-                          { remoteJid: keyFilters.remoteJidAlt },
-                          { remoteJidAlt: keyFilters.remoteJidAlt },
-                        ]
-                      : []),
-                  ],
-                },
-              ]
-            : []),
-        ],
-      },
-      orderBy: {
-        messageTimestamp: 'desc',
-      },
-      skip: query.offset * (query?.page === 1 ? 0 : (query?.page as number) - 1),
-      take: query.offset,
+      where: { instanceId: this.instanceId, id: { in: ids } },
+      orderBy: [{ messageTimestamp: 'desc' }, { id: 'desc' }],
       select: {
         id: true,
         key: true,
@@ -950,6 +879,10 @@ export class ChannelStartupService {
       'audioMessage',
     ];
 
-    return mediaTypes.some((type) => msg[type] && Object.keys(msg[type]).length > 0);
+    const soundSticker = msg.audioStickerMessage?.message?.stickerMessage;
+    return (
+      mediaTypes.some((type) => msg[type] && Object.keys(msg[type]).length > 0) ||
+      Boolean(soundSticker && Object.keys(soundSticker).length > 0)
+    );
   }
 }

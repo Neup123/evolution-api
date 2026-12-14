@@ -1,0 +1,296 @@
+{
+  "application": "vf1w6rvji6j9mto6smnzv3ax",
+  "deployment": "jq2ipfw67voq0ea9dz4eg9mh",
+  "sha": "e2c8dd5fc29ea76c6a71be9ce464e9e9de682efd",
+  "results": [
+    {
+      "label": "postgres-init",
+      "exit": 0,
+      "signal": null,
+      "ms": 1118
+    },
+    {
+      "label": "postgres-start",
+      "exit": 0,
+      "signal": null,
+      "ms": 112
+    },
+    {
+      "label": "postgres-create",
+      "exit": 0,
+      "signal": null,
+      "ms": 37
+    },
+    {
+      "label": "prisma-generate",
+      "exit": 0,
+      "signal": null,
+      "ms": 2505
+    },
+    {
+      "label": "postgres-migrate",
+      "exit": 0,
+      "signal": null,
+      "ms": 1684
+    },
+    {
+      "label": "fixture-auth-state-durability",
+      "exit": 0,
+      "signal": null,
+      "ms": 371
+    },
+    {
+      "label": "fixture-auth-message-secret-store",
+      "exit": 0,
+      "signal": null,
+      "ms": 315
+    },
+    {
+      "label": "fixture-media-gif-options",
+      "exit": 0,
+      "signal": null,
+      "ms": 371
+    },
+    {
+      "label": "fixture-native-socket",
+      "exit": 0,
+      "signal": null,
+      "ms": 4363
+    },
+    {
+      "label": "redis-start",
+      "exit": 0,
+      "signal": null,
+      "ms": 10
+    },
+    {
+      "label": "redis-auth",
+      "exit": 0,
+      "signal": null,
+      "ms": 2086
+    },
+    {
+      "label": "fixture-local-read",
+      "exit": 1,
+      "signal": null,
+      "ms": 2102
+    },
+    {
+      "label": "fixture-log-redaction",
+      "exit": 1,
+      "signal": null,
+      "ms": 434
+    },
+    {
+      "label": "fixture-archive",
+      "exit": 0,
+      "signal": null,
+      "ms": 641
+    },
+    {
+      "label": "fixture-message-archive",
+      "exit": 0,
+      "signal": null,
+      "ms": 325
+    },
+    {
+      "label": "fixture-outbound-safety",
+      "exit": 0,
+      "signal": null,
+      "ms": 367
+    },
+    {
+      "label": "fixture-outbound-queue",
+      "exit": 0,
+      "signal": null,
+      "ms": 367
+    },
+    {
+      "label": "fixture-outbound-queue:postgres",
+      "exit": 0,
+      "signal": null,
+      "ms": 466
+    },
+    {
+      "label": "fixture-outbound-safety:postgres",
+      "exit": 0,
+      "signal": null,
+      "ms": 467
+    },
+    {
+      "label": "fixture-delete-message",
+      "exit": 0,
+      "signal": null,
+      "ms": 331
+    },
+    {
+      "label": "fixture-settings-templates",
+      "exit": 0,
+      "signal": null,
+      "ms": 327
+    },
+    {
+      "label": "fixture-review-surfaces",
+      "exit": 0,
+      "signal": null,
+      "ms": 364
+    },
+    {
+      "label": "fixture-mistakes-generator",
+      "exit": 0,
+      "signal": null,
+      "ms": 397
+    },
+    {
+      "label": "lint",
+      "exit": 0,
+      "signal": null,
+      "ms": 8417
+    },
+    {
+      "label": "build",
+      "exit": 137,
+      "signal": null,
+      "ms": 27872
+    },
+    {
+      "label": "audit:archive-docs",
+      "exit": 0,
+      "signal": null,
+      "ms": 399
+    },
+    {
+      "label": "audit:runtime-openapi",
+      "exit": 0,
+      "signal": null,
+      "ms": 1009
+    },
+    {
+      "label": "audit:chat-docs",
+      "exit": 0,
+      "signal": null,
+      "ms": 143
+    },
+    {
+      "label": "audit:baileys-docs",
+      "exit": 0,
+      "signal": null,
+      "ms": 339
+    },
+    {
+      "label": "audit:webhook-docs",
+      "exit": 0,
+      "signal": null,
+      "ms": 276
+    },
+    {
+      "label": "postgres-backup",
+      "exit": 0,
+      "signal": null,
+      "ms": 172
+    },
+    {
+      "label": "restore-db",
+      "exit": 0,
+      "signal": null,
+      "ms": 113
+    },
+    {
+      "label": "postgres-restore",
+      "exit": 0,
+      "signal": null,
+      "ms": 460
+    },
+    {
+      "label": "redis-stop",
+      "exit": 0,
+      "signal": null,
+      "ms": 28
+    },
+    {
+      "label": "postgres-stop",
+      "exit": 0,
+      "signal": null,
+      "ms": 604
+    }
+  ],
+  "releaseApproved": false,
+  "failures": [
+    {
+      "label": "fixture-local-read",
+      "output": "\n> evolution-api@5.5.2 test:local-read\n> tsx ./test/local-read.test.ts\n\n[Evolution API]  436 - Fri Dec 11 2026 09:23:20   VERBOSE  [CacheService] [string] cacheservice disabled\n[Evolution API]  436 - Fri Dec 11 2026 09:23:20   VERBOSE  [CacheService] [string] cacheservice disabled\n[Evolution API]  436 - Fri Dec 11 2026 09:23:20   VERBOSE  [CacheService] [string] cacheservice disabled\n/work/src/api/services/local-read.service.ts:1\nimport type { PrismaRepository } from '@api/repository/repository.service';\n^\n\nReferenceError: Cannot access 'LocalReadService' before initialization\n    at Object.LocalReadService (/work/src/api/services/local-read.service.ts:1:1)\n    at Object.get [as LocalReadService] (/work/src/api/services/local-read.service.ts:2:582)\n    at import_template (/work/src/api/server.module.ts:71:37)\n    at Object.<anonymous> (/work/src/api/server.module.ts:150:26)\n    at Module._compile (node:internal/modules/cjs/loader:1941:14)\n    at Object.transformer (/work/node_modules/tsx/dist/register-D46fvsV_.cjs:3:1104)\n    at Module.load (node:internal/modules/cjs/loader:1663:32)\n    at Module._load (node:internal/modules/cjs/loader:1453:12)\n    at wrapModuleLoad (node:internal/modules/cjs/loader:261:19)\n    at Module.require (node:internal/modules/cjs/loader:1686:12)\n\nNode.js v24.24.0\n"
+    },
+    {
+      "label": "fixture-log-redaction",
+      "output": "\n> evolution-api@5.5.2 test:log-redaction\n> tsx ./test/log-redaction.test.ts\n\nnode:fs:487\n    return binding.readFileUtf8(path, stringToFlags(options.flag));\n                   ^\n\nError: ENOENT: no such file or directory, open 'node_modules/libsignal/src/session_record.js'\n    at Object.readFileSync (node:fs:487:20)\n    at assert (/work/test/log-redaction.test.ts:31:35)\n    at Object.<anonymous> (/work/test/log-redaction.test.ts:35:41)\n    at Module._compile (node:internal/modules/cjs/loader:1941:14)\n    at Object.transformer (/work/node_modules/tsx/dist/register-D46fvsV_.cjs:3:1104)\n    at Module.load (node:internal/modules/cjs/loader:1663:32)\n    at Module._load (node:internal/modules/cjs/loader:1453:12)\n    at wrapModuleLoad (node:internal/modules/cjs/loader:261:19)\n    at loadCJSModuleWithModuleLoad (node:internal/modules/esm/translators:372:15)\n    at ModuleWrap.<anonymous> (node:internal/modules/esm/translators:244:9) {\n  errno: -2,\n  code: 'ENOENT',\n  syscall: 'open',\n  path: 'node_modules/libsignal/src/session_record.js'\n}\n\nNode.js v24.24.0\n"
+    },
+    {
+      "label": "build",
+      "output": "api/controllers/instance.controller.ts, src/api/controllers/label.controller.ts, src/api/controllers/proxy.controller.ts, src/api/controllers/sendMessage.controller.ts, src/api/controllers/settings.controller.ts, src/api/controllers/template.controller.ts, src/api/dto/baileys.dto.ts, src/api/dto/business.dto.ts, src/api/dto/call.dto.ts, src/api/dto/chat.dto.ts, src/api/dto/chatbot.dto.ts, src/api/dto/group.dto.ts, src/api/dto/instance.dto.ts, src/api/dto/label.dto.ts, src/api/dto/proxy.dto.ts, src/api/dto/sendMessage.dto.ts, src/api/dto/settings.dto.ts, src/api/dto/settingsTemplate.dto.ts, src/api/dto/template.dto.ts, src/api/guards/auth.guard.ts, src/api/guards/instance.guard.ts, src/api/guards/telemetry.guard.ts, src/api/integrations/integration.dto.ts, src/api/provider/sessions.ts, src/api/repository/repository.service.ts, src/api/routes/archive.router.ts, src/api/routes/business.router.ts, src/api/routes/call.router.ts, src/api/routes/chat.router.ts, src/api/routes/group.router.ts, src/api/routes/index.router.ts, src/api/routes/instance.router.ts, src/api/routes/label.router.ts, src/api/routes/proxy.router.ts, src/api/routes/sendMessage.router.ts, src/api/routes/settings.router.ts, src/api/routes/settingsTemplate.router.ts, src/api/routes/template.router.ts, src/api/routes/view.router.ts, src/api/services/archive.service.ts, src/api/services/auth.service.ts, src/api/services/cache.service.ts, src/api/services/channel.service.ts, src/api/services/local-read.service.ts, src/api/services/message-archive.service.ts, src/api/services/message-key.service.ts, src/api/services/mistakes-generator.service.ts, src/api/services/monitor.service.ts, src/api/services/outbound-message-queue.service.ts, src/api/services/outbound-safety.service.ts, src/api/services/proxy.service.ts, src/api/services/settings-template-resolution.ts, src/api/services/settings-template.service.ts, src/api/services/settings.service.ts, src/api/services/template.service.ts, src/api/types/wa.types.ts, src/utils/translations/en.json, src/utils/translations/es.json, src/utils/translations/pt-BR.json, src/api/integrations/channel/channel.controller.ts, src/api/integrations/channel/channel.router.ts, src/api/integrations/chatbot/base-chatbot.controller.ts, src/api/integrations/chatbot/base-chatbot.dto.ts, src/api/integrations/chatbot/base-chatbot.service.ts, src/api/integrations/chatbot/chatbot.controller.ts, src/api/integrations/chatbot/chatbot.router.ts, src/api/integrations/chatbot/chatbot.schema.ts, src/api/integrations/event/event.controller.ts, src/api/integrations/event/event.dto.ts, src/api/integrations/event/event.manager.ts, src/api/integrations/event/event.router.ts, src/api/integrations/event/event.schema.ts, src/api/integrations/storage/storage.router.ts, src/api/integrations/channel/evolution/evolution.channel.service.ts, src/api/integrations/channel/evolution/evolution.controller.ts, src/api/integrations/channel/evolution/evolution.router.ts, src/api/integrations/channel/meta/meta.controller.ts, src/api/integrations/channel/meta/meta.router.ts, src/api/integrations/channel/meta/whatsapp.business.service.ts, src/api/integrations/channel/whatsapp/baileys.controller.ts, src/api/integrations/channel/whatsapp/baileys.generated.ts, src/api/integrations/channel/whatsapp/baileys.metadata.ts, src/api/integrations/channel/whatsapp/baileys.methods.ts, src/api/integrations/channel/whatsapp/baileys.router.ts, src/api/integrations/channel/whatsapp/baileysMessage.processor.ts, src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts, src/api/integrations/event/kafka/kafka.controller.ts, src/api/integrations/event/kafka/kafka.router.ts, src/api/integrations/event/kafka/kafka.schema.ts, src/api/integrations/event/nats/nats.controller.ts, src/api/integrations/event/nats/nats.router.ts, src/api/integrations/event/pusher/pusher.controller.ts, src/api/integrations/event/pusher/pusher.router.ts, src/api/integrations/event/pusher/pusher.schema.ts, src/api/integrations/event/rabbitmq/rabbitmq.controller.ts, src/api/integrations/event/rabbitmq/rabbitmq.router.ts, src/api/integrations/event/sqs/sqs.controller.ts, src/api/integrations/event/sqs/sqs.router.ts, src/api/integrations/event/websocket/websocket.controller.ts, src/api/integrations/event/websocket/websocket.router.ts, src/api/integrations/event/webhook/webhook.controller.ts, src/api/integrations/event/webhook/webhook.router.ts, src/api/integrations/event/webhook/webhook.schema.ts, src/api/integrations/channel/whatsapp/voiceCalls/transport.type.ts, src/api/integrations/channel/whatsapp/voiceCalls/useVoiceCallsBaileys.ts, src/api/integrations/chatbot/chatwoot/controllers/chatwoot.controller.ts, src/api/integrations/chatbot/chatwoot/dto/chatwoot.dto.ts, src/api/integrations/chatbot/chatwoot/libs/postgres.client.ts, src/api/integrations/chatbot/chatwoot/routes/chatwoot.router.ts, src/api/integrations/chatbot/chatwoot/services/chatwoot.service.ts, src/api/integrations/chatbot/chatwoot/utils/chatwoot-import-helper.ts, src/api/integrations/chatbot/chatwoot/validate/chatwoot.schema.ts, src/api/integrations/chatbot/dify/controllers/dify.controller.ts, src/api/integrations/chatbot/dify/dto/dify.dto.ts, src/api/integrations/chatbot/dify/routes/dify.router.ts, src/api/integrations/chatbot/dify/services/dify.service.ts, src/api/integrations/chatbot/dify/validate/dify.schema.ts, src/api/integrations/chatbot/evoai/controllers/evoai.controller.ts, src/api/integrations/chatbot/evoai/dto/evoai.dto.ts, src/api/integrations/chatbot/evoai/routes/evoai.router.ts, src/api/integrations/chatbot/evoai/services/evoai.service.ts, src/api/integrations/chatbot/evoai/validate/evoai.schema.ts, src/api/integrations/chatbot/evolutionBot/controllers/evolutionBot.controller.ts, src/api/integrations/chatbot/evolutionBot/dto/evolutionBot.dto.ts, src/api/integrations/chatbot/evolutionBot/routes/evolutionBot.router.ts, src/api/integrations/chatbot/evolutionBot/services/evolutionBot.service.ts, src/api/integrations/chatbot/evolutionBot/validate/evolutionBot.schema.ts, src/api/integrations/chatbot/flowise/controllers/flowise.controller.ts, src/api/integrations/chatbot/flowise/dto/flowise.dto.ts, src/api/integrations/chatbot/flowise/routes/flowise.router.ts, src/api/integrations/chatbot/flowise/services/flowise.service.ts, src/api/integrations/chatbot/flowise/validate/flowise.schema.ts, src/api/integrations/chatbot/n8n/controllers/n8n.controller.ts, src/api/integrations/chatbot/n8n/dto/n8n.dto.ts, src/api/integrations/chatbot/n8n/routes/n8n.router.ts, src/api/integrations/chatbot/n8n/services/n8n.service.ts, src/api/integrations/chatbot/openai/controllers/openai.controller.ts, src/api/integrations/chatbot/n8n/validate/n8n.schema.ts, src/api/integrations/chatbot/openai/dto/openai.dto.ts, src/api/integrations/chatbot/openai/routes/openai.router.ts, src/api/integrations/chatbot/openai/validate/openai.schema.ts, src/api/integrations/chatbot/openai/services/openai.service.ts, src/api/integrations/chatbot/typebot/controllers/typebot.controller.ts, src/api/integrations/chatbot/typebot/routes/typebot.router.ts, src/api/integrations/chatbot/typebot/dto/typebot.dto.ts, src/api/integrations/chatbot/typebot/services/typebot.service.ts, src/api/integrations/chatbot/typebot/validate/typebot.schema.ts, src/api/integrations/storage/s3/controllers/s3.controller.ts, src/api/integrations/storage/s3/dto/media.dto.ts, src/api/integrations/storage/s3/libs/minio.server.ts, src/api/integrations/storage/s3/routes/s3.router.ts, src/api/integrations/storage/s3/services/s3.service.ts, src/api/integrations/storage/s3/validate/s3.schema.ts\nCLI Using tsconfig: tsconfig.json\nCLI tsup v8.5.1\nCLI Using tsup config: /work/tsup.config.ts\nCLI Target: es2020\nCLI Cleaning output folder\nCJS Build start\nESM Build start\nCJS You have emitDecoratorMetadata enabled but @swc/core was not installed, skipping swc plugin\nESM You have emitDecoratorMetadata enabled but @swc/core was not installed, skipping swc plugin\nKilled\n"
+    }
+  ],
+  "terminal": "CLEAN_GATE_EXIT=1",
+  "passed": [
+    {
+      "label": "fixture-auth-state-durability",
+      "output": "✔ legacy double-wrapped Prisma credentials decode without a format migration (1.488807ms)\n✔ missing file is distinct from corruption and atomic writes preserve data (11.424333ms)\n✔ 812 operations are bounded, errors wait for in-flight chunk settlement (3.497737ms)\n✔ credential saves serialize and recover after failure (0.53552ms)\nℹ tests 4\nℹ suites 0\nℹ pass 4\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 271.039585\n"
+    },
+    {
+      "label": "fixture-auth-message-secret-store",
+      "output": "✔ IDs preserve upstream escapes and reject traversal or unrelated categories (0.967051ms)\n✔ file-backed secret records survive restart, enumerate and delete within one instance (10.455352ms)\n✔ strict hash failures propagate safely and scan only requested prefix (0.574204ms)\n✔ remote provider index is durable across restart and ordered around failures (1.421795ms)\nℹ tests 4\nℹ suites 0\nℹ pass 4\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 222.485789\n"
+    },
+    {
+      "label": "fixture-media-gif-options",
+      "output": "✔ omitted GIF flags preserve ordinary video and non-video sends (1.341109ms)\n✔ JSON and multipart GIF values normalize without truthy string coercion (0.313818ms)\n✔ reject unsupported media and invalid values before preparing upload (0.596301ms)\nℹ tests 3\nℹ suites 0\nℹ pass 3\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 274.922781\n"
+    },
+    {
+      "label": "fixture-native-socket",
+      "output": "(node:340) ExperimentalWarning: Module mocking is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n(node:340) DeprecationWarning: mock.module(): options.namedExports is deprecated. Use options.exports instead.\n✔ installed native offline pagination 0 stanzas (612.93736ms)\n✔ installed native offline pagination 100 stanzas (609.48175ms)\n✔ installed native offline pagination 101 stanzas (811.888778ms)\n✔ installed native offline pagination 250 stanzas (1008.163847ms)\n✔ installed socket retries failed offline request and stops on close (807.692145ms)\n✔ installed query rejects duplicate and timeout instead of ambiguous undefined (202.674933ms)\n✔ installed manual socket lifecycle closes/reopens and terminal destroy rejects reuse (22.854274ms)\nℹ tests 7\nℹ suites 0\nℹ pass 7\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 4331.576855\n"
+    },
+    {
+      "label": "redis-auth",
+      "output": "[Evolution API]  365 - Fri Dec 11 2026 09:23:18   VERBOSE  [CacheService] [string] cacheservice created using cache engine: RedisCache\n[Evolution API]  365 - Fri Dec 11 2026 09:23:18   VERBOSE  [Redis] [string] redis connecting\n[Evolution API]  365 - Fri Dec 11 2026 09:23:18   VERBOSE  [Redis] [string] redis ready\n[Evolution API]  365 - Fri Dec 11 2026 09:23:18   WARN  [useMultiFileAuthStateRedisDb] [object] {\n  action: 'redis.delete',\n  instanceName: 'fixture-b-f56401a7-c7db-42a2-8c30-fef15ba32b0b'\n}\nREDIS_AUTH_FIXTURE_PASS {\"legacyDoubleEncoding\":true,\"prekeys\":812,\"restart\":true,\"separateInstances\":true,\"retention\":true,\"corruptCredsRejected\":true,\"elapsed\":{\"prekeysWriteMs\":14.89,\"prekeysReadMs\":22.21}}\n[Evolution API]  365 - Fri Dec 11 2026 09:23:18   VERBOSE  [Redis] [string] redis connection ended\n"
+    },
+    {
+      "label": "fixture-archive",
+      "output": "\n> evolution-api@5.5.2 test:archive\n> tsx ./test/archive.test.ts\n\nArchive capture, encryption, policy, purge, tamper detection, and integrity tests passed.\n"
+    },
+    {
+      "label": "fixture-message-archive",
+      "output": "\n> evolution-api@5.5.2 test:message-archive\n> tsx ./test/message-archive.test.ts\n\nmessage archive tests passed\n"
+    },
+    {
+      "label": "fixture-outbound-safety",
+      "output": "\n> evolution-api@5.5.2 test:outbound-safety\n> tsx ./test/outbound-safety.test.ts\n\noutbound-safety-tests-pass\n"
+    },
+    {
+      "label": "fixture-outbound-queue",
+      "output": "\n> evolution-api@5.5.2 test:outbound-queue\n> tsx ./test/outbound-message-queue.test.ts\n\noutbound-message-queue-tests-pass\n"
+    },
+    {
+      "label": "fixture-outbound-queue:postgres",
+      "output": "\n> evolution-api@5.5.2 test:outbound-queue:postgres\n> tsx ./test/outbound-message-queue.postgres.test.ts\n\noutbound-message-queue-postgres-tests-pass\n"
+    },
+    {
+      "label": "fixture-outbound-safety:postgres",
+      "output": "\n> evolution-api@5.5.2 test:outbound-safety:postgres\n> tsx ./test/outbound-safety.postgres.test.ts\n\noutbound-safety-postgres-tests-pass\n"
+    },
+    {
+      "label": "fixture-delete-message",
+      "output": "\n> evolution-api@5.5.2 test:delete-message\n> tsx ./test/message-key.test.ts\n\nmessage deletion and guided form tests passed\n"
+    },
+    {
+      "label": "fixture-settings-templates",
+      "output": "\n> evolution-api@5.5.2 test:settings-templates\n> tsx ./test/settings-template-hierarchy.test.ts\n\nsettings template hierarchy tests passed\n"
+    },
+    {
+      "label": "fixture-review-surfaces",
+      "output": "\n> evolution-api@5.5.2 test:review-surfaces\n> tsx ./test/review-surfaces.test.ts\n\nreview surface regression tests passed\n"
+    },
+    {
+      "label": "fixture-mistakes-generator",
+      "output": "\n> evolution-api@5.5.2 test:mistakes-generator\n> tsx ./test/mistakes-generator.test.ts\n\nmistakes generator tests passed\n"
+    }
+  ],
+  "limitations": "First combined run of the clean rollback stable candidate, before the archive/receipt adapter commits; build packaging killed after tsc. Native socket mocked transport; no actual WhatsApp account."
+}

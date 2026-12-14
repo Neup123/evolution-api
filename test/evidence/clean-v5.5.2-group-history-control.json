@@ -1,0 +1,34 @@
+{
+  "testedSourceCommit": "d0c18ca06e2e28df86638dd53cf40cffb3fa38bd",
+  "sourceBlob": "ff6361f6e4b8e52c4a4375a3f54f8cbdd61eeaa2",
+  "testBlob": "f2e378686eb57d554f43e1d091e8878ab559e759",
+  "environment": "local isolated Node v22.16.0, no dependencies or connected account",
+  "commands": [
+    "node --experimental-strip-types --test test/group-history-control.test.ts",
+    "tsc --strict --noEmit --target es2022 --module nodenext --moduleResolution nodenext src/utils/group-history-control.ts",
+    "git hash-object src/utils/group-history-control.ts test/group-history-control.test.ts"
+  ],
+  "results": {
+    "tests": 5,
+    "passed": 5,
+    "failed": 0,
+    "skipped": 0,
+    "typecheckExit": 0,
+    "blobHashesMatched": true
+  },
+  "tests": [
+    "requires confirmation, exact group/instance and valid policy",
+    "current membership and domain-specific identities",
+    "received bundle scope, expiry, size, bytes, host stripping",
+    "parallel duplicate is not dispatched, completed repeat returns prior evidence",
+    "partial failure and process crash preserve uncertain claim without retry"
+  ],
+  "integrationCommit": "901c1ad246f6e3623a04d74b4534aaeca4764372",
+  "limitations": [
+    "In-memory ledger fixture only",
+    "New database migrations, provider ledger and service routes not run",
+    "No native import, policy mutation, or live WhatsApp account",
+    "Full lint/build and generated API reproducibility not run after integration"
+  ],
+  "releaseApproved": false
+}

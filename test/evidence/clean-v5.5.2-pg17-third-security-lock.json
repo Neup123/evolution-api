@@ -1,0 +1,1083 @@
+{
+  "source": "55117e5e42ff16ff56a4715dea7831ddaf2c1b86",
+  "app": "bpitiavmqzsucl8cynqwliff",
+  "lockSha256": "566924a8d0c563920c7c10d2407062b21fde1319b91d7d33513e0e906f08df31",
+  "result": {
+    "sha": "55117e5e42ff16ff56a4715dea7831ddaf2c1b86",
+    "results": [
+      {
+        "label": "postgresql-generate",
+        "exit": 0,
+        "signal": null,
+        "ms": 1394
+      },
+      {
+        "label": "postgresql-typecheck",
+        "exit": 0,
+        "signal": null,
+        "ms": 5180
+      },
+      {
+        "label": "postgresql-migration",
+        "exit": 0,
+        "signal": null,
+        "ms": 1262
+      },
+      {
+        "label": "postgresql-fixture-original-key",
+        "exit": 0,
+        "signal": null,
+        "ms": 585
+      },
+      {
+        "label": "postgresql-fixture-archive",
+        "exit": 0,
+        "signal": null,
+        "ms": 680
+      },
+      {
+        "label": "postgresql-fixture-queue",
+        "exit": 0,
+        "signal": null,
+        "ms": 435
+      },
+      {
+        "label": "postgresql-fixture-safety",
+        "exit": 0,
+        "signal": null,
+        "ms": 452
+      },
+      {
+        "label": "postgresql-build",
+        "exit": 0,
+        "signal": null,
+        "ms": 7482
+      },
+      {
+        "label": "fixture-local-read",
+        "exit": 0,
+        "signal": null,
+        "ms": 425
+      },
+      {
+        "label": "fixture-log-redaction",
+        "exit": 0,
+        "signal": null,
+        "ms": 459
+      },
+      {
+        "label": "fixture-message-archive",
+        "exit": 0,
+        "signal": null,
+        "ms": 317
+      },
+      {
+        "label": "fixture-outbound-safety",
+        "exit": 0,
+        "signal": null,
+        "ms": 333
+      },
+      {
+        "label": "fixture-outbound-queue",
+        "exit": 0,
+        "signal": null,
+        "ms": 363
+      },
+      {
+        "label": "fixture-delete-message",
+        "exit": 0,
+        "signal": null,
+        "ms": 354
+      },
+      {
+        "label": "fixture-settings-templates",
+        "exit": 0,
+        "signal": null,
+        "ms": 307
+      },
+      {
+        "label": "fixture-review-surfaces",
+        "exit": 0,
+        "signal": null,
+        "ms": 401
+      },
+      {
+        "label": "fixture-mistakes-generator",
+        "exit": 0,
+        "signal": null,
+        "ms": 325
+      },
+      {
+        "label": "fixture-pure-features",
+        "exit": 0,
+        "signal": null,
+        "ms": 1763
+      },
+      {
+        "label": "fixture-native",
+        "exit": 0,
+        "signal": null,
+        "ms": 4349
+      },
+      {
+        "label": "fixture-critical-dependencies",
+        "exit": 0,
+        "signal": null,
+        "ms": 201
+      },
+      {
+        "label": "fixture-watch",
+        "exit": 0,
+        "signal": null,
+        "ms": 111
+      },
+      {
+        "label": "fixture-redis-auth",
+        "exit": 0,
+        "signal": null,
+        "ms": 1787
+      },
+      {
+        "label": "audit:archive-docs",
+        "exit": 0,
+        "signal": null,
+        "ms": 272
+      },
+      {
+        "label": "audit:runtime-openapi",
+        "exit": 0,
+        "signal": null,
+        "ms": 891
+      },
+      {
+        "label": "audit:chat-docs",
+        "exit": 0,
+        "signal": null,
+        "ms": 143
+      },
+      {
+        "label": "audit:baileys-docs",
+        "exit": 0,
+        "signal": null,
+        "ms": 310
+      },
+      {
+        "label": "audit:webhook-docs",
+        "exit": 0,
+        "signal": null,
+        "ms": 211
+      },
+      {
+        "label": "lint",
+        "exit": 0,
+        "signal": null,
+        "ms": 7464
+      },
+      {
+        "label": "fixture-native-security",
+        "exit": 0,
+        "signal": null,
+        "ms": 392
+      },
+      {
+        "label": "fixture-thumbnail-argv",
+        "exit": 0,
+        "signal": null,
+        "ms": 194
+      }
+    ],
+    "mysqlOnly": false,
+    "postgresOnly": true,
+    "loopback": true,
+    "excluded": [
+      "live WhatsApp account",
+      "live-read API audit",
+      "production image"
+    ],
+    "releaseApproved": false
+  },
+  "markers": [
+    "PARITY_EXIT=0",
+    "VOIP_RUNTIME_EXIT=0",
+    "CONTRACT_EXIT=0",
+    "TRACKED_DIFF_EXIT=0",
+    "AUDIT_METADATA {\"info\":0,\"low\":0,\"moderate\":25,\"high\":13,\"critical\":0,\"total\":38}",
+    "RUNNER_DONE"
+  ],
+  "auditHigh": [
+    {
+      "name": "@figuro/chatwoot-sdk",
+      "range": "*",
+      "direct": true,
+      "fix": false,
+      "via": [
+        "axios"
+      ],
+      "installedEntries": [
+        {
+          "path": "node_modules/@figuro/chatwoot-sdk",
+          "version": "1.1.17"
+        }
+      ],
+      "disposition": "open; no exception accepted"
+    },
+    {
+      "name": "@prisma/config",
+      "range": ">=6.13.0-dev.1",
+      "direct": false,
+      "fix": true,
+      "via": [
+        "deepmerge-ts",
+        "effect"
+      ],
+      "installedEntries": [
+        {
+          "path": "node_modules/@prisma/config",
+          "version": "6.19.3"
+        }
+      ],
+      "disposition": "open; no exception accepted"
+    },
+    {
+      "name": "axios",
+      "range": "<=0.33.0",
+      "direct": false,
+      "fix": false,
+      "via": [
+        {
+          "source": 1097679,
+          "name": "axios",
+          "dependency": "axios",
+          "title": "Axios Cross-Site Request Forgery Vulnerability",
+          "url": "https://github.com/advisories/GHSA-wf5p-g6vw-rhxx",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-352"
+          ],
+          "cvss": {
+            "score": 6.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:N/A:N"
+          },
+          "range": ">=0.8.1 <0.28.0"
+        },
+        {
+          "source": 1111034,
+          "name": "axios",
+          "dependency": "axios",
+          "title": "axios Requests Vulnerable To Possible SSRF and Credential Leakage via Absolute URL",
+          "url": "https://github.com/advisories/GHSA-jr5f-v2jv-69x6",
+          "severity": "high",
+          "cwe": [
+            "CWE-918"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": "<0.30.0"
+        },
+        {
+          "source": 1116672,
+          "name": "axios",
+          "dependency": "axios",
+          "title": "Axios has a NO_PROXY Hostname Normalization Bypass that Leads to SSRF",
+          "url": "https://github.com/advisories/GHSA-3p68-rc4w-qgx5",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-441",
+            "CWE-918"
+          ],
+          "cvss": {
+            "score": 4.8,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:N"
+          },
+          "range": "<0.31.0"
+        },
+        {
+          "source": 1117573,
+          "name": "axios",
+          "dependency": "axios",
+          "title": "Axios: Authentication Bypass via Prototype Pollution Gadget in `validateStatus` Merge Strategy",
+          "url": "https://github.com/advisories/GHSA-w9j2-pvgh-6h63",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-287",
+            "CWE-1321"
+          ],
+          "cvss": {
+            "score": 4.8,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:N"
+          },
+          "range": "<=0.31.0"
+        },
+        {
+          "source": 1117575,
+          "name": "axios",
+          "dependency": "axios",
+          "title": "Axios: Incomplete Fix for CVE-2025-62718 — NO_PROXY Protection Bypassed via RFC 1122 Loopback Subnet (127.0.0.0/8) in Axios 1.15.0",
+          "url": "https://github.com/advisories/GHSA-pmwg-cvhr-8vh7",
+          "severity": "high",
+          "cwe": [
+            "CWE-183",
+            "CWE-441",
+            "CWE-918"
+          ],
+          "cvss": {
+            "score": 7.2,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:L/I:L/A:N"
+          },
+          "range": "<=0.31.0"
+        },
+        {
+          "source": 1117579,
+          "name": "axios",
+          "dependency": "axios",
+          "title": "Axios: Null Byte Injection via Reverse-Encoding in AxiosURLSearchParams",
+          "url": "https://github.com/advisories/GHSA-xhjh-pmcv-23jw",
+          "severity": "low",
+          "cwe": [
+            "CWE-116",
+            "CWE-626"
+          ],
+          "cvss": {
+            "score": 3.7,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:N"
+          },
+          "range": "<=0.31.0"
+        },
+        {
+          "source": 1117582,
+          "name": "axios",
+          "dependency": "axios",
+          "title": "Axios: no_proxy bypass via IP alias allows SSRF",
+          "url": "https://github.com/advisories/GHSA-m7pr-hjqh-92cm",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-918"
+          ],
+          "cvss": {
+            "score": 6.8,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:C/C:H/I:N/A:N"
+          },
+          "range": "<=0.31.0"
+        },
+        {
+          "source": 1117586,
+          "name": "axios",
+          "dependency": "axios",
+          "title": "Axios' HTTP adapter-streamed uploads bypass maxBodyLength when maxRedirects: 0",
+          "url": "https://github.com/advisories/GHSA-5c9x-8gcm-mpgx",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-770"
+          ],
+          "cvss": {
+            "score": 5.3,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L"
+          },
+          "range": "<=0.31.0"
+        },
+        {
+          "source": 1117588,
+          "name": "axios",
+          "dependency": "axios",
+          "title": "Axios: HTTP adapter streamed responses bypass maxContentLength",
+          "url": "https://github.com/advisories/GHSA-vf2m-468p-8v99",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-770"
+          ],
+          "cvss": {
+            "score": 5.3,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L"
+          },
+          "range": "<=0.31.0"
+        },
+        {
+          "source": 1117590,
+          "name": "axios",
+          "dependency": "axios",
+          "title": "Axios: Prototype Pollution Gadgets - Response Tampering, Data Exfiltration, and Request Hijacking",
+          "url": "https://github.com/advisories/GHSA-pf86-5x62-jrwf",
+          "severity": "high",
+          "cwe": [
+            "CWE-1321"
+          ],
+          "cvss": {
+            "score": 7.4,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+          },
+          "range": "<=0.31.0"
+        },
+        {
+          "source": 1117592,
+          "name": "axios",
+          "dependency": "axios",
+          "title": "Axios: Header Injection via Prototype Pollution",
+          "url": "https://github.com/advisories/GHSA-6chq-wfr3-2hj9",
+          "severity": "high",
+          "cwe": [
+            "CWE-113",
+            "CWE-1321"
+          ],
+          "cvss": {
+            "score": 7.4,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+          },
+          "range": "<=0.31.0"
+        },
+        {
+          "source": 1117594,
+          "name": "axios",
+          "dependency": "axios",
+          "title": "Axios: XSRF Token Cross-Origin Leakage via Prototype Pollution Gadget in `withXSRFToken` Boolean Coercion",
+          "url": "https://github.com/advisories/GHSA-xx6v-rp6x-q39c",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-183",
+            "CWE-201"
+          ],
+          "cvss": {
+            "score": 5.4,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:L/I:L/A:N"
+          },
+          "range": "<=0.31.0"
+        },
+        {
+          "source": 1117857,
+          "name": "axios",
+          "dependency": "axios",
+          "title": "Axios is Vulnerable to Denial of Service via __proto__ Key in mergeConfig",
+          "url": "https://github.com/advisories/GHSA-43fc-jf86-j433",
+          "severity": "high",
+          "cwe": [
+            "CWE-754",
+            "CWE-1321"
+          ],
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          },
+          "range": "<=0.30.2"
+        },
+        {
+          "source": 1119403,
+          "name": "axios",
+          "dependency": "axios",
+          "title": "Axios has Unrestricted Cloud Metadata Exfiltration via Header Injection Chain",
+          "url": "https://github.com/advisories/GHSA-fvcv-3m26-pcqx",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-113",
+            "CWE-444",
+            "CWE-918"
+          ],
+          "cvss": {
+            "score": 4.8,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:N"
+          },
+          "range": "<0.31.0"
+        },
+        {
+          "source": 1120124,
+          "name": "axios",
+          "dependency": "axios",
+          "title": "Axios: unbounded recursion in toFormData causes DoS via deeply nested request data",
+          "url": "https://github.com/advisories/GHSA-62hf-57xw-28j9",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-674"
+          ],
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          },
+          "range": "<=0.31.0"
+        },
+        {
+          "source": 1120546,
+          "name": "axios",
+          "dependency": "axios",
+          "title": "Axios: Regular Expression Denial of Service (ReDoS) via Cookie Name Injection",
+          "url": "https://github.com/advisories/GHSA-hfxv-24rg-xrqf",
+          "severity": "high",
+          "cwe": [
+            "CWE-400",
+            "CWE-1333"
+          ],
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          },
+          "range": "<=0.31.1"
+        },
+        {
+          "source": 1120644,
+          "name": "axios",
+          "dependency": "axios",
+          "title": "Axios: Proxy-Authorization Credential Leak to Origin Server Across HTTP-to-HTTPS Redirect in Axios Node.js HTTP Adapter",
+          "url": "https://github.com/advisories/GHSA-p92q-9vqr-4j8v",
+          "severity": "high",
+          "cwe": [
+            "CWE-201"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": "<=0.31.1"
+        },
+        {
+          "source": 1120646,
+          "name": "axios",
+          "dependency": "axios",
+          "title": "Axios: Proxy-Authorization header leaks to redirect target when proxy is re-evaluated to direct connection",
+          "url": "https://github.com/advisories/GHSA-j5f8-grm9-p9fc",
+          "severity": "high",
+          "cwe": [
+            "CWE-200"
+          ],
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"
+          },
+          "range": "<=0.31.1"
+        },
+        {
+          "source": 1120648,
+          "name": "axios",
+          "dependency": "axios",
+          "title": "axios Vulnerable to Credential Theft and Response Hijacking via Prototype Pollution Gadget in Config Merge",
+          "url": "https://github.com/advisories/GHSA-3g43-6gmg-66jw",
+          "severity": "high",
+          "cwe": [
+            "CWE-94",
+            "CWE-1321"
+          ],
+          "cvss": {
+            "score": 7,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:L/A:L"
+          },
+          "range": ">=0.19.0 <0.31.1"
+        },
+        {
+          "source": 1120651,
+          "name": "axios",
+          "dependency": "axios",
+          "title": "axios has DoS & Header Injection via Prototype Pollution Read-Side Gadgets in axios merge functions",
+          "url": "https://github.com/advisories/GHSA-898c-q2cr-xwhg",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-1321"
+          ],
+          "cvss": {
+            "score": 4.8,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:L"
+          },
+          "range": "<=0.31.1"
+        },
+        {
+          "source": 1123825,
+          "name": "axios",
+          "dependency": "axios",
+          "title": "axios's shouldBypassProxy does not recognize IPv4-mapped IPv6 addresses, allowing NO_PROXY bypass (incomplete fix for CVE-2025-62718)",
+          "url": "https://github.com/advisories/GHSA-pjwm-pj3p-43mv",
+          "severity": "high",
+          "cwe": [
+            "CWE-289",
+            "CWE-918"
+          ],
+          "cvss": {
+            "score": 8.6,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:N/A:N"
+          },
+          "range": "<=0.31.1"
+        },
+        {
+          "source": 1147948,
+          "name": "axios",
+          "dependency": "axios",
+          "title": "Axios: Prototype pollution gadgets can alter axios request construction",
+          "url": "https://github.com/advisories/GHSA-mmx7-hfxf-jppx",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-1321"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": "<0.33.0"
+        },
+        {
+          "source": 1153181,
+          "name": "axios",
+          "dependency": "axios",
+          "title": "Axios: Nested axios option objects can consume polluted prototype values",
+          "url": "https://github.com/advisories/GHSA-7q8q-rj6j-mhjq",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-1321"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": ">=0.8.0 <0.33.0"
+        },
+        {
+          "source": 1240602,
+          "name": "axios",
+          "dependency": "axios",
+          "title": "Axios: Prototype-Pollution Gadget in the Default Instance Allows Inherited Object.prototype.method to Override HTTP Method",
+          "url": "https://github.com/advisories/GHSA-9fr6-4gfg-395g",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-1321"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": ">=0.27.2 <0.34.0"
+        }
+      ],
+      "installedEntries": [
+        {
+          "path": "node_modules/@figuro/chatwoot-sdk/node_modules/axios",
+          "version": "0.27.2"
+        },
+        {
+          "path": "node_modules/axios",
+          "version": "1.22.0"
+        }
+      ],
+      "disposition": "open; no exception accepted"
+    },
+    {
+      "name": "decode-uri-component",
+      "range": "<=0.5.0",
+      "direct": false,
+      "fix": {
+        "name": "minio",
+        "version": "7.1.3",
+        "isSemVerMajor": true
+      },
+      "via": [
+        {
+          "source": 1147955,
+          "name": "decode-uri-component",
+          "dependency": "decode-uri-component",
+          "title": "decode-uri-component: Denial of service via exponential decoding of malformed percent-encoded input",
+          "url": "https://github.com/advisories/GHSA-vcc3-ghjq-m6fr",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-400",
+            "CWE-405",
+            "CWE-407",
+            "CWE-1176"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": "<=0.4.2"
+        },
+        {
+          "source": 1243857,
+          "name": "decode-uri-component",
+          "dependency": "decode-uri-component",
+          "title": "decode-uri-component vulnerable to denial of service via quadratic replacement of percent-encoded runs",
+          "url": "https://github.com/advisories/GHSA-qr28-fpjm-wq7f",
+          "severity": "high",
+          "cwe": [
+            "CWE-400",
+            "CWE-407"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": "<=0.5.0"
+        }
+      ],
+      "installedEntries": [
+        {
+          "path": "node_modules/decode-uri-component",
+          "version": "0.2.2"
+        }
+      ],
+      "disposition": "open; no exception accepted"
+    },
+    {
+      "name": "deepmerge-ts",
+      "range": "<8.0.0",
+      "direct": false,
+      "fix": true,
+      "via": [
+        {
+          "source": 1145093,
+          "name": "deepmerge-ts",
+          "dependency": "deepmerge-ts",
+          "title": "DeepmergeTS has stack exhaustion when merging recursive object graphs",
+          "url": "https://github.com/advisories/GHSA-ggr8-5vv4-36mx",
+          "severity": "high",
+          "cwe": [
+            "CWE-674"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": "<8.0.0"
+        }
+      ],
+      "installedEntries": [
+        {
+          "path": "node_modules/deepmerge-ts",
+          "version": "7.1.5"
+        }
+      ],
+      "disposition": "open; no exception accepted"
+    },
+    {
+      "name": "effect",
+      "range": "<=3.22.0",
+      "direct": false,
+      "fix": true,
+      "via": [
+        {
+          "source": 1248071,
+          "name": "effect",
+          "dependency": "effect",
+          "title": "Effect: ReDoS in Schema.TemplateLiteral compiled regex",
+          "url": "https://github.com/advisories/GHSA-7589-6fvf-x4pw",
+          "severity": "high",
+          "cwe": [
+            "CWE-1333"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": "<=3.22.0"
+        }
+      ],
+      "installedEntries": [
+        {
+          "path": "node_modules/effect",
+          "version": "3.21.0"
+        }
+      ],
+      "disposition": "open; no exception accepted"
+    },
+    {
+      "name": "link-preview-js",
+      "range": "*",
+      "direct": true,
+      "fix": {
+        "name": "link-preview-js",
+        "version": "6.0.1",
+        "isSemVerMajor": true
+      },
+      "via": [
+        {
+          "source": 1118723,
+          "name": "link-preview-js",
+          "dependency": "link-preview-js",
+          "title": "link-preview-js vulnerable to IPv6 and internal loopback attacks",
+          "url": "https://github.com/advisories/GHSA-4gp8-rjrq-ch6q",
+          "severity": "high",
+          "cwe": [
+            "CWE-918"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": "<=4.0.0"
+        },
+        {
+          "source": 1164702,
+          "name": "link-preview-js",
+          "dependency": "link-preview-js",
+          "title": "link-preview-js DNS Rebinding SSRF Bypass / Incomplete Fix for CVE-2026-43897",
+          "url": "https://github.com/advisories/GHSA-cpjf-6666-r8fx",
+          "severity": "high",
+          "cwe": [
+            "CWE-918"
+          ],
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"
+          },
+          "range": "<=4.0.3"
+        },
+        "cheerio"
+      ],
+      "installedEntries": [
+        {
+          "path": "node_modules/link-preview-js",
+          "version": "3.2.0"
+        }
+      ],
+      "disposition": "open; no exception accepted"
+    },
+    {
+      "name": "lodash",
+      "range": "4.0.0 - 4.17.23",
+      "direct": false,
+      "fix": true,
+      "via": [
+        {
+          "source": 1115806,
+          "name": "lodash",
+          "dependency": "lodash",
+          "title": "lodash vulnerable to Code Injection via `_.template` imports key names",
+          "url": "https://github.com/advisories/GHSA-r5fr-rjxr-66jc",
+          "severity": "high",
+          "cwe": [
+            "CWE-94"
+          ],
+          "cvss": {
+            "score": 8.1,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H"
+          },
+          "range": ">=4.0.0 <=4.17.23"
+        },
+        {
+          "source": 1244531,
+          "name": "lodash",
+          "dependency": "lodash",
+          "title": "Lodash has Prototype Pollution Vulnerability in `_.unset`, `_.omit`, and `_.pullAt` functions",
+          "url": "https://github.com/advisories/GHSA-xxjr-mmjv-4gpg",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-1321"
+          ],
+          "cvss": {
+            "score": 6.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:L/A:L"
+          },
+          "range": ">=4.0.0 <=4.17.22"
+        }
+      ],
+      "installedEntries": [
+        {
+          "path": "node_modules/lodash",
+          "version": "4.17.21"
+        }
+      ],
+      "disposition": "open; no exception accepted"
+    },
+    {
+      "name": "minio",
+      "range": ">=7.0.30",
+      "direct": true,
+      "fix": {
+        "name": "minio",
+        "version": "7.1.3",
+        "isSemVerMajor": true
+      },
+      "via": [
+        "query-string",
+        "stream-json"
+      ],
+      "installedEntries": [
+        {
+          "path": "node_modules/minio",
+          "version": "8.0.7"
+        }
+      ],
+      "disposition": "open; no exception accepted"
+    },
+    {
+      "name": "prisma",
+      "range": "6.13.0-dev.1 - 7.10.0 || 7.11.0-dev.1 - 8.1.0-dev.4",
+      "direct": true,
+      "fix": true,
+      "via": [
+        "@prisma/config"
+      ],
+      "installedEntries": [
+        {
+          "path": "node_modules/prisma",
+          "version": "6.19.3"
+        }
+      ],
+      "disposition": "open; no exception accepted"
+    },
+    {
+      "name": "query-string",
+      "range": "5.0.0 - 9.4.1",
+      "direct": false,
+      "fix": {
+        "name": "minio",
+        "version": "7.1.3",
+        "isSemVerMajor": true
+      },
+      "via": [
+        "decode-uri-component"
+      ],
+      "installedEntries": [
+        {
+          "path": "node_modules/query-string",
+          "version": "7.1.3"
+        }
+      ],
+      "disposition": "open; no exception accepted"
+    },
+    {
+      "name": "sharp",
+      "range": "<=0.35.5-rc.1",
+      "direct": true,
+      "fix": {
+        "name": "sharp",
+        "version": "0.35.6",
+        "isSemVerMajor": true
+      },
+      "via": [
+        {
+          "source": 1124066,
+          "name": "sharp",
+          "dependency": "sharp",
+          "title": "sharp inherited vulnerabilities in libvips: CVE-2026-33327, CVE-2026-33328, CVE-2026-35590, CVE-2026-35591",
+          "url": "https://github.com/advisories/GHSA-f88m-g3jw-g9cj",
+          "severity": "high",
+          "cwe": [
+            "CWE-1395"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": "<0.35.0"
+        },
+        {
+          "source": 1193725,
+          "name": "sharp",
+          "dependency": "sharp",
+          "title": "sharp: Vulnerabilities in libheif: GHSA-g89c-p67h-r497 and GHSA-2jg2-4ch7-h545",
+          "url": "https://github.com/advisories/GHSA-rgj7-g3m4-5g8c",
+          "severity": "high",
+          "cwe": [
+            "CWE-122"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": "<0.35.4"
+        },
+        {
+          "source": 1241331,
+          "name": "sharp",
+          "dependency": "sharp",
+          "title": "sharp : Vulnerability in librsvg dependency CVE-2026-96889",
+          "url": "https://github.com/advisories/GHSA-wq5f-xc86-pv6w",
+          "severity": "high",
+          "cwe": [
+            "CWE-416",
+            "CWE-1395"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": "<0.35.5"
+        }
+      ],
+      "installedEntries": [
+        {
+          "path": "node_modules/sharp",
+          "version": "0.34.5"
+        }
+      ],
+      "disposition": "open; no exception accepted"
+    },
+    {
+      "name": "ws",
+      "range": "8.0.0 - 8.22.2",
+      "direct": false,
+      "fix": true,
+      "via": [
+        {
+          "source": 1119108,
+          "name": "ws",
+          "dependency": "ws",
+          "title": "ws: Uninitialized memory disclosure",
+          "url": "https://github.com/advisories/GHSA-58qx-3vcg-4xpx",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-908"
+          ],
+          "cvss": {
+            "score": 4.4,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:H/UI:N/S:U/C:H/I:N/A:N"
+          },
+          "range": ">=8.0.0 <8.20.1"
+        },
+        {
+          "source": 1123259,
+          "name": "ws",
+          "dependency": "ws",
+          "title": "ws: Memory exhaustion DoS from tiny fragments and data chunks",
+          "url": "https://github.com/advisories/GHSA-96hv-2xvq-fx4p",
+          "severity": "high",
+          "cwe": [
+            "CWE-400",
+            "CWE-770",
+            "CWE-1050"
+          ],
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          },
+          "range": ">=8.0.0 <8.21.0"
+        },
+        {
+          "source": 1251030,
+          "name": "ws",
+          "dependency": "ws",
+          "title": "ws: Memory exhaustion DoS via unbounded automatic pong responses",
+          "url": "https://github.com/advisories/GHSA-37g9-w4hg-h9qr",
+          "severity": "high",
+          "cwe": [
+            "CWE-400",
+            "CWE-770"
+          ],
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          },
+          "range": ">=8.0.0 <8.23.0"
+        }
+      ],
+      "installedEntries": [
+        {
+          "path": "node_modules/baileys-voip/node_modules/ws",
+          "version": "8.23.0"
+        },
+        {
+          "path": "node_modules/engine.io-client/node_modules/ws",
+          "version": "8.17.1"
+        },
+        {
+          "path": "node_modules/socket.io-adapter/node_modules/ws",
+          "version": "8.17.1"
+        },
+        {
+          "path": "node_modules/ws",
+          "version": "8.23.2"
+        }
+      ],
+      "disposition": "open; no exception accepted"
+    }
+  ],
+  "excluded": [
+    "latest-lock MySQL retest (tool request blocked)",
+    "production startup or final image digest",
+    "live account/device"
+  ],
+  "releaseApproved": false
+}

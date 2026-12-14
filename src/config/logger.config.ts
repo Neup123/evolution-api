@@ -60,6 +60,25 @@ const isSensitiveKey = (key: string): boolean => {
   const normalized = key.replace(/[^a-z0-9]/gi, '').toLowerCase();
   return (
     ['authorization', 'password', 'passwd', 'secret', 'token', 'apikey', 'jwtkey', 'masterkey'].includes(normalized) ||
+    [
+      'creds',
+      'session',
+      'sessionrecord',
+      'privatekey',
+      'privkey',
+      'mediakey',
+      'identitykey',
+      'signedidentitykey',
+      'signedprekey',
+      'noisekey',
+      'advsecretkey',
+      'pairingcode',
+      'qr',
+      'qrcode',
+      'messagecontextinfo',
+      'messagesecret',
+    ].includes(normalized) ||
+    normalized.endsWith('privatekey') ||
     normalized.endsWith('password') ||
     normalized.endsWith('secret') ||
     normalized.endsWith('apikey') ||
@@ -100,7 +119,8 @@ export const redactSensitiveData = (value: unknown, seen = new WeakSet<object>()
   if (seen.has(value)) return '[Circular]';
   seen.add(value);
   if (value instanceof Date) return value;
-  if (Buffer.isBuffer(value)) return `[Buffer ${value.length} bytes]`;
+  if (ArrayBuffer.isView(value)) return `[Binary ${value.byteLength} bytes]`;
+  if (value instanceof ArrayBuffer) return `[Binary ${value.byteLength} bytes]`;
   if (Array.isArray(value)) return value.map((item) => redactSensitiveData(item, seen));
   return Object.fromEntries(
     Object.entries(value).map(([key, item]) => [

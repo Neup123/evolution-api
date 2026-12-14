@@ -557,7 +557,7 @@ Update resync app state using the connected WhatsApp account and return the serv
 
 | Field | Required | Meaning |
 |---|---:|---|
-| `collections` | yes | readonly ("critical_block" \| "critical_unblock_low" \| "regular_high" \| "regular_low" \| "regular")[] |
+| `collections` | yes | readonly ("critical_unblock_low" \| "regular_high" \| "regular_low" \| "critical_block" \| "regular")[] |
 | `isInitialSync` | yes | boolean |
 
 Response `result` structure:

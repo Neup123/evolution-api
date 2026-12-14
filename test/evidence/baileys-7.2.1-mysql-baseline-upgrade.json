@@ -1,0 +1,44 @@
+{
+  "deployment": "jhwcmqdhaw8w9f75wi09mkv8",
+  "result": {
+    "baseline": "ddc6e9c65d429bf53adffff6866916cabc06925d",
+    "candidate": "4148ba666919097222074ded6b825f1ef4405ca2",
+    "limitations": [
+      "synthetic database only",
+      "two known legacy SQL files executed in corrected form, historical checksums simulated in second scenario",
+      "no production data or live account"
+    ]
+  },
+  "exit": 0,
+  "scenarios": [
+    {
+      "mode": "canonical",
+      "baselineMigrations": 29,
+      "pendingApplied": [
+        "20261211010000_direct_receipt_played_at",
+        "20261211020000_archive_provider_parity",
+        "20261211030000_group_history_import_ledger",
+        "20261212010000_outbound_audit_millisecond_precision"
+      ],
+      "historyPreserved": true,
+      "sentinelPreserved": true,
+      "providerFixturePassed": true,
+      "repeatDeployUnchanged": true
+    },
+    {
+      "mode": "simulated-legacy-checksums",
+      "baselineMigrations": 29,
+      "pendingApplied": [
+        "20261211010000_direct_receipt_played_at",
+        "20261211020000_archive_provider_parity",
+        "20261211030000_group_history_import_ledger",
+        "20261212010000_outbound_audit_millisecond_precision"
+      ],
+      "historyPreserved": true,
+      "sentinelPreserved": true,
+      "providerFixturePassed": true,
+      "repeatDeployUnchanged": true
+    }
+  ],
+  "scope": "synthetic local DB only"
+}

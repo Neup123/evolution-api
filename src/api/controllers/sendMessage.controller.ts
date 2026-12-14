@@ -15,7 +15,10 @@ import {
   SendTextDto,
 } from '@api/dto/sendMessage.dto';
 import { WAMonitoringService } from '@api/services/monitor.service';
+import { Integration } from '@api/types/wa.types';
 import { BadRequestException } from '@exceptions';
+import { hasLegacyImagePoll, hasLegacyLinkedMedia } from '@utils/linked-media';
+import { hasGifOptions, normalizeVideoGifOptions } from '@utils/media-gif-options';
 import { isBase64, isURL } from 'class-validator';
 import emojiRegex from 'emoji-regex';
 
@@ -48,6 +51,21 @@ export class SendMessageController {
   }
 
   public async sendMedia({ instanceName }: InstanceDto, data: SendMediaDto, file?: any) {
+    if (hasLegacyLinkedMedia(data)) {
+      if ((await this.waMonitor.waInstances[instanceName]?.integration) !== Integration.WHATSAPP_BAILEYS)
+        throw new BadRequestException('Linked media requires a WhatsApp Baileys instance');
+      return this.waMonitor.waInstances[instanceName].mediaMessage(data, file);
+    }
+    if (hasGifOptions(data)) {
+      try {
+        normalizeVideoGifOptions(data);
+      } catch (error) {
+        throw new BadRequestException(error.message);
+      }
+      if ((await this.waMonitor.waInstances[instanceName]?.integration) !== Integration.WHATSAPP_BAILEYS) {
+        throw new BadRequestException('GIF playback options require a WhatsApp Baileys instance');
+      }
+    }
     if (isBase64(data?.media) && !data?.fileName && data?.mediatype === 'document') {
       throw new BadRequestException('For base64 the file name must be informed.');
     }
@@ -106,6 +124,11 @@ export class SendMessageController {
   }
 
   public async sendPoll({ instanceName }: InstanceDto, data: SendPollDto) {
+    if (
+      hasLegacyImagePoll(data) &&
+      (await this.waMonitor.waInstances[instanceName]?.integration) !== Integration.WHATSAPP_BAILEYS
+    )
+      throw new BadRequestException('Image polls require a WhatsApp Baileys instance');
     return await this.waMonitor.waInstances[instanceName].pollMessage(data);
   }
 

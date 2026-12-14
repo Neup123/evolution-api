@@ -1,0 +1,42 @@
+{
+  "commit": "37406d5c12e197ca9230e0594f1a49ff322bdcf4",
+  "node": "22.16.0",
+  "typescript": "5.8.3",
+  "method": "Local container; exact helper and test blobs; selected service/monitor method excerpts copied from GitHub and verified by matching FNV-1a 64-bit checksums; actual selected method bodies transpiled against synthetic dependencies",
+  "helper": {
+    "source": "0978962bb4aad832ae2a7512a7c9bc8cc9527697",
+    "test": "a4f5fad532b1276327f1e3da8a374ae48b14ea22",
+    "pass": 8,
+    "fail": 0,
+    "strictTypecheckExit": 0
+  },
+  "service": {
+    "test": "3d8a556b1bf82c1fdd7a6775eb2f0df0b516c536",
+    "pass": 6,
+    "fail": 0,
+    "source": "3ae440f9d1ee8be3d4562a90b893cd1170dd2485",
+    "sourceExcerpt": {
+      "length": 4642,
+      "fnv64": "30597a3e5fd6c5cd"
+    },
+    "monitor": "1f138a00d896d09dacbc392f33dfb921dafb7bad",
+    "monitorExcerpt": {
+      "length": 1357,
+      "fnv64": "f2525a865ab5cf2b"
+    }
+  },
+  "commands": [
+    "node --experimental-transform-types --test test/native-socket-lifecycle.test.ts",
+    "node --experimental-transform-types --test test/native-lifecycle-service.test.ts",
+    "tsc --noEmit --strict --target ES2022 --module commonjs src/utils/native-socket-lifecycle.ts"
+  ],
+  "excluded": [
+    "full service import and TypeScript build",
+    "actual database and auth-store writes",
+    "controller and event-handler runtime",
+    "legacy mode regression",
+    "live WhatsApp account",
+    "production image"
+  ],
+  "releaseApproved": false
+}

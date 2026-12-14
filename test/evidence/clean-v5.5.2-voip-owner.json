@@ -1,0 +1,38 @@
+{
+  "commit": "1c1e4331a1a35d8ef863b5afc1459975924d3fc4",
+  "node": "22.16.0",
+  "sourceBlobs": {
+    "src/utils/optional-voip.ts": "98366d3917c7cc09256d1aa7cf1759f0a1ca576e",
+    "src/utils/optional-voip-owner.ts": "9d5ca62e0fe575f2d768ff8b0323b0b4c80eebc0",
+    "test/optional-voip.test.ts": "40d0cb77ea7bcd93e3e2ddc1cbf13b7b65640506"
+  },
+  "commands": [
+    "node --experimental-transform-types --test test/optional-voip.test.ts",
+    "tsc --noEmit --strict --target ES2022 --module commonjs --typeRoots <local-node-types> src/utils/optional-voip.ts src/utils/optional-voip-owner.ts"
+  ],
+  "tests": {
+    "pass": 11,
+    "fail": 0,
+    "durationMs": 272.617162
+  },
+  "strictTypecheckExit": 0,
+  "coverage": [
+    "explicit answer/reject and unsupported mode refusal",
+    "remote hangup, byte cap and source errors",
+    "abort pending active wait on close",
+    "release media before native ended",
+    "idle-before-error reporting",
+    "disabled/conflicting owner refusal",
+    "single attach, reconnect, stale callbacks, terminal disposal",
+    "failed cleanup blocks replacement"
+  ],
+  "excluded": [
+    "actual native plugin runtime",
+    "production service wiring",
+    "API authorization/route exposure",
+    "root dependency lock and image build",
+    "live call",
+    "full repo lint"
+  ],
+  "releaseApproved": false
+}

@@ -1,0 +1,25 @@
+{
+  "sourceCommit": "536c2398914ba8271317acbe7b65468040a9b3c6",
+  "environment": "Coolify isolated PostgreSQL 17 + Redis loopback",
+  "deployment": "4fgrm8aoeyxz1exwywd2d0qo",
+  "gateExit": 0,
+  "stages": {
+    "passed": 34,
+    "total": 34
+  },
+  "regression": {
+    "passed": 184,
+    "total": 184
+  },
+  "native": {
+    "passed": 62,
+    "total": 62
+  },
+  "excluded": [
+    "live WhatsApp account",
+    "live-read API audit",
+    "production image",
+    "MySQL"
+  ],
+  "releaseApproved": false
+}

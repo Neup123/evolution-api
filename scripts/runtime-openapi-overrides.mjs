@@ -208,6 +208,23 @@ export const overrides = {
       'Automatically deletes for everyone when WhatsApp permits it and otherwise deletes for the connected account. The response identifies the applied EVERYONE or ME scope.',
   },
   'get /chat/findChatByRemoteJid/{instanceName}': { parameters: params({ remoteJid: string }, ['remoteJid']) },
+  'post /call/native/{instanceName}': {
+    summary: 'Control one explicitly enabled native incoming audio call',
+    description: 'Disabled unless native socket lifecycle and per-instance native VoIP are enabled. List offers, answer, reject, hang up, or play bounded raw s16le mono 16 kHz PCM. Mutations require confirm=true; playback requires consent=true. No auto-answer, recording, remote media URLs, outbound, group or video calls.',
+    responses: {
+      200: jsonResponse('Offers, active call, or accepted operation. Accepted playback is not completed playback.', { type: 'object', additionalProperties: true }),
+    },
+  },
+  'post /call/nativeReceive/{instanceName}': {
+    summary: 'Stream live consented native call audio',
+    description: 'Returns bounded raw s16le mono 16 kHz PCM from one active incoming direct audio call. Requires explicit consent; closes on call end, client disconnect or media limit. No server recording or caching.',
+    responses: {
+      200: {
+        description: 'Live raw PCM, not a recorded file.',
+        content: { 'application/octet-stream': { schema: { type: 'string', format: 'binary' } } },
+      },
+    },
+  },
   'post /instance/restart/{instanceName}': { requestBody: body({}) },
   'get /instance/connect/{instanceName}': { parameters: params({ number: string }) },
 };

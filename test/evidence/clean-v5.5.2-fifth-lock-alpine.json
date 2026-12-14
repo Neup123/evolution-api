@@ -1,0 +1,12 @@
+{
+  "source": "34c7af94e350e4d6f09a449c40fb5fbaa34b958b",
+  "deployment": "uqbf57l1hv3pen1afz4y1lrq",
+  "status": "finished",
+  "lockSha256": "f9b184fbd5f21b0fde802b5d2bb0e6d235939169314931b2a67b509252a08150",
+  "log": "f9b184fbd5f21b0fde802b5d2bb0e6d235939169314931b2a67b509252a08150  package-lock.json\nFINAL_NATIVE_IMPORTS_OK\n✔ patched proxy trust preserves correct IPv4 CIDR and rejects unrelated addresses (3.720931ms)\n✔ both scoped parser releases preserve ordinary XML and escaped entity round trips (81.36856ms)\n✔ installed image decoder converts a synthetic image to JPEG and WebP (9.211026ms)\n✔ MinIO resolves Lodash and retains client construction and signing behavior (67.029762ms)\n✔ MinIO lists synthetic bucket objects using the actual encoded query path (20.619915ms)\nℹ tests 5\nℹ suites 0\nℹ pass 5\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 247.271021\nFIFTH_LOCK_ALPINE_EXIT=0",
+  "limits": [
+    "Production-equivalent Docker build with offline fixture entrypoint",
+    "No database startup, published registry digest, or WhatsApp account"
+  ],
+  "releaseApproved": false
+}

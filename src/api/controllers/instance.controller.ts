@@ -379,6 +379,14 @@ export class InstanceController {
         };
       }
 
+      if (typeof instance.nativeLifecycleEnabled === 'function' && instance.nativeLifecycleEnabled()) {
+        await instance.restartNativeConnection();
+        return {
+          instance: { instanceName, status: instance.connectionStatus?.state || 'connecting' },
+          action: 'reconnect_started',
+        };
+      }
+
       // Fallback for Baileys (uses different mechanism)
       if (state === 'open' || state === 'connecting') {
         if (this.configService.get<Chatwoot>('CHATWOOT').ENABLED) instance.clearCacheChatwoot();
@@ -460,12 +468,15 @@ export class InstanceController {
   public async logout({ instanceName }: InstanceDto) {
     const { instance } = await this.connectionState({ instanceName });
 
-    if (instance.state === 'close') {
+    const current = this.waMonitor.waInstances[instanceName];
+    const retryCleanup =
+      typeof current?.canRetryNativeLogoutCleanup === 'function' && current.canRetryNativeLogoutCleanup();
+    if (instance.state === 'close' && !retryCleanup) {
       throw new BadRequestException('The "' + instanceName + '" instance is not connected');
     }
 
     try {
-      await this.waMonitor.waInstances[instanceName]?.logoutInstance();
+      await current?.logoutInstance();
 
       return { status: 'SUCCESS', error: false, response: { message: 'Instance logged out' } };
     } catch (error) {
@@ -480,17 +491,7 @@ export class InstanceController {
       if (this.configService.get<Chatwoot>('CHATWOOT').ENABLED) waInstances?.clearCacheChatwoot();
 
       if (instance.state === 'connecting' || instance.state === 'open') {
-        try {
-          await this.logout({ instanceName });
-        } catch (logoutError) {
-          // A dead Baileys socket can reject logout. Do not strand a zombie
-          // instance: remove.instance below is the canonical cleanup path.
-          this.logger.warn({
-            message: 'Zombie socket logout failed during deleteInstance; continuing cleanup',
-            instanceName,
-            error: String(logoutError),
-          });
-        }
+        await this.logout({ instanceName });
       }
 
       try {
@@ -502,7 +503,11 @@ export class InstanceController {
         this.logger.error(error);
       }
 
-      this.eventEmitter.emit('remove.instance', instanceName, 'inner');
+      if (typeof waInstances?.nativeLifecycleEnabled === 'function' && waInstances.nativeLifecycleEnabled()) {
+        await this.waMonitor.removeNativeInstance(instanceName);
+      } else {
+        this.eventEmitter.emit('remove.instance', instanceName, 'inner');
+      }
       return { status: 'SUCCESS', error: false, response: { message: 'Instance deleted' } };
     } catch (error) {
       throw new BadRequestException(error.toString());

@@ -1,0 +1,238 @@
+{
+  "deployment": "3tpja2raqg5cyxhor7c3e1pl",
+  "provider": "PostgreSQL 15 (Debian Bookworm) + Redis",
+  "lockSha256": "f99b0fc7f899876422aaad8d2894a1029d06f43a134ef8f92a9a92134b8dc277",
+  "result": {
+    "sha": "d30c9c682ce3a5510568a308ef002f25d734417c",
+    "results": [
+      {
+        "label": "postgresql-generate",
+        "exit": 0,
+        "signal": null,
+        "ms": 2194
+      },
+      {
+        "label": "postgresql-typecheck",
+        "exit": 0,
+        "signal": null,
+        "ms": 7120
+      },
+      {
+        "label": "postgresql-migration",
+        "exit": 0,
+        "signal": null,
+        "ms": 2072
+      },
+      {
+        "label": "postgresql-fixture-original-key",
+        "exit": 0,
+        "signal": null,
+        "ms": 716
+      },
+      {
+        "label": "postgresql-fixture-archive",
+        "exit": 0,
+        "signal": null,
+        "ms": 1017
+      },
+      {
+        "label": "postgresql-fixture-queue",
+        "exit": 0,
+        "signal": null,
+        "ms": 716
+      },
+      {
+        "label": "postgresql-fixture-safety",
+        "exit": 0,
+        "signal": null,
+        "ms": 666
+      },
+      {
+        "label": "postgresql-build",
+        "exit": 0,
+        "signal": null,
+        "ms": 13418
+      },
+      {
+        "label": "fixture-local-read",
+        "exit": 0,
+        "signal": null,
+        "ms": 785
+      },
+      {
+        "label": "fixture-log-redaction",
+        "exit": 0,
+        "signal": null,
+        "ms": 626
+      },
+      {
+        "label": "fixture-message-archive",
+        "exit": 0,
+        "signal": null,
+        "ms": 460
+      },
+      {
+        "label": "fixture-outbound-safety",
+        "exit": 0,
+        "signal": null,
+        "ms": 472
+      },
+      {
+        "label": "fixture-outbound-queue",
+        "exit": 0,
+        "signal": null,
+        "ms": 579
+      },
+      {
+        "label": "fixture-delete-message",
+        "exit": 0,
+        "signal": null,
+        "ms": 483
+      },
+      {
+        "label": "fixture-settings-templates",
+        "exit": 0,
+        "signal": null,
+        "ms": 528
+      },
+      {
+        "label": "fixture-review-surfaces",
+        "exit": 0,
+        "signal": null,
+        "ms": 440
+      },
+      {
+        "label": "fixture-mistakes-generator",
+        "exit": 0,
+        "signal": null,
+        "ms": 438
+      },
+      {
+        "label": "fixture-pure-features",
+        "exit": 0,
+        "signal": null,
+        "ms": 5105
+      },
+      {
+        "label": "fixture-native",
+        "exit": 0,
+        "signal": null,
+        "ms": 5004
+      },
+      {
+        "label": "fixture-critical-dependencies",
+        "exit": 0,
+        "signal": null,
+        "ms": 319
+      },
+      {
+        "label": "fixture-security-dependency-compatibility",
+        "exit": 0,
+        "signal": null,
+        "ms": 259
+      },
+      {
+        "label": "fixture-media-dependency-compatibility",
+        "exit": 0,
+        "signal": null,
+        "ms": 233
+      },
+      {
+        "label": "fixture-watch",
+        "exit": 0,
+        "signal": null,
+        "ms": 106
+      },
+      {
+        "label": "fixture-redis-auth",
+        "exit": 0,
+        "signal": null,
+        "ms": 1977
+      },
+      {
+        "label": "audit:archive-docs",
+        "exit": 0,
+        "signal": null,
+        "ms": 280
+      },
+      {
+        "label": "audit:runtime-openapi",
+        "exit": 0,
+        "signal": null,
+        "ms": 1068
+      },
+      {
+        "label": "audit:chat-docs",
+        "exit": 0,
+        "signal": null,
+        "ms": 125
+      },
+      {
+        "label": "audit:baileys-docs",
+        "exit": 0,
+        "signal": null,
+        "ms": 281
+      },
+      {
+        "label": "audit:webhook-docs",
+        "exit": 0,
+        "signal": null,
+        "ms": 235
+      },
+      {
+        "label": "lint",
+        "exit": 1,
+        "signal": null,
+        "ms": 10177
+      },
+      {
+        "label": "fixture-mysql-migration-history",
+        "exit": 0,
+        "signal": null,
+        "ms": 205
+      },
+      {
+        "label": "fixture-native-security",
+        "exit": 0,
+        "signal": null,
+        "ms": 523
+      },
+      {
+        "label": "fixture-link-preview-security",
+        "exit": 0,
+        "signal": null,
+        "ms": 335
+      },
+      {
+        "label": "fixture-thumbnail-argv",
+        "exit": 0,
+        "signal": null,
+        "ms": 233
+      }
+    ],
+    "mysqlOnly": false,
+    "postgresOnly": true,
+    "loopback": true,
+    "excluded": [
+      "live WhatsApp account",
+      "live-read API audit",
+      "production image"
+    ],
+    "releaseApproved": false
+  },
+  "passed": 33,
+  "failed": 1,
+  "failures": [
+    {
+      "label": "lint",
+      "output": "\n> evolution-api@5.5.2 lint:check\n> eslint --ext .ts src\n\n\n/fixture/src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts\n  3389:28  error  Replace `'Native·publication·sent·but·local·projection·or·webhook·failed;·do·not·retry·automatically'` with `⏎············'Native·publication·sent·but·local·projection·or·webhook·failed;·do·not·retry·automatically',⏎··········`  prettier/prettier\n\n✖ 1 problem (1 error, 0 warnings)\n  1 error and 0 warnings potentially fixable with the `--fix` option.\n\n"
+    }
+  ],
+  "formatCorrection": "4aa6b51604c14b9dd410f31a0a1626d148523a93",
+  "limitations": [
+    "Fresh database only",
+    "PostgreSQL 15, not PG17",
+    "Source before whitespace-only correction",
+    "No live WhatsApp account or production image"
+  ]
+}

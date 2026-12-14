@@ -1,0 +1,85 @@
+{
+  "date": "2026-12-13",
+  "source": "456aa0d3cdddb7e036344fb41d29485e7df9f309",
+  "originalLockSha256": "6bd4c8aa33dfd586f1a3b40b35d32ba6c648989786c2935f71f65e3ff6985f93",
+  "security": {
+    "usageDeployment": "hgosh6gyauzojktbhhmxrhzs",
+    "probeDeployment": "qtpyqbmyhjlvvkcqsjq4gsu2",
+    "changes": {
+      "i18next": "23.16.8 -> 27.2.12",
+      "node-cron": "3.0.3 -> 4.6.0"
+    },
+    "probeLockSha256": "30ecb2ab45f77fbdae60044cdb8f8f7b5d7e04f9762058d3da27ea86fdcead1e",
+    "results": {
+      "npmInstall": 0,
+      "npmCi": 0,
+      "translationParity": 75,
+      "cronScheduleStartExecuteStop": true,
+      "prismaGenerate": 0,
+      "typecheck": 0
+    },
+    "audit": {
+      "critical": 0,
+      "high": 0,
+      "moderate": 10,
+      "records": [
+        "baileys",
+        "baileys-voip",
+        "cheerio",
+        "cheerio-select",
+        "css-select",
+        "css-what",
+        "fast-xml-parser",
+        "link-preview-js",
+        "minio",
+        "stream-json"
+      ]
+    },
+    "terminal": "RESIDUAL_PROBE_DONE",
+    "limitations": [
+      "Probe lock not yet tracked at time of verification",
+      "No real Chatwoot integration or scheduled wall-clock execution",
+      "No full provider, Alpine or live WhatsApp run",
+      "No residual finding waived"
+    ]
+  },
+  "upstream": {
+    "deployment": "h9yh7wjpw2qcjrbptzu1mhf5",
+    "baileys": [
+      "7.2.0",
+      "7.2.1"
+    ],
+    "protococktail": [
+      "3.1058029178.0",
+      "3.1058448691.0"
+    ],
+    "licenseBlob": "bac4d0c1a59ca204eca7e21c45a23320ee425217",
+    "license": "MIT; both package LICENSE blobs identical across source tags",
+    "registry": {
+      "protococktail": "both package manifests and runtime exports identical; npm installation integrity check and registry provenance metadata present",
+      "baileys": "both tarball SHA-512 digests independently matched registry integrity; provenance metadata present"
+    },
+    "checks": {
+      "wireRoundtrip": 12,
+      "guardAnchors": [
+        "7.2.0:pairing",
+        "7.2.0:media",
+        "7.2.0:revoke",
+        "7.2.1:pairing",
+        "7.2.1:media",
+        "7.2.1:revoke"
+      ],
+      "exit": 0
+    },
+    "terminal": "UPSTREAM_REVIEW_PROBE_OK",
+    "limitations": [
+      "Cryptographic provenance attestation not verified",
+      "Wire fixtures cover known message/key fields only",
+      "Guard anchor compatibility is not proof of semantic parity or installation; installer still pins 7.2.0",
+      "No new version adopted or promoted",
+      "Full source/license/activation review and exact new candidate lock still required"
+    ]
+  },
+  "productionModified": false,
+  "releaseApproved": false
+}

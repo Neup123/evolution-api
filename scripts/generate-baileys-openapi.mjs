@@ -6,8 +6,25 @@ import YAML from 'yaml';
 import prettier from 'prettier';
 
 const root = process.cwd();
+const checkOnly = process.argv.includes('--check');
+function writeGenerated(target, value) {
+  if (!checkOnly) {
+    fs.writeFileSync(target, value);
+    return;
+  }
+  const normalized = (text) => text.replace(/\r\n/g, '\n');
+  if (!fs.existsSync(target) || normalized(fs.readFileSync(target, 'utf8')) !== normalized(value)) {
+    throw new Error(path.relative(root, target) + ' is stale. Run npm run generate:baileys-api.');
+  }
+}
+
 const methodsPath = path.join(root, 'src/api/integrations/channel/whatsapp/baileys.methods.ts');
-const socketPath = path.join(root, 'node_modules/baileys/lib/Socket/index.d.ts');
+const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+const packageRoot = path.join(root, 'node_modules/baileys');
+const installed = JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
+if (installed.version !== manifest.dependencies.baileys) throw new Error('Installed Baileys does not match exact package pin');
+const socketPath = path.resolve(packageRoot, installed.types ?? installed.typings ?? 'lib/index.d.ts');
+if (!socketPath.startsWith(packageRoot + path.sep)) throw new Error('Invalid declaration path');
 const generatedPath = path.join(root, 'src/api/integrations/channel/whatsapp/baileys.generated.ts');
 const openApiPath = path.join(root, 'docs/openapi.yaml');
 const archiveOpenApiPath = path.join(root, 'docs/archive.openapi.yaml');
@@ -33,7 +50,7 @@ const methodDescriptions = {
     'List membership approval requests reported for a community. Group and subgroup join queues use the Group operation.',
   groupMetadata: 'Get the subject, description, owner, participants, and settings of a group.',
   groupCreate: 'Create a WhatsApp group and add the supplied participants.',
-  groupParticipantsUpdate: 'Add, remove, promote, or demote participants in a group.',
+  groupParticipantsUpdate: 'Add, remove, promote, demote, or modify group participants using PN or LID JIDs.',
   groupRequestParticipantsList:
     'List pending requests with the authoritative participant JID/LID used for moderation and the username used for display when WhatsApp supplies it.',
   groupRequestParticipantsUpdate: 'Approve or reject pending group join requests.',
@@ -123,6 +140,9 @@ function describeParameter(method, parameter) {
   }
   if (method === 'groupRequestParticipantsUpdate' && name === 'participants') {
     return 'Authoritative participant JIDs from the join-request list. Both @lid and @s.whatsapp.net identifiers are accepted; a phone number is not required when WhatsApp supplies an @lid.';
+  }
+  if (method === 'groupParticipantsUpdate' && name === 'participants') {
+    return 'Participant JIDs ending in @s.whatsapp.net or @lid; mapped to the group addressing mode.';
   }
   if (/participants?/i.test(name)) return 'Participant WhatsApp JIDs, each including the @s.whatsapp.net suffix.';
   if (/inviteCode|^code$/i.test(name)) return 'Invite code only, without the chat.whatsapp.com URL prefix.';
@@ -332,10 +352,7 @@ function parameterName(symbol, declaration, index) {
 }
 
 const signatures = {};
-function visit(node) {
-  if (ts.isPropertySignature(node) && node.name && methodSet.has(node.name.getText(sourceFile))) {
-    const method = node.name.getText(sourceFile);
-    const callableType = checker.getTypeAtLocation(node.type);
+function registerSignature(method, callableType, node) {
     const signature = callableType.getCallSignatures()[0];
     if (!signature) throw new Error(`No call signature found for ${method}`);
     const parameters = signature.getParameters().map((symbol, index) => {
@@ -358,10 +375,25 @@ function visit(node) {
       parameters,
       response: schemaForType(resolvedReturn),
     };
-  }
-  ts.forEachChild(node, visit);
 }
-visit(sourceFile);
+
+const moduleSymbol = checker.getSymbolAtLocation(sourceFile);
+if (!moduleSymbol) throw new Error('Baileys package declarations have no exports');
+let factory = checker.getExportsOfModule(moduleSymbol).find(symbol => symbol.getName() === 'makeWASocket')
+  ?? checker.getExportsOfModule(moduleSymbol).find(symbol => symbol.getName() === 'default');
+if (!factory) throw new Error('Missing makeWASocket declaration');
+if (factory.flags & ts.SymbolFlags.Alias) factory = checker.getAliasedSymbol(factory);
+const factoryType = checker.getTypeOfSymbolAtLocation(factory, factory.valueDeclaration ?? factory.declarations?.[0] ?? sourceFile);
+const factorySignature = factoryType.getCallSignatures()[0];
+if (!factorySignature) throw new Error('Missing socket factory signature');
+const socketType = checker.getReturnTypeOfSignature(factorySignature);
+for (const method of methods) {
+  const member = checker.getPropertyOfType(socketType, method);
+  if (!member) throw new Error(`Allowlisted method unavailable: ${method}`);
+  const declaration = member.valueDeclaration ?? member.declarations?.[0] ?? sourceFile;
+  registerSignature(method, checker.getTypeOfSymbolAtLocation(member, declaration), declaration);
+}
+
 
 // API-only presentation option handled before invoking the upstream socket.
 signatures.groupFetchAllParticipating.parameters.push({
@@ -436,7 +468,7 @@ const generated =
   `// Generated by scripts/generate-baileys-openapi.mjs. Do not edit manually.\n` +
   `export const BAILEYS_METHOD_METADATA = ${JSON.stringify(metadata, null, 2)} as const;\n`;
 const prettierConfig = (await prettier.resolveConfig(generatedPath)) ?? {};
-fs.writeFileSync(
+writeGenerated(
   generatedPath,
   await prettier.format(generated, { ...prettierConfig, parser: 'typescript', printWidth: 120, singleQuote: true }),
 );
@@ -566,6 +598,100 @@ const webhookEndpointSchema = {
     base64: { type: 'boolean', description: 'Preserve base64 media payloads when supported by the event.' },
   },
   additionalProperties: false,
+};
+
+paths['/baileys/groups/shareSelectedHistory/{instanceName}'] = {
+  post: {
+    tags: ['Baileys groups'],
+    summary: 'Share explicitly selected recent text messages with one group member',
+    description: 'Experimental, disabled by default. Requires current group administrator, another current group member as recipient and same-instance, same-group local messages. No automatic history import or sharing.',
+    operationId: 'shareSelectedGroupHistory',
+    parameters: [instanceParameter],
+    requestBody: {
+      required: true,
+      content: {
+        'application/json': {
+          schema: {
+            type: 'object',
+            required: ['groupJid', 'recipient', 'messageIds', 'confirm'],
+            properties: {
+              groupJid: { type: 'string', pattern: '^\\d+(?:-\\d+)?@g\\.us$' },
+              recipient: { type: 'string', pattern: '^\\d+@(lid|s\\.whatsapp\\.net)$' },
+              messageIds: { type: 'array', minItems: 1, maxItems: 100, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 100 } },
+              confirm: { type: 'boolean', enum: [true] },
+            },
+          },
+        },
+      },
+    },
+    responses: {
+      200: { description: 'Native operation completed; delivery is not independently confirmed.' },
+      400: { description: 'Experimental flag disabled, invalid selection, or group authorization failed.' },
+      429: { description: 'Outbound safety limit or cooldown.' },
+    },
+  },
+};
+
+paths['/baileys/groups/importSelectedHistory/{instanceName}'] = {
+  post: {
+    tags: ['Baileys groups'],
+    summary: 'Import an explicitly selected received group history bundle',
+    description: 'Experimental, disabled by default. Requires current group membership, a stored same-instance and same-group bundle addressed to this account, and a durable unique claim. DISPATCHED does not verify asynchronous persistence.',
+    operationId: 'importSelectedGroupHistory',
+    parameters: [instanceParameter],
+    requestBody: {
+      required: true,
+      content: {
+        'application/json': {
+          schema: {
+            type: 'object',
+            required: ['groupJid', 'messageId', 'confirm'],
+            properties: {
+              groupJid: { type: 'string', pattern: '^\\d+(?:-\\d+)?@g\\.us$' },
+              messageId: { type: 'string', minLength: 1, maxLength: 100 },
+              confirm: { type: 'boolean', enum: [true] },
+            },
+          },
+        },
+      },
+    },
+    responses: {
+      200: { description: 'Native dispatch completed or prior dispatch recorded; persistence is not independently confirmed.' },
+      400: { description: 'Experimental flag disabled, invalid bundle, authorization failed, or import outcome unknown.' },
+    },
+  },
+};
+
+paths['/baileys/groups/setHistoryPolicy/{instanceName}'] = {
+  post: {
+    tags: ['Baileys groups'],
+    summary: 'Explicitly change a group history sharing policy',
+    description: 'Experimental, disabled by default. Requires current group administrator and confirmation. Supply mode for member-share-mode or enabled for default-share. Enabling default sharing changes behavior when adding members.',
+    operationId: 'setGroupHistoryPolicy',
+    parameters: [instanceParameter],
+    requestBody: {
+      required: true,
+      content: {
+        'application/json': {
+          schema: {
+            type: 'object',
+            required: ['groupJid', 'kind', 'confirm'],
+            properties: {
+              groupJid: { type: 'string', pattern: '^\\d+(?:-\\d+)?@g\\.us$' },
+              kind: { type: 'string', enum: ['member-share-mode', 'default-share'] },
+              mode: { type: 'string', enum: ['admin_share', 'all_member_share'] },
+              enabled: { type: 'boolean' },
+              confirm: { type: 'boolean', enum: [true] },
+            },
+          },
+        },
+      },
+    },
+    responses: {
+      200: { description: 'Native operation acknowledged; remote state is not independently verified.' },
+      400: { description: 'Experimental flag disabled, invalid policy, authorization failed, or outcome unknown.' },
+    },
+  },
 };
 
 paths['/webhook/set-many/{instanceName}'] = {
@@ -883,7 +1009,7 @@ const document = {
   openapi: '3.1.0',
   info: {
     title: 'Evolution API – Baileys 7',
-    version: '5.1.0-baileys-7.0.0-rc14',
+    version: `${manifest.version}-baileys-${installed.version}`,
     description:
       'Typed, grouped HTTP routes for the Baileys WASocket API. Named request fields are generated from the installed Baileys TypeScript declarations. Before using Try it out, click Authorize and enter the Evolution API global API key; Swagger sends it in the apikey header.',
   },
@@ -927,10 +1053,10 @@ const document = {
   },
 };
 
-fs.writeFileSync(openApiPath, YAML.stringify(document, { lineWidth: 0 }));
+writeGenerated(openApiPath, YAML.stringify(document, { lineWidth: 0 }));
 
 const docsDirectory = path.join(root, 'docs/baileys');
-fs.mkdirSync(docsDirectory, { recursive: true });
+if (!checkOnly) fs.mkdirSync(docsDirectory, { recursive: true });
 const mdEscape = (value) =>
   String(value ?? '')
     .replaceAll('|', '\\|')
@@ -950,7 +1076,7 @@ const indexLines = [
   'In particular, group membership does **not** create a new person ID. The same WhatsApp person may appear through either their PN JID or LID depending on WhatsApp addressing and available mappings.',
   '',
 ];
-fs.writeFileSync(path.join(docsDirectory, 'README.md'), indexLines.join('\n'));
+writeGenerated(path.join(docsDirectory, 'README.md'), indexLines.join('\n'));
 for (const [group, groupMethods] of Object.entries(groups)) {
   const lines = [`# ${groupLabels[group][0]}`, '', groupLabels[group][1], ''];
   for (const method of groupMethods) {
@@ -968,6 +1094,7 @@ for (const [group, groupMethods] of Object.entries(groups)) {
     } else lines.push('Request body: `{}`.', '');
     lines.push('Response `result` structure:', '', renderSchema(definition.response), '');
   }
-  fs.writeFileSync(path.join(docsDirectory, `${group}.md`), lines.join('\n'));
+  writeGenerated(path.join(docsDirectory, `${group}.md`), lines.join('\n'));
 }
-console.log(`Generated ${methods.length} typed Baileys operations.`);
+writeGenerated(path.join(root,'docs/baileys/contract-version.json'), JSON.stringify({evolution:manifest.version,baileys:installed.version,methods:[...methods].sort(),unsupportedMethods:[...unsupportedMethods].sort()},null,2)+'\n');
+console.log(`${checkOnly ? 'Verified' : 'Generated'} ${methods.length} typed Baileys operations from ${installed.version}.`);

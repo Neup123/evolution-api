@@ -172,6 +172,7 @@ export const MessageSubtype = [
   'documentWithCaptionMessage',
   'viewOnceMessage',
   'viewOnceMessageV2',
+  'audioStickerMessage',
 ];
 
 export const Integration = {

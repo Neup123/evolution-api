@@ -71,7 +71,7 @@ export type AutomationSafetySettings = {
 
 export type MistakesGeneratorSettings = {
   enabled: boolean;
-  /** Eligible letters required for one typo. */
-  lettersPerMistake: number;
+  minLetters: number;
+  maxLetters: number;
   probability: number;
 };

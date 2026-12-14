@@ -1,0 +1,23 @@
+{
+  "deployment": "rhxfealout1nxmv2crcuathl",
+  "source": "a240d2fca550e7d8a1316bc65611d0b25d5b6099",
+  "managerRevision": "cade71c4ec2f3ebdc08a894af029c76f2dba157e",
+  "lockSha256": "aadce2ef80df87361ed190d21092c91491fc178328f4485e94308a723c0b45b3",
+  "checks": [
+    "production-entrypoint-and-migrations",
+    "actual-runtime-contracts",
+    "actual-manager-built-assets",
+    "authorization-and-empty-instance-isolation",
+    "metrics-forwarded-header-cannot-bypass-peer-allowlist",
+    "actual-api-settings-create",
+    "metrics-valid-peer-and-basic-auth",
+    "actual-api-persistence-restart-edit-duplicate-delete"
+  ],
+  "limitations": [
+    "test-only Alpine overlay adds local PostgreSQL/Redis",
+    "no connected WhatsApp account",
+    "no registry digest",
+    "Manager assets and API tested separately, not full browser-to-API UI flow"
+  ],
+  "exit": 0
+}

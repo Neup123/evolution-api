@@ -71,3 +71,48 @@ export function alternateJid(original: string | null | undefined, observed: stri
 export function messageUpdateIdentity(keyId: string, status: string, remoteJid: string, participant?: string | null) {
   return [keyId, status, remoteJid, participant ?? ''].join(':');
 }
+
+/** A per-message direct-chat receipt. Group/status recipient receipts stay in the webhook. */
+export function directReceiptEvidence(
+  key: { remoteJid?: string | null; fromMe?: boolean | null },
+  receipt: { receiptTimestamp?: unknown; readTimestamp?: unknown; playedTimestamp?: unknown },
+  current: {
+    archiveState?: string | null;
+    status?: string | null;
+    key?: unknown;
+    deliveredAt?: Date | null;
+    readAt?: Date | null;
+    playedAt?: Date | null;
+  },
+  messageTimestamp: number,
+) {
+  if (isArchivedMessageDeleted(current)) return undefined;
+  if (typeof key.fromMe !== 'boolean' || !/^[^@]+@(s\.whatsapp\.net|lid)$/.test(key.remoteJid ?? '')) return undefined;
+  const parse = (value: unknown): Date | undefined => {
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0 || value < messageTimestamp)
+      return undefined;
+    const date = new Date(value * 1000);
+    return Number.isNaN(date.getTime()) ? undefined : date;
+  };
+  const delivered = parse(receipt.receiptTimestamp);
+  const read = parse(receipt.readTimestamp);
+  const played = parse(receipt.playedTimestamp);
+  const incoming = played ? 'PLAYED' : read ? 'READ' : delivered ? 'DELIVERED' : undefined;
+  if (!incoming) return undefined;
+  const archiveState = mergeMessageArchiveState(current.archiveState, incoming);
+  const first = (existing: Date | null | undefined, observed: Date | undefined) =>
+    observed && (!existing || observed < existing) ? observed : (existing ?? undefined);
+  return {
+    archiveState,
+    status: archiveState === incoming ? (incoming === 'DELIVERED' ? 'DELIVERY_ACK' : incoming) : current.status,
+    deliveredAt: first(current.deliveredAt, delivered),
+    readAt: first(current.readAt, read),
+    playedAt: first(current.playedAt, played),
+  };
+}
+
+/** DELETED is terminal for local content visibility, independent of receipt
+ * evidence. Keep the archived row for reconciliation but never resend it. */
+export function isArchivedMessageDeleted(row?: { status?: string | null; key?: unknown } | null): boolean {
+  return row?.status === 'DELETED' || (row?.key as { deleted?: boolean } | undefined)?.deleted === true;
+}

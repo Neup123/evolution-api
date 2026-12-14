@@ -1,0 +1,30 @@
+{
+  "revision": "fd3650d773e50655260b463c7c5ea8ece651a4ef",
+  "application": "dbc4tan75qxt8ddosr8qxie0",
+  "markers": [
+    "STAGING_CHECK production-entrypoint-and-migrations",
+    "STAGING_CHECK actual-runtime-contracts",
+    "STAGING_CHECK actual-manager-built-assets",
+    "STAGING_CHECK authorization-and-empty-instance-isolation",
+    "MANAGER_BROWSER_CHECK actual-login-with-fixture-api-key",
+    "MANAGER_BROWSER_CHECK actual-create-and-persist-one-send-policy",
+    "MANAGER_BROWSER_CHECK actual-edit-after-reload",
+    "MANAGER_BROWSER_CHECK actual-duplicate",
+    "MANAGER_BROWSER_CHECK actual-delete-and-empty-list",
+    "MANAGER_BROWSER_GATE_OK {\"checks\":[\"actual-login-with-fixture-api-key\",\"actual-create-and-persist-one-send-policy\",\"actual-edit-after-reload\",\"actual-duplicate\",\"actual-delete-and-empty-list\"],\"blockedExternalOrigins\":[\"https://evolution-api.com\"],\"noExternalTraffic\":true}",
+    "STAGING_CHECK actual-manager-browser-to-api-crud",
+    "STAGING_CHECK metrics-forwarded-header-cannot-bypass-peer-allowlist",
+    "STAGING_CHECK actual-api-settings-create",
+    "STAGING_CHECK metrics-valid-peer-and-basic-auth",
+    "STAGING_CHECK actual-api-persistence-restart-edit-duplicate-delete",
+    "STAGING_HTTP_GATE_OK {\"source\":\"fd3650d773e50655260b463c7c5ea8ece651a4ef\",\"managerRevision\":\"cade71c4ec2f3ebdc08a894af029c76f2dba157e\",\"lockSha256\":\"30ecb2ab45f77fbdae60044cdb8f8f7b5d7e04f9762058d3da27ea86fdcead1e\",\"checks\":[\"production-entrypoint-and-migrations\",\"actual-runtime-contracts\",\"actual-manager-built-assets\",\"authorization-and-empty-instance-isolation\",\"actual-manager-browser-to-api-crud\",\"metrics-forwarded-header-cannot-bypass-peer-allowlist\",\"actual-api-settings-create\",\"metrics-valid-peer-and-basic-auth\",\"actual-api-persistence-restart-edit-duplicate-delete\"],\"limitations\":[\"test-only Alpine overlay adds local PostgreSQL/Redis\",\"no connected WhatsApp account\",\"no registry digest\"]}",
+    "STAGING_RUNNER_EXIT=0"
+  ],
+  "limitations": [
+    "No live WhatsApp account",
+    "Test-only Alpine DB/browser overlay",
+    "No registry digest",
+    "Older reviewed Manager source, not PR #8"
+  ],
+  "releaseApproved": false
+}

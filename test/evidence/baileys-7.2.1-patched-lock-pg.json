@@ -1,0 +1,308 @@
+{
+  "deployment": "d40zzkecbrykydfnl8dqfeyh",
+  "source": "8d288b16d2d522f0020a8a8642b69308eb1f6a45",
+  "lockSha256": "afeee58aec8e0c6196b6641a1e3cc1235269e1fa9defd0d632c9960fc6ff6030",
+  "gate": {
+    "sha": "8d288b16d2d522f0020a8a8642b69308eb1f6a45",
+    "results": [
+      {
+        "label": "postgresql-generate",
+        "exit": 0,
+        "signal": null,
+        "ms": 1778
+      },
+      {
+        "label": "postgresql-typecheck",
+        "exit": 0,
+        "signal": null,
+        "ms": 5919
+      },
+      {
+        "label": "postgresql-migration",
+        "exit": 0,
+        "signal": null,
+        "ms": 1439
+      },
+      {
+        "label": "postgresql-fixture-original-key",
+        "exit": 0,
+        "signal": null,
+        "ms": 4853
+      },
+      {
+        "label": "postgresql-fixture-archive",
+        "exit": 0,
+        "signal": null,
+        "ms": 764
+      },
+      {
+        "label": "postgresql-fixture-queue",
+        "exit": 0,
+        "signal": null,
+        "ms": 493
+      },
+      {
+        "label": "postgresql-fixture-safety",
+        "exit": 0,
+        "signal": null,
+        "ms": 515
+      },
+      {
+        "label": "postgresql-build",
+        "exit": 0,
+        "signal": null,
+        "ms": 15064
+      },
+      {
+        "label": "fixture-local-read",
+        "exit": 0,
+        "signal": null,
+        "ms": 372
+      },
+      {
+        "label": "fixture-log-redaction",
+        "exit": 0,
+        "signal": null,
+        "ms": 425
+      },
+      {
+        "label": "fixture-message-archive",
+        "exit": 0,
+        "signal": null,
+        "ms": 316
+      },
+      {
+        "label": "fixture-outbound-safety",
+        "exit": 0,
+        "signal": null,
+        "ms": 332
+      },
+      {
+        "label": "fixture-outbound-queue",
+        "exit": 0,
+        "signal": null,
+        "ms": 324
+      },
+      {
+        "label": "fixture-delete-message",
+        "exit": 0,
+        "signal": null,
+        "ms": 316
+      },
+      {
+        "label": "fixture-settings-templates",
+        "exit": 0,
+        "signal": null,
+        "ms": 330
+      },
+      {
+        "label": "fixture-review-surfaces",
+        "exit": 0,
+        "signal": null,
+        "ms": 325
+      },
+      {
+        "label": "fixture-mistakes-generator",
+        "exit": 0,
+        "signal": null,
+        "ms": 356
+      },
+      {
+        "label": "fixture-pure-features",
+        "exit": 0,
+        "signal": null,
+        "ms": 23629
+      },
+      {
+        "label": "fixture-native",
+        "exit": 0,
+        "signal": null,
+        "ms": 21333
+      },
+      {
+        "label": "fixture-critical-dependencies",
+        "exit": 0,
+        "signal": null,
+        "ms": 185
+      },
+      {
+        "label": "fixture-security-dependency-compatibility",
+        "exit": 0,
+        "signal": null,
+        "ms": 208
+      },
+      {
+        "label": "fixture-media-dependency-compatibility",
+        "exit": 0,
+        "signal": null,
+        "ms": 2088
+      },
+      {
+        "label": "fixture-watch",
+        "exit": 0,
+        "signal": null,
+        "ms": 121
+      },
+      {
+        "label": "fixture-redis-auth",
+        "exit": 0,
+        "signal": null,
+        "ms": 1194
+      },
+      {
+        "label": "audit:archive-docs",
+        "exit": 0,
+        "signal": null,
+        "ms": 295
+      },
+      {
+        "label": "audit:runtime-openapi",
+        "exit": 0,
+        "signal": null,
+        "ms": 854
+      },
+      {
+        "label": "audit:chat-docs",
+        "exit": 0,
+        "signal": null,
+        "ms": 115
+      },
+      {
+        "label": "audit:baileys-docs",
+        "exit": 0,
+        "signal": null,
+        "ms": 270
+      },
+      {
+        "label": "audit:webhook-docs",
+        "exit": 0,
+        "signal": null,
+        "ms": 215
+      },
+      {
+        "label": "lint",
+        "exit": 0,
+        "signal": null,
+        "ms": 8186
+      },
+      {
+        "label": "fixture-mysql-migration-history",
+        "exit": 0,
+        "signal": null,
+        "ms": 270
+      },
+      {
+        "label": "fixture-native-security",
+        "exit": 0,
+        "signal": null,
+        "ms": 483
+      },
+      {
+        "label": "fixture-link-preview-security",
+        "exit": 0,
+        "signal": null,
+        "ms": 280
+      },
+      {
+        "label": "fixture-thumbnail-argv",
+        "exit": 0,
+        "signal": null,
+        "ms": 223
+      }
+    ],
+    "mysqlOnly": false,
+    "postgresOnly": true,
+    "loopback": true,
+    "excluded": [
+      "live WhatsApp account",
+      "live-read API audit",
+      "production image"
+    ],
+    "releaseApproved": false
+  },
+  "upgrade": {
+    "baseline": "ddc6e9c65d429bf53adffff6866916cabc06925d",
+    "candidate": "8d288b16d2d522f0020a8a8642b69308eb1f6a45",
+    "baselineMigrations": 69,
+    "candidateMigrations": 71,
+    "historyPreserved": true,
+    "sentinelPreserved": true,
+    "providerFixturePassed": true,
+    "repeatDeployUnchanged": true,
+    "baselineBackupRestoreVerified": true,
+    "scope": "Synthetic fixture cluster only; no live auth or production data"
+  },
+  "audit": {
+    "counts": {
+      "info": 0,
+      "low": 0,
+      "moderate": 9,
+      "high": 0,
+      "critical": 0,
+      "total": 9
+    },
+    "roots": [
+      {
+        "name": "css-what",
+        "severity": "moderate",
+        "via": [
+          {
+            "source": 1252497,
+            "title": "css-what accepts and re-emits raw CSS structural delimiters in selectors (scope-escape / CSS injection in consumers)",
+            "url": "https://github.com/advisories/GHSA-4x64-245j-54h4",
+            "range": ">=3.0.0 <8.1.0"
+          },
+          {
+            "source": 1252498,
+            "title": "css-what: Deeply nested selectors overflow the parser call stack",
+            "url": "https://github.com/advisories/GHSA-2xp8-p559-r942",
+            "range": ">=2.0.0 <8.1.0"
+          },
+          {
+            "source": 1252499,
+            "title": "css-what: Serializing deeply nested selector ASTs exhausts the call stack",
+            "url": "https://github.com/advisories/GHSA-9j36-46c5-8qff",
+            "range": ">=3.0.0 <8.1.0"
+          }
+        ],
+        "fixAvailable": false
+      },
+      {
+        "name": "stream-json",
+        "severity": "moderate",
+        "via": [
+          {
+            "source": 1164823,
+            "title": "stream-json: pick/ignore/filter/replace filters are O(depth²) on nested input — small crafted JSON blocks the event loop for seconds→minutes (DoS)",
+            "url": "https://github.com/advisories/GHSA-528h-pc64-c93x",
+            "range": "<=3.4.0"
+          },
+          {
+            "source": 1241262,
+            "title": "stream-json: JSONC parser and verifier re-scan the whole accumulated comment on every input chunk",
+            "url": "https://github.com/advisories/GHSA-hqr4-qq8f-hg3x",
+            "range": "<=3.5.0"
+          },
+          {
+            "source": 1241263,
+            "title": "stream-json has a prototype pollution issue: Assembler writes this.current[this.key] on plain objects",
+            "url": "https://github.com/advisories/GHSA-mjw6-4jj6-33hc",
+            "range": "<3.6.0"
+          }
+        ],
+        "fixAvailable": {
+          "name": "minio",
+          "version": "7.1.3",
+          "isSemVerMajor": true
+        }
+      }
+    ]
+  },
+  "markers": [
+    "SOURCE=8d288b16d2d522f0020a8a8642b69308eb1f6a45",
+    "PG_GATE_EXIT=0",
+    "PG_UPGRADE_EXIT=0",
+    "AUDIT_EXIT=1",
+    "PG_GATE_END"
+  ]
+}

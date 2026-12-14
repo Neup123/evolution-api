@@ -1,0 +1,258 @@
+{
+  "service": "f2fwofsivszankhy4r9vherj",
+  "testedCommit": "69ee932db336a00d955e115890da6b09a2410ad5",
+  "result": {
+    "sha": "69ee932db336a00d955e115890da6b09a2410ad5",
+    "results": [
+      {
+        "label": "mysql-generate",
+        "exit": 0,
+        "signal": null,
+        "ms": 1729
+      },
+      {
+        "label": "mysql-typecheck",
+        "exit": 2,
+        "signal": null,
+        "ms": 7776
+      },
+      {
+        "label": "mysql-migration",
+        "exit": 1,
+        "signal": null,
+        "ms": 3191
+      },
+      {
+        "label": "postgresql-generate",
+        "exit": 0,
+        "signal": null,
+        "ms": 1571
+      },
+      {
+        "label": "postgresql-typecheck",
+        "exit": 0,
+        "signal": null,
+        "ms": 6294
+      },
+      {
+        "label": "postgresql-migration",
+        "exit": 0,
+        "signal": null,
+        "ms": 1655
+      },
+      {
+        "label": "postgresql-fixture-original-key",
+        "exit": 0,
+        "signal": null,
+        "ms": 959
+      },
+      {
+        "label": "postgresql-fixture-archive",
+        "exit": 0,
+        "signal": null,
+        "ms": 861
+      },
+      {
+        "label": "postgresql-fixture-queue",
+        "exit": 0,
+        "signal": null,
+        "ms": 560
+      },
+      {
+        "label": "postgresql-fixture-safety",
+        "exit": 0,
+        "signal": null,
+        "ms": 591
+      },
+      {
+        "label": "postgresql-build",
+        "exit": 0,
+        "signal": null,
+        "ms": 11516
+      },
+      {
+        "label": "fixture-local-read",
+        "exit": 0,
+        "signal": null,
+        "ms": 581
+      },
+      {
+        "label": "fixture-log-redaction",
+        "exit": 0,
+        "signal": null,
+        "ms": 440
+      },
+      {
+        "label": "fixture-message-archive",
+        "exit": 0,
+        "signal": null,
+        "ms": 345
+      },
+      {
+        "label": "fixture-outbound-safety",
+        "exit": 0,
+        "signal": null,
+        "ms": 377
+      },
+      {
+        "label": "fixture-outbound-queue",
+        "exit": 0,
+        "signal": null,
+        "ms": 419
+      },
+      {
+        "label": "fixture-delete-message",
+        "exit": 0,
+        "signal": null,
+        "ms": 369
+      },
+      {
+        "label": "fixture-settings-templates",
+        "exit": 0,
+        "signal": null,
+        "ms": 351
+      },
+      {
+        "label": "fixture-review-surfaces",
+        "exit": 0,
+        "signal": null,
+        "ms": 455
+      },
+      {
+        "label": "fixture-mistakes-generator",
+        "exit": 0,
+        "signal": null,
+        "ms": 398
+      },
+      {
+        "label": "fixture-pure-features",
+        "exit": 0,
+        "signal": null,
+        "ms": 1294
+      },
+      {
+        "label": "fixture-native",
+        "exit": 0,
+        "signal": null,
+        "ms": 4386
+      },
+      {
+        "label": "fixture-critical-dependencies",
+        "exit": 0,
+        "signal": null,
+        "ms": 315
+      },
+      {
+        "label": "fixture-watch",
+        "exit": 0,
+        "signal": null,
+        "ms": 135
+      },
+      {
+        "label": "fixture-redis-auth",
+        "exit": 1,
+        "signal": null,
+        "ms": 2712
+      },
+      {
+        "label": "audit:archive-docs",
+        "exit": 0,
+        "signal": null,
+        "ms": 360
+      },
+      {
+        "label": "audit:runtime-openapi",
+        "exit": 0,
+        "signal": null,
+        "ms": 999
+      },
+      {
+        "label": "audit:chat-docs",
+        "exit": 0,
+        "signal": null,
+        "ms": 142
+      },
+      {
+        "label": "audit:baileys-docs",
+        "exit": 0,
+        "signal": null,
+        "ms": 362
+      },
+      {
+        "label": "audit:webhook-docs",
+        "exit": 0,
+        "signal": null,
+        "ms": 225
+      },
+      {
+        "label": "audit:live-reads",
+        "exit": 1,
+        "signal": null,
+        "ms": 100
+      },
+      {
+        "label": "lint",
+        "exit": 1,
+        "signal": null,
+        "ms": 11326
+      }
+    ],
+    "releaseApproved": false
+  },
+  "failures": [
+    {
+      "label": "mysql-typecheck",
+      "output": "src/api/services/channel.service.ts(671,11): error TS2322: Type '{ key: { path: string[]; equals: string; }; } | {}' is not assignable to type 'MessageWhereInput'.\n  Types of property 'key' are incompatible.\n    Type '{ path: string[]; equals: string; }' is not assignable to type 'JsonFilter<\"Message\">'.\n      Types of property 'path' are incompatible.\n        Type 'string[]' is not assignable to type 'string'.\nsrc/api/services/channel.service.ts(672,11): error TS2322: Type '{ key: { path: string[]; equals: boolean; }; } | {}' is not assignable to type 'MessageWhereInput'.\n  Types of property 'key' are incompatible.\n    Type '{ path: string[]; equals: boolean; }' is not assignable to type 'JsonFilter<\"Message\">'.\n      Types of property 'path' are incompatible.\n        Type 'string[]' is not assignable to type 'string'.\nsrc/api/services/channel.service.ts(673,11): error TS2322: Type '{ key: { path: string[]; equals: string; }; } | {}' is not assignable to type 'MessageWhereInput'.\n  Types of property 'key' are incompatible.\n    Type '{ path: string[]; equals: string; }' is not assignable to type 'JsonFilter<\"Message\">'.\n      Types of property 'path' are incompatible.\n        Type 'string[]' is not assignable to type 'string'.\nsrc/api/services/channel.service.ts(674,11): error TS2322: Type '{ OR: ({ key: { path: string[]; equals: string; }; } | { remoteJid: string; } | { remoteJidAlt: string; })[]; }' is not assignable to type 'MessageWhereInput'.\n  Types of property 'OR' are incompatible.\n    Type '({ key: { path: string[]; equals: string; }; } | { remoteJid: string; } | { remoteJidAlt: string; })[]' is not assignable to type 'MessageWhereInput[]'.\n      Type '{ key: { path: string[]; equals: string; }; } | { remoteJid: string; } | { remoteJidAlt: string; }' is not assignable to type 'MessageWhereInput'.\n        Types of property 'key' are incompatible.\n          Type '{ path: string[]; equals: string; }' is not assignable to type 'JsonFilter<\"Message\">'.\n            Types of property 'path' are incompatible.\n              Type 'string[]' is not assignable to type 'string'.\nsrc/api/services/channel.service.ts(718,11): error TS2322: Type '{ key: { path: string[]; equals: string; }; } | {}' is not assignable to type 'MessageWhereInput'.\n  Types of property 'key' are incompatible.\n    Type '{ path: string[]; equals: string; }' is not assignable to type 'JsonFilter<\"Message\">'.\n      Types of property 'path' are incompatible.\n        Type 'string[]' is not assignable to type 'string'.\nsrc/api/services/channel.service.ts(719,11): error TS2322: Type '{ key: { path: string[]; equals: boolean; }; } | {}' is not assignable to type 'MessageWhereInput'.\n  Types of property 'key' are incompatible.\n    Type '{ path: string[]; equals: boolean; }' is not assignable to type 'JsonFilter<\"Message\">'.\n      Types of property 'path' are incompatible.\n        Type 'string[]' is not assignable to type 'string'.\nsrc/api/services/channel.service.ts(720,11): error TS2322: Type '{ key: { path: string[]; equals: string; }; } | {}' is not assignable to type 'MessageWhereInput'.\n  Types of property 'key' are incompatible.\n    Type '{ path: string[]; equals: string; }' is not assignable to type 'JsonFilter<\"Message\">'.\n      Types of property 'path' are incompatible.\n        Type 'string[]' is not assignable to type 'string'.\nsrc/api/services/channel.service.ts(721,11): error TS2322: Type '{ OR: ({ key: { path: string[]; equals: string; }; } | { remoteJid: string; } | { remoteJidAlt: string; })[]; }' is not assignable to type 'MessageWhereInput'.\n  Types of property 'OR' are incompatible.\n    Type '({ key: { path: string[]; equals: string; }; } | { remoteJid: string; } | { remoteJidAlt: string; })[]' is not assignable to type 'MessageWhereInput[]'.\n      Type '{ key: { path: string[]; equals: string; }; } | { remoteJid: string; } | { remoteJidAlt: string; }' is not assignable to type 'MessageWhereInput'.\n        Types of property 'key' are incompatible.\n          Type '{ path: string[]; equals: string; }' is not assignable to type 'JsonFilter<\"Message\">'.\n            Types of property 'path' are incompatible.\n              Type 'string[]' is not assignable to type 'string'.\n"
+    },
+    {
+      "label": "mysql-migration",
+      "output": "\n> evolution-api@5.5.2 db:deploy\n> node runWithProvider.js \"rm -rf ./prisma/migrations && cp -r ./prisma/DATABASE_PROVIDER-migrations ./prisma/migrations && npx prisma migrate deploy --schema ./prisma/DATABASE_PROVIDER-schema.prisma\"\n\nPrisma schema loaded from prisma/mysql-schema.prisma\nDatasource \"db\": MySQL database \"evolution_test\" at \"mysql-test:3306\"\n\n31 migrations found in prisma/migrations\n\nApplying migration `20240809105427_init`\nApplying migration `20240813153900_add_unique_index_for_remoted_jid_and_instance_in_contacts`\nApplying migration `20240814173138_add_ignore_jids_chatwoot`\nApplying migration `20240814214314_integrations_unification`\nApplying migration `20240821203259_add_postgres_migrations`\nApplying migration `20240824162012_add_type_on_integration_sessions`\nApplying migration `20240825131301_change_to_evolution_bot`\nApplying migration `20241001172800_add_message_status`\nApplying migration `20241108101333_fix_message_status_as_string`\nApplying migration `20250214181954_add_wavoip_token_column`\nApplying migration `20250225180031_add_nats_integration`\nApplying migration `20250510035200_add_wavoip_token_to_settings_table`\nApplying migration `20250514232744_add_n8n_table`\nApplying migration `20250515211815_add_evoai_table`\nApplying migration `20250516012152_remove_unique_atribute_for_file_name_in_media`\nApplying migration `20250612155048_add_coluns_trypebot_tables`\nApplying migration `20250613143000_add_lid_column_to_is_onwhatsapp`\nApplying migration `20250918183910_add_kafka_integration`\nApplying migration `20260906030000_add_webhook_endpoints`\nApplying migration `20260907010000_add_webhook_endpoint_name`\nApplying migration `20260909010000_add_local_read_through`\nApplying migration `20260910010000_instance_local_read_ttl`\nApplying migration `20260914010000_outbound_automation_safety`\nApplying migration `20260914020000_recipient_engagement`\nError: P3018\n\nA migration failed to apply. New migrations cannot be applied before the error is recovered from. Read more about how to resolve migration issues in a production database: https://pris.ly/d/migrate-resolve\n\nMigration name: 20260914020000_recipient_engagement\n\nDatabase error code: 1055\n\nDatabase error:\nExpression #1 of SELECT list is not in GROUP BY clause and contains nonaggregated column 'evolution_test.Message.key' which is not functionally dependent on columns in GROUP BY clause; this is incompatible with sql_mode=only_full_group_by\n\nPlease check the query number 3 from the migration file.\n\n\nError executing command: rm -rf ./prisma/migrations && cp -r ./prisma/mysql-migrations ./prisma/migrations && npx prisma migrate deploy --schema ./prisma/mysql-schema.prisma\n"
+    },
+    {
+      "label": "fixture-redis-auth",
+      "output": "REDIS_AUTH_FIXTURE_FAILED Error Disposable loopback Redis fixture only\n"
+    },
+    {
+      "label": "audit:live-reads",
+      "output": "\n> evolution-api@5.5.2 audit:live-reads\n> node scripts/audit-live-read-methods.mjs\n\nfile:///tmp/evolution/scripts/audit-live-read-methods.mjs:7\n  throw new Error('Set EVOLUTION_API_URL, EVOLUTION_API_KEY, and EVOLUTION_INSTANCE');\n        ^\n\nError: Set EVOLUTION_API_URL, EVOLUTION_API_KEY, and EVOLUTION_INSTANCE\n    at file:///tmp/evolution/scripts/audit-live-read-methods.mjs:7:9\n    at ModuleJob.run (node:internal/modules/esm/module_job:561:25)\n    at async node:internal/modules/esm/loader:647:26\n    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:101:5)\n\nNode.js v24.24.0\n"
+    },
+    {
+      "label": "lint",
+      "output": "\n> evolution-api@5.5.2 lint:check\n> eslint --ext .ts src\n\n\n/tmp/evolution/src/api/integrations/chatbot/chatwoot/services/chatwoot.service.ts\n  2658:41  error  Replace `⏎··········!importedIds.has(key.id)·&&⏎·········` with `·!importedIds.has(key.id)·&&`  prettier/prettier\n\n✖ 1 problem (1 error, 0 warnings)\n  1 error and 0 warnings potentially fixable with the `--fix` option.\n\n"
+    }
+  ],
+  "passes": [
+    {
+      "label": "postgresql-migration",
+      "output": "sql\n  └─ 20250612155048_add_coluns_trypebot_tables/\n    └─ migration.sql\n  └─ 20250613143000_add_lid_column_to_is_onwhatsapp/\n    └─ migration.sql\n  └─ 20250918182355_add_kafka_integration/\n    └─ migration.sql\n  └─ 20251122003044_add_chat_instance_remotejid_unique/\n    └─ migration.sql\n  └─ 20260906030000_add_webhook_endpoints/\n    └─ migration.sql\n  └─ 20260907010000_add_webhook_endpoint_name/\n    └─ migration.sql\n  └─ 20260909010000_add_local_read_through/\n    └─ migration.sql\n  └─ 20260909020000_add_whatsapp_archive/\n    └─ migration.sql\n  └─ 20260910010000_instance_local_read_ttl/\n    └─ migration.sql\n  └─ 20260914010000_outbound_automation_safety/\n    └─ migration.sql\n  └─ 20260914020000_recipient_engagement/\n    └─ migration.sql\n  └─ 20260916010000_message_archive_integrity/\n    └─ migration.sql\n  └─ 20260916020000_fuzzy_duplicate_similarity/\n    └─ migration.sql\n  └─ 20260920010000_settings_template_hierarchy/\n    └─ migration.sql\n  └─ 20260922010000_mistakes_generator/\n    └─ migration.sql\n  └─ 20260923010000_outbound_message_queue/\n    └─ migration.sql\n  └─ 20261211010000_direct_receipt_played_at/\n    └─ migration.sql\n      \nAll migrations have been successfully applied.\n"
+    },
+    {
+      "label": "postgresql-fixture-original-key",
+      "output": "provider-parity: original JSON key type/case, tenant isolation, labels and chat uniqueness passed\n"
+    },
+    {
+      "label": "postgresql-fixture-archive",
+      "output": "\n> evolution-api@5.5.2 test:archive\n> tsx ./test/archive.test.ts\n\nArchive capture, encryption, policy, purge, tamper detection, and integrity tests passed.\n"
+    },
+    {
+      "label": "fixture-message-archive",
+      "output": "\n> evolution-api@5.5.2 test:message-archive\n> tsx ./test/message-archive.test.ts\n\nmessage archive tests passed\n"
+    },
+    {
+      "label": "fixture-pure-features",
+      "output": "ock one another (0.428998ms)\n✔ disabled by default and RC14 cannot enable native lifecycle (2.87499ms)\n✔ reuse only registered closed native socket of the active generation (0.57166ms)\n✔ single native reconnect policy handles transient, terminal and restart grace cases (0.452413ms)\n✔ simultaneous initial construction shares one promise and failures release it (0.775623ms)\n✔ channel mutation requires original confirmed same-instance key (1.666791ms)\n✔ reject invalid combinations (0.48681ms)\n✔ disabled adapter cannot attach (1.858803ms)\n✔ only explicit answer and instance-local call; destroy manager (3.101854ms)\n✔ cold start, offline fallback, persisted restart and server rollback (60.355122ms)\n✔ concurrent calls serialize and use a single fresh fetch (25.080837ms)\n✔ malformed cache and unsupported protocol are not accepted (9.226409ms)\n✔ fetch timeout and retry budget are enforced even if fetch ignores abort (13.511372ms)\n✔ write failure is observable and never prevents version resolution (5.595035ms)\n✔ failed upstream fallback is not mistaken for a verified live fetch (1.758419ms)\nℹ tests 53\nℹ suites 0\nℹ pass 53\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 1159.968009\n"
+    },
+    {
+      "label": "fixture-native",
+      "output": "ture and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n(node:1999) DeprecationWarning: mock.module(): options.namedExports is deprecated. Use options.exports instead.\n✔ installed native offline pagination 0 stanzas (609.651784ms)\n✔ installed native offline pagination 100 stanzas (605.480669ms)\n✔ installed native offline pagination 101 stanzas (804.036627ms)\n✔ installed native offline pagination 250 stanzas (1007.321347ms)\n✔ installed socket retries failed offline request and stops on close (807.271734ms)\n✔ installed query rejects duplicate and timeout instead of ambiguous undefined (201.656444ms)\n✔ installed manual socket lifecycle closes/reopens and terminal destroy rejects reuse (22.445098ms)\n✔ stable patch only adds the missing guard and is idempotent (0.640984ms)\n✔ missing native fixes or unexpected artifact fail closed (0.3605ms)\nStable Baileys native status and pairing guards verified\nStable Baileys native status and pairing guards verified\n✔ installed 7.2.0 artifact is compatible and install guard is idempotent (7.647997ms)\nℹ tests 10\nℹ suites 0\nℹ pass 10\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 4356.726803\n"
+    }
+  ],
+  "terminal": [
+    "NPM_CI_PASS",
+    "TEST_SOURCE {\"sha\":\"69ee932db336a00d955e115890da6b09a2410ad5\",\"node\":\"v24.24.0\",\"baileys\":\"7.2.0\"}",
+    "PARITY_RUN_EXIT=1"
+  ],
+  "limitations": [
+    "No real WhatsApp account or production data. MySQL client generation passes but pre-existing query and migration defects remain. Redis guard and live-read environment are not satisfied."
+  ]
+}

@@ -1,0 +1,408 @@
+{
+  "testedCommit": "33887b95abb28ad75dab6d3bc8cec02ffd3ea758",
+  "deployment": "x6xlx1h2qsphugussfwl3mxf",
+  "steps": [
+    {
+      "label": "resolve-critical-overrides",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "npm-ci",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "critical-regression",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "format",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "lint-check",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "prisma-generate",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "typecheck",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "native-fixtures",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "pure-fixtures",
+      "exit": 0,
+      "signal": null
+    },
+    {
+      "label": "contract",
+      "exit": 0,
+      "signal": null
+    }
+  ],
+  "audit": {
+    "summary": {
+      "info": 0,
+      "low": 0,
+      "moderate": 26,
+      "high": 59,
+      "critical": 0,
+      "total": 85
+    },
+    "critical": [],
+    "high": [
+      {
+        "name": "@figuro/chatwoot-sdk",
+        "range": "*",
+        "fix": false
+      },
+      {
+        "name": "@jimp/core",
+        "range": "1.0.2--canary.4e85de0.0 - 1.6.1",
+        "fix": true
+      },
+      {
+        "name": "@jimp/diff",
+        "range": "<=1.6.1",
+        "fix": true
+      },
+      {
+        "name": "@jimp/js-bmp",
+        "range": "<=1.6.1",
+        "fix": true
+      },
+      {
+        "name": "@jimp/js-gif",
+        "range": "<=1.6.1",
+        "fix": true
+      },
+      {
+        "name": "@jimp/js-jpeg",
+        "range": "<=1.6.1",
+        "fix": true
+      },
+      {
+        "name": "@jimp/js-png",
+        "range": "<=1.6.1",
+        "fix": true
+      },
+      {
+        "name": "@jimp/js-tiff",
+        "range": "<=1.6.1",
+        "fix": true
+      },
+      {
+        "name": "@jimp/plugin-blit",
+        "range": "1.0.2--canary.4e85de0.0 - 1.6.1",
+        "fix": true
+      },
+      {
+        "name": "@jimp/plugin-blur",
+        "range": "1.1.2 - 1.6.1",
+        "fix": true
+      },
+      {
+        "name": "@jimp/plugin-circle",
+        "range": "1.0.2--canary.4e85de0.0 - 1.6.1",
+        "fix": true
+      },
+      {
+        "name": "@jimp/plugin-color",
+        "range": "1.0.2--canary.4e85de0.0 - 1.6.1",
+        "fix": true
+      },
+      {
+        "name": "@jimp/plugin-contain",
+        "range": "1.0.2--canary.4e85de0.0 - 1.6.1",
+        "fix": true
+      },
+      {
+        "name": "@jimp/plugin-cover",
+        "range": "1.0.2--canary.4e85de0.0 - 1.6.1",
+        "fix": true
+      },
+      {
+        "name": "@jimp/plugin-crop",
+        "range": "1.0.2--canary.4e85de0.0 - 1.6.1",
+        "fix": true
+      },
+      {
+        "name": "@jimp/plugin-displace",
+        "range": "1.0.2--canary.4e85de0.0 - 1.6.1",
+        "fix": true
+      },
+      {
+        "name": "@jimp/plugin-dither",
+        "range": "1.0.2--canary.4e85de0.0 - 1.6.1",
+        "fix": true
+      },
+      {
+        "name": "@jimp/plugin-fisheye",
+        "range": "1.0.2--canary.4e85de0.0 - 1.6.1",
+        "fix": true
+      },
+      {
+        "name": "@jimp/plugin-flip",
+        "range": "1.0.2--canary.4e85de0.0 - 1.6.1",
+        "fix": true
+      },
+      {
+        "name": "@jimp/plugin-hash",
+        "range": "<=1.6.1",
+        "fix": true
+      },
+      {
+        "name": "@jimp/plugin-mask",
+        "range": "1.0.2--canary.4e85de0.0 - 1.6.1",
+        "fix": true
+      },
+      {
+        "name": "@jimp/plugin-print",
+        "range": "1.0.2--canary.4e85de0.0 - 1.6.1",
+        "fix": true
+      },
+      {
+        "name": "@jimp/plugin-quantize",
+        "range": "<=1.6.1",
+        "fix": true
+      },
+      {
+        "name": "@jimp/plugin-resize",
+        "range": "1.0.2--canary.4e85de0.0 - 1.6.1",
+        "fix": true
+      },
+      {
+        "name": "@jimp/plugin-rotate",
+        "range": "<=0.3.6-alpha.6 || 1.0.2--canary.4e85de0.0 - 1.6.1",
+        "fix": true
+      },
+      {
+        "name": "@jimp/plugin-threshold",
+        "range": "1.0.2--canary.4e85de0.0 - 1.6.1",
+        "fix": true
+      },
+      {
+        "name": "@jimp/types",
+        "range": "1.0.1--canary.1285.8595111491.0 - 1.6.1",
+        "fix": true
+      },
+      {
+        "name": "@jimp/utils",
+        "range": "1.0.1--canary.1285.8595111491.0 - 1.6.1",
+        "fix": true
+      },
+      {
+        "name": "@prisma/config",
+        "range": "6.13.0-dev.1 - 7.10.0 || 7.11.0-dev.1 - 8.1.0-dev.4",
+        "fix": true
+      },
+      {
+        "name": "axios",
+        "range": "<=0.33.0 || 1.0.0 - 1.19.0",
+        "fix": false
+      },
+      {
+        "name": "body-parser",
+        "range": "<=1.20.8 || 2.0.0-beta.1 - 2.0.2",
+        "fix": true
+      },
+      {
+        "name": "brace-expansion",
+        "range": "2.0.0 - 2.1.6",
+        "fix": true
+      },
+      {
+        "name": "compression",
+        "range": "<1.8.2",
+        "fix": true
+      },
+      {
+        "name": "decode-uri-component",
+        "range": "<=0.5.0",
+        "fix": true
+      },
+      {
+        "name": "deepmerge-ts",
+        "range": "<8.0.0",
+        "fix": true
+      },
+      {
+        "name": "defu",
+        "range": "<=6.1.4",
+        "fix": true
+      },
+      {
+        "name": "effect",
+        "range": "<=3.22.0",
+        "fix": true
+      },
+      {
+        "name": "engine.io",
+        "range": "<=6.6.12",
+        "fix": true
+      },
+      {
+        "name": "express",
+        "range": "4.0.0-rc1 - 4.22.2 || 5.0.0-alpha.1 - 5.0.1",
+        "fix": true
+      },
+      {
+        "name": "form-data",
+        "range": "4.0.0 - 4.0.5",
+        "fix": true
+      },
+      {
+        "name": "ip-address",
+        "range": "<=10.7.3",
+        "fix": true
+      },
+      {
+        "name": "jimp",
+        "range": "1.0.2--canary.4e85de0.0 - 1.6.1",
+        "fix": true
+      },
+      {
+        "name": "jws",
+        "range": "<3.2.3",
+        "fix": true
+      },
+      {
+        "name": "link-preview-js",
+        "range": "*",
+        "fix": {
+          "name": "link-preview-js",
+          "version": "6.0.1",
+          "isSemVerMajor": true
+        }
+      },
+      {
+        "name": "lodash",
+        "range": "4.0.0 - 4.17.23",
+        "fix": true
+      },
+      {
+        "name": "minimatch",
+        "range": "7.0.0 - 11.0.7",
+        "fix": true
+      },
+      {
+        "name": "minio",
+        "range": ">=7.0.17",
+        "fix": true
+      },
+      {
+        "name": "multer",
+        "range": "<=2.4.0",
+        "fix": true
+      },
+      {
+        "name": "openai",
+        "range": "4.55.0 - 5.23.2",
+        "fix": {
+          "name": "openai",
+          "version": "7.72.0",
+          "isSemVerMajor": true
+        }
+      },
+      {
+        "name": "path-to-regexp",
+        "range": "<0.1.13",
+        "fix": true
+      },
+      {
+        "name": "picomatch",
+        "range": "4.0.0 - 4.0.3",
+        "fix": true
+      },
+      {
+        "name": "prisma",
+        "range": "6.13.0-dev.1 - 7.10.0 || 7.11.0-dev.1 - 8.1.0-dev.4",
+        "fix": true
+      },
+      {
+        "name": "query-string",
+        "range": "5.0.0 - 9.4.1",
+        "fix": true
+      },
+      {
+        "name": "rollup",
+        "range": "4.0.0 - 4.58.0",
+        "fix": true
+      },
+      {
+        "name": "sharp",
+        "range": "<=0.35.5-rc.1",
+        "fix": {
+          "name": "sharp",
+          "version": "0.35.6",
+          "isSemVerMajor": true
+        }
+      },
+      {
+        "name": "socket.io-parser",
+        "range": "4.0.0 - 4.2.6",
+        "fix": true
+      },
+      {
+        "name": "undici",
+        "range": "7.0.0 - 7.30.0",
+        "fix": true
+      },
+      {
+        "name": "ws",
+        "range": "8.0.0 - 8.22.2",
+        "fix": true
+      },
+      {
+        "name": "zod",
+        "range": "<4.6.6",
+        "fix": {
+          "name": "openai",
+          "version": "7.72.0",
+          "isSemVerMajor": true
+        }
+      }
+    ]
+  },
+  "artifacts": [
+    {
+      "path": "docs/asyncapi.yaml",
+      "kind": "patch",
+      "hash": "726a4e1a91b74ff7bd7949541e349f18f5ed6051",
+      "total": 1
+    },
+    {
+      "path": "docs/openapi.yaml",
+      "kind": "patch",
+      "hash": "fe54e1e0971d6836fa9c63a4b99afee0ca15b80f",
+      "total": 2
+    },
+    {
+      "path": "src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts",
+      "kind": "patch",
+      "hash": "47f119cd9c008a032c423374d9edf84ec928d1b9",
+      "total": 2
+    },
+    {
+      "path": "src/utils/native-socket-lifecycle.ts",
+      "kind": "patch",
+      "hash": "c8e390bb3d70088148c4c564686fdb45addd932f",
+      "total": 1
+    }
+  ],
+  "terminal": "PREPARE_EXIT=0",
+  "scope": "Latest native lifecycle policy and construction fixtures; lint/typecheck, native and pure fixtures, repeated contract generation and audits. No complete service-level or live reconnect verification."
+}

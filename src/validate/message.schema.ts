@@ -1,3 +1,4 @@
+import { GIF_ATTRIBUTIONS } from '@utils/media-gif-options';
 import { JSONSchema7, JSONSchema7Definition } from 'json-schema';
 import { v4 } from 'uuid';
 
@@ -101,17 +102,57 @@ export const textMessageSchema: JSONSchema7 = {
   required: ['number', 'text'],
 };
 
+const linkedMessageIdSchema: JSONSchema7 = { type: 'string', minLength: 1, maxLength: 100, pattern: '^\\S+$' };
+const linkedParentKeySchema: JSONSchema7 = {
+  type: 'object',
+  properties: {
+    id: { type: 'string', minLength: 1, maxLength: 100 },
+    remoteJid: { type: 'string', minLength: 1 },
+    fromMe: { type: 'boolean', enum: [true] },
+    participant: { type: 'string' },
+  },
+  required: ['id', 'remoteJid', 'fromMe'],
+};
+
 export const mediaMessageSchema: JSONSchema7 = {
   $id: v4(),
   type: 'object',
   properties: {
     number: { ...numberDefinition },
     settingsTemplateId: { type: 'string', minLength: 1 },
+    messageId: linkedMessageIdSchema,
+    association: {
+      type: 'object',
+      properties: {
+        type: { type: 'string', enum: ['MEDIA_ALBUM', 'MEDIA_POLL', 'HD_IMAGE_DUAL_UPLOAD', 'HD_VIDEO_DUAL_UPLOAD'] },
+        parent: linkedParentKeySchema,
+      },
+      required: ['type', 'parent'],
+    },
+    albumParentKey: linkedParentKeySchema,
+    album: {
+      type: 'object',
+      properties: {
+        expectedImageCount: { type: 'integer', minimum: 0, maximum: 10 },
+        expectedVideoCount: { type: 'integer', minimum: 0, maximum: 10 },
+      },
+    },
     mediatype: { type: 'string', enum: ['image', 'document', 'video', 'audio'] },
     mimetype: { type: 'string' },
     media: { type: 'string' },
     fileName: { type: 'string' },
     caption: { type: 'string' },
+    gifPlayback: {
+      description: 'Video only. Set true for looping GIF playback of a compatible video.',
+      oneOf: [{ type: 'boolean' }, { type: 'string', enum: ['true', 'false'] }],
+    },
+    gifAttribution: {
+      description: 'Video only. WhatsApp GIF attribution: 0 (none), 1 (GIPHY), 2 (TENOR).',
+      oneOf: [
+        { type: 'integer', enum: [...GIF_ATTRIBUTIONS] },
+        { type: 'string', enum: GIF_ATTRIBUTIONS.map(String) },
+      ],
+    },
     delay: {
       type: 'integer',
       description: 'Enter a value in milliseconds',
@@ -129,7 +170,8 @@ export const mediaMessageSchema: JSONSchema7 = {
       },
     },
   },
-  required: ['number', 'mediatype'],
+  required: ['number'],
+  anyOf: [{ required: ['mediatype'] }, { required: ['album', 'messageId'] }],
 };
 
 export const ptvMessageSchema: JSONSchema7 = {
@@ -330,6 +372,14 @@ export const pollMessageSchema: JSONSchema7 = {
     number: { ...numberDefinition },
     settingsTemplateId: { type: 'string', minLength: 1 },
     name: { type: 'string' },
+    messageId: linkedMessageIdSchema,
+    contentType: { type: 'string', enum: ['TEXT', 'IMAGE'] },
+    optionImageHashes: {
+      type: 'array',
+      minItems: 2,
+      maxItems: 10,
+      items: { type: 'string', pattern: '^[A-Za-z0-9+/]{43}=$' },
+    },
     selectableCount: { type: 'integer', minimum: 0, maximum: 10 },
     values: {
       type: 'array',

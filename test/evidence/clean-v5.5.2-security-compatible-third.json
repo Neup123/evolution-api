@@ -1,0 +1,240 @@
+{
+  "source": "821574fe30580bb944ec5f54fec1524bfcf10ac2",
+  "app": "bjubfwtonym2bv76zl9hxwz4",
+  "command": "npm update socket.io socket.io-client engine.io socket.io-parser ws jws lodash brace-expansion ip-address minimatch picomatch rollup --package-lock-only --ignore-scripts --no-audit --no-fund",
+  "markers": [
+    "REVIEW_EXIT=0",
+    "UPDATE_EXIT=0",
+    "AUDIT_METADATA {\"info\":0,\"low\":0,\"moderate\":25,\"high\":13,\"critical\":0,\"total\":38}",
+    "CI_EXIT=0",
+    "GENERATE_EXIT=0",
+    "TYPECHECK_EXIT=0",
+    "UPDATED_REVIEW_EXIT=0",
+    "RUNNER_DONE"
+  ],
+  "lockSha256": "566924a8d0c563920c7c10d2407062b21fde1319b91d7d33513e0e906f08df31",
+  "delta": [
+    {
+      "key": "node_modules/@eslint/eslintrc/node_modules/brace-expansion",
+      "version": "1.1.22"
+    },
+    {
+      "key": "node_modules/@eslint/eslintrc/node_modules/minimatch",
+      "version": "3.1.5"
+    },
+    {
+      "key": "node_modules/@humanwhocodes/config-array/node_modules/brace-expansion",
+      "version": "1.1.22"
+    },
+    {
+      "key": "node_modules/@humanwhocodes/config-array/node_modules/minimatch",
+      "version": "3.1.5"
+    },
+    {
+      "key": "node_modules/@rollup/rollup-android-arm-eabi",
+      "version": "4.70.2"
+    },
+    {
+      "key": "node_modules/@rollup/rollup-android-arm64",
+      "version": "4.70.2"
+    },
+    {
+      "key": "node_modules/@rollup/rollup-darwin-arm64",
+      "version": "4.70.2"
+    },
+    {
+      "key": "node_modules/@rollup/rollup-darwin-x64",
+      "version": "4.70.2"
+    },
+    {
+      "key": "node_modules/@rollup/rollup-freebsd-arm64",
+      "version": "4.70.2"
+    },
+    {
+      "key": "node_modules/@rollup/rollup-freebsd-x64",
+      "version": "4.70.2"
+    },
+    {
+      "key": "node_modules/@rollup/rollup-linux-arm-gnueabihf",
+      "version": "4.70.2"
+    },
+    {
+      "key": "node_modules/@rollup/rollup-linux-arm-musleabihf",
+      "version": "4.70.2"
+    },
+    {
+      "key": "node_modules/@rollup/rollup-linux-arm64-gnu",
+      "version": "4.70.2"
+    },
+    {
+      "key": "node_modules/@rollup/rollup-linux-arm64-musl",
+      "version": "4.70.2"
+    },
+    {
+      "key": "node_modules/@rollup/rollup-linux-loong64-gnu",
+      "version": "4.70.2"
+    },
+    {
+      "key": "node_modules/@rollup/rollup-linux-ppc64-gnu",
+      "version": "4.70.2"
+    },
+    {
+      "key": "node_modules/@rollup/rollup-linux-riscv64-gnu",
+      "version": "4.70.2"
+    },
+    {
+      "key": "node_modules/@rollup/rollup-linux-riscv64-musl",
+      "version": "4.70.2"
+    },
+    {
+      "key": "node_modules/@rollup/rollup-linux-s390x-gnu",
+      "version": "4.70.2"
+    },
+    {
+      "key": "node_modules/@rollup/rollup-linux-x64-gnu",
+      "version": "4.70.2"
+    },
+    {
+      "key": "node_modules/@rollup/rollup-linux-x64-musl",
+      "version": "4.70.2"
+    },
+    {
+      "key": "node_modules/@rollup/rollup-openharmony-arm64",
+      "version": "4.70.2"
+    },
+    {
+      "key": "node_modules/@rollup/rollup-win32-arm64-msvc",
+      "version": "4.70.2"
+    },
+    {
+      "key": "node_modules/@rollup/rollup-win32-ia32-msvc",
+      "version": "4.70.2"
+    },
+    {
+      "key": "node_modules/@rollup/rollup-win32-x64-gnu",
+      "version": "4.70.2"
+    },
+    {
+      "key": "node_modules/@rollup/rollup-win32-x64-msvc",
+      "version": "4.70.2"
+    },
+    {
+      "key": "node_modules/@types/estree",
+      "version": "1.0.11"
+    },
+    {
+      "key": "node_modules/base64id",
+      "version": null
+    },
+    {
+      "key": "node_modules/brace-expansion",
+      "version": "2.1.8"
+    },
+    {
+      "key": "node_modules/engine.io",
+      "version": "6.6.13"
+    },
+    {
+      "key": "node_modules/engine.io/node_modules/debug",
+      "version": null
+    },
+    {
+      "key": "node_modules/engine.io/node_modules/ws",
+      "version": null
+    },
+    {
+      "key": "node_modules/eslint-plugin-import/node_modules/brace-expansion",
+      "version": "1.1.22"
+    },
+    {
+      "key": "node_modules/eslint-plugin-import/node_modules/minimatch",
+      "version": "3.1.5"
+    },
+    {
+      "key": "node_modules/eslint/node_modules/brace-expansion",
+      "version": "1.1.22"
+    },
+    {
+      "key": "node_modules/eslint/node_modules/minimatch",
+      "version": "3.1.5"
+    },
+    {
+      "key": "node_modules/glob/node_modules/brace-expansion",
+      "version": "1.1.22"
+    },
+    {
+      "key": "node_modules/glob/node_modules/minimatch",
+      "version": "3.1.5"
+    },
+    {
+      "key": "node_modules/ip-address",
+      "version": "10.7.7"
+    },
+    {
+      "key": "node_modules/jws",
+      "version": "3.2.3"
+    },
+    {
+      "key": "node_modules/minimatch",
+      "version": "9.0.9"
+    },
+    {
+      "key": "node_modules/picomatch",
+      "version": "2.3.2"
+    },
+    {
+      "key": "node_modules/rollup",
+      "version": "4.70.2"
+    },
+    {
+      "key": "node_modules/socket.io",
+      "version": "4.8.4"
+    },
+    {
+      "key": "node_modules/socket.io-client",
+      "version": "4.8.4"
+    },
+    {
+      "key": "node_modules/socket.io-client/node_modules/debug",
+      "version": null
+    },
+    {
+      "key": "node_modules/socket.io-parser",
+      "version": "4.2.7"
+    },
+    {
+      "key": "node_modules/socket.io-parser/node_modules/debug",
+      "version": null
+    },
+    {
+      "key": "node_modules/socket.io/node_modules/debug",
+      "version": null
+    },
+    {
+      "key": "node_modules/tinyglobby/node_modules/picomatch",
+      "version": "4.0.7"
+    },
+    {
+      "key": "node_modules/@rollup/rollup-android-x64",
+      "version": "4.70.2"
+    },
+    {
+      "key": "node_modules/@rollup/rollup-linux-loong64-musl",
+      "version": "4.70.2"
+    },
+    {
+      "key": "node_modules/@rollup/rollup-linux-ppc64-musl",
+      "version": "4.70.2"
+    },
+    {
+      "key": "node_modules/@rollup/rollup-openbsd-x64",
+      "version": "4.70.2"
+    },
+    {
+      "key": "node_modules/@types/ws",
+      "version": "8.18.2"
+    }
+  ],
+  "redactionRepair": "engine.io@6.6.13 cookie dependency ~0.7.2 verified against upstream socketio/socket.io tag engine.io@6.6.13, exact lock hash must be verified",
+  "releaseApproved": false
+}

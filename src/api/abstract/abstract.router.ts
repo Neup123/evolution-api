@@ -5,6 +5,7 @@ import { InstanceDto } from '@api/dto/instance.dto';
 import { Logger } from '@config/logger.config';
 import { BadRequestException } from '@exceptions';
 import { coerceFormValue } from '@utils/coerceFormBody';
+import { instanceCollectionOperation } from '@utils/instance-route-context';
 import { Request } from 'express';
 import { JSONSchema7 } from 'json-schema';
 import { validate } from 'jsonschema';
@@ -32,13 +33,11 @@ export abstract class RouterBroker {
 
     const ref = new ClassRef();
     const body = request.is('application/x-www-form-urlencoded') ? coerceFormValue(request.body, schema) : request.body;
-    const instance = request.params as unknown as InstanceDto;
+    // The API-key guard authorizes the path instance before validation. Query
+    // parameters may supply options, but must never replace that identity.
+    const instance = { ...request.query, ...request.params } as unknown as InstanceDto;
 
-    if (request?.query && Object.keys(request.query).length > 0) {
-      Object.assign(instance, request.query);
-    }
-
-    if (request.originalUrl.includes('/instance/create')) {
+    if (instanceCollectionOperation(request) === 'create') {
       Object.assign(instance, body);
     }
 

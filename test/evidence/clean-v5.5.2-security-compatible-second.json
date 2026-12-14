@@ -1,0 +1,612 @@
+{
+  "baseCommit": "802270f8de825beb14959b97849dd15ab3971f12",
+  "command": "npm update jimp minio prisma @prisma/client @figuro/chatwoot-sdk --package-lock-only --ignore-scripts --no-audit --no-fund",
+  "before": {
+    "high": 52,
+    "moderate": 24,
+    "total": 76,
+    "critical": 0
+  },
+  "after": {
+    "high": 21,
+    "moderate": 24,
+    "total": 45,
+    "critical": 0
+  },
+  "delta": [
+    {
+      "path": "",
+      "old": "5.5.2",
+      "next": "5.5.2"
+    },
+    {
+      "path": "node_modules/@jimp/core",
+      "old": "1.6.1",
+      "next": "1.7.0"
+    },
+    {
+      "path": "node_modules/@jimp/core/node_modules/mime",
+      "old": "3.0.0",
+      "next": "3.0.0"
+    },
+    {
+      "path": "node_modules/@jimp/diff",
+      "old": "1.6.1",
+      "next": "1.7.0"
+    },
+    {
+      "path": "node_modules/@jimp/file-ops",
+      "old": "1.6.1",
+      "next": "1.7.0"
+    },
+    {
+      "path": "node_modules/@jimp/js-bmp",
+      "old": "1.6.1",
+      "next": "1.7.0"
+    },
+    {
+      "path": "node_modules/@jimp/js-gif",
+      "old": "1.6.1",
+      "next": "1.7.0"
+    },
+    {
+      "path": "node_modules/@jimp/js-jpeg",
+      "old": "1.6.1",
+      "next": "1.7.0"
+    },
+    {
+      "path": "node_modules/@jimp/js-png",
+      "old": "1.6.1",
+      "next": "1.7.0"
+    },
+    {
+      "path": "node_modules/@jimp/js-tiff",
+      "old": "1.6.1",
+      "next": "1.7.0"
+    },
+    {
+      "path": "node_modules/@jimp/plugin-blit",
+      "old": "1.6.1",
+      "next": "1.7.0"
+    },
+    {
+      "path": "node_modules/@jimp/plugin-blur",
+      "old": "1.6.1",
+      "next": "1.7.0"
+    },
+    {
+      "path": "node_modules/@jimp/plugin-circle",
+      "old": "1.6.1",
+      "next": "1.7.0"
+    },
+    {
+      "path": "node_modules/@jimp/plugin-color",
+      "old": "1.6.1",
+      "next": "1.7.0"
+    },
+    {
+      "path": "node_modules/@jimp/plugin-contain",
+      "old": "1.6.1",
+      "next": "1.7.0"
+    },
+    {
+      "path": "node_modules/@jimp/plugin-cover",
+      "old": "1.6.1",
+      "next": "1.7.0"
+    },
+    {
+      "path": "node_modules/@jimp/plugin-crop",
+      "old": "1.6.1",
+      "next": "1.7.0"
+    },
+    {
+      "path": "node_modules/@jimp/plugin-displace",
+      "old": "1.6.1",
+      "next": "1.7.0"
+    },
+    {
+      "path": "node_modules/@jimp/plugin-dither",
+      "old": "1.6.1",
+      "next": "1.7.0"
+    },
+    {
+      "path": "node_modules/@jimp/plugin-fisheye",
+      "old": "1.6.1",
+      "next": "1.7.0"
+    },
+    {
+      "path": "node_modules/@jimp/plugin-flip",
+      "old": "1.6.1",
+      "next": "1.7.0"
+    },
+    {
+      "path": "node_modules/@jimp/plugin-hash",
+      "old": "1.6.1",
+      "next": "1.7.0"
+    },
+    {
+      "path": "node_modules/@jimp/plugin-mask",
+      "old": "1.6.1",
+      "next": "1.7.0"
+    },
+    {
+      "path": "node_modules/@jimp/plugin-print",
+      "old": "1.6.1",
+      "next": "1.7.0"
+    },
+    {
+      "path": "node_modules/@jimp/plugin-quantize",
+      "old": "1.6.1",
+      "next": "1.7.0"
+    },
+    {
+      "path": "node_modules/@jimp/plugin-resize",
+      "old": "1.6.1",
+      "next": "1.7.0"
+    },
+    {
+      "path": "node_modules/@jimp/plugin-rotate",
+      "old": "1.6.1",
+      "next": "1.7.0"
+    },
+    {
+      "path": "node_modules/@jimp/plugin-threshold",
+      "old": "1.6.1",
+      "next": "1.7.0"
+    },
+    {
+      "path": "node_modules/@jimp/types",
+      "old": "1.6.1",
+      "next": "1.7.0"
+    },
+    {
+      "path": "node_modules/@jimp/utils",
+      "old": "1.6.1",
+      "next": "1.7.0"
+    },
+    {
+      "path": "node_modules/@prisma/client",
+      "old": "6.19.0",
+      "next": "6.19.3"
+    },
+    {
+      "path": "node_modules/@prisma/config",
+      "old": "6.19.0",
+      "next": "6.19.3"
+    },
+    {
+      "path": "node_modules/@prisma/debug",
+      "old": "6.19.0",
+      "next": "6.19.3"
+    },
+    {
+      "path": "node_modules/@prisma/engines",
+      "old": "6.19.0",
+      "next": "6.19.3"
+    },
+    {
+      "path": "node_modules/@prisma/engines-version",
+      "old": "6.19.0-26.2ba551f319ab1df4bc874a89965d8b3641056773",
+      "next": "7.1.1-3.c2990dca591cba766e3b7ef5d9e8a84796e47ab7"
+    },
+    {
+      "path": "node_modules/@prisma/fetch-engine",
+      "old": "6.19.0",
+      "next": "6.19.3"
+    },
+    {
+      "path": "node_modules/@prisma/get-platform",
+      "old": "6.19.0",
+      "next": "6.19.3"
+    },
+    {
+      "path": "node_modules/@standard-schema/spec",
+      "old": "1.0.0",
+      "next": "1.1.0"
+    },
+    {
+      "path": "node_modules/@zxing/text-encoding",
+      "old": "0.9.0",
+      "next": null
+    },
+    {
+      "path": "node_modules/any-base",
+      "old": "1.1.0",
+      "next": "1.1.0"
+    },
+    {
+      "path": "node_modules/available-typed-arrays",
+      "old": "1.0.7",
+      "next": "1.0.7"
+    },
+    {
+      "path": "node_modules/await-to-js",
+      "old": "3.0.0",
+      "next": "3.0.0"
+    },
+    {
+      "path": "node_modules/bmp-ts",
+      "old": "1.0.9",
+      "next": "1.2.0"
+    },
+    {
+      "path": "node_modules/call-bind",
+      "old": "1.0.8",
+      "next": "1.0.8"
+    },
+    {
+      "path": "node_modules/confbox",
+      "old": "0.2.2",
+      "next": "0.2.4"
+    },
+    {
+      "path": "node_modules/define-data-property",
+      "old": "1.1.4",
+      "next": "1.1.4"
+    },
+    {
+      "path": "node_modules/defu",
+      "old": "6.1.4",
+      "next": "6.1.7"
+    },
+    {
+      "path": "node_modules/effect",
+      "old": "3.18.4",
+      "next": "3.21.0"
+    },
+    {
+      "path": "node_modules/exsolve",
+      "old": "1.0.8",
+      "next": "1.3.1"
+    },
+    {
+      "path": "node_modules/for-each",
+      "old": "0.3.5",
+      "next": "0.3.5"
+    },
+    {
+      "path": "node_modules/generator-function",
+      "old": "2.0.1",
+      "next": "2.0.1"
+    },
+    {
+      "path": "node_modules/gifwrap",
+      "old": "0.10.1",
+      "next": "0.10.1"
+    },
+    {
+      "path": "node_modules/has-property-descriptors",
+      "old": "1.0.2",
+      "next": "1.0.2"
+    },
+    {
+      "path": "node_modules/image-q",
+      "old": "4.0.0",
+      "next": "4.0.0"
+    },
+    {
+      "path": "node_modules/image-q/node_modules/@types/node",
+      "old": "16.9.1",
+      "next": "16.9.1"
+    },
+    {
+      "path": "node_modules/is-arguments",
+      "old": "1.2.0",
+      "next": null
+    },
+    {
+      "path": "node_modules/is-callable",
+      "old": "1.2.7",
+      "next": "1.2.7"
+    },
+    {
+      "path": "node_modules/is-generator-function",
+      "old": "1.1.2",
+      "next": "1.1.2"
+    },
+    {
+      "path": "node_modules/is-regex",
+      "old": "1.2.1",
+      "next": "1.2.1"
+    },
+    {
+      "path": "node_modules/is-typed-array",
+      "old": "1.1.15",
+      "next": "1.1.15"
+    },
+    {
+      "path": "node_modules/jimp",
+      "old": "1.6.1",
+      "next": "1.7.0"
+    },
+    {
+      "path": "node_modules/jpeg-js",
+      "old": "0.4.4",
+      "next": "0.4.4"
+    },
+    {
+      "path": "node_modules/minio",
+      "old": "8.0.6",
+      "next": "8.0.7"
+    },
+    {
+      "path": "node_modules/nypm",
+      "old": "0.6.2",
+      "next": "0.6.12"
+    },
+    {
+      "path": "node_modules/ohash",
+      "old": "2.0.11",
+      "next": "2.0.12"
+    },
+    {
+      "path": "node_modules/omggif",
+      "old": "1.0.10",
+      "next": "1.0.10"
+    },
+    {
+      "path": "node_modules/pako",
+      "old": "1.0.11",
+      "next": "1.0.11"
+    },
+    {
+      "path": "node_modules/parse-bmfont-ascii",
+      "old": "1.0.6",
+      "next": "1.0.6"
+    },
+    {
+      "path": "node_modules/parse-bmfont-binary",
+      "old": "1.0.6",
+      "next": "1.0.6"
+    },
+    {
+      "path": "node_modules/parse-bmfont-xml",
+      "old": "1.1.6",
+      "next": "1.1.6"
+    },
+    {
+      "path": "node_modules/parse-bmfont-xml/node_modules/xml2js",
+      "old": "0.5.0",
+      "next": "0.5.0"
+    },
+    {
+      "path": "node_modules/pixelmatch",
+      "old": "5.3.0",
+      "next": "5.3.0"
+    },
+    {
+      "path": "node_modules/pixelmatch/node_modules/pngjs",
+      "old": "6.0.0",
+      "next": "6.0.0"
+    },
+    {
+      "path": "node_modules/pkg-types",
+      "old": "2.3.0",
+      "next": "2.4.0"
+    },
+    {
+      "path": "node_modules/pngjs",
+      "old": "7.0.0",
+      "next": "7.0.0"
+    },
+    {
+      "path": "node_modules/possible-typed-array-names",
+      "old": "1.1.0",
+      "next": "1.1.0"
+    },
+    {
+      "path": "node_modules/prisma",
+      "old": "6.19.0",
+      "next": "6.19.3"
+    },
+    {
+      "path": "node_modules/safe-regex-test",
+      "old": "1.1.0",
+      "next": "1.1.0"
+    },
+    {
+      "path": "node_modules/set-function-length",
+      "old": "1.2.2",
+      "next": "1.2.2"
+    },
+    {
+      "path": "node_modules/simple-xml-to-json",
+      "old": "1.2.7",
+      "next": "1.2.7"
+    },
+    {
+      "path": "node_modules/tinycolor2",
+      "old": "1.6.0",
+      "next": "1.6.0"
+    },
+    {
+      "path": "node_modules/tinyexec",
+      "old": "1.0.2",
+      "next": "1.5.1"
+    },
+    {
+      "path": "node_modules/utif2",
+      "old": "4.1.0",
+      "next": "4.1.0"
+    },
+    {
+      "path": "node_modules/util",
+      "old": "0.12.5",
+      "next": null
+    },
+    {
+      "path": "node_modules/web-encoding",
+      "old": "1.1.5",
+      "next": null
+    },
+    {
+      "path": "node_modules/which-typed-array",
+      "old": "1.1.19",
+      "next": "1.1.19"
+    },
+    {
+      "path": "node_modules/xml-parse-from-string",
+      "old": "1.0.1",
+      "next": "1.0.1"
+    },
+    {
+      "path": "node_modules/zod",
+      "old": "3.25.76",
+      "next": null
+    },
+    {
+      "path": "node_modules/@jimp/plugin-blit/node_modules/zod",
+      "old": null,
+      "next": "4.6.7"
+    },
+    {
+      "path": "node_modules/@jimp/plugin-circle/node_modules/zod",
+      "old": null,
+      "next": "4.6.7"
+    },
+    {
+      "path": "node_modules/@jimp/plugin-color/node_modules/zod",
+      "old": null,
+      "next": "4.6.7"
+    },
+    {
+      "path": "node_modules/@jimp/plugin-contain/node_modules/zod",
+      "old": null,
+      "next": "4.6.7"
+    },
+    {
+      "path": "node_modules/@jimp/plugin-cover/node_modules/zod",
+      "old": null,
+      "next": "4.6.7"
+    },
+    {
+      "path": "node_modules/@jimp/plugin-crop/node_modules/zod",
+      "old": null,
+      "next": "4.6.7"
+    },
+    {
+      "path": "node_modules/@jimp/plugin-displace/node_modules/zod",
+      "old": null,
+      "next": "4.6.7"
+    },
+    {
+      "path": "node_modules/@jimp/plugin-fisheye/node_modules/zod",
+      "old": null,
+      "next": "4.6.7"
+    },
+    {
+      "path": "node_modules/@jimp/plugin-flip/node_modules/zod",
+      "old": null,
+      "next": "4.6.7"
+    },
+    {
+      "path": "node_modules/@jimp/plugin-mask/node_modules/zod",
+      "old": null,
+      "next": "4.6.7"
+    },
+    {
+      "path": "node_modules/@jimp/plugin-print/node_modules/zod",
+      "old": null,
+      "next": "4.6.7"
+    },
+    {
+      "path": "node_modules/@jimp/plugin-quantize/node_modules/zod",
+      "old": null,
+      "next": "4.6.7"
+    },
+    {
+      "path": "node_modules/@jimp/plugin-resize/node_modules/zod",
+      "old": null,
+      "next": "4.6.7"
+    },
+    {
+      "path": "node_modules/@jimp/plugin-rotate/node_modules/zod",
+      "old": null,
+      "next": "4.6.7"
+    },
+    {
+      "path": "node_modules/@jimp/plugin-threshold/node_modules/zod",
+      "old": null,
+      "next": "4.6.7"
+    },
+    {
+      "path": "node_modules/@jimp/types/node_modules/zod",
+      "old": null,
+      "next": "4.6.7"
+    },
+    {
+      "path": "node_modules/nypm/node_modules/citty",
+      "old": null,
+      "next": "0.2.2"
+    },
+    {
+      "path": "node_modules/pkg-types/node_modules/confbox",
+      "old": null,
+      "next": "0.3.2"
+    }
+  ],
+  "lockSha256": "88babfffaa08c8fd907cdaaee6da90fa239659be05947919a26f37a3f0409614",
+  "logs": [
+    "SOURCE=802270f8de825beb14959b97849dd15ab3971f12",
+    "npm notice",
+    "npm notice New major version of npm available! 11.21.3 -> 12.2.3",
+    "npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3",
+    "npm notice To update run: npm install -g npm@12.2.3",
+    "npm notice",
+    "AUDIT_BEFORE {\"info\":0,\"low\":0,\"moderate\":24,\"high\":52,\"critical\":0,\"total\":76}",
+    "",
+    "up to date in 12s",
+    "UPDATE_EXIT=0",
+    "AFTER_AUDIT_EXIT=1",
+    "AUDIT_AFTER {\"info\":0,\"low\":0,\"moderate\":24,\"high\":21,\"critical\":0,\"total\":45}",
+    "HIGH_DIRECT_AFTER [{\"name\":\"@figuro/chatwoot-sdk\",\"severity\":\"high\",\"fix\":false},{\"name\":\"link-preview-js\",\"severity\":\"high\",\"fix\":{\"name\":\"link-preview-js\",\"version\":\"6.0.1\",\"isSemVerMajor\":true}},{\"name\":\"minio\",\"severity\":\"high\",\"fix\":true},{\"name\":\"prisma\",\"severity\":\"high\",\"fix\":true},{\"name\":\"sharp\",\"severity\":\"high\",\"fix\":{\"name\":\"sharp\",\"version\":\"0.35.6\",\"isSemVerMajor\":true}}]",
+    "LOCK_DELTA_COUNT=106",
+    "LOCK_HASH=88babfffaa08c8fd907cdaaee6da90fa239659be05947919a26f37a3f0409614",
+    "INSTALL_EXIT=0",
+    "HUSKY=0 skip install",
+    "added 1133 packages in 25s",
+    "npm warn install-scripts 10 packages have install scripts not yet covered by allowScripts:",
+    "npm warn install-scripts   @ffmpeg-installer/linux-x64@4.1.0 (postinstall: chmod u+x ffmpeg)",
+    "npm warn install-scripts   @prisma/client@6.19.3 (postinstall: node scripts/postinstall.js)",
+    "npm warn install-scripts   @prisma/engines@6.19.3 (postinstall: node scripts/postinstall.js)",
+    "npm warn install-scripts   @scarf/scarf@1.4.0 (postinstall: node ./report.js)",
+    "npm warn install-scripts   baileys@7.2.0 (preinstall: node ./engine-requirements.js)",
+    "npm warn install-scripts   esbuild@0.27.0 (postinstall: node install.js)",
+    "npm warn install-scripts   prisma@6.19.3 (preinstall: node scripts/preinstall-entry.js)",
+    "npm warn install-scripts   protobufjs@7.6.6 (postinstall: node scripts/postinstall)",
+    "npm warn install-scripts   sharp@0.34.5 (install: node install/check.js || npm run build)",
+    "npm warn install-scripts   esbuild@0.25.12 (postinstall: node install.js)",
+    "npm warn install-scripts",
+    "npm warn install-scripts Run `npm install-scripts ls` to review, or `npm install-scripts approve <pkg>` to allow.",
+    "",
+    "> evolution-api@5.5.2 db:generate",
+    "> node runWithProvider.js \"npx prisma generate --schema ./prisma/DATABASE_PROVIDER-schema.prisma\"",
+    "",
+    "Prisma schema loaded from prisma/postgresql-schema.prisma",
+    "",
+    "✔ Generated Prisma Client (v6.19.3) to ./node_modules/@prisma/client in 214ms",
+    "",
+    "Start by importing your Prisma Client (See: https://pris.ly/d/importing-client)",
+    "",
+    "Tip: Want to turn off tips and other hints? https://pris.ly/tip-4-nohints",
+    "",
+    "GENERATE_EXIT=0",
+    "TYPECHECK_EXIT=0",
+    "✔ patched proxy trust preserves correct IPv4 CIDR and rejects unrelated addresses (2.08382ms)",
+    "✔ both scoped parser releases preserve ordinary XML and escaped entity round trips (51.878553ms)",
+    "ℹ tests 2",
+    "ℹ suites 0",
+    "ℹ pass 2",
+    "ℹ fail 0",
+    "ℹ cancelled 0",
+    "ℹ skipped 0",
+    "ℹ todo 0",
+    "ℹ duration_ms 158.338535",
+    "CRITICAL_TEST_EXIT=0",
+    "AUDIT_RUNNER_DONE"
+  ],
+  "installExit": 0,
+  "typecheckExit": 0,
+  "criticalFixtureExit": 0,
+  "releaseApproved": false
+}

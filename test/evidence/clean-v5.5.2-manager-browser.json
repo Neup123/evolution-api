@@ -1,0 +1,21 @@
+{
+  "managerCommit": "69c446da454589cd7db34189e984fdb21cd2c7a0",
+  "deployment": "1oscbx0dqlmexnxz3p0a2ydr",
+  "runtime": "Playwright 1.56.1 Chromium in disposable Coolify application",
+  "result": "MANAGER_BROWSER_GATE_EXIT=0",
+  "tests": 1,
+  "passed": 1,
+  "assertions": [
+    "existing disabled settings preserved on save",
+    "existing outbound safety remains enabled",
+    "concurrency limit displayed without mutable selector",
+    "invalid min/max prevents submission",
+    "instance fallback omits template override",
+    "no page errors"
+  ],
+  "limitations": [
+    "actual React form with synthetic props",
+    "no API persistence or connected WhatsApp",
+    "no production credentials or network requests to external endpoints"
+  ]
+}

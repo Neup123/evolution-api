@@ -1,0 +1,247 @@
+{
+  "deployment": "gvwktlzx16ktm3gqjq30oexy",
+  "source": "77e79b390a9d440e406d51869df5e756f6d73c34",
+  "lockSha256": "6bd4c8aa33dfd586f1a3b40b35d32ba6c648989786c2935f71f65e3ff6985f93",
+  "provider": "PostgreSQL 17 / Redis isolated loopback",
+  "gate": {
+    "sha": "77e79b390a9d440e406d51869df5e756f6d73c34",
+    "results": [
+      {
+        "label": "postgresql-generate",
+        "exit": 0,
+        "signal": null,
+        "ms": 2248
+      },
+      {
+        "label": "postgresql-typecheck",
+        "exit": 0,
+        "signal": null,
+        "ms": 7716
+      },
+      {
+        "label": "postgresql-migration",
+        "exit": 0,
+        "signal": null,
+        "ms": 1927
+      },
+      {
+        "label": "postgresql-fixture-original-key",
+        "exit": 0,
+        "signal": null,
+        "ms": 641
+      },
+      {
+        "label": "postgresql-fixture-archive",
+        "exit": 0,
+        "signal": null,
+        "ms": 1122
+      },
+      {
+        "label": "postgresql-fixture-queue",
+        "exit": 0,
+        "signal": null,
+        "ms": 639
+      },
+      {
+        "label": "postgresql-fixture-safety",
+        "exit": 0,
+        "signal": null,
+        "ms": 748
+      },
+      {
+        "label": "postgresql-build",
+        "exit": 0,
+        "signal": null,
+        "ms": 10458
+      },
+      {
+        "label": "fixture-local-read",
+        "exit": 0,
+        "signal": null,
+        "ms": 692
+      },
+      {
+        "label": "fixture-log-redaction",
+        "exit": 0,
+        "signal": null,
+        "ms": 646
+      },
+      {
+        "label": "fixture-message-archive",
+        "exit": 0,
+        "signal": null,
+        "ms": 386
+      },
+      {
+        "label": "fixture-outbound-safety",
+        "exit": 0,
+        "signal": null,
+        "ms": 379
+      },
+      {
+        "label": "fixture-outbound-queue",
+        "exit": 0,
+        "signal": null,
+        "ms": 366
+      },
+      {
+        "label": "fixture-delete-message",
+        "exit": 0,
+        "signal": null,
+        "ms": 350
+      },
+      {
+        "label": "fixture-settings-templates",
+        "exit": 0,
+        "signal": null,
+        "ms": 334
+      },
+      {
+        "label": "fixture-review-surfaces",
+        "exit": 0,
+        "signal": null,
+        "ms": 354
+      },
+      {
+        "label": "fixture-mistakes-generator",
+        "exit": 0,
+        "signal": null,
+        "ms": 367
+      },
+      {
+        "label": "fixture-pure-features",
+        "exit": 0,
+        "signal": null,
+        "ms": 5549
+      },
+      {
+        "label": "fixture-native",
+        "exit": 0,
+        "signal": null,
+        "ms": 5600
+      },
+      {
+        "label": "fixture-critical-dependencies",
+        "exit": 0,
+        "signal": null,
+        "ms": 236
+      },
+      {
+        "label": "fixture-security-dependency-compatibility",
+        "exit": 0,
+        "signal": null,
+        "ms": 218
+      },
+      {
+        "label": "fixture-media-dependency-compatibility",
+        "exit": 0,
+        "signal": null,
+        "ms": 270
+      },
+      {
+        "label": "fixture-watch",
+        "exit": 0,
+        "signal": null,
+        "ms": 118
+      },
+      {
+        "label": "fixture-redis-auth",
+        "exit": 0,
+        "signal": null,
+        "ms": 2470
+      },
+      {
+        "label": "audit:archive-docs",
+        "exit": 0,
+        "signal": null,
+        "ms": 310
+      },
+      {
+        "label": "audit:runtime-openapi",
+        "exit": 0,
+        "signal": null,
+        "ms": 1186
+      },
+      {
+        "label": "audit:chat-docs",
+        "exit": 0,
+        "signal": null,
+        "ms": 153
+      },
+      {
+        "label": "audit:baileys-docs",
+        "exit": 0,
+        "signal": null,
+        "ms": 327
+      },
+      {
+        "label": "audit:webhook-docs",
+        "exit": 0,
+        "signal": null,
+        "ms": 298
+      },
+      {
+        "label": "lint",
+        "exit": 0,
+        "signal": null,
+        "ms": 11795
+      },
+      {
+        "label": "fixture-mysql-migration-history",
+        "exit": 0,
+        "signal": null,
+        "ms": 264
+      },
+      {
+        "label": "fixture-native-security",
+        "exit": 0,
+        "signal": null,
+        "ms": 524
+      },
+      {
+        "label": "fixture-link-preview-security",
+        "exit": 0,
+        "signal": null,
+        "ms": 370
+      },
+      {
+        "label": "fixture-thumbnail-argv",
+        "exit": 0,
+        "signal": null,
+        "ms": 248
+      }
+    ],
+    "mysqlOnly": false,
+    "postgresOnly": true,
+    "loopback": true,
+    "excluded": [
+      "live WhatsApp account",
+      "live-read API audit",
+      "production image"
+    ],
+    "releaseApproved": false
+  },
+  "terminal": [
+    "POSTGRES_GATE_EXIT=0",
+    "TRACKED_TREE_EXIT=0",
+    "PG_RUNNER_EXIT=0"
+  ],
+  "summaries": [
+    {
+      "label": "fixture-pure-features",
+      "output": "e emits ended (1.961212ms)\n✔ upstream player can emit idle before error and the failure is still reported once (0.952652ms)\n✔ owner refuses disabled, incompatible and conflicting configurations before installing hooks (0.715681ms)\n✔ owner attaches exactly once, fences closed transport and ignores old socket callbacks (1.507857ms)\n✔ owner waits for disposal and does not replace a failed native cleanup (3.516649ms)\n✔ transport close rejects an unsettled native accept promptly and fences any late call (1.405539ms)\n✔ offer list does not expose native objects and receive close destroys native source (1.314475ms)\n✔ cold start, offline fallback, persisted restart and server rollback (48.298603ms)\n✔ concurrent calls serialize and use a single fresh fetch (13.470205ms)\n✔ malformed cache and unsupported protocol are not accepted (14.105683ms)\n✔ fetch timeout and retry budget are enforced even if fetch ignores abort (16.176751ms)\n✔ write failure is observable and never prevents version resolution (4.865913ms)\n✔ failed upstream fallback is not mistaken for a verified live fetch (5.294941ms)\nℹ tests 112\nℹ suites 0\nℹ pass 112\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 5447.378279\n"
+    },
+    {
+      "label": "fixture-native",
+      "output": "ient\":1,\"CB:ib,,edge_routing\":1,\"CB:ib,,offline\":1,\"CB:ib,,offline_preview\":1,\"CB:iq,,pair-success\":1,\"CB:iq,type:set,pair-device\":1,\"CB:notification,type:companion_reg_refresh\":1,\"CB:stream:error\":1,\"CB:success\":1,\"CB:xmlstreamend\":1,\"close\":1,\"error\":1,\"message\":1,\"open\":1},\"rss\":115224576,\"heapUsed\":22541432,\"external\":13110539}],\"final\":{\"rss\":115224576,\"heapUsed\":22563888,\"external\":13110539},\"exclusions\":[\"real handshake\",\"connected account\",\"RC14 baseline comparison\",\"peak allocator memory\",\"message throughput\"]}\n✔ installed native reconnect churn releases query listeners and terminal owners (565.808014ms)\n✔ installed receive socket ACKs ignored and malformed status before pairing and continues after an ACK write failure (608.664521ms)\n✔ stable patch only adds the missing guard and is idempotent (0.903599ms)\n✔ missing native fixes or unexpected artifact fail closed (0.464005ms)\nStable Baileys native status and pairing guards verified\nStable Baileys native status and pairing guards verified\n✔ installed 7.2.0 artifact is compatible and install guard is idempotent (9.481613ms)\nℹ tests 12\nℹ suites 0\nℹ pass 12\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 5560.714043\n"
+    },
+    {
+      "label": "fixture-redis-auth",
+      "output": "[Evolution API]  2101 - Sun Dec 13 2026 14:11:42   VERBOSE  [CacheService] [string] cacheservice created using cache engine: RedisCache\n[Evolution API]  2101 - Sun Dec 13 2026 14:11:42   VERBOSE  [Redis] [string] redis connecting\n[Evolution API]  2101 - Sun Dec 13 2026 14:11:42   VERBOSE  [Redis] [string] redis ready\n[Evolution API]  2101 - Sun Dec 13 2026 14:11:42   WARN  [useMultiFileAuthStateRedisDb] [object] {\n  action: 'redis.delete',\n  instanceName: 'fixture-b-e433921c-ea27-4321-804f-dc3c971da833'\n}\nREDIS_AUTH_FIXTURE_PASS {\"legacyDoubleEncoding\":true,\"prekeys\":812,\"restart\":true,\"separateInstances\":true,\"retention\":true,\"corruptCredsRejected\":true,\"elapsed\":{\"prekeysWriteMs\":16.96,\"prekeysReadMs\":15.38}}\n[Evolution API]  2101 - Sun Dec 13 2026 14:11:42   VERBOSE  [Redis] [string] redis connection ended\n"
+    },
+    {
+      "label": "fixture-native-security",
+      "output": "✔ installed Noise chain validates root, issuer, signature, static key and malformed certificates (8.621707ms)\n✔ installed WebSocket client rejects untrusted TLS and accepts an explicitly trusted fixture certificate (208.821558ms)\nℹ tests 2\nℹ suites 0\nℹ pass 2\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 488.53212\n"
+    }
+  ]
+}

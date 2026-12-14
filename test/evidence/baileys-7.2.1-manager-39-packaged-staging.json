@@ -1,0 +1,40 @@
+{
+  "deployment": "ekwaz0gldylazn2pvxf0cj0d",
+  "terminal": "STAGING_EXIT=0",
+  "gate": {
+    "source": "28de54ab0e5da8b01cec712ee0045dcd351944ad",
+    "managerRevision": "c91d8ace5e471590dafdf4b60c420f9b91ef2a96",
+    "lockSha256": "3e6cf6fd2817206970799c87074e031a33ac7f5a4d2aa0922273100192c218fe",
+    "checks": [
+      "production-entrypoint-and-migrations",
+      "actual-runtime-contracts",
+      "actual-manager-built-assets",
+      "authorization-and-empty-instance-isolation",
+      "actual-manager-browser-to-api-crud",
+      "metrics-forwarded-header-cannot-bypass-peer-allowlist",
+      "actual-api-settings-create",
+      "actual-http-offline-wa-version-persisted-restart",
+      "metrics-valid-peer-and-basic-auth",
+      "actual-api-persistence-restart-edit-duplicate-delete",
+      "actual-http-s3-media-tenant-and-url-isolation"
+    ],
+    "limitations": [
+      "test-only Alpine overlay adds local PostgreSQL/Redis",
+      "no connected WhatsApp account",
+      "no registry digest"
+    ]
+  },
+  "browser": {
+    "checks": [
+      "actual-login-with-fixture-api-key",
+      "actual-create-and-persist-one-send-policy",
+      "actual-edit-after-reload",
+      "actual-duplicate",
+      "actual-delete-and-empty-list"
+    ],
+    "blockedExternalOrigins": [
+      "https://evolution-api.com"
+    ],
+    "noExternalTraffic": true
+  }
+}

@@ -115,6 +115,8 @@ model Instance {
   LocalReadSnapshot       LocalReadSnapshot[]
   IsOnWhatsapp            IsOnWhatsapp[]
   OutboundMessageAudit    OutboundMessageAudit[]
+  GroupHistoryImport      GroupHistoryImport[]
+  LinkedMediaDispatch     LinkedMediaDispatch[]
   OutboundMessageQueue    OutboundMessageQueue[]
   RecipientEngagement     RecipientEngagement[]
   SettingsTemplateBinding SettingsTemplateBinding[]
@@ -180,6 +182,7 @@ model Message {
   Media                        Media?
   webhookUrl                   String?         @db.VarChar(500)
   status                       String?         @db.VarChar(30)
+  statusKind                   String?         @db.VarChar(16)
   waMessageId                  String?         @db.VarChar(100)
   remoteJid                    String?         @db.VarChar(100)
   remoteJidAlt                 String?         @db.VarChar(100)
@@ -188,6 +191,7 @@ model Message {
   serverAcceptedAt             DateTime?       @db.Timestamp
   deliveredAt                  DateTime?       @db.Timestamp
   readAt                       DateTime?       @db.Timestamp
+  playedAt                     DateTime?       @db.Timestamp
 
   sessionId String?
   session   IntegrationSession? @relation(fields: [sessionId], references: [id])
@@ -1152,4 +1156,34 @@ model ArchiveSyncGap {
   resolvedAt  DateTime? @db.Timestamptz(6)
 
   @@index([accountId, status, createdAt])
+}
+
+model GroupHistoryImport {
+  id         String   @id @default(cuid())
+  instanceId String
+  groupJid   String   @db.VarChar(100)
+  bundleId   String   @db.VarChar(100)
+  state      String   @default("CLAIMED") @db.VarChar(20)
+  count      Int?
+  createdAt  DateTime @default(now()) @db.Timestamp(3)
+  updatedAt  DateTime @updatedAt @db.Timestamp(3)
+  Instance   Instance @relation(fields: [instanceId], references: [id], onDelete: Cascade)
+
+  @@unique([instanceId, groupJid, bundleId])
+}
+
+model LinkedMediaDispatch {
+  id         String   @id @default(cuid())
+  instanceId String
+  parentHash String   @db.VarChar(64)
+  requestKey String   @db.VarChar(64)
+  slot       String   @db.VarChar(80)
+  state      String   @default("CLAIMED") @db.VarChar(20)
+  messageId  String?  @db.VarChar(100)
+  createdAt  DateTime @default(now()) @db.Timestamp(3)
+  updatedAt  DateTime @updatedAt @db.Timestamp(3)
+  Instance   Instance @relation(fields: [instanceId], references: [id], onDelete: Cascade)
+
+  @@unique([instanceId, parentHash, requestKey], map: "LinkedMediaDispatch_request_key")
+  @@unique([instanceId, parentHash, slot], map: "LinkedMediaDispatch_slot_key")
 }

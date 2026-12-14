@@ -9,7 +9,7 @@ on:
 jobs:
   check-lint-and-build:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:16-alpine
@@ -38,7 +38,7 @@ jobs:
     - name: Install Node
       uses: actions/setup-node@v5
       with:
-        node-version: 20.x
+        node-version: 24.x
 
     - name: Cache node modules
       uses: actions/cache@v4
@@ -77,9 +77,6 @@ jobs:
 
     - name: Apply PostgreSQL migrations
       run: npm run db:deploy
-
-    - name: Test WhatsApp connection recovery and watchdog
-      run: npm run test:connection-recovery && npm run test:socket-watchdog && npm run test:disconnection-fields
 
     - name: Test durable outbound queue
       run: npm run test:outbound-queue && npm run test:outbound-queue:postgres

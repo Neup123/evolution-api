@@ -1,0 +1,45 @@
+{
+  "deployment": "vc9yr4euf1vllyhvfpzpqqd0",
+  "terminal": "PAIRED_FINAL_PAYLOAD_EXIT=0",
+  "baseline": {
+    "revision": "ddc6e9c65d429bf53adffff6866916cabc06925d",
+    "node": "v24.24.0",
+    "platform": "linux",
+    "arch": "x64",
+    "baileys": "7.0.0-rc14",
+    "lockSha256": "7e8f6c2d96641d5898a674d21c1655260fb065a380461b038954f5efe4562e2d",
+    "APP_ALLOCATED_KIB": 1403328,
+    "NODE_MODULES_ALLOCATED_KIB": 785268,
+    "BAILEYS_ALLOCATED_KIB": 9644,
+    "APP_TAR_BYTES": 1325287424,
+    "APP_TAR_GZIP_BYTES": 336834824,
+    "limitation": "Final stage /evolution tree only; not complete OCI image layers or registry size"
+  },
+  "candidate": {
+    "revision": "f393a99705c65f3d49fdd95cb8dc32bca961063c",
+    "node": "v24.24.0",
+    "platform": "linux",
+    "arch": "x64",
+    "baileys": "7.2.1",
+    "lockSha256": "3e6cf6fd2817206970799c87074e031a33ac7f5a4d2aa0922273100192c218fe",
+    "APP_ALLOCATED_KIB": 1383612,
+    "NODE_MODULES_ALLOCATED_KIB": 938720,
+    "BAILEYS_ALLOCATED_KIB": 3120,
+    "APP_TAR_BYTES": 1278674432,
+    "APP_TAR_GZIP_BYTES": 328666867,
+    "limitation": "Final stage /evolution tree only; not complete OCI image layers or registry size"
+  },
+  "deltaPercent": {
+    "APP_ALLOCATED_KIB": -1.404945957039272,
+    "NODE_MODULES_ALLOCATED_KIB": 19.541354034546178,
+    "BAILEYS_ALLOCATED_KIB": -67.64827872252177,
+    "APP_TAR_BYTES": -3.517198696363699,
+    "APP_TAR_GZIP_BYTES": -2.4249146519363496
+  },
+  "method": "Both exact application Dockerfile final stages built on same Coolify host; du allocation and tar sizes of /evolution only, before adding test overlay",
+  "excluded": [
+    "Full OCI image size and registry compressed layers",
+    "Live WhatsApp",
+    "Independent controlled performance samples"
+  ]
+}

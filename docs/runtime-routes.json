@@ -6458,7 +6458,11 @@
           "type": "string"
         },
         "limit": {
-          "type": "number"
+          "type": "integer",
+          "minimum": 1
+        },
+        "cursor": {
+          "type": "string"
         }
       }
     },
@@ -6745,7 +6749,11 @@
                   "type": "string"
                 },
                 "limit": {
-                  "type": "number"
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "cursor": {
+                  "type": "string"
                 }
               }
             }
@@ -6758,7 +6766,11 @@
                   "type": "string"
                 },
                 "limit": {
-                  "type": "number"
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "cursor": {
+                  "type": "string"
                 }
               }
             }
@@ -6781,7 +6793,8 @@
           "type": "string"
         },
         "limit": {
-          "type": "number"
+          "type": "integer",
+          "minimum": 1
         }
       }
     },
@@ -7068,7 +7081,8 @@
                   "type": "string"
                 },
                 "limit": {
-                  "type": "number"
+                  "type": "integer",
+                  "minimum": 1
                 }
               }
             }
@@ -7081,7 +7095,8 @@
                   "type": "string"
                 },
                 "limit": {
-                  "type": "number"
+                  "type": "integer",
+                  "minimum": 1
                 }
               }
             }
@@ -7090,6 +7105,717 @@
       },
       "x-validation-schema": "collectionsSchema",
       "x-source": "src/api/routes/business.router.ts"
+    }
+  },
+  {
+    "method": "post",
+    "path": "/call/native/{instanceName}",
+    "source": "src/api/routes/call.router.ts",
+    "schemaName": "nativeVoiceCommandSchema",
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "offers",
+            "answer",
+            "reject",
+            "hangup",
+            "playPcm"
+          ]
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9._:-]{1,128}$"
+        },
+        "confirm": {
+          "type": "boolean"
+        },
+        "consent": {
+          "type": "boolean"
+        },
+        "pcmBase64": {
+          "type": "string",
+          "maxLength": 25600000
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    "multipart": false,
+    "runtimeStatus": "OK",
+    "operation": {
+      "tags": [
+        "Calls"
+      ],
+      "summary": "Control one explicitly enabled native incoming audio call",
+      "description": "Disabled unless native socket lifecycle and per-instance native VoIP are enabled. List offers, answer, reject, hang up, or play bounded raw s16le mono 16 kHz PCM. Mutations require confirm=true; playback requires consent=true. No auto-answer, recording, remote media URLs, outbound, group or video calls.",
+      "operationId": "post_call_native",
+      "parameters": [
+        {
+          "name": "instanceName",
+          "in": "path",
+          "required": true,
+          "description": "Evolution API instance name.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Offers, active call, or accepted operation. Accepted playback is not completed playback.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "400": {
+          "description": "Invalid request.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "properties": {
+                  "status": {
+                    "type": "integer"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "oneOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    ]
+                  }
+                }
+              },
+              "example": {
+                "status": 400,
+                "error": "Bad Request",
+                "message": "Invalid request."
+              }
+            }
+          }
+        },
+        "401": {
+          "description": "Missing or invalid API key.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "properties": {
+                  "status": {
+                    "type": "integer"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "oneOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    ]
+                  }
+                }
+              },
+              "example": {
+                "status": 401,
+                "error": "Unauthorized",
+                "message": "Missing or invalid API key."
+              }
+            }
+          }
+        },
+        "404": {
+          "description": "Instance or resource not found.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "properties": {
+                  "status": {
+                    "type": "integer"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "oneOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    ]
+                  }
+                }
+              },
+              "example": {
+                "status": 404,
+                "error": "Not Found",
+                "message": "Resource not found."
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Request validation failed.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "properties": {
+                  "status": {
+                    "type": "integer"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "oneOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    ]
+                  }
+                }
+              },
+              "example": {
+                "status": 422,
+                "error": "Unprocessable Entity",
+                "message": [
+                  "A required field is missing."
+                ]
+              }
+            }
+          }
+        },
+        "429": {
+          "description": "Request rate limit exceeded.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "properties": {
+                  "status": {
+                    "type": "integer"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "oneOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    ]
+                  }
+                }
+              },
+              "example": {
+                "status": 429,
+                "error": "Too Many Requests",
+                "message": "Request rate limit exceeded."
+              }
+            }
+          }
+        },
+        "500": {
+          "description": "Unexpected server error.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "properties": {
+                  "status": {
+                    "type": "integer"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "oneOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    ]
+                  }
+                }
+              },
+              "example": {
+                "status": 500,
+                "error": "Internal Server Error",
+                "message": "Unexpected server error."
+              }
+            }
+          }
+        }
+      },
+      "requestBody": {
+        "required": true,
+        "description": "Use the guided form fields, or select application/json for the raw JSON editor.",
+        "content": {
+          "application/x-www-form-urlencoded": {
+            "schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "action": {
+                  "type": "string",
+                  "enum": [
+                    "offers",
+                    "answer",
+                    "reject",
+                    "hangup",
+                    "playPcm"
+                  ]
+                },
+                "id": {
+                  "type": "string",
+                  "pattern": "^[a-zA-Z0-9._:-]{1,128}$"
+                },
+                "confirm": {
+                  "type": "boolean"
+                },
+                "consent": {
+                  "type": "boolean"
+                },
+                "pcmBase64": {
+                  "type": "string",
+                  "maxLength": 25600000
+                }
+              },
+              "required": [
+                "action"
+              ]
+            }
+          },
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "action": {
+                  "type": "string",
+                  "enum": [
+                    "offers",
+                    "answer",
+                    "reject",
+                    "hangup",
+                    "playPcm"
+                  ]
+                },
+                "id": {
+                  "type": "string",
+                  "pattern": "^[a-zA-Z0-9._:-]{1,128}$"
+                },
+                "confirm": {
+                  "type": "boolean"
+                },
+                "consent": {
+                  "type": "boolean"
+                },
+                "pcmBase64": {
+                  "type": "string",
+                  "maxLength": 25600000
+                }
+              },
+              "required": [
+                "action"
+              ]
+            }
+          }
+        }
+      },
+      "x-validation-schema": "nativeVoiceCommandSchema",
+      "x-source": "src/api/routes/call.router.ts"
+    }
+  },
+  {
+    "method": "post",
+    "path": "/call/nativeReceive/{instanceName}",
+    "source": "src/api/routes/call.router.ts",
+    "schemaName": "nativeVoiceReceiveSchema",
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9._:-]{1,128}$"
+        },
+        "consent": {
+          "type": "boolean",
+          "enum": [
+            true
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "consent"
+      ]
+    },
+    "multipart": false,
+    "runtimeStatus": "OK",
+    "operation": {
+      "tags": [
+        "Calls"
+      ],
+      "summary": "Stream live consented native call audio",
+      "description": "Returns bounded raw s16le mono 16 kHz PCM from one active incoming direct audio call. Requires explicit consent; closes on call end, client disconnect or media limit. No server recording or caching.",
+      "operationId": "post_call_nativeReceive",
+      "parameters": [
+        {
+          "name": "instanceName",
+          "in": "path",
+          "required": true,
+          "description": "Evolution API instance name.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Live raw PCM, not a recorded file.",
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "400": {
+          "description": "Invalid request.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "properties": {
+                  "status": {
+                    "type": "integer"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "oneOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    ]
+                  }
+                }
+              },
+              "example": {
+                "status": 400,
+                "error": "Bad Request",
+                "message": "Invalid request."
+              }
+            }
+          }
+        },
+        "401": {
+          "description": "Missing or invalid API key.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "properties": {
+                  "status": {
+                    "type": "integer"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "oneOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    ]
+                  }
+                }
+              },
+              "example": {
+                "status": 401,
+                "error": "Unauthorized",
+                "message": "Missing or invalid API key."
+              }
+            }
+          }
+        },
+        "404": {
+          "description": "Instance or resource not found.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "properties": {
+                  "status": {
+                    "type": "integer"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "oneOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    ]
+                  }
+                }
+              },
+              "example": {
+                "status": 404,
+                "error": "Not Found",
+                "message": "Resource not found."
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Request validation failed.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "properties": {
+                  "status": {
+                    "type": "integer"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "oneOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    ]
+                  }
+                }
+              },
+              "example": {
+                "status": 422,
+                "error": "Unprocessable Entity",
+                "message": [
+                  "A required field is missing."
+                ]
+              }
+            }
+          }
+        },
+        "429": {
+          "description": "Request rate limit exceeded.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "properties": {
+                  "status": {
+                    "type": "integer"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "oneOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    ]
+                  }
+                }
+              },
+              "example": {
+                "status": 429,
+                "error": "Too Many Requests",
+                "message": "Request rate limit exceeded."
+              }
+            }
+          }
+        },
+        "500": {
+          "description": "Unexpected server error.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "properties": {
+                  "status": {
+                    "type": "integer"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "oneOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    ]
+                  }
+                }
+              },
+              "example": {
+                "status": 500,
+                "error": "Internal Server Error",
+                "message": "Unexpected server error."
+              }
+            }
+          }
+        }
+      },
+      "requestBody": {
+        "required": true,
+        "description": "Use the guided form fields, or select application/json for the raw JSON editor.",
+        "content": {
+          "application/x-www-form-urlencoded": {
+            "schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[a-zA-Z0-9._:-]{1,128}$"
+                },
+                "consent": {
+                  "type": "boolean",
+                  "enum": [
+                    true
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "consent"
+              ]
+            }
+          },
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[a-zA-Z0-9._:-]{1,128}$"
+                },
+                "consent": {
+                  "type": "boolean",
+                  "enum": [
+                    true
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "consent"
+              ]
+            }
+          }
+        }
+      },
+      "x-validation-schema": "nativeVoiceReceiveSchema",
+      "x-source": "src/api/routes/call.router.ts"
     }
   },
   {
@@ -58163,6 +58889,101 @@
           "type": "string",
           "minLength": 1
         },
+        "messageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "^\\S+$"
+        },
+        "association": {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "enum": [
+                "MEDIA_ALBUM",
+                "MEDIA_POLL",
+                "HD_IMAGE_DUAL_UPLOAD",
+                "HD_VIDEO_DUAL_UPLOAD"
+              ]
+            },
+            "parent": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "remoteJid": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "fromMe": {
+                  "type": "boolean",
+                  "enum": [
+                    true
+                  ]
+                },
+                "participant": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "remoteJid",
+                "fromMe"
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "parent"
+          ]
+        },
+        "albumParentKey": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "remoteJid": {
+              "type": "string",
+              "minLength": 1
+            },
+            "fromMe": {
+              "type": "boolean",
+              "enum": [
+                true
+              ]
+            },
+            "participant": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "remoteJid",
+            "fromMe"
+          ]
+        },
+        "album": {
+          "type": "object",
+          "properties": {
+            "expectedImageCount": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10
+            },
+            "expectedVideoCount": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10
+            }
+          }
+        },
         "mediatype": {
           "type": "string",
           "enum": [
@@ -58183,6 +59004,42 @@
         },
         "caption": {
           "type": "string"
+        },
+        "gifPlayback": {
+          "description": "Video only. Set true for looping GIF playback of a compatible video.",
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            }
+          ]
+        },
+        "gifAttribution": {
+          "description": "Video only. WhatsApp GIF attribution: 0 (none), 1 (GIPHY), 2 (TENOR).",
+          "oneOf": [
+            {
+              "type": "integer",
+              "enum": [
+                0,
+                1,
+                2
+              ]
+            },
+            {
+              "type": "string",
+              "enum": [
+                "0",
+                "1",
+                "2"
+              ]
+            }
+          ]
         },
         "delay": {
           "type": "integer",
@@ -58266,8 +59123,20 @@
         }
       },
       "required": [
-        "number",
-        "mediatype"
+        "number"
+      ],
+      "anyOf": [
+        {
+          "required": [
+            "mediatype"
+          ]
+        },
+        {
+          "required": [
+            "album",
+            "messageId"
+          ]
+        }
       ]
     },
     "multipart": true,
@@ -58557,6 +59426,101 @@
                   "type": "string",
                   "minLength": 1
                 },
+                "messageId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100,
+                  "pattern": "^\\S+$"
+                },
+                "association": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "MEDIA_ALBUM",
+                        "MEDIA_POLL",
+                        "HD_IMAGE_DUAL_UPLOAD",
+                        "HD_VIDEO_DUAL_UPLOAD"
+                      ]
+                    },
+                    "parent": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 100
+                        },
+                        "remoteJid": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "fromMe": {
+                          "type": "boolean",
+                          "enum": [
+                            true
+                          ]
+                        },
+                        "participant": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "remoteJid",
+                        "fromMe"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "parent"
+                  ]
+                },
+                "albumParentKey": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 100
+                    },
+                    "remoteJid": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "fromMe": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "participant": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "remoteJid",
+                    "fromMe"
+                  ]
+                },
+                "album": {
+                  "type": "object",
+                  "properties": {
+                    "expectedImageCount": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 10
+                    },
+                    "expectedVideoCount": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 10
+                    }
+                  }
+                },
                 "mediatype": {
                   "type": "string",
                   "enum": [
@@ -58577,6 +59541,42 @@
                 },
                 "caption": {
                   "type": "string"
+                },
+                "gifPlayback": {
+                  "description": "Video only. Set true for looping GIF playback of a compatible video.",
+                  "oneOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "true",
+                        "false"
+                      ]
+                    }
+                  ]
+                },
+                "gifAttribution": {
+                  "description": "Video only. WhatsApp GIF attribution: 0 (none), 1 (GIPHY), 2 (TENOR).",
+                  "oneOf": [
+                    {
+                      "type": "integer",
+                      "enum": [
+                        0,
+                        1,
+                        2
+                      ]
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "0",
+                        "1",
+                        "2"
+                      ]
+                    }
+                  ]
                 },
                 "delay": {
                   "type": "integer",
@@ -58664,8 +59664,20 @@
                 }
               },
               "required": [
-                "number",
-                "mediatype"
+                "number"
+              ],
+              "anyOf": [
+                {
+                  "required": [
+                    "mediatype"
+                  ]
+                },
+                {
+                  "required": [
+                    "album",
+                    "messageId"
+                  ]
+                }
               ]
             }
           }
@@ -58694,6 +59706,28 @@
         },
         "name": {
           "type": "string"
+        },
+        "messageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "^\\S+$"
+        },
+        "contentType": {
+          "type": "string",
+          "enum": [
+            "TEXT",
+            "IMAGE"
+          ]
+        },
+        "optionImageHashes": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 10,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9+/]{43}=$"
+          }
         },
         "selectableCount": {
           "type": "integer",
@@ -59088,6 +60122,28 @@
                 "name": {
                   "type": "string"
                 },
+                "messageId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100,
+                  "pattern": "^\\S+$"
+                },
+                "contentType": {
+                  "type": "string",
+                  "enum": [
+                    "TEXT",
+                    "IMAGE"
+                  ]
+                },
+                "optionImageHashes": {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 10,
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9+/]{43}=$"
+                  }
+                },
                 "selectableCount": {
                   "type": "integer",
                   "minimum": 0,
@@ -59206,6 +60262,28 @@
                 },
                 "name": {
                   "type": "string"
+                },
+                "messageId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100,
+                  "pattern": "^\\S+$"
+                },
+                "contentType": {
+                  "type": "string",
+                  "enum": [
+                    "TEXT",
+                    "IMAGE"
+                  ]
+                },
+                "optionImageHashes": {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 10,
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9+/]{43}=$"
+                  }
                 },
                 "selectableCount": {
                   "type": "integer",

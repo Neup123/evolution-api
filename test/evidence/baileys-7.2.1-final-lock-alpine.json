@@ -1,0 +1,69 @@
+{
+  "deployment": "38klqdael7ty9vhjuqkqhqgm",
+  "source": "0fd719a52e38193e8d411bbee6182887888584e7",
+  "lockSha256": "3e6cf6fd2817206970799c87074e031a33ac7f5a4d2aa0922273100192c218fe",
+  "gate": {
+    "source": "0fd719a52e38193e8d411bbee6182887888584e7",
+    "managerRevision": "c28b43a86952f417765fce9e24db9c4a54e54109",
+    "lockSha256": "3e6cf6fd2817206970799c87074e031a33ac7f5a4d2aa0922273100192c218fe",
+    "checks": [
+      "production-entrypoint-and-migrations",
+      "actual-runtime-contracts",
+      "actual-manager-built-assets",
+      "authorization-and-empty-instance-isolation",
+      "actual-manager-browser-to-api-crud",
+      "metrics-forwarded-header-cannot-bypass-peer-allowlist",
+      "actual-api-settings-create",
+      "actual-http-offline-wa-version-persisted-restart",
+      "metrics-valid-peer-and-basic-auth",
+      "actual-api-persistence-restart-edit-duplicate-delete",
+      "actual-http-s3-media-tenant-and-url-isolation"
+    ],
+    "limitations": [
+      "test-only Alpine overlay adds local PostgreSQL/Redis",
+      "no connected WhatsApp account",
+      "no registry digest"
+    ]
+  },
+  "browser": {
+    "checks": [
+      "actual-login-with-fixture-api-key",
+      "actual-create-and-persist-one-send-policy",
+      "actual-edit-after-reload",
+      "actual-duplicate",
+      "actual-delete-and-empty-list"
+    ],
+    "blockedExternalOrigins": [
+      "https://evolution-api.com"
+    ],
+    "noExternalTraffic": true
+  },
+  "parser": {
+    "exit": 0,
+    "tests": 4
+  },
+  "chromium": "Chromium 158.0.8127.107 Alpine Linux",
+  "playwright": "1.57.0",
+  "markers": [
+    "SOURCE=0fd719a52e38193e8d411bbee6182887888584e7",
+    "ALPINE_PARSER_EXIT=0",
+    "STAGING_CHECK production-entrypoint-and-migrations",
+    "STAGING_CHECK actual-runtime-contracts",
+    "STAGING_CHECK actual-manager-built-assets",
+    "STAGING_CHECK authorization-and-empty-instance-isolation",
+    "MANAGER_BROWSER_CHECK actual-login-with-fixture-api-key",
+    "MANAGER_BROWSER_CHECK actual-create-and-persist-one-send-policy",
+    "MANAGER_BROWSER_CHECK actual-edit-after-reload",
+    "MANAGER_BROWSER_CHECK actual-duplicate",
+    "MANAGER_BROWSER_CHECK actual-delete-and-empty-list",
+    "STAGING_CHECK actual-manager-browser-to-api-crud",
+    "STAGING_CHECK metrics-forwarded-header-cannot-bypass-peer-allowlist",
+    "STAGING_CHECK actual-api-settings-create",
+    "STAGING_CHECK actual-http-offline-wa-version-persisted-restart",
+    "STAGING_CHECK metrics-valid-peer-and-basic-auth",
+    "STAGING_CHECK actual-api-persistence-restart-edit-duplicate-delete",
+    "STAGING_CHECK actual-http-s3-media-tenant-and-url-isolation",
+    "STAGING_EXIT=0",
+    "STAGING_END"
+  ]
+}

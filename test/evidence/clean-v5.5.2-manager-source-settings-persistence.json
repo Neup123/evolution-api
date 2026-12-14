@@ -1,0 +1,27 @@
+{
+  "managerSource": "cade71c4ec2f3ebdc08a894af029c76f2dba157e",
+  "apiFixture": "c86d565ecc0dedb267efc385611e8faede8bbdf2",
+  "deployment": "xlfrek7fuzypzse2cfwbcneg",
+  "status": "finished",
+  "log": "✔ missing settings are disabled with zero chance (1.732575ms)\n✔ existing settings survive a read-edit-save round trip (0.230255ms)\n✔ invalid bounds and probabilities are rejected (0.728945ms)\nℹ tests 3\nℹ suites 0\nℹ pass 3\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 115.295211\n\n> evolution-manager@2.4.0 build\n> tsc -b && vite build\n\nvite v7.1.6 building for production...\ntransforming...\n✓ 3781 modules transformed.\nrendering chunks...\ncomputing gzip size...\ndist/index.html                     0.50 kB │ gzip:   0.31 kB\ndist/assets/index-D2cXtPRt.css    187.15 kB │ gzip:  29.70 kB\ndist/assets/index-DO9Tncsj.js   1,420.22 kB │ gzip: 374.59 kB\n\n(!) Some chunks are larger than 500 kB after minification. Consider:\n- Using dynamic import() to code-split the application\n- Use build.rollupOptions.output.manualChunks to improve chunking: https://rollupjs.org/configuration-options/#output-manualchunks\n- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.\n✓ built in 7.99s\n\n> evolution-api@5.5.2 test:review-surfaces\n> tsx ./test/review-surfaces.test.ts\n\nreview surface regression tests passed\nMANAGER_EMBED_GATE_EXIT=0\nb18b4871b684f6d59389e0f78ac621dd35de98a096b1947f5c07f9d57aaee2fc  manager/dist/assets/images/evolution-logo.png\n67bf6218b26e12228b377f46b22a591906cdcf2c63bb469bcaa4cefb522683dc  manager/dist/assets/index-D2cXtPRt.css\n729a96fa63d0d43d2500a163d2c5c41b10410ba85924333e53728e0daa39cb9f  manager/dist/assets/index-DO9Tncsj.js\n0651c01e020b553f15f08298da12888fa9ef73dd749507f6d94539ba4e0b4877  manager/dist/index.html",
+  "settingsPersistence": {
+    "source": "eb511995e7dd50d07e1b7cefe8f7c94640fedeb4",
+    "testBlob": "b9fef3562b15ccbcab33dafa554645cbe905ddb8",
+    "helperBlob": "151c6a5e849797b9da931b72a1f8c98dc8d31245",
+    "methodExcerpt": {
+      "length": 2670,
+      "fnv64": "580c7a7a257f8f81"
+    },
+    "tests": 4,
+    "pass": 4,
+    "fail": 0,
+    "node": "22.16.0",
+    "method": "Local fixture using verified exact selected method bodies; synthetic Prisma and socket; no service import"
+  },
+  "limits": [
+    "Manager source build and static integration only; browser interactions not verified",
+    "production Dockerfile integration added subsequently, not yet tested",
+    "no production credentials, DB, or device"
+  ],
+  "releaseApproved": false
+}

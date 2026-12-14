@@ -1,6 +1,6 @@
 {
   "name": "evolution-api",
-  "version": "5.5.7",
+  "version": "5.6.0",
   "description": "Rest api for communication with WhatsApp",
   "main": "./dist/main.js",
   "type": "commonjs",
@@ -23,29 +23,26 @@
     "lint:check": "eslint --ext .ts src",
     "generate:baileys-api": "node scripts/generate-baileys-openapi.mjs",
     "generate:runtime-openapi": "node scripts/generate-runtime-openapi.mjs",
-    "audit:baileys-docs": "node scripts/audit-baileys-contract.mjs",
+    "audit:baileys-docs": "node scripts/generate-baileys-openapi.mjs --check && node scripts/audit-baileys-contract.mjs",
     "generate:webhook-docs": "node scripts/generate-webhook-asyncapi.mjs",
-    "audit:webhook-docs": "node scripts/audit-webhook-docs.mjs",
+    "audit:webhook-docs": "node scripts/generate-webhook-asyncapi.mjs --check && node scripts/audit-webhook-docs.mjs",
     "audit:archive-docs": "node scripts/audit-archive-contract.mjs",
     "audit:runtime-openapi": "node scripts/generate-runtime-openapi.mjs --check && node scripts/audit-runtime-openapi.mjs",
     "audit:chat-docs": "node scripts/audit-chat-openapi.mjs",
     "audit:live-reads": "node scripts/audit-live-read-methods.mjs",
-    "postinstall": "node scripts/patch-libsignal-logging.mjs && patch-package --error-on-fail",
+    "postinstall": "node scripts/patch-libsignal-logging.mjs && node scripts/patch-baileys-stable-pairing.mjs && node scripts/patch-minio-query-decoder.mjs && node scripts/patch-minio-notification-parser.mjs",
     "commit": "cz",
     "commitlint": "commitlint --edit",
     "db:generate": "node runWithProvider.js \"npx prisma generate --schema ./prisma/DATABASE_PROVIDER-schema.prisma\"",
-    "db:deploy": "node runWithProvider.js \"rm -rf ./prisma/migrations && cp -r ./prisma/DATABASE_PROVIDER-migrations ./prisma/migrations && npx prisma migrate deploy --schema ./prisma/DATABASE_PROVIDER-schema.prisma\"",
-    "db:deploy:win": "node runWithProvider.js \"xcopy /E /I prisma\\DATABASE_PROVIDER-migrations prisma\\migrations && npx prisma migrate deploy --schema prisma\\DATABASE_PROVIDER-schema.prisma\"",
+    "db:deploy": "node scripts/deploy-database.mjs",
+    "db:deploy:win": "node scripts/deploy-database.mjs",
     "db:studio": "node runWithProvider.js \"npx prisma studio --schema ./prisma/DATABASE_PROVIDER-schema.prisma\"",
     "db:migrate:dev": "node runWithProvider.js \"rm -rf ./prisma/migrations && cp -r ./prisma/DATABASE_PROVIDER-migrations ./prisma/migrations && npx prisma migrate dev --schema ./prisma/DATABASE_PROVIDER-schema.prisma && cp -r ./prisma/migrations/* ./prisma/DATABASE_PROVIDER-migrations\"",
     "db:migrate:dev:win": "node runWithProvider.js \"xcopy /E /I prisma\\DATABASE_PROVIDER-migrations prisma\\migrations && npx prisma migrate dev --schema prisma\\DATABASE_PROVIDER-schema.prisma\"",
     "prepare": "husky",
     "test:settings-templates": "tsx ./test/settings-template-hierarchy.test.ts",
     "test:review-surfaces": "tsx ./test/review-surfaces.test.ts",
-    "test:mistakes-generator": "tsx ./test/mistakes-generator.test.ts",
-    "test:connection-recovery": "node --require ./test/support/whatsapp-rust-bridge-test-preload.cjs --import tsx ./test/connection-recovery.test.ts",
-    "test:socket-watchdog": "node --require ./test/support/whatsapp-rust-bridge-test-preload.cjs --import tsx ./test/socket-watchdog.test.ts",
-    "test:disconnection-fields": "node --require ./test/support/whatsapp-rust-bridge-test-preload.cjs --import tsx ./test/disconnection-fields.test.ts"
+    "test:mistakes-generator": "tsx ./test/mistakes-generator.test.ts"
   },
   "repository": {
     "type": "git",
@@ -97,12 +94,12 @@
     "@hapi/boom": "^10.0.1",
     "@paralleldrive/cuid2": "^2.2.2",
     "@prisma/client": "^6.16.2",
-    "@sentry/node": "^10.12.0",
+    "@sentry/node": "10.78.0",
     "@types/uuid": "^10.0.0",
     "amqplib": "^0.10.5",
     "audio-decode": "^2.2.3",
     "axios": "^1.7.9",
-    "baileys": "7.0.0-rc14",
+    "baileys": "7.2.1",
     "class-validator": "^0.14.1",
     "compression": "^1.7.5",
     "cors": "^2.8.5",
@@ -116,14 +113,14 @@
     "fluent-ffmpeg": "^2.1.3",
     "form-data": "^4.0.1",
     "https-proxy-agent": "^7.0.6",
-    "i18next": "^23.7.19",
+    "i18next": "27.2.12",
     "jimp": "^1.6.0",
     "json-schema": "^0.4.0",
     "jsonschema": "^1.4.1",
     "jsonwebtoken": "^9.0.2",
     "kafkajs": "^2.2.4",
     "libphonenumber-js": "^1.12.25",
-    "link-preview-js": "^3.0.13",
+    "link-preview-js": "4.0.4",
     "long": "^5.2.3",
     "mediainfo.js": "^0.3.4",
     "mime": "^4.0.0",
@@ -132,7 +129,7 @@
     "multer": "^2.0.2",
     "nats": "^2.29.1",
     "node-cache": "^5.1.2",
-    "node-cron": "^3.0.3",
+    "node-cron": "4.6.0",
     "openai": "^4.77.3",
     "pg": "^8.13.1",
     "pino": "^9.10.0",
@@ -142,14 +139,14 @@
     "qrcode-terminal": "^0.12.0",
     "redis": "^4.7.0",
     "rxjs": "^7.8.2",
-    "sharp": "^0.34.2",
+    "sharp": "0.35.6",
     "socket.io": "^4.8.1",
     "socket.io-client": "^4.8.1",
     "socks-proxy-agent": "^8.0.5",
     "swagger-ui-express": "^5.0.1",
     "tsup": "^8.3.5",
     "undici": "^7.16.0",
-    "uuid": "^13.0.0"
+    "uuid": "13.0.2"
   },
   "devDependencies": {
     "@commitlint/cli": "^19.8.1",
@@ -176,11 +173,42 @@
     "eslint-plugin-simple-import-sort": "^12.1.1",
     "husky": "^9.1.7",
     "lint-staged": "^16.1.6",
-    "patch-package": "^8.0.1",
     "prettier": "^3.4.2",
     "tsconfig-paths": "^4.2.0",
     "tsx": "^4.20.5",
     "typescript": "^5.7.2",
     "yaml": "^2.8.1"
+  },
+  "overrides": {
+    "@aws-sdk/xml-builder": {
+      "fast-xml-parser": "5.12.1"
+    },
+    "minio": {
+      "fast-xml-parser": "5.12.1",
+      "stream-json": "3.9.0"
+    },
+    "proxy-addr": "2.0.8",
+    "engine.io-client": {
+      "ws": "8.23.2"
+    },
+    "socket.io-adapter": {
+      "ws": "8.23.2"
+    },
+    "@figuro/chatwoot-sdk": {
+      "axios": "1.22.0"
+    },
+    "lodash": "4.18.1",
+    "query-string": {
+      "decode-uri-component": "0.5.1"
+    },
+    "@prisma/config": {
+      "deepmerge-ts": "8.0.0",
+      "effect": "3.22.1"
+    },
+    "css-what": "8.1.0"
+  },
+  "optionalDependencies": {
+    "baileys-voip": "0.1.1",
+    "node-datachannel": "0.33.6"
   }
 }

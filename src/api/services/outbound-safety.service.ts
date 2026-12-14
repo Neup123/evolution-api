@@ -19,7 +19,7 @@ export const DEFAULT_AUTOMATION_SAFETY: Required<AutomationSafetySettings> = {
     recipientPerMinute: 10,
     recipientPerDay: 250,
     minimumIntervalMs: 750,
-    maxConcurrentSends: 4,
+    maxConcurrentSends: 1,
   },
   outreach: { enabled: true, newOrDormantRecipientsPerDay: 50, dormantAfterDays: 180 },
   quietHours: { enabled: false, start: '22:00', end: '08:00', timeZone: 'UTC' },
@@ -45,7 +45,7 @@ export function normalizeAutomationSafety(value?: AutomationSafetySettings | nul
   return {
     enabled: value?.enabled ?? DEFAULT_AUTOMATION_SAFETY.enabled,
     typing,
-    rateLimit: { ...DEFAULT_AUTOMATION_SAFETY.rateLimit, ...(value?.rateLimit ?? {}) },
+    rateLimit: { ...DEFAULT_AUTOMATION_SAFETY.rateLimit, ...(value?.rateLimit ?? {}), maxConcurrentSends: 1 },
     outreach: { ...DEFAULT_AUTOMATION_SAFETY.outreach, ...(value?.outreach ?? {}) },
     quietHours: { ...DEFAULT_AUTOMATION_SAFETY.quietHours, ...(value?.quietHours ?? {}) },
     duplicate: { ...DEFAULT_AUTOMATION_SAFETY.duplicate, ...(value?.duplicate ?? {}) },
@@ -86,7 +86,7 @@ export function extractOutboundText(message: unknown, includeMediaCaptions = tru
   const hasMedia = messageHasMedia(message);
 
   const visit = (value: unknown, key = '') => {
-    if (typeof value === 'string' && /^(conversation|text|caption|description|title|footer(Text)?)$/i.test(key)) {
+    if (typeof value === 'string' && /^(conversation|text|caption|description|title|body|footer(Text)?)$/i.test(key)) {
       if (includeMediaCaptions || !hasMedia || !/caption/i.test(key)) fragments.push(value);
       return;
     }
@@ -424,7 +424,7 @@ export class OutboundSafetyService {
         recipientCategory,
       );
     }
-    if (lastSent?.sentAt) {
+    if (lastSent?.sentAt && policy.rateLimit.minimumIntervalMs > 0) {
       const remaining = policy.rateLimit.minimumIntervalMs - (now.getTime() - lastSent.sentAt.getTime());
       if (remaining > 0) {
         return this.block(
@@ -536,6 +536,18 @@ export class OutboundSafetyService {
     }
   }
 
+  public async uncertain(instanceId: string, auditId: string): Promise<void> {
+    try {
+      if (auditId)
+        await this.repository.outboundMessageAudit.update({
+          where: { id: auditId },
+          data: { status: 'FAILED', reason: 'delivery_unknown' },
+        });
+    } finally {
+      if (auditId) this.release(instanceId);
+    }
+  }
+
   private release(instanceId: string) {
     const active = inFlightByInstance.get(instanceId) ?? 0;
     if (active <= 1) inFlightByInstance.delete(instanceId);
@@ -544,7 +556,8 @@ export class OutboundSafetyService {
 
   private retryAfterWindow(oldest: Date | null | undefined, windowMs: number, now: Date): number {
     if (!oldest) return Math.ceil(windowMs / 1000);
-    return Math.max(1, Math.ceil((oldest.getTime() + windowMs - now.getTime()) / 1000));
+    const remaining = Math.ceil((oldest.getTime() + windowMs - now.getTime()) / 1000);
+    return Math.max(1, Math.min(Math.ceil(windowMs / 1000), remaining));
   }
 
   private async block(

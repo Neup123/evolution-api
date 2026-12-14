@@ -1,0 +1,105 @@
+{
+  "deployment": "ukiii5qtgcmnj3taa2dzdecr",
+  "source": "77e79b390a9d440e406d51869df5e756f6d73c34",
+  "phases": [
+    {
+      "phase": "baseline",
+      "revision": "ddc6e9c65d429bf53adffff6866916cabc06925d",
+      "lockSha256": "7e8f6c2d96641d5898a674d21c1655260fb065a380461b038954f5efe4562e2d",
+      "node": "v24.24.0",
+      "count": 812,
+      "times": [
+        {
+          "writeMs": 106.82278100000008,
+          "readMs": 12.696950999999899
+        },
+        {
+          "writeMs": 74.22940800000003,
+          "readMs": 5.426398000000063
+        },
+        {
+          "writeMs": 62.06037200000003,
+          "readMs": 7.08977399999992
+        },
+        {
+          "writeMs": 64.59366900000009,
+          "readMs": 5.294920000000047
+        },
+        {
+          "writeMs": 51.83637399999998,
+          "readMs": 4.811144000000013
+        }
+      ],
+      "restart": true,
+      "hashFields": 813
+    },
+    {
+      "phase": "candidate",
+      "revision": "77e79b390a9d440e406d51869df5e756f6d73c34",
+      "lockSha256": "6bd4c8aa33dfd586f1a3b40b35d32ba6c648989786c2935f71f65e3ff6985f93",
+      "node": "v24.24.0",
+      "count": 812,
+      "times": [
+        {
+          "writeMs": 12.168114000000003,
+          "readMs": 11.907702000000029
+        },
+        {
+          "writeMs": 8.313148000000012,
+          "readMs": 8.82509600000003
+        },
+        {
+          "writeMs": 8.487394999999992,
+          "readMs": 11.274241000000075
+        },
+        {
+          "writeMs": 8.023499000000015,
+          "readMs": 8.058530000000019
+        },
+        {
+          "writeMs": 6.93314399999997,
+          "readMs": 8.839929000000097
+        }
+      ],
+      "restart": true,
+      "hashFields": 813
+    },
+    {
+      "phase": "rollback",
+      "revision": "ddc6e9c65d429bf53adffff6866916cabc06925d",
+      "lockSha256": "7e8f6c2d96641d5898a674d21c1655260fb065a380461b038954f5efe4562e2d",
+      "node": "v24.24.0",
+      "count": 812,
+      "times": [],
+      "restart": true,
+      "hashFields": 813
+    }
+  ],
+  "metrics": [
+    {
+      "phase": "baseline",
+      "writeMedianMs": 64.59366900000009,
+      "readMedianMs": 5.426398000000063
+    },
+    {
+      "phase": "candidate",
+      "writeMedianMs": 8.313148000000012,
+      "readMedianMs": 8.839929000000097
+    }
+  ],
+  "terminal": [
+    "BASELINE_EXIT=0",
+    "CANDIDATE_EXIT=0",
+    "ROLLBACK_EXIT=0",
+    "NATIVE_ACK_EXIT=0",
+    "PAIRED_REDIS_AND_NATIVE_EXIT=0"
+  ],
+  "nativeTests": 9,
+  "nativeStatusAck": "✔ installed receive socket ACKs ignored and malformed status before pairing and continues after an ACK write failure (609.039662ms)",
+  "limitations": [
+    "Synthetic old credential state and prekeys only; not real session encryption or all legacy key categories",
+    "Actual old and new adapters, shared disposable Redis only",
+    "Five measured batches after one warm-up, no throughput claim outside loopback",
+    "Native ACK fixture uses synthetic socket transport; no WhatsApp server"
+  ]
+}

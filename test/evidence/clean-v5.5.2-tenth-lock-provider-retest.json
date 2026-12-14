@@ -1,0 +1,38 @@
+{
+  "date": "2026-12-13",
+  "candidate": "fd3650d773e50655260b463c7c5ea8ece651a4ef",
+  "lockSha256": "30ecb2ab45f77fbdae60044cdb8f8f7b5d7e04f9762058d3da27ea86fdcead1e",
+  "evidence": [
+    {
+      "application": "fztciiedu6mtqfhibsmxkyy5",
+      "markers": [
+        "TEST_SOURCE {\"sha\":\"fd3650d773e50655260b463c7c5ea8ece651a4ef\",\"source\":\"git\",\"node\":\"v24.24.0\",\"baileys\":\"7.2.0\"}",
+        "PROVIDER_GATE_RESULT {\"sha\":\"fd3650d773e50655260b463c7c5ea8ece651a4ef\",\"results\":[{\"label\":\"postgresql-generate\",\"exit\":0,\"signal\":null,\"ms\":1525},{\"label\":\"postgresql-typecheck\",\"exit\":0,\"signal\":null,\"ms\":5692},{\"label\":\"postgresql-migration\",\"exit\":0,\"signal\":null,\"ms\":1766},{\"label\":\"postgresql-fixture-original-key\",\"exit\":0,\"signal\":null,\"ms\":2689},{\"label\":\"postgresql-fixture-archive\",\"exit\":0,\"signal\":null,\"ms\":754},{\"label\":\"postgresql-fixture-queue\",\"exit\":0,\"signal\":null,\"ms\":555},{\"label\":\"postgresql-fixture-safety\",\"exit\":0,\"signal\":null,\"ms\":521},{\"label\":\"postgresql-build\",\"exit\":0,\"signal\":null,\"ms\":8233},{\"label\":\"fixture-local-read\",\"exit\":0,\"signal\":null,\"ms\":519},{\"label\":\"fixture-log-redaction\",\"exit\":0,\"signal\":null,\"ms\":500},{\"label\":\"fixture-message-archive\",\"exit\":0,\"signal\":null,\"ms\":379},{\"label\":\"fixture-outbound-safety\",\"exit\":0,\"signal\":null,\"ms\":457},{\"label\":\"fixture-outbound-queue\",\"exit\":0,\"signal\":null,\"ms\":400},{\"label\":\"fixture-delete-message\",\"exit\":0,\"signal\":null,\"ms\":346},{\"label\":\"fixture-settings-templates\",\"exit\":0,\"signal\":null,\"ms\":368},{\"label\":\"fixture-review-surfaces\",\"exit\":0,\"signal\":null,\"ms\":349},{\"label\":\"fixture-mistakes-generator\",\"exit\":0,\"signal\":null,\"ms\":343},{\"label\":\"fixture-pure-features\",\"exit\":0,\"signal\":null,\"ms\":4030},{\"label\":\"fixture-native\",\"exit\":0,\"signal\":null,\"ms\":6906},{\"label\":\"fixture-critical-dependencies\",\"exit\":0,\"signal\":null,\"ms\":213},{\"label\":\"fixture-security-dependency-compatibility\",\"exit\":0,\"signal\":null,\"ms\":209},{\"label\":\"fixture-media-dependency-compatibility\",\"exit\":0,\"signal\":null,\"ms\":1123},{\"label\":\"fixture-watch\",\"exit\":0,\"signal\":null,\"ms\":117},{\"label\":\"fixture-redis-auth\",\"exit\":0,\"signal\":null,\"ms\":1500},{\"label\":\"audit:archive-docs\",\"exit\":0,\"signal\":null,\"ms\":337},{\"label\":\"audit:runtime-openapi\",\"exit\":0,\"signal\":null,\"ms\":1079},{\"label\":\"audit:chat-docs\",\"exit\":0,\"signal\":null,\"ms\":119},{\"label\":\"audit:baileys-docs\",\"exit\":0,\"signal\":null,\"ms\":270},{\"label\":\"audit:webhook-docs\",\"exit\":0,\"signal\":null,\"ms\":209},{\"label\":\"lint\",\"exit\":0,\"signal\":null,\"ms\":8029},{\"label\":\"fixture-mysql-migration-history\",\"exit\":0,\"signal\":null,\"ms\":162},{\"label\":\"fixture-native-security\",\"exit\":0,\"signal\":null,\"ms\":603},{\"label\":\"fixture-link-preview-security\",\"exit\":0,\"signal\":null,\"ms\":287},{\"label\":\"fixture-thumbnail-argv\",\"exit\":0,\"signal\":null,\"ms\":191}],\"mysqlOnly\":false,\"postgresOnly\":true,\"loopback\":true,\"excluded\":[\"live WhatsApp account\",\"live-read API audit\",\"production image\"],\"releaseApproved\":false}",
+        "POSTGRES_GATE_OK",
+        "AUDIT={\"info\":0,\"low\":0,\"moderate\":10,\"high\":0,\"critical\":0,\"total\":10}",
+        "TRACKED_TREE_OK",
+        "PG_RUNNER_PASS",
+        "PG_RUNNER_EXIT=0"
+      ]
+    },
+    {
+      "application": "9epp2yx2csiukakebj3e3hff",
+      "markers": [
+        "MYSQL_PREFLIGHT_OK={\"tables\":0,\"rows\":0}",
+        "TEST_SOURCE {\"sha\":\"fd3650d773e50655260b463c7c5ea8ece651a4ef\",\"source\":\"git\",\"node\":\"v24.24.0\",\"baileys\":\"7.2.0\"}",
+        "PROVIDER_GATE_RESULT {\"sha\":\"fd3650d773e50655260b463c7c5ea8ece651a4ef\",\"results\":[{\"label\":\"mysql-generate\",\"exit\":0,\"signal\":null,\"ms\":1369},{\"label\":\"mysql-typecheck\",\"exit\":0,\"signal\":null,\"ms\":5928},{\"label\":\"mysql-migration\",\"exit\":0,\"signal\":null,\"ms\":10911},{\"label\":\"mysql-fixture-original-key\",\"exit\":0,\"signal\":null,\"ms\":3055},{\"label\":\"mysql-fixture-archive\",\"exit\":0,\"signal\":null,\"ms\":2054},{\"label\":\"mysql-fixture-queue\",\"exit\":0,\"signal\":null,\"ms\":701},{\"label\":\"mysql-fixture-safety\",\"exit\":0,\"signal\":null,\"ms\":632},{\"label\":\"fixture-mysql-migration-history\",\"exit\":0,\"signal\":null,\"ms\":244},{\"label\":\"fixture-native-security\",\"exit\":0,\"signal\":null,\"ms\":460},{\"label\":\"fixture-link-preview-security\",\"exit\":0,\"signal\":null,\"ms\":311},{\"label\":\"fixture-thumbnail-argv\",\"exit\":0,\"signal\":null,\"ms\":198}],\"mysqlOnly\":true,\"postgresOnly\":false,\"loopback\":true,\"excluded\":[\"live WhatsApp account\",\"live-read API audit\",\"production image\"],\"releaseApproved\":false}",
+        "UPGRADE_SCENARIO_OK {\"mode\":\"canonical\",\"baselineMigrations\":29,\"pendingApplied\":[\"20261211010000_direct_receipt_played_at\",\"20261211020000_archive_provider_parity\",\"20261211030000_group_history_import_ledger\",\"20261212010000_outbound_audit_millisecond_precision\"],\"historyPreserved\":true,\"sentinelPreserved\":true,\"providerFixturePassed\":true,\"repeatDeployUnchanged\":true}",
+        "UPGRADE_SCENARIO_OK {\"mode\":\"simulated-legacy-checksums\",\"baselineMigrations\":29,\"pendingApplied\":[\"20261211010000_direct_receipt_played_at\",\"20261211020000_archive_provider_parity\",\"20261211030000_group_history_import_ledger\",\"20261212010000_outbound_audit_millisecond_precision\"],\"historyPreserved\":true,\"sentinelPreserved\":true,\"providerFixturePassed\":true,\"repeatDeployUnchanged\":true}",
+        "MYSQL_BASELINE_UPGRADE_OK {\"baseline\":\"ddc6e9c65d429bf53adffff6866916cabc06925d\",\"candidate\":\"fd3650d773e50655260b463c7c5ea8ece651a4ef\",\"limitations\":[\"synthetic database only\",\"two known legacy SQL files executed in corrected form, historical checksums simulated in second scenario\",\"no production data or live account\"]}",
+        "TRACKED_TREE_OK",
+        "MYSQL_RUNNER_PASS",
+        "MYSQL_RUNNER_EXIT=0"
+      ]
+    }
+  ],
+  "limitations": [
+    "Synthetic isolated data only",
+    "No real WhatsApp account or release approval",
+    "Browser build attempt failed at source clone HTTP/2 CANCEL; not a browser assertion failure"
+  ]
+}

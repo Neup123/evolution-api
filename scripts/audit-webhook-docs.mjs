@@ -48,4 +48,20 @@ if (!html.includes('Evolution API Webhook Events') || html.length < 100_000) {
   throw new Error('Generated interactive webhook documentation is missing or incomplete.');
 }
 
+// The standalone renderer embeds a parser-transformed JSON document. Merely
+// finding event names in the HTML does not prove that it reflects this version.
+const schemaPrefix = 'const schema = ';
+const schemaStart = html.lastIndexOf(schemaPrefix);
+const schemaEnd = html.indexOf(';\n    const config', schemaStart);
+if (schemaStart < 0 || schemaEnd < 0) throw new Error('Standalone webhook schema missing; regenerate HTML.');
+const rendered = JSON.parse(html.slice(schemaStart + schemaPrefix.length, schemaEnd));
+if (rendered.info?.version !== spec.info?.version) {
+  throw new Error('Standalone webhook documentation version is stale; regenerate docs/webhooks.');
+}
+const sourceName = spec.components?.schemas?.GroupJoinRequest?.properties?.authorPushName;
+const renderedName = rendered.channels?.['/group-join-request']?.publish?.message?.payload?.properties?.data?.properties?.authorPushName;
+if (sourceName?.type !== 'string' || renderedName?.type !== sourceName.type || renderedName.description !== sourceName.description) {
+  throw new Error('Standalone join-request display-name documentation is stale.');
+}
+
 console.log(`Audited ${configuredEvents.length} webhook event contracts successfully.`);

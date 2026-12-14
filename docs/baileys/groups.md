@@ -118,6 +118,15 @@ Response `result` structure:
       "type": "boolean",
       "description": "boolean"
     },
+    "memberShareGroupHistoryMode": {
+      "type": "string",
+      "enum": [
+        "admin_share",
+        "all_member_share",
+        "all_member_share_toggle_on"
+      ],
+      "description": "GroupMemberShareHistoryMode"
+    },
     "isCommunity": {
       "type": "boolean",
       "description": "Whether the metadata represents a parent community."
@@ -179,6 +188,7 @@ Create a WhatsApp group and add the supplied participants.
 |---|---:|---|
 | `subject` | yes | string |
 | `participants` | yes | Participant WhatsApp JIDs, each including the @s.whatsapp.net suffix. |
+| `options` | no | GroupCreateOptions |
 
 Response `result` structure:
 
@@ -285,6 +295,15 @@ Response `result` structure:
     "joinApprovalMode": {
       "type": "boolean",
       "description": "boolean"
+    },
+    "memberShareGroupHistoryMode": {
+      "type": "string",
+      "enum": [
+        "admin_share",
+        "all_member_share",
+        "all_member_share_toggle_on"
+      ],
+      "description": "GroupMemberShareHistoryMode"
     },
     "isCommunity": {
       "type": "boolean",
@@ -440,14 +459,14 @@ Response `result` structure:
 
 ## Participants Update (`groupParticipantsUpdate`)
 
-Add, remove, promote, or demote participants in a group.
+Add, remove, promote, demote, or modify group participants using PN or LID JIDs.
 
 `POST /baileys/groups/groupParticipantsUpdate/{instanceName}`
 
 | Field | Required | Meaning |
 |---|---:|---|
 | `jid` | yes | WhatsApp group JID ending in @g.us. |
-| `participants` | yes | Participant WhatsApp JIDs, each including the @s.whatsapp.net suffix. |
+| `participants` | yes | Participant JIDs ending in @s.whatsapp.net or @lid; mapped to the group addressing mode. |
 | `action` | yes | Action performed by Group Participants Update. |
 
 Response `result` structure:
@@ -458,14 +477,6 @@ Response `result` structure:
   "items": {
     "type": "object",
     "properties": {
-      "status": {
-        "type": "string",
-        "description": "WhatsApp operation, delivery, membership, catalog, or account state for this record."
-      },
-      "jid": {
-        "type": "string",
-        "description": "Full WhatsApp address including its @s.whatsapp.net, @lid, @g.us, or @newsletter suffix."
-      },
       "content": {
         "type": "object",
         "properties": {
@@ -506,17 +517,29 @@ Response `result` structure:
         ],
         "additionalProperties": false,
         "description": "BinaryNode"
+      },
+      "phoneNumber": {
+        "type": "string",
+        "description": "Full PN JID ending in @s.whatsapp.net, despite the historical field name."
+      },
+      "status": {
+        "type": "string",
+        "description": "WhatsApp operation, delivery, membership, catalog, or account state for this record."
+      },
+      "jid": {
+        "type": "string",
+        "description": "Full WhatsApp address including its @s.whatsapp.net, @lid, @g.us, or @newsletter suffix."
       }
     },
     "required": [
+      "content",
       "status",
-      "jid",
-      "content"
+      "jid"
     ],
     "additionalProperties": false,
-    "description": "{ status: string; jid: string; content: BinaryNode; }"
+    "description": "{ content: BinaryNode; phoneNumber?: string; status: string; jid: string; }"
   },
-  "description": "{ status: string; jid: string; content: BinaryNode; }[]"
+  "description": "{ content: BinaryNode; phoneNumber?: string; status: string; jid: string; }[]"
 }
 ```
 
@@ -750,6 +773,15 @@ Response `result` structure:
     "joinApprovalMode": {
       "type": "boolean",
       "description": "boolean"
+    },
+    "memberShareGroupHistoryMode": {
+      "type": "string",
+      "enum": [
+        "admin_share",
+        "all_member_share",
+        "all_member_share_toggle_on"
+      ],
+      "description": "GroupMemberShareHistoryMode"
     },
     "isCommunity": {
       "type": "boolean",

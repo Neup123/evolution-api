@@ -5,6 +5,8 @@ import { PrismaRepository } from '@api/repository/repository.service';
 import { Logger } from '@config/logger.config';
 import { BadRequestException } from '@exceptions';
 
+import { scopedMediaWhere } from './media-scope';
+
 export class S3Service {
   constructor(private readonly prismaRepository: PrismaRepository) {}
 
@@ -12,10 +14,7 @@ export class S3Service {
 
   public async getMedia(instance: InstanceDto, query?: MediaDto) {
     try {
-      const where: any = {
-        instanceId: instance.instanceId,
-        ...query,
-      };
+      const where = scopedMediaWhere(instance.instanceName, query);
 
       const media = await this.prismaRepository.media.findMany({
         where,

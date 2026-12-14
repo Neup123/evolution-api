@@ -1,0 +1,25 @@
+{
+  "testedCommit": "20773e7dfebb17bc13040cd981f129737b0e8c86",
+  "runtime": "Coolify Dockerfile Application, Node 24 bookworm",
+  "results": {
+    "postgresReady": false,
+    "redisPing": "PONG",
+    "prismaGenerate": 0,
+    "build": 0,
+    "lint": 1,
+    "lintFindings": 2,
+    "targeted": {
+      "pass": 37,
+      "fail": 0,
+      "exit": 0
+    }
+  },
+  "log": "CJS ⚡️ Build success in 5386ms\nBUILD_EXIT=0\n\n> evolution-api@5.5.2 lint:check\n> eslint --ext .ts src\n\n\n/evo/src/utils/group-history-selection.ts\n   4:28  error  Replace `·id.length·>·0·&&·id.length·<=·100·&&` with `⏎··id.length·>·0·&&⏎··id.length·<=·100·&&⏎·`  prettier/prettier\n  88:36  error  Insert `⏎·······`                                                                                   prettier/prettier\n\n✖ 2 problems (2 errors, 0 warnings)\n  2 errors and 0 warnings potentially fixable with the `--fix` option.\n\nLINT_EXIT=1\n✔ requires confirmation, exact group/instance and valid policy (1.379678ms)\n✔ current membership and domain-specific identities (0.399911ms)\n✔ received bundle scope, expiry, size, bytes, host stripping (0.363868ms)\n✔ parallel duplicate is not dispatched, completed repeat returns prior evidence (0.474974ms)\n✔ partial failure and process crash preserve uncertain claim without retry (1.270687ms)\n✔ share membership is scoped to a current recipient and rejects self or domain confusion (0.39262ms)\n✔ explicit selection and scope (1.32571ms)\n✔ selected payload contains only original text and canonical identity (1.566671ms)\n✔ fails closed for missing, expired, failed, provisional, ephemeral, status and media rows (0.526245ms)\n✔ different local records cannot duplicate the same original message (0.395087ms)\n✔ share sends only selected current records through the safety path (129.434014ms)\n✔ share refuses initially unauthorized caller and recipient without native dispatch (109.111611ms)\n✔ purged selection, changed membership or closed socket during pacing cannot dispatch (136.399139ms)\n✔ import dispatches once, re-reads stored bundle and refuses purge after claim (80.095241ms)\n✔ policy mutation refuses membership change and socket retirement after metadata read (75.963247ms)\n✔ QR expiry is local-only, leaves registered sessions untouched, and clears stale QR (135.862349ms)\n✔ native explicit logout cleans auth only after the remote operation and local disposal (57.488664ms)\n✔ failed remote logout preserves auth and releases the operation fence (38.938221ms)\n✔ failed auth cleanup or close persistence stays fenced and retry never repeats remote logout (57.940206ms)\n✔ terminal removal stops the socket and refuses later logout without touching credentials (29.515577ms)\n✔ monitor waits for native retirement and both cleanup phases; failure retains instance for retry (5.063093ms)\n✔ deadline does not release the native lease or start a duplicate (7.224884ms)\n✔ settled rejection releases gate and query failures are distinct (0.329563ms)\n✔ instance cooldown is independent of recipient, and failures release the same lease (24.290144ms)\n✔ different instance gates do not block one another (0.477676ms)\n✔ all explicit raw transports share the instance send lease, protocol ACKs do not (0.15467ms)\n✔ disabled adapter cannot attach (0.736027ms)\n✔ explicit answer/reject, group and video refusal, one call, idempotent destroy (1.292862ms)\n✔ remote hangup frees both media streams and permits the next call (1.708656ms)\n✔ destroy during answer prevents late call and cleans it up (5.950751ms)\n✔ byte limit and source errors terminate media without releasing the call (7.807563ms)\n✔ transport close aborts the upstream state wait and releases the pending answer (1.016211ms)\n✔ transport close releases both media streams before the engine emits ended (0.479211ms)\n✔ upstream player can emit idle before error and the failure is still reported once (0.300244ms)\n✔ owner refuses disabled, incompatible and conflicting configurations before installing hooks (0.326268ms)\n✔ owner attaches exactly once, fences closed transport and ignores old socket callbacks (0.555043ms)\n✔ owner waits for disposal and does not replace a failed native cleanup (0.78542ms)\nℹ tests 37\nℹ suites 0\nℹ pass 37\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 1080.598071\nTARGETED_EXIT=0\nRUNNER_DONE",
+  "excluded": [
+    "live database provider suite",
+    "MySQL",
+    "production image",
+    "live WhatsApp"
+  ],
+  "releaseApproved": false
+}

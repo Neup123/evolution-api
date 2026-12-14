@@ -1,0 +1,432 @@
+{
+  "base": "ddc6e9c65d429bf53adffff6866916cabc06925d",
+  "head": "7772fcfbf312d28c50f31ab07d8c17219bf66b32",
+  "blobs": {
+    "generated": [
+      "9c6eceeadc87612038dc880041dc30baa807f645",
+      "00536f08b3deb9118b17a6a3029f44f0bc88f293"
+    ],
+    "runtime": [
+      "bec29a5110fb4714137d63815977732c25ab703e",
+      "6938e9afdee9033658ccfef2398ffa23e131d3c2"
+    ],
+    "asyncapi": [
+      "480c028a781bf82feff16e17d949a8ca8e32ce42",
+      "726a4e1a91b74ff7bd7949541e349f18f5ed6051"
+    ]
+  },
+  "genericMethods": {
+    "before": 135,
+    "after": 135,
+    "removed": [],
+    "added": [],
+    "changed": [
+      {
+        "name": "communityMetadata",
+        "before": [
+          {
+            "name": "jid",
+            "required": true
+          }
+        ],
+        "after": [
+          {
+            "name": "jid",
+            "required": true
+          }
+        ]
+      },
+      {
+        "name": "communityCreate",
+        "before": [
+          {
+            "name": "subject",
+            "required": true
+          },
+          {
+            "name": "body",
+            "required": true
+          }
+        ],
+        "after": [
+          {
+            "name": "subject",
+            "required": true
+          },
+          {
+            "name": "body",
+            "required": true
+          }
+        ]
+      },
+      {
+        "name": "communityCreateGroup",
+        "before": [
+          {
+            "name": "subject",
+            "required": true
+          },
+          {
+            "name": "participants",
+            "required": true
+          },
+          {
+            "name": "parentCommunityJid",
+            "required": true
+          }
+        ],
+        "after": [
+          {
+            "name": "subject",
+            "required": true
+          },
+          {
+            "name": "participants",
+            "required": true
+          },
+          {
+            "name": "parentCommunityJid",
+            "required": true
+          }
+        ]
+      },
+      {
+        "name": "communityAcceptInviteV4",
+        "before": [
+          {
+            "name": "key",
+            "required": true
+          },
+          {
+            "name": "inviteMessage",
+            "required": true
+          }
+        ],
+        "after": [
+          {
+            "name": "key",
+            "required": true
+          },
+          {
+            "name": "inviteMessage",
+            "required": true
+          }
+        ]
+      },
+      {
+        "name": "communityGetInviteInfo",
+        "before": [
+          {
+            "name": "code",
+            "required": true
+          }
+        ],
+        "after": [
+          {
+            "name": "code",
+            "required": true
+          }
+        ]
+      },
+      {
+        "name": "sendRetryRequest",
+        "before": [
+          {
+            "name": "node",
+            "required": true
+          },
+          {
+            "name": "forceIncludeKeys",
+            "required": false
+          }
+        ],
+        "after": [
+          {
+            "name": "node",
+            "required": true
+          },
+          {
+            "name": "forceIncludeKeys",
+            "required": false
+          },
+          {
+            "name": "statusSessionMode",
+            "required": false
+          },
+          {
+            "name": "decodedStatusKind",
+            "required": false
+          }
+        ]
+      },
+      {
+        "name": "sendReceipt",
+        "before": [
+          {
+            "name": "jid",
+            "required": true
+          },
+          {
+            "name": "participant",
+            "required": true
+          },
+          {
+            "name": "messageIds",
+            "required": true
+          },
+          {
+            "name": "type",
+            "required": true
+          }
+        ],
+        "after": [
+          {
+            "name": "jid",
+            "required": true
+          },
+          {
+            "name": "participant",
+            "required": true
+          },
+          {
+            "name": "messageIds",
+            "required": true
+          },
+          {
+            "name": "type",
+            "required": true
+          },
+          {
+            "name": "receiptClass",
+            "required": false
+          }
+        ]
+      },
+      {
+        "name": "sendPeerDataOperationMessage",
+        "before": [
+          {
+            "name": "pdoMessage",
+            "required": true
+          }
+        ],
+        "after": [
+          {
+            "name": "pdoMessage",
+            "required": true
+          }
+        ]
+      },
+      {
+        "name": "sendMessage",
+        "before": [
+          {
+            "name": "jid",
+            "required": true
+          },
+          {
+            "name": "content",
+            "required": true
+          },
+          {
+            "name": "options",
+            "required": false
+          }
+        ],
+        "after": [
+          {
+            "name": "jid",
+            "required": true
+          },
+          {
+            "name": "content",
+            "required": true
+          },
+          {
+            "name": "options",
+            "required": false
+          }
+        ]
+      },
+      {
+        "name": "groupMetadata",
+        "before": [
+          {
+            "name": "jid",
+            "required": true
+          }
+        ],
+        "after": [
+          {
+            "name": "jid",
+            "required": true
+          }
+        ]
+      },
+      {
+        "name": "groupCreate",
+        "before": [
+          {
+            "name": "subject",
+            "required": true
+          },
+          {
+            "name": "participants",
+            "required": true
+          }
+        ],
+        "after": [
+          {
+            "name": "subject",
+            "required": true
+          },
+          {
+            "name": "participants",
+            "required": true
+          },
+          {
+            "name": "options",
+            "required": false
+          }
+        ]
+      },
+      {
+        "name": "groupAcceptInviteV4",
+        "before": [
+          {
+            "name": "key",
+            "required": true
+          },
+          {
+            "name": "inviteMessage",
+            "required": true
+          }
+        ],
+        "after": [
+          {
+            "name": "key",
+            "required": true
+          },
+          {
+            "name": "inviteMessage",
+            "required": true
+          }
+        ]
+      },
+      {
+        "name": "groupGetInviteInfo",
+        "before": [
+          {
+            "name": "code",
+            "required": true
+          }
+        ],
+        "after": [
+          {
+            "name": "code",
+            "required": true
+          }
+        ]
+      },
+      {
+        "name": "resyncAppState",
+        "before": [
+          {
+            "name": "collections",
+            "required": true
+          },
+          {
+            "name": "isInitialSync",
+            "required": true
+          }
+        ],
+        "after": [
+          {
+            "name": "collections",
+            "required": true
+          },
+          {
+            "name": "isInitialSync",
+            "required": true
+          }
+        ]
+      },
+      {
+        "name": "addOrEditContact",
+        "before": [
+          {
+            "name": "jid",
+            "required": true
+          },
+          {
+            "name": "contact",
+            "required": true
+          }
+        ],
+        "after": [
+          {
+            "name": "jid",
+            "required": true
+          },
+          {
+            "name": "contact",
+            "required": true
+          }
+        ]
+      },
+      {
+        "name": "appPatch",
+        "before": [
+          {
+            "name": "patchCreate",
+            "required": true
+          }
+        ],
+        "after": [
+          {
+            "name": "patchCreate",
+            "required": true
+          }
+        ]
+      }
+    ],
+    "topLevelArgumentIncompatibilities": []
+  },
+  "runtimeRoutes": {
+    "before": 204,
+    "after": 206,
+    "removed": [],
+    "added": [
+      "post /call/native/{instanceName}",
+      "post /call/nativeReceive/{instanceName}"
+    ],
+    "changedExisting": [
+      "post /message/sendMedia/{instanceName}"
+    ],
+    "sendMediaOptionalMultipartFields": [
+      "gifPlayback",
+      "gifAttribution"
+    ]
+  },
+  "webhooks": {
+    "before": 49,
+    "after": 49,
+    "removed": [],
+    "added": [],
+    "newSchemaFields": [
+      "statusKind",
+      "isGroupStatus",
+      "interactiveResponse"
+    ]
+  },
+  "review": [
+    "16 generated method sections differ, including optional arguments, metadata extensions, expanded peer data operation values and broadening invite context schemas to additionalProperties",
+    "No removed top-level method, runtime route or webhook channel; no newly required generic top-level argument",
+    "Nested proto schema changes and connected-server behavior require separate consumer verification"
+  ],
+  "limitations": [
+    "Structural comparison of exact source blobs, not live HTTP or webhook execution",
+    "Top-level argument review does not prove every nested payload backwards compatible",
+    "No actual WhatsApp account"
+  ]
+}

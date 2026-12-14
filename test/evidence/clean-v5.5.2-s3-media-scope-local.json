@@ -1,0 +1,24 @@
+{
+  "revision": "fa2cd3e32d496efc9af8139d813d7167ba5e28c5",
+  "sourceBlob": "3defbd9c78c4f4d0ff30db9a7d6a5d9961f43e40",
+  "testBlob": "609dd613b6020f3832bd13252f85f12e67a7623e",
+  "node": "22.16.0",
+  "command": "node --experimental-strip-types --test test/s3-media-scope.test.ts",
+  "tests": 2,
+  "passed": 2,
+  "failed": 0,
+  "exit": 0,
+  "assertions": [
+    "authorized path scope independent of request-supplied predicates",
+    "related message scope",
+    "missing scope fails closed",
+    "numeric message ID normalized to Prisma string",
+    "invalid filter rejection"
+  ],
+  "limitations": [
+    "Exact two Git blobs tested locally; no Prisma query executed",
+    "Actual selected service methods and real provider integration fixture added but not executed",
+    "Disposable remote application creation for provider retest was blocked by tool safety checks; no bypass",
+    "No production data, signed URL or account touched"
+  ]
+}

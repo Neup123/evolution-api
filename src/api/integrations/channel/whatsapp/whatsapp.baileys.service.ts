@@ -1,5 +1,5 @@
-import { getCollectionsDto } from '@api/dto/business.dto';
-import { OfferCallDto } from '@api/dto/call.dto';
+import { getCatalogDto, getCollectionsDto } from '@api/dto/business.dto';
+import { NativeVoiceCommandDto, NativeVoiceReceiveDto, OfferCallDto } from '@api/dto/call.dto';
 import {
   ArchiveChatDto,
   BlockUserDto,
@@ -52,6 +52,7 @@ import {
   StatusMessage,
   TypeButton,
 } from '@api/dto/sendMessage.dto';
+import { SettingsDto } from '@api/dto/settings.dto';
 import { BAILEYS_METHOD_METADATA } from '@api/integrations/channel/whatsapp/baileys.generated';
 import { chatwootImport } from '@api/integrations/chatbot/chatwoot/utils/chatwoot-import-helper';
 import * as s3Service from '@api/integrations/storage/s3/libs/minio.server';
@@ -60,23 +61,33 @@ import { PrismaRepository } from '@api/repository/repository.service';
 import { chatbotController, localReadService, waMonitor } from '@api/server.module';
 import { CacheService } from '@api/services/cache.service';
 import { ChannelStartupService } from '@api/services/channel.service';
+import { groupHistoryImportLedger } from '@api/services/group-history-import-ledger';
+import { linkedMediaLedger } from '@api/services/linked-media-ledger';
 import {
   acknowledgementTimestamps,
   alternateJid,
+  directReceiptEvidence,
+  isArchivedMessageDeleted,
   mergeMessageArchiveState,
   messageArchiveStateFromStatus,
   messageUpdateIdentity,
 } from '@api/services/message-archive.service';
 import {
   buildDeleteMessageKey,
+  hydrateArchivedMessageSecret,
+  MessageKeyLike,
   preserveMessageKey,
+  reconcileArchivedKey,
   resolveDeleteMessageOwnership,
   resolveMaximumDeleteScope,
+  revokeArchiveLookup,
+  selectArchivedMessage,
 } from '@api/services/message-key.service';
 import { applyMistakesToMessage } from '@api/services/mistakes-generator.service';
 import {
   OutboundMessageQueueService,
   OutboundQueueCapacityError,
+  OutboundQueueDuplicateError,
   OutboundQueueWaitTooLongError,
   QUEUEABLE_OUTBOUND_SAFETY_CODES,
 } from '@api/services/outbound-message-queue.service';
@@ -107,10 +118,78 @@ import {
 import ffmpegPath from '@ffmpeg-installer/ffmpeg';
 import { Boom } from '@hapi/boom';
 import { createId as cuid } from '@paralleldrive/cuid2';
-import { Instance, Prisma } from '@prisma/client';
+import { Instance } from '@prisma/client';
+import { contactDelta, scopedGroupCacheKey } from '@utils/app-state-cache-delta';
+import { boundedMediaRead, coalesceArchivedReupload, hydrateMediaBytes } from '@utils/archive-media-recovery';
+import { retryCacheOptions, retryCounterCacheOptions } from '@utils/baileys-retry-cache';
+import {
+  canonicalGroupStatusTarget,
+  statusKind,
+  statusReadEnabled,
+  validateStatusOptions,
+} from '@utils/baileys-status';
+import { boundedRead } from '@utils/bounded-read';
+import { CallOfferDeduplicator, callReplyRecipient } from '@utils/call-event-context';
 import { createJid } from '@utils/createJid';
+import { fetchConfiguredWaWebVersion } from '@utils/fetchLatestWaWebVersion';
+import {
+  dispatchHistoryOnce,
+  prepareHistoryImport,
+  requireHistoryMembership,
+  validateHistoryImport,
+  validateHistoryPolicy,
+} from '@utils/group-history-control';
+import { selectGroupHistoryRows, validateHistorySelection } from '@utils/group-history-selection';
+import { httpContentType } from '@utils/http-content-type';
+import { inboundEventReplayKey, inboundReplayKey, RecentInboundReplayGuard } from '@utils/inbound-replay-guard';
+import {
+  canonicalMediaParent,
+  hasLegacyImagePoll,
+  hasLegacyLinkedMedia,
+  isLinkedMedia,
+  legacyImagePollContent,
+  legacyLinkedMediaContent,
+  normalizeLinkedMedia,
+  validateLinkedMedia,
+} from '@utils/linked-media';
+import {
+  claimLinkedMediaPart,
+  LinkedMediaClaim,
+  linkedMediaParentPart,
+  linkedMediaPart,
+} from '@utils/linked-media-ledger';
+import { buildLinkedQueuePayload, readLinkedQueuePayload } from '@utils/linked-publication-queue';
 import { makeProxyAgent, makeProxyAgentUndici } from '@utils/makeProxyAgent';
+import { normalizeVideoGifOptions } from '@utils/media-gif-options';
+import { nativeButtons, nativeList } from '@utils/native-interactive';
+import {
+  DELIVERY_UNKNOWN,
+  DeliveryUnknownError,
+  isGatedApiTransport,
+  MediaPreparationTimeoutError,
+  nativeMediaIdleTimeout,
+  NativeSendGate,
+  queryFailureCode,
+  SendBusyError,
+} from '@utils/native-send-gate';
+import {
+  createNativeReconnectPolicy,
+  NativeConstructionGate,
+  NativeStopGate,
+  restartNativeSocket,
+  TARGET_NATIVE_BAILEYS_VERSION,
+} from '@utils/native-socket-lifecycle';
+import { voiceCallId, voiceCommand } from '@utils/native-voice-command';
+import {
+  canonicalNewsletterKey,
+  mergeNewsletterAckKey,
+  newsletterMutationKey,
+  validateNewsletterPublication,
+} from '@utils/newsletter-send';
 import { getOnWhatsappCache, saveOnWhatsappCache } from '@utils/onWhatsappCache';
+import { OptionalVoiceSocketOwner } from '@utils/optional-voip-owner';
+import { assertNativeVoicePolicy, loadNativeVoiceOwner, nativeVoiceRequested } from '@utils/optional-voip-runtime';
+import { PendingLinkedParentAcks } from '@utils/pending-linked-parent-ack';
 import { status } from '@utils/renderStatus';
 import { sendTelemetry } from '@utils/sendTelemetry';
 import useMultiFileAuthStatePrisma from '@utils/use-multi-file-auth-state-prisma';
@@ -120,6 +199,8 @@ import {
   AuthoritativeLidRegistry,
   normalizeGroupJoinRequestIdentity,
   normalizeParticipantIdentity,
+  projectGroupParticipantEvent,
+  resolveGroupParticipantAddresses,
   responseContainsAuthoritativeLid,
   validateMessageKeyRemoteJid,
   validateOutboundIdentifier,
@@ -138,7 +219,6 @@ import makeWASocket, {
   decryptPollVote,
   delay,
   DisconnectReason,
-  downloadContentFromMessage,
   downloadMediaMessage,
   generateMessageIDV2,
   generateWAMessageFromContent,
@@ -146,6 +226,7 @@ import makeWASocket, {
   GetCatalogOptions,
   getContentType,
   getDevice,
+  getInteractiveResponse,
   GroupMetadata,
   isJidBroadcast,
   isJidGroup,
@@ -160,7 +241,6 @@ import makeWASocket, {
   prepareWAMessageMedia,
   Product,
   proto,
-  resolveWaWebVersion,
   UserFacingSocketConfig,
   WABrowserDescription,
   WAMediaUpload,
@@ -182,6 +262,7 @@ import Long from 'long';
 import mimeTypes from 'mime-types';
 import NodeCache from 'node-cache';
 import cron from 'node-cron';
+import { release } from 'os';
 import { join } from 'path';
 import P from 'pino';
 import qrcode, { QRCodeToDataURLOptions } from 'qrcode';
@@ -190,7 +271,7 @@ import sharp from 'sharp';
 import { PassThrough, Readable } from 'stream';
 import { v4 } from 'uuid';
 
-import { BaileysApiMethod, isBaileysApiMethod } from './baileys.methods';
+import { BAILEYS_VERSION, BaileysApiMethod, isBaileysApiMethod } from './baileys.methods';
 import { BaileysMessageProcessor } from './baileysMessage.processor';
 import { useVoiceCallsBaileys } from './voiceCalls/useVoiceCallsBaileys';
 
@@ -288,11 +369,14 @@ export class BaileysStartupService extends ChannelStartupService {
   }
 
   private authStateProvider: AuthStateProvider;
-  private readonly msgRetryCounterCache: CacheStore = new NodeCache();
+  private readonly msgRetryCounterCache: CacheStore = new NodeCache(retryCounterCacheOptions());
   private readonly userDevicesCache: CacheStore = new NodeCache({ stdTTL: 300000, useClones: false });
   private endSession = false;
   private logBaileys = this.configService.get<Log>('LOG').BAILEYS;
   private eventProcessingQueue: Promise<void> = Promise.resolve();
+  private readonly inboundReplay = new RecentInboundReplayGuard();
+  private readonly pendingLinkedParentAcks = new PendingLinkedParentAcks();
+  private readonly callOffers = new CallOfferDeduplicator();
   private outboundQueueTimer?: NodeJS.Timeout;
   private outboundQueueProcessing = false;
 
@@ -308,43 +392,140 @@ export class BaileysStartupService extends ChannelStartupService {
     return this.stateConnection;
   }
 
-  // A stuck Baileys per-account key mutex must not park API send requests forever.
-  // This bounds the caller's wait; it does not cancel an operation already inside Baileys.
-  private async withSendTimeout<T>(operation: () => Promise<T>): Promise<T> {
-    const parsed = Number(process.env.EVOLUTION_SEND_TIMEOUT_MS);
-    const timeoutMs = Number.isFinite(parsed) && parsed > 0 ? parsed : 60_000;
-    let timer: ReturnType<typeof setTimeout> | undefined;
+  private readonly nativeConstruction = new NativeConstructionGate<WASocket>();
+  private readonly nativeStop = new NativeStopGate();
+  private nativeVoiceOwner?: OptionalVoiceSocketOwner;
+  private nativeStopping = false;
+  private nativeLogoutCleanupPending = false;
+  private nativeRetired = false;
+  public nativeLifecycleEnabled() {
+    return (
+      process.env.EVOLUTION_NATIVE_SOCKET_LIFECYCLE === 'true' && BAILEYS_VERSION === TARGET_NATIVE_BAILEYS_VERSION
+    );
+  }
+  private nativeVoiceRequested() {
+    return nativeVoiceRequested(this.instanceName);
+  }
+
+  public async setSettings(data: SettingsDto) {
+    if (this.nativeLifecycleEnabled() && data.wavoipToken?.trim())
+      throw new BadRequestException('Native socket lifecycle cannot share ownership with legacy WA VoIP');
+    if (this.nativeVoiceRequested()) {
+      try {
+        assertNativeVoicePolicy(data);
+      } catch (error) {
+        throw new BadRequestException(error.message);
+      }
+    }
+    return super.setSettings(data);
+  }
+
+  private async prepareNativeVoice() {
+    if (!this.nativeVoiceRequested()) return undefined;
+    if (!this.nativeLifecycleEnabled()) throw new BadRequestException('Native voice requires native socket lifecycle');
     try {
-      return await Promise.race([
-        operation(),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error(`WhatsApp send timed out after ${timeoutMs}ms`)), timeoutMs);
-          timer.unref?.();
-        }),
-      ]);
-    } finally {
-      if (timer) clearTimeout(timer);
+      assertNativeVoicePolicy(this.localSettings);
+      this.nativeVoiceOwner ??= await loadNativeVoiceOwner(() => this.logger.warn('Native voice operation failed'));
+      return this.nativeVoiceOwner;
+    } catch {
+      throw new BadRequestException('Native voice runtime or call ownership configuration unavailable');
     }
   }
 
-  private sendBaileysMessage(...args: Parameters<WASocket['sendMessage']>) {
-    return this.withSendTimeout(() => this.client.sendMessage(...args));
+  private startNativeConnection(socket: WASocket) {
+    if (['open', 'connecting', 'reconnecting'].includes(socket.getStatus())) return;
+    void socket.connect().catch(() => this.logger.warn('Native connection ended without opening'));
   }
 
-  private relayBaileysMessage(...args: Parameters<WASocket['relayMessage']>) {
-    return this.withSendTimeout(() => this.client.relayMessage(...args));
+  public logoutInstance() {
+    if (!this.nativeLifecycleEnabled()) return this.performLogoutInstance();
+    if (this.nativeRetired) return Promise.reject(new BadRequestException('Instance is being removed'));
+    return this.nativeStop.run('logout', () => this.performLogoutInstance());
   }
 
-  public async logoutInstance() {
-    clearInterval(this.connectionSupervisor);
-    clearInterval(this.socketWatchdog);
-    clearTimeout(this.reconnectTimer);
-    this.reconnectTimer = undefined;
+  public canRetryNativeLogoutCleanup() {
+    return this.nativeLifecycleEnabled() && this.nativeLogoutCleanupPending;
+  }
+
+  private async recordNativeClosed(reason: DisconnectReason) {
+    this.instance.qrcode = { count: 0 };
+    this.stateConnection = { state: 'close', statusReason: reason };
+    await this.prismaRepository.instance.update({
+      where: { id: this.instanceId },
+      data: {
+        connectionStatus: 'close',
+        disconnectionAt: new Date(),
+        disconnectionReasonCode: reason,
+        disconnectionObject: JSON.stringify({ statusCode: reason, initiatedBy: 'local' }),
+      },
+    });
+  }
+
+  private async refuseNativePairing() {
+    return this.nativeStop.run('refuse', async () => {
+      if (this.nativeRetired) throw new Error('Instance is being removed');
+      this.nativeStopping = true;
+      this.endSession = true;
+      await this.nativeConstruction.settle();
+      this.endSession = true;
+      this.stopOutboundQueueWorker();
+      await this.client?.destroy();
+      this.messageProcessor.onDestroy();
+      try {
+        await this.recordNativeClosed(DisconnectReason.connectionClosed);
+      } finally {
+        // A refusal never removes persisted auth; allow explicit re-pair after local disposal.
+        this.nativeStopping = false;
+      }
+    });
+  }
+
+  public async expireNativePairing() {
+    if (!this.nativeStopping && !this.endSession && this.client?.authState?.creds?.registered === false)
+      await this.refuseNativePairing();
+  }
+
+  public async retireNativeInstance() {
+    return this.nativeStop.run('remove', async () => {
+      this.nativeRetired = true;
+      this.nativeStopping = true;
+      this.endSession = true;
+      await this.nativeConstruction.settle();
+      this.endSession = true;
+      await this.eventProcessingQueue;
+      this.stopOutboundQueueWorker();
+      await this.client?.destroy();
+      this.messageProcessor.onDestroy();
+      await this.recordNativeClosed(DisconnectReason.connectionClosed);
+    });
+  }
+
+  private async performLogoutInstance() {
+    if (this.nativeLifecycleEnabled()) {
+      this.nativeStopping = true;
+      await this.nativeConstruction.settle();
+      this.endSession = true;
+      await this.eventProcessingQueue;
+      if (!this.nativeLogoutCleanupPending) {
+        try {
+          if (!this.client || this.client.getStatus() === 'destroyed') throw new Error('Socket unavailable');
+          await this.client.logout('Explicit instance logout');
+        } catch {
+          // Explicit logout must not discard credentials on a failed native logout.
+          this.nativeStopping = false;
+          this.endSession = false;
+          throw new InternalServerErrorException('Native logout failed; credentials retained');
+        }
+        this.nativeLogoutCleanupPending = true;
+      }
+      await this.client?.destroy();
+    }
     this.stopOutboundQueueWorker();
     this.messageProcessor.onDestroy();
-    await this.client?.logout('Log out instance: ' + this.instanceName);
-
-    this.client?.ws?.close();
+    if (!this.nativeLifecycleEnabled()) {
+      await this.client?.logout('Log out instance: ' + this.instanceName);
+      this.client?.ws?.close();
+    }
 
     const db = this.configService.get<Database>('DATABASE');
     const cache = this.configService.get<CacheConf>('CACHE');
@@ -371,6 +552,14 @@ export class BaileysStartupService extends ChannelStartupService {
     const sessionExists = await this.prismaRepository.session.findFirst({ where: { sessionId: this.instanceId } });
     if (sessionExists) {
       await this.prismaRepository.session.delete({ where: { sessionId: this.instanceId } });
+    }
+    if (this.nativeLifecycleEnabled()) {
+      await this.recordNativeClosed(DisconnectReason.loggedOut);
+      this.nativeLogoutCleanupPending = false;
+      await this.sendDataWebhook(Events.LOGOUT_INSTANCE, null).catch(() =>
+        this.logger.warn('Native logout webhook failed'),
+      );
+      this.nativeStopping = false;
     }
   }
 
@@ -407,481 +596,9 @@ export class BaileysStartupService extends ChannelStartupService {
     };
   }
 
-  private reconnectTimer?: ReturnType<typeof setTimeout>;
-  private reconnectAttempts = 0;
-  // A 515 restart handshake may produce a trailing 401 on the same session.
-  private lastStream515At = 0;
-  private readonly stream515GraceMs = 30_000;
-  private reconnectInFlight = false;
-  private readonly reconnectAttemptTimeoutMs = 30_000;
-  private readonly reconnectBackoffBaseMs = 1_000;
-  private pendingReconnect?: {
-    settle: (kind: 'opened' | 'closed' | 'terminal', code?: number) => void;
-  };
-  private connectionRevision = 0;
-  private statusWriteQueue: Promise<void> = Promise.resolve();
-  private socketBuildRevision = 0;
-  private activeSocketBuildRevision = 0;
-  private socketWatchdog?: ReturnType<typeof setInterval>;
-  private connectionSupervisor?: ReturnType<typeof setInterval>;
-  private openObservedAt = 0;
-  private socketClosedObservedAt = 0;
-  private readonly openReconcileDelayMs = 120_000;
-
-  // Independent of Baileys events and reconnect attempt promises. An orphaned
-  // open or a lost reconnect timer must never leave an HTTP-healthy process idle.
-  private startConnectionSupervisor() {
-    clearInterval(this.connectionSupervisor);
-    this.connectionSupervisor = setInterval(() => {
-      void this.superviseConnection().catch((error) =>
-        this.logger.error(`Connection supervisor failed instance=${this.instanceName}: ${String(error)}`),
-      );
-    }, 60_000);
-    this.connectionSupervisor.unref?.();
-  }
-
-  private async superviseConnection(): Promise<void> {
-    if (this.endSession || !this.client) return;
-    const socket = this.client;
-    if (this.stateConnection.state === 'close') {
-      const code = this.stateConnection.statusReason;
-      if (!this.reconnectTimer && !this.reconnectInFlight && this.shouldReconnectAfterClose(code)) {
-        this.logger.warn(`Connection supervisor instance=${this.instanceName} result=rearm-reconnect code=${code}`);
-        this.scheduleReconnect(code);
-      }
-      return;
-    }
-    if (this.stateConnection.state !== 'open') return;
-
-    if ((socket.ws as any)?.isOpen === false) {
-      if (!this.socketClosedObservedAt) this.socketClosedObservedAt = Date.now();
-      // Two independent observations are required; a transient WS transition
-      // must not be treated as evidence that a paired session is lost.
-      if (Date.now() - this.socketClosedObservedAt >= 60_000) {
-        this.logger.warn(`Connection supervisor instance=${this.instanceName} result=socket-closed`);
-        await this.connectionUpdate(
-          {
-            connection: 'close',
-            lastDisconnect: {
-              error: new Boom('WhatsApp WebSocket stayed closed', { statusCode: DisconnectReason.connectionLost }),
-              date: new Date(),
-            },
-          },
-          socket,
-        );
-      }
-      return;
-    }
-    this.socketClosedObservedAt = 0;
-    if (
-      (socket.ws as any)?.isOpen !== true ||
-      !this.openObservedAt ||
-      Date.now() - this.openObservedAt < this.openReconcileDelayMs
-    )
-      return;
-
-    const stored = await this.prismaRepository.instance.findUnique({
-      where: { id: this.instanceId },
-      select: { connectionStatus: true },
-    });
-    if (socket !== this.client || this.stateConnection.state !== 'open') return;
-    if (stored?.connectionStatus !== 'open') {
-      this.logger.warn(
-        `Connection supervisor instance=${this.instanceName} result=orphan-open db=${stored?.connectionStatus ?? 'missing'}; reconciling`,
-      );
-      await this.completeOpenConnection(
-        socket,
-        (socket.user?.name ?? socket.user?.verifiedName ?? this.instance.name) as string,
-      );
-    }
-  }
-
-  // Serialize status writes and reject stale transitions before they enter the database.
-  // A close queued behind an in-flight open write is always applied last.
-  private async persistConnectionTransition(revision: number, data: Prisma.InstanceUpdateInput): Promise<boolean> {
-    // A service wrapping an existing socket may not have a queued write yet.
-    const previousWrite = this.statusWriteQueue ?? Promise.resolve();
-    const write = previousWrite
-      .catch(() => undefined)
-      .then(async () => {
-        if (revision !== this.connectionRevision) return false;
-        await this.prismaRepository.instance.update({ where: { id: this.instanceId }, data });
-        return true;
-      });
-    this.statusWriteQueue = write.then(
-      () => undefined,
-      (error) => this.logger.error(error),
-    );
-    return await write;
-  }
-
-  private watchdogRecoveryInFlight = false;
-  private readonly socketProbeIntervalMs = 60_000;
-  private readonly socketProbeTimeoutMs = 10_000;
-
-  // Detection is bounded by one 60-second interval plus a 10-second probe.
-  // The first reconnect is scheduled within a further 1 second; issue #42's
-  // 30-second attempt deadline bounds that attempt, not total recovery when
-  // WhatsApp remains unavailable.
-  private watchSocket(socket: WASocket) {
-    clearInterval(this.socketWatchdog);
-    let checking = false;
-    this.socketWatchdog = setInterval(async () => {
-      if (checking || socket !== this.client || this.stateConnection.state !== 'open') return;
-      checking = true;
-      try {
-        await this.checkSocketHealth(socket);
-      } catch (error) {
-        this.logger.error(`Socket watchdog unexpected failure: ${String(error)}`);
-      } finally {
-        checking = false;
-      }
-    }, this.socketProbeIntervalMs);
-    this.socketWatchdog.unref?.();
-  }
-
-  private async checkSocketHealth(socket: WASocket): Promise<void> {
-    if (
-      socket !== this.client ||
-      this.stateConnection.state !== 'open' ||
-      this.reconnectTimer ||
-      this.watchdogRecoveryInFlight
-    )
-      return;
-
-    // Only probe instances that are genuinely exposed as 'open' to API consumers.
-    const stored = await this.prismaRepository.instance.findUnique({
-      where: { id: this.instanceId },
-      select: { connectionStatus: true },
-    });
-    if (stored?.connectionStatus !== 'open' || socket !== this.client || this.stateConnection.state !== 'open') return;
-
-    const started = Date.now();
-    let deadline: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await Promise.race([
-        socket.query(
-          {
-            tag: 'iq',
-            attrs: { to: 's.whatsapp.net', type: 'get', xmlns: 'w:p' },
-            content: [{ tag: 'ping', attrs: {} }],
-          },
-          this.socketProbeTimeoutMs,
-        ),
-        new Promise<never>((_, reject) => {
-          deadline = setTimeout(() => reject(new Error('Baileys ping timed out')), this.socketProbeTimeoutMs);
-          deadline.unref?.();
-        }),
-      ]);
-      this.logger.info(
-        `Socket watchdog instance=${this.instanceName} result=healthy durationMs=${Date.now() - started}`,
-      );
-    } catch (error) {
-      if (
-        socket !== this.client ||
-        this.stateConnection.state !== 'open' ||
-        this.reconnectTimer ||
-        this.watchdogRecoveryInFlight
-      )
-        return;
-      this.watchdogRecoveryInFlight = true;
-      const reason = error instanceof Error ? error.message : String(error);
-      // A failed IQ ping is not proof of a dead transport: delayed WA replies
-      // and server-side throttling must not terminate an otherwise open socket.
-      if ((socket.ws as any)?.isOpen !== false) {
-        this.watchdogRecoveryInFlight = false;
-        this.logger.warn(
-          `Socket watchdog instance=${this.instanceName} result=degraded durationMs=${Date.now() - started} reason=${reason}; socket retained`,
-        );
-        return;
-      }
-      this.logger.warn(
-        `Socket watchdog instance=${this.instanceName} result=socket-closed durationMs=${Date.now() - started} reason=${reason}; reconnect triggered`,
-      );
-
-      const disconnectError = new Boom('WhatsApp socket health probe failed', {
-        statusCode: DisconnectReason.connectionLost,
-      });
-      try {
-        // Use the ordinary close transition, even if Baileys never emits close.
-        // It persists a truthful non-open state and schedules the same backoff path.
-        await this.connectionUpdate({
-          connection: 'close',
-          lastDisconnect: { error: disconnectError, date: new Date() },
-        });
-      } catch (transitionError) {
-        this.logger.error(`Socket watchdog close transition failed: ${String(transitionError)}`);
-        this.stateConnection = { state: 'close', statusReason: DisconnectReason.connectionLost };
-        this.scheduleReconnect(DisconnectReason.connectionLost);
-      } finally {
-        try {
-          socket.end(disconnectError);
-        } catch (endError) {
-          this.logger.error(`Socket watchdog socket end failed: ${String(endError)}`);
-        }
-        this.watchdogRecoveryInFlight = false;
-      }
-    } finally {
-      if (deadline) clearTimeout(deadline);
-    }
-  }
-
-  private shouldReconnectAfterClose(statusCode?: number): boolean {
-    // Baileys 7.0.0-rc14 has exactly one confirmed non-retryable session
-    // close: loggedOut (401), which requires re-pairing. In particular, 408
-    // (connectionLost/timedOut), 403, 411, 440, 500 and unknown status codes
-    // must not be interpreted as proof of logout or gated on possibly stale
-    // authState.creds.registered. Retry them using capped backoff.
-    if (statusCode !== DisconnectReason.loggedOut) return true;
-    // A 515 restart handshake can be followed by a stale 401 emitted by the
-    // old socket. Preserve the existing short guard against false logout.
-    return this.lastStream515At > 0 && Date.now() - this.lastStream515At <= this.stream515GraceMs;
-  }
-
-  private scheduleReconnect(statusCode?: number) {
-    if (this.reconnectTimer || this.reconnectInFlight || this.stateConnection.state !== 'close') return;
-    const ceilingMs = Math.min(60_000, this.reconnectBackoffBaseMs * 2 ** Math.min(this.reconnectAttempts, 16));
-    // Full jitter spreads 428 storms across accounts; restartRequired (515)
-    // must reconnect immediately instead of using the backoff window.
-    const delay = statusCode === 515 ? 0 : Math.floor(Math.random() * ceilingMs);
-    this.logger.warn(
-      `Reconnect attempt ${this.reconnectAttempts + 1} scheduled instance=${this.instanceName} ` +
-        `code=${statusCode ?? 'unknown'} nextRetrySeconds=${(delay / 1000).toFixed(3)} ` +
-        `backoffCeilingSeconds=${(ceilingMs / 1000).toFixed(3)}`,
-    );
-    this.reconnectTimer = setTimeout(() => {
-      this.reconnectTimer = undefined;
-      void this.runReconnectAttempt(statusCode).catch((error) => {
-        this.logger.error(`Reconnect supervisor unexpected failure instance=${this.instanceName}: ${String(error)}`);
-        // An exception outside the normal outcome path must never strand
-        // reconnectInFlight=true and permanently suppress later attempts.
-        this.reconnectInFlight = false;
-        if (this.stateConnection.state === 'close') this.scheduleReconnect(statusCode);
-      });
-    }, delay);
-    this.reconnectTimer.unref?.();
-  }
-
-  private async runReconnectAttempt(statusCode?: number): Promise<void> {
-    if (this.reconnectInFlight || this.stateConnection.state !== 'close') return;
-    this.reconnectInFlight = true;
-    const attempt = ++this.reconnectAttempts;
-    this.logger.info(
-      `Reconnect attempt ${attempt} started after close code ${statusCode ?? 'unknown'} instance=${this.instanceName}`,
-    );
-
-    // connectToWhatsapp resolves when a socket is constructed, not when it opens.
-    // The attempt succeeds only on an actual 'open' event, with a 30-second deadline.
-    const outcome = await new Promise<{
-      kind: 'opened' | 'closed' | 'terminal' | 'threw' | 'timed_out';
-      code?: number;
-      error?: unknown;
-    }>((resolve) => {
-      let completed = false;
-      const finish = (result: {
-        kind: 'opened' | 'closed' | 'terminal' | 'threw' | 'timed_out';
-        code?: number;
-        error?: unknown;
-      }) => {
-        if (completed) return;
-        completed = true;
-        clearTimeout(deadline);
-        this.pendingReconnect = undefined;
-        resolve(result);
-      };
-      this.pendingReconnect = { settle: (kind, code) => finish({ kind, code }) };
-      const deadline = setTimeout(() => finish({ kind: 'timed_out' }), this.reconnectAttemptTimeoutMs);
-      deadline.unref?.();
-      void this.connectToWhatsapp(this.phoneNumber).catch((error) => finish({ kind: 'threw', error }));
-    });
-
-    this.logger.info(
-      `Reconnect attempt ${attempt} outcome=${outcome.kind} code=${outcome.code ?? statusCode ?? 'unknown'}`,
-    );
-    if (outcome.kind === 'threw') this.logger.error(outcome.error);
-
-    // A live WS may have delivered open while a profile lookup was blocked.
-    // Reconcile it before treating the 30-second deadline as socket death.
-    // The connectionUpdate callback can switch state across the await above.
-    // Read it through the getter so TS does not retain the earlier 'close' narrowing.
-    if (
-      outcome.kind === 'timed_out' &&
-      this.connectionStatus.state === 'open' &&
-      (this.client?.ws as any)?.isOpen === true
-    ) {
-      const liveSocket = this.client;
-      this.logger.warn(`Reconnect attempt ${attempt} outcome=timeout-with-open-socket; attempting DB reconciliation`);
-      const reconciled = await this.completeOpenConnection(
-        liveSocket,
-        (liveSocket.user?.name ?? liveSocket.user?.verifiedName ?? this.instance.name) as string,
-      );
-      if (reconciled) {
-        this.logger.info(`Reconnect attempt ${attempt} outcome=late_open_reconciled`);
-        this.reconnectInFlight = false;
-        return;
-      }
-    }
-
-    if (outcome.kind === 'timed_out' || outcome.kind === 'threw') {
-      // Invalidate late events and socket construction from the failed attempt.
-      // A thrown initialization may already have emitted 'connecting'.
-      this.socketBuildRevision++;
-      this.stateConnection = { state: 'close', statusReason: DisconnectReason.connectionLost };
-      const revision = ++this.connectionRevision;
-      try {
-        await this.persistConnectionTransition(revision, { connectionStatus: 'close' });
-      } catch (error) {
-        this.logger.error(error);
-      }
-      try {
-        this.client?.end(
-          new Boom('WhatsApp reconnect attempt failed', { statusCode: DisconnectReason.connectionLost }),
-        );
-      } catch (error) {
-        this.logger.error(error);
-      }
-    }
-
-    this.reconnectInFlight = false;
-    if (outcome.kind === 'opened') {
-      this.logger.info(
-        `Reconnect loop stopped instance=${this.instanceName} reason=recovered code=${outcome.code ?? statusCode ?? 'unknown'} attempts=${attempt}`,
-      );
-    } else if (outcome.kind !== 'terminal' && this.stateConnection.state === 'close') {
-      // The close handler may already have tried to schedule while
-      // reconnectInFlight was true. Always re-arm after releasing that latch.
-      this.scheduleReconnect(outcome.code ?? statusCode);
-    } else if (outcome.kind !== 'terminal') {
-      this.logger.warn(
-        `Reconnect loop paused instance=${this.instanceName} state=${this.stateConnection.state} code=${outcome.code ?? statusCode ?? 'unknown'} attempt=${attempt}; supervisor will re-evaluate`,
-      );
-    }
-    // The terminal close handler emits the single explicit stopped line.
-  }
-
-  // The only successful open completion path: status write, settle, watchdog
-  // and background worker are committed together. A skipped stale write is
-  // never acknowledged; the independent supervisor can repair it later.
-  private async completeOpenConnection(socket: WASocket, profileName: string): Promise<boolean> {
-    if (
-      socket !== this.client ||
-      this.stateConnection.state !== 'open' ||
-      (socket.ws as any)?.isOpen !== true ||
-      (this.activeSocketBuildRevision !== undefined && this.activeSocketBuildRevision !== this.socketBuildRevision)
-    ) {
-      this.logger.warn(
-        `Open completion ignored instance=${this.instanceName} guard=socket-state-transport-or-generation`,
-      );
-      return false;
-    }
-    const revision = this.connectionRevision;
-    let persisted = false;
-    try {
-      persisted = await this.persistConnectionTransition(revision, {
-        ownerJid: this.instance.wuid,
-        profileName,
-        profilePicUrl: this.instance.profilePictureUrl,
-        connectionStatus: 'open',
-        disconnectionAt: null,
-        disconnectionReasonCode: null,
-        disconnectionObject: null,
-      });
-    } catch (error) {
-      this.logger.error(`Could not persist WhatsApp open transition: ${String(error)}`);
-      if (revision === this.connectionRevision && socket === this.client) {
-        this.stateConnection = { state: 'close', statusReason: DisconnectReason.connectionLost };
-        clearInterval(this.socketWatchdog);
-        this.stopOutboundQueueWorker();
-        this.pendingReconnect?.settle('closed', DisconnectReason.connectionLost);
-        this.scheduleReconnect(DisconnectReason.connectionLost);
-      }
-      return false;
-    }
-    if (!persisted) {
-      this.logger.warn(
-        `Open completion ignored instance=${this.instanceName} guard=queued-write-stale revision=${revision} current=${this.connectionRevision}`,
-      );
-      return false;
-    }
-    if (this.stateConnection.state !== 'open' || revision !== this.connectionRevision || socket !== this.client) {
-      this.logger.warn(
-        `Open completion after persist instance=${this.instanceName} guard=state-revision-or-socket revision=${revision} current=${this.connectionRevision}`,
-      );
-      return false;
-    }
-
-    this.pendingReconnect?.settle('opened');
-    this.watchSocket(socket);
-    clearTimeout(this.reconnectTimer);
-    this.reconnectTimer = undefined;
-    this.reconnectAttempts = 0;
-    this.startOutboundQueueWorker();
-
-    if (this.configService.get<Chatwoot>('CHATWOOT').ENABLED && this.localChatwoot?.enabled) {
-      this.chatwootService.eventWhatsapp(
-        Events.CONNECTION_UPDATE,
-        { instanceName: this.instance.name, instanceId: this.instanceId },
-        { instance: this.instance.name, status: 'open' },
-      );
-      this.syncChatwootLostMessages();
-    }
-
-    this.sendDataWebhook(Events.CONNECTION_UPDATE, {
-      instance: this.instance.name,
-      wuid: this.instance.wuid,
-      profileName,
-      profilePictureUrl: this.instance.profilePictureUrl,
-      ...this.stateConnection,
-    });
-    return true;
-  }
-
-  private async connectionUpdate(
-    { qr, connection, lastDisconnect }: Partial<ConnectionState>,
-    socket: WASocket = this.client,
-  ) {
-    if (socket !== this.client) {
-      this.logger.warn(
-        `Connection update ignored instance=${this.instanceName} guard=stale-socket connection=${connection ?? 'none'}`,
-      );
-      return;
-    }
-    // Built sockets must match the active generation. An adopted socket without
-    // a generation marker is still the current socket and must report transitions.
-    if (this.activeSocketBuildRevision !== undefined && this.activeSocketBuildRevision !== this.socketBuildRevision) {
-      this.logger.warn(
-        `Connection update ignored instance=${this.instanceName} guard=build-revision active=${this.activeSocketBuildRevision} current=${this.socketBuildRevision} connection=${connection ?? 'none'}`,
-      );
-      return;
-    }
-    // A delayed 'connecting' or QR-only event is not allowed to demote a
-    // socket which is already demonstrably open. Otherwise the subsequent
-    // profile await can leave in-memory 'connecting' and DB 'close' forever.
-    if (
-      this.stateConnection.state === 'open' &&
-      (socket.ws as any)?.isOpen === true &&
-      (connection === 'connecting' || (qr && !connection))
-    ) {
-      this.logger.warn(`Connection update ignored instance=${this.instanceName} guard=late-connecting-on-open`);
-      return;
-    }
-    const revision =
-      qr || connection
-        ? (this.connectionRevision = (this.connectionRevision ?? 0) + 1)
-        : (this.connectionRevision ??= 0);
-    if (connection) {
-      this.stateConnection = {
-        state: connection,
-        statusReason: (lastDisconnect?.error as Boom)?.output?.statusCode ?? 200,
-      };
-    }
-    if (connection === 'close') {
-      const code = (lastDisconnect?.error as Boom)?.output?.statusCode;
-      const terminal = !this.shouldReconnectAfterClose(code);
-      this.pendingReconnect?.settle(terminal ? 'terminal' : 'closed', code);
-    }
-
+  private async connectionUpdate({ qr, connection, lastDisconnect }: Partial<ConnectionState>) {
     if (qr) {
+      const qrSocket = this.client;
       if (this.instance.qrcode.count === this.configService.get<QrCode>('QRCODE').LIMIT) {
         this.sendDataWebhook(Events.QRCODE_UPDATED, {
           message: 'QR code limit reached, please login again',
@@ -905,12 +622,21 @@ export class BaileysStartupService extends ChannelStartupService {
           profilePictureUrl: this.instance.profilePictureUrl,
         });
 
+        if (this.nativeLifecycleEnabled()) {
+          await this.refuseNativePairing();
+          return;
+        }
+
         this.endSession = true;
 
         return this.eventEmitter.emit('no.connection', this.instance.name);
       }
 
       this.instance.qrcode.count++;
+      const qrCount = this.instance.qrcode.count;
+      const currentQr = () =>
+        !this.nativeLifecycleEnabled() ||
+        (qrSocket === this.client && !this.endSession && this.instance.qrcode.count === qrCount);
 
       const color = this.configService.get<QrCode>('QRCODE').COLOR;
 
@@ -923,12 +649,22 @@ export class BaileysStartupService extends ChannelStartupService {
 
       if (this.phoneNumber) {
         await delay(1000);
-        this.instance.qrcode.pairingCode = await this.client.requestPairingCode(this.phoneNumber);
+        if (!currentQr()) return;
+        this.instance.qrcode.pairingCode = null;
+        try {
+          const pairingCode = await qrSocket.requestPairingCode(this.phoneNumber);
+          if (!currentQr()) return;
+          this.instance.qrcode.pairingCode = pairingCode;
+        } catch {
+          this.logger.warn('WhatsApp pairing code request failed; QR pairing remains available');
+        }
       } else {
         this.instance.qrcode.pairingCode = null;
       }
 
+      if (!currentQr()) return;
       qrcode.toDataURL(qr, optsQrcode, (error, base64) => {
+        if (!currentQr()) return;
         if (error) {
           this.logger.error('Qrcode generate failed:' + error.toString());
           return;
@@ -959,52 +695,63 @@ export class BaileysStartupService extends ChannelStartupService {
         ),
       );
 
-      await this.persistConnectionTransition(revision, { connectionStatus: 'connecting' });
+      await this.prismaRepository.instance.update({
+        where: { id: this.instanceId },
+        data: { connectionStatus: 'connecting' },
+      });
+    }
+
+    if (connection) {
+      this.stateConnection = {
+        state: connection,
+        statusReason: (lastDisconnect?.error as Boom)?.output?.statusCode ?? 200,
+      };
     }
 
     if (connection === 'close') {
-      this.openObservedAt = 0;
-      this.socketClosedObservedAt = 0;
-      clearInterval(this.socketWatchdog);
       this.stopOutboundQueueWorker();
       const statusCode = (lastDisconnect?.error as Boom)?.output?.statusCode;
-      const shouldReconnect = this.shouldReconnectAfterClose(statusCode);
-      // Invalidate generation-managed sockets after terminal closes. An
-      // externally supplied socket has no build generation to invalidate.
-      if (!shouldReconnect && this.activeSocketBuildRevision !== undefined) this.socketBuildRevision++;
-      // Persist only the diagnostic fields, not the raw Boom/socket object.
-      const disconnectionObject = lastDisconnect
-        ? JSON.stringify({
-            statusCode: statusCode ?? null,
-            message: (lastDisconnect.error as Error)?.message ?? 'Unknown disconnect',
-          })
-        : null;
-      try {
-        await this.persistConnectionTransition(revision, {
-          connectionStatus: 'close',
-          disconnectionAt: new Date(),
-          disconnectionReasonCode: statusCode ?? null,
-          disconnectionObject,
+      if (this.nativeLifecycleEnabled()) {
+        // The native policy is the only reconnect scheduler. Never delete auth
+        // or emit the legacy destructive logout event from a transport close.
+        const last = lastDisconnect as any;
+        await this.prismaRepository.instance.update({
+          where: { id: this.instanceId },
+          data: {
+            connectionStatus: 'close',
+            disconnectionAt: new Date(),
+            disconnectionReasonCode: statusCode,
+            disconnectionObject: JSON.stringify({ statusCode, initiatedBy: last?.initiatedBy }),
+          },
         });
-      } catch (error) {
-        // Database errors must not swallow the native close's reconnect.
-        this.logger.error(`Could not persist WhatsApp close transition: ${String(error)}`);
+        await this.sendDataWebhook(Events.CONNECTION_UPDATE, {
+          instance: this.instance.name,
+          ...this.stateConnection,
+          initiatedBy: last?.initiatedBy,
+        });
+        return;
       }
+      const codesToNotReconnect = [DisconnectReason.loggedOut, DisconnectReason.forbidden, 402, 406];
+      const shouldReconnect = !codesToNotReconnect.includes(statusCode);
       if (shouldReconnect) {
-        this.scheduleReconnect(statusCode);
-        this.sendDataWebhook(Events.CONNECTION_UPDATE, { instance: this.instance.name, ...this.stateConnection });
+        await this.connectToWhatsapp(this.phoneNumber);
       } else {
-        clearTimeout(this.reconnectTimer);
-        this.reconnectTimer = undefined;
-        this.logger.warn(
-          `Reconnect loop stopped instance=${this.instanceName} reason=logged-out code=${statusCode ?? 'unknown'} attempt=${this.reconnectAttempts}; re-pairing required`,
-        );
         this.sendDataWebhook(Events.STATUS_INSTANCE, {
           instance: this.instance.name,
           status: 'closed',
           disconnectionAt: new Date(),
           disconnectionReasonCode: statusCode,
-          disconnectionObject,
+          disconnectionObject: JSON.stringify(lastDisconnect),
+        });
+
+        await this.prismaRepository.instance.update({
+          where: { id: this.instanceId },
+          data: {
+            connectionStatus: 'close',
+            disconnectionAt: new Date(),
+            disconnectionReasonCode: statusCode,
+            disconnectionObject: JSON.stringify(lastDisconnect),
+          },
         });
 
         if (this.configService.get<Chatwoot>('CHATWOOT').ENABLED && this.localChatwoot?.enabled) {
@@ -1024,8 +771,9 @@ export class BaileysStartupService extends ChannelStartupService {
     }
 
     if (connection === 'open') {
-      this.openObservedAt = Date.now();
-      this.socketClosedObservedAt = 0;
+      const openSocket = this.client;
+      if (this.nativeLifecycleEnabled()) this.instance.qrcode = { count: 0 };
+      else this.startOutboundQueueWorker();
       this.instance.wuid = this.client.user.id.replace(/:\d+/, '');
       try {
         const profilePic = await this.profilePicture(this.instance.wuid);
@@ -1033,6 +781,13 @@ export class BaileysStartupService extends ChannelStartupService {
       } catch {
         this.instance.profilePictureUrl = null;
       }
+      const profileName = await this.getProfileName();
+      if (
+        this.nativeLifecycleEnabled() &&
+        (openSocket !== this.client || this.endSession || this.nativeStopping || openSocket.getStatus() !== 'open')
+      )
+        return;
+      if (this.nativeLifecycleEnabled()) this.startOutboundQueueWorker();
       const formattedWuid = this.instance.wuid.split('@')[0].padEnd(30, ' ');
       const formattedName = this.instance.name;
       this.logger.info(
@@ -1048,57 +803,64 @@ export class BaileysStartupService extends ChannelStartupService {
       `,
       );
 
-      const profileName = (await this.getProfileName()) as string;
-      if (this.stateConnection.state !== 'open' || socket !== this.client) {
-        this.logger.warn(
-          `Connection open ignored instance=${this.instanceName} guard=state-or-socket revision=${revision} current=${this.connectionRevision}`,
+      await this.prismaRepository.instance.update({
+        where: { id: this.instanceId },
+        data: {
+          ownerJid: this.instance.wuid,
+          profileName: profileName as string,
+          profilePicUrl: this.instance.profilePictureUrl,
+          connectionStatus: 'open',
+        },
+      });
+
+      if (this.configService.get<Chatwoot>('CHATWOOT').ENABLED && this.localChatwoot?.enabled) {
+        this.chatwootService.eventWhatsapp(
+          Events.CONNECTION_UPDATE,
+          { instanceName: this.instance.name, instanceId: this.instanceId },
+          { instance: this.instance.name, status: 'open' },
         );
-        return;
+        this.syncChatwootLostMessages();
       }
-      if (revision !== this.connectionRevision) {
-        this.logger.warn(
-          `Connection open revision advanced instance=${this.instanceName} guard=profile-await old=${revision} current=${this.connectionRevision}; reconciling`,
-        );
-      }
-      await this.completeOpenConnection(socket, profileName);
+
+      this.sendDataWebhook(Events.CONNECTION_UPDATE, {
+        instance: this.instance.name,
+        wuid: this.instance.wuid,
+        profileName,
+        profilePictureUrl: this.instance.profilePictureUrl,
+        ...this.stateConnection,
+      });
     }
 
     if (connection === 'connecting') {
-      await this.persistConnectionTransition(revision, { connectionStatus: 'connecting' });
+      if (this.nativeLifecycleEnabled()) {
+        await this.prismaRepository.instance.update({
+          where: { id: this.instanceId },
+          data: { connectionStatus: 'connecting' },
+        });
+      }
       this.sendDataWebhook(Events.CONNECTION_UPDATE, { instance: this.instance.name, ...this.stateConnection });
     }
   }
 
-  private async getMessage(key: proto.IMessageKey, full = false) {
+  private async getMessage(key: MessageKeyLike, full = false, requireCompleteIdentity = false) {
+    if (!key?.id || (requireCompleteIdentity && (!key.remoteJid || typeof key.fromMe !== 'boolean'))) {
+      return undefined;
+    }
     try {
-      // Use raw SQL to avoid JSON path issues
-      const webMessageInfo = (await this.prismaRepository.$queryRaw`
-        SELECT * FROM "Message"
-        WHERE "instanceId" = ${this.instanceId}
-        AND "key"->>'id' = ${key.id}
-      `) as proto.IWebMessageInfo[];
-
-      if (full) {
-        return webMessageInfo[0];
-      }
-      if (webMessageInfo[0].message?.pollCreationMessage) {
-        const messageSecretBase64 = webMessageInfo[0].message?.messageContextInfo?.messageSecret;
-
-        if (typeof messageSecretBase64 === 'string') {
-          const messageSecret = Buffer.from(messageSecretBase64, 'base64');
-
-          const msg = {
-            messageContextInfo: { messageSecret },
-            pollCreationMessage: webMessageInfo[0].message?.pollCreationMessage,
-          };
-
-          return msg;
-        }
-      }
-
-      return webMessageInfo[0].message;
+      const jsonPath = this.configService.get<Database>('DATABASE').PROVIDER === 'mysql' ? '$.id' : ['id'];
+      const rows = await this.prismaRepository.message.findMany({
+        where: {
+          instanceId: this.instanceId,
+          OR: [{ waMessageId: key.id }, { key: { path: jsonPath, equals: key.id } as any }],
+        },
+      });
+      const stored = selectArchivedMessage(rows, this.instanceId, key, requireCompleteIdentity);
+      if (!stored) return undefined;
+      if (full) return stored as unknown as proto.IWebMessageInfo;
+      if (isArchivedMessageDeleted(stored)) return undefined;
+      return hydrateArchivedMessageSecret(stored.message as unknown as proto.IMessage);
     } catch {
-      return { conversation: '' };
+      return undefined;
     }
   }
 
@@ -1122,10 +884,8 @@ export class BaileysStartupService extends ChannelStartupService {
     }
   }
 
-  private async createClient(number?: string, buildRevision = this.socketBuildRevision): Promise<WASocket> {
-    const authState = await this.defineAuthState();
-    if (buildRevision !== this.socketBuildRevision) throw new Error('Superseded WhatsApp socket build');
-    this.instance.authState = authState;
+  private async createClient(number?: string): Promise<WASocket> {
+    this.instance.authState = await this.defineAuthState();
 
     const session = this.configService.get<ConfigSessionPhone>('CONFIG_SESSION_PHONE');
 
@@ -1136,20 +896,16 @@ export class BaileysStartupService extends ChannelStartupService {
 
       this.logger.info(`Phone number: ${number}`);
     } else {
-      const browser: WABrowserDescription = [session.CLIENT, session.NAME, session.VERSION];
+      const browser: WABrowserDescription = [session.CLIENT, session.NAME, release()];
       browserOptions = { browser };
 
       this.logger.info(`Browser: ${browser}`);
     }
 
-    // #2777: persist the last good WA Web revision on the existing
-    // /evolution/instances Docker volume, not in a disposable process cache.
-    const baileysVersion = await resolveWaWebVersion({
-      cachePath: process.env.EVOLUTION_WA_VERSION_CACHE_PATH || join(process.cwd(), 'instances', 'wa-web-version.json'),
-    });
-    if (buildRevision !== this.socketBuildRevision) throw new Error('Superseded WhatsApp socket build');
+    // Retain the rollback baseline default until live pairing/reconnect acceptance.
+    const baileysVersion = await fetchConfiguredWaWebVersion({ timeout: 6000 });
     const version = baileysVersion.version;
-    const log = `Baileys version: ${version.join('.')}`;
+    const log = `Baileys version: ${version.join('.')}${'source' in baileysVersion ? ` (${baileysVersion.source})` : ''}`;
 
     this.logger.info(log);
 
@@ -1201,8 +957,10 @@ export class BaileysStartupService extends ChannelStartupService {
         keys: makeCacheableSignalKeyStore(this.instance.authState.state.keys, P({ level: 'error' }) as any),
       },
       msgRetryCounterCache: this.msgRetryCounterCache,
+      recentMessageCache: retryCacheOptions(),
+      autoImportGroupHistory: false,
       generateHighQualityLinkPreview: true,
-      getMessage: async (key) => (await this.getMessage(key)) as Promise<proto.IMessage>,
+      getMessage: async (key) => (await this.getMessage(key, false, true)) as proto.IMessage | undefined,
       ...browserOptions,
       markOnlineOnConnect: this.localSettings.alwaysOnline,
       retryRequestDelayMs: 350,
@@ -1249,39 +1007,38 @@ export class BaileysStartupService extends ChannelStartupService {
       },
     };
 
-    // A slow proxy lookup may have been superseded after the earlier revision check.
-    if (buildRevision !== this.socketBuildRevision) throw new Error('Superseded WhatsApp socket build');
+    if (this.nativeLifecycleEnabled() && this.nativeStopping) throw new Error('Instance is stopping');
     this.endSession = false;
 
-    // Never allow two sockets to use the same credential state. Do not call
-    // logout(): this is a reconnect, and logout would revoke paired creds.
-    const previousSocket = this.client;
-    if (previousSocket) {
+    if (this.nativeLifecycleEnabled() && this.localSettings.wavoipToken)
+      throw new BadRequestException('Native socket lifecycle cannot share ownership with legacy WA VoIP');
+    const voiceOwner = await this.prepareNativeVoice();
+    if (this.nativeLifecycleEnabled() && this.nativeStopping) throw new Error('Instance is stopping');
+    this.client = makeWASocket(
+      this.nativeLifecycleEnabled()
+        ? {
+            ...socketConfig,
+            autoConnect: false,
+            reconnect: createNativeReconnectPolicy(),
+          }
+        : socketConfig,
+    );
+
+    if (voiceOwner) {
+      const socket = this.client;
       try {
-        (previousSocket.ev as any)?.removeAllListeners?.();
-        (previousSocket.ws as any)?.removeAllListeners?.();
-      } catch (error) {
-        this.logger.warn({ message: 'Could not remove superseded socket listeners', error });
-      }
-      try {
-        previousSocket.end(new Error('Superseded WhatsApp socket'));
-      } catch (error) {
-        this.logger.warn({ message: 'Could not end superseded socket', error });
-      }
-      try {
-        previousSocket.ws?.close();
-      } catch (error) {
-        this.logger.warn({ message: 'Could not close superseded WebSocket', error });
+        voiceOwner.attach(socket, {
+          enabled: true,
+          installedBaileysVersion: BAILEYS_VERSION,
+          nativeLifecycle: this.nativeLifecycleEnabled(),
+          legacyCallOwner: Boolean(this.localSettings.wavoipToken || this.localSettings.rejectCall),
+        });
+      } catch {
+        this.endSession = true;
+        await socket.destroy();
+        throw new BadRequestException('Native voice attachment failed');
       }
     }
-
-    this.client = makeWASocket(socketConfig);
-    this.startConnectionSupervisor();
-    this.client.ws.on('CB:stream:error', (node: { attrs?: { code?: string | number } }) => {
-      if (String(node?.attrs?.code) === '515') this.lastStream515At = Date.now();
-    });
-    this.activeSocketBuildRevision = buildRevision;
-
     if (this.localSettings.wavoipToken && this.localSettings.wavoipToken.length > 0) {
       useVoiceCallsBaileys(this.localSettings.wavoipToken, this.client, this.connectionStatus.state as any, true);
     }
@@ -1289,27 +1046,44 @@ export class BaileysStartupService extends ChannelStartupService {
     this.eventHandler();
 
     this.client.ws.on('CB:call', (packet) => {
-      console.log('CB:call', packet);
       const payload = { event: 'CB:call', packet: packet };
       this.sendDataWebhook(Events.CALL, payload, true, ['websocket']);
     });
 
     this.client.ws.on('CB:ack,class:call', (packet) => {
-      console.log('CB:ack,class:call', packet);
       const payload = { event: 'CB:ack,class:call', packet: packet };
       this.sendDataWebhook(Events.CALL, payload, true, ['websocket']);
     });
 
     this.phoneNumber = number;
+    if (this.nativeLifecycleEnabled()) {
+      if (this.nativeStopping) {
+        await this.client.destroy();
+        throw new Error('Instance is stopping');
+      }
+      this.startNativeConnection(this.client);
+    }
 
     return this.client;
   }
 
   public async connectToWhatsapp(number?: string): Promise<WASocket> {
-    const buildRevision = ++this.socketBuildRevision;
+    if (!this.nativeLifecycleEnabled()) return this.createLegacyConnection(number);
+    if (this.nativeStopping) throw new BadRequestException('Instance is stopping');
+    return this.nativeConstruction.run(async () => {
+      if (this.nativeStopping) throw new BadRequestException('Instance is stopping');
+      if (this.client && typeof this.client.getStatus === 'function' && this.client.getStatus() !== 'destroyed') {
+        this.startNativeConnection(this.client);
+        return this.client;
+      }
+      return this.createLegacyConnection(number);
+    });
+  }
+
+  private async createLegacyConnection(number?: string): Promise<WASocket> {
     try {
       this.loadChatwoot();
-      this.loadSettings();
+      await this.loadSettings();
       await this.loadWebhook();
       this.loadProxy();
 
@@ -1318,17 +1092,32 @@ export class BaileysStartupService extends ChannelStartupService {
         onMessageReceive: this.messageHandle['messages.upsert'].bind(this),
       });
 
-      if (buildRevision !== this.socketBuildRevision) throw new Error('Superseded WhatsApp socket build');
-      return await this.createClient(number, buildRevision);
+      return await this.createClient(number);
     } catch (error) {
       this.logger.error(error);
       throw new InternalServerErrorException(error?.toString());
     }
   }
 
+  public async restartNativeConnection(): Promise<WASocket> {
+    if (!this.nativeLifecycleEnabled() || this.nativeStopping)
+      throw new BadRequestException('Native restart unavailable');
+    return this.nativeConstruction.run(async () => {
+      if (this.nativeStopping) throw new BadRequestException('Instance is stopping');
+      const socket = this.client;
+      if (!socket || socket.getStatus() === 'destroyed') return this.createLegacyConnection(this.phoneNumber);
+      return restartNativeSocket(
+        socket,
+        () => socket === this.client && !this.nativeStopping && !this.endSession,
+        (owned) => this.startNativeConnection(owned),
+      );
+    });
+  }
+
   public async reloadConnection(): Promise<WASocket> {
+    if (this.nativeLifecycleEnabled()) return this.connectToWhatsapp(this.phoneNumber);
     try {
-      return await this.createClient(this.phoneNumber, ++this.socketBuildRevision);
+      return await this.createClient(this.phoneNumber);
     } catch (error) {
       this.logger.error(error);
       throw new InternalServerErrorException(error?.toString());
@@ -1395,21 +1184,38 @@ export class BaileysStartupService extends ChannelStartupService {
   private readonly contactHandle = {
     'contacts.upsert': async (contacts: Contact[]) => {
       try {
-        const contactsRaw: any = contacts.map((contact) => ({
-          remoteJid: contact.id,
-          pushName: contact?.name || contact?.verifiedName || contact.id.split('@')[0],
-          profilePicUrl: null,
-          instanceId: this.instanceId,
+        const deltas = contacts.map((contact) => contactDelta(contact, this.instanceId)).filter(Boolean);
+        let contactsRaw: {
+          remoteJid: string;
+          pushName: string | null;
+          profilePicUrl: string | null;
+          instanceId: string;
+        }[] = deltas.map(({ data }) => ({
+          remoteJid: data.remoteJid,
+          pushName: data.pushName ?? data.remoteJid.split('@')[0],
+          profilePicUrl: data.profilePicUrl ?? null,
+          instanceId: data.instanceId,
         }));
 
         if (contactsRaw.length > 0) {
+          // Native contactAction emits contacts.upsert for both new and changed
+          // records. Preserve existing names/photos when the event omits them.
+          if (this.configService.get<Database>('DATABASE').SAVE_DATA.CONTACTS) {
+            contactsRaw = await this.prismaRepository.$transaction(
+              deltas.map(({ data }, index) =>
+                this.prismaRepository.contact.upsert({
+                  where: { remoteJid_instanceId: { remoteJid: data.remoteJid, instanceId: this.instanceId } },
+                  create: contactsRaw[index],
+                  update: data,
+                  select: { remoteJid: true, pushName: true, profilePicUrl: true, instanceId: true },
+                }),
+              ),
+            );
+          }
           this.sendDataWebhook(Events.CONTACTS_UPSERT, contactsRaw);
 
-          if (this.configService.get<Database>('DATABASE').SAVE_DATA.CONTACTS)
-            await this.prismaRepository.contact.createMany({ data: contactsRaw, skipDuplicates: true });
-
           const usersContacts = contactsRaw.filter((c) => c.remoteJid.includes('@s.whatsapp'));
-          if (usersContacts) {
+          if (usersContacts.length) {
             await saveOnWhatsappCache(
               usersContacts.map((c) => ({ remoteJid: c.remoteJid })),
               this.instanceId,
@@ -1447,29 +1253,27 @@ export class BaileysStartupService extends ChannelStartupService {
     },
 
     'contacts.update': async (contacts: Partial<Contact>[]) => {
-      const contactsRaw: { remoteJid: string; pushName?: string; profilePicUrl?: string; instanceId: string }[] = [];
-      for await (const contact of contacts) {
-        this.logger.debug(`Updating contact: ${JSON.stringify(contact, null, 2)}`);
-        contactsRaw.push({
-          remoteJid: contact.id,
-          pushName: contact?.name ?? contact?.verifiedName,
-          instanceId: this.instanceId,
-        });
-      }
+      const deltas = contacts.map((contact) => contactDelta(contact, this.instanceId)).filter(Boolean);
+      this.sendDataWebhook(
+        Events.CONTACTS_UPDATE,
+        deltas.map((delta) => ({
+          ...delta.data,
+          ...(delta.pictureChanged ? { profilePictureChanged: true } : {}),
+        })),
+      );
 
-      this.sendDataWebhook(Events.CONTACTS_UPDATE, contactsRaw);
-
-      if (this.configService.get<Database>('DATABASE').SAVE_DATA.CONTACTS) {
-        const updateTransactions = contactsRaw.map((contact) =>
+      // An absent imgUrl is not a deletion. 'changed' invalidates cached reads;
+      // an explicit null or Baileys 'removed' sentinel clears the persisted photo URL.
+      if (this.configService.get<Database>('DATABASE').SAVE_DATA.CONTACTS && deltas.length) {
+        const operations = deltas.map(({ data }) =>
           this.prismaRepository.contact.upsert({
-            where: { remoteJid_instanceId: { remoteJid: contact.remoteJid, instanceId: contact.instanceId } },
-            create: contact,
-            update: contact,
+            where: { remoteJid_instanceId: { remoteJid: data.remoteJid, instanceId: this.instanceId } },
+            create: data,
+            update: data,
           }),
         );
-        await this.prismaRepository.$transaction(updateTransactions);
+        await this.prismaRepository.$transaction(operations);
       }
-
       await localReadService.invalidate(this.instanceId, [
         'chat.fetchProfilePictureUrl',
         'chat.fetchProfile',
@@ -1508,37 +1312,70 @@ export class BaileysStartupService extends ChannelStartupService {
       });
     }
 
-    const existing = await this.prismaRepository.message.findUnique({
-      where: { instanceId_waMessageId: { instanceId: this.instanceId, waMessageId } },
-    });
-    const remoteJid = existing?.remoteJid ?? observedRemoteJid;
-    const remoteJidAlt = existing?.remoteJidAlt ?? observedRemoteJidAlt ?? alternateJid(remoteJid, observedRemoteJid);
-    const archiveState = mergeMessageArchiveState(existing?.archiveState, incomingState);
-    const incomingTimestamps = acknowledgementTimestamps(incomingState);
-    const key = {
-      ...messageRaw.key,
-      ...(remoteJid ? { remoteJid } : {}),
-      ...(remoteJidAlt ? { remoteJidAlt } : {}),
-    };
-    const commonData = {
-      ...messageRaw,
-      key,
-      status: !existing || archiveState === incomingState ? messageRaw.status : existing.status,
-      waMessageId,
-      remoteJid,
-      remoteJidAlt,
-      archiveState,
-      ...incomingTimestamps,
-      serverAcceptedAt: existing?.serverAcceptedAt ?? incomingTimestamps.serverAcceptedAt,
-      deliveredAt: existing?.deliveredAt ?? incomingTimestamps.deliveredAt,
-      readAt: existing?.readAt ?? incomingTimestamps.readAt,
-    };
+    const where = { instanceId_waMessageId: { instanceId: this.instanceId, waMessageId } };
+    // Do not upsert an unseen ID blindly: another observation can create the
+    // canonical row between lookup and write. Re-read on a unique collision.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const existing = await this.prismaRepository.message.findUnique({ where });
+      const archivedKey = existing ? reconcileArchivedKey(existing, messageRaw.key) : messageRaw.key;
+      if (!archivedKey) throw new Error('Conflicting archived message identity');
+      if (isArchivedMessageDeleted(existing)) return existing;
+      const remoteJid = archivedKey.remoteJid ?? observedRemoteJid;
+      const remoteJidAlt = archivedKey.remoteJidAlt;
+      const archiveState = mergeMessageArchiveState(existing?.archiveState, incomingState);
+      // A replay without stanza metadata must not turn a status into ordinary chat content.
+      const publicationKind = statusKind(existing) ?? statusKind(messageRaw);
+      const incomingTimestamps = acknowledgementTimestamps(incomingState);
+      const key = {
+        ...archivedKey,
+        ...(remoteJid ? { remoteJid } : {}),
+        ...(remoteJidAlt ? { remoteJidAlt } : {}),
+      };
+      const commonData = {
+        ...messageRaw,
+        key,
+        status: !existing || archiveState === incomingState ? messageRaw.status : existing.status,
+        waMessageId,
+        remoteJid,
+        remoteJidAlt,
+        archiveState,
+        ...(publicationKind ? { statusKind: publicationKind } : {}),
+        ...incomingTimestamps,
+        serverAcceptedAt: existing?.serverAcceptedAt ?? incomingTimestamps.serverAcceptedAt,
+        deliveredAt: existing?.deliveredAt ?? incomingTimestamps.deliveredAt,
+        readAt: existing?.readAt ?? incomingTimestamps.readAt,
+      };
 
-    return this.prismaRepository.message.upsert({
-      where: { instanceId_waMessageId: { instanceId: this.instanceId, waMessageId } },
-      create: { ...commonData, archiveOrigin },
-      update: commonData,
-    });
+      const { messageTimestamp: originalSendTimestamp, ...updateData } = commonData;
+      if (!existing) {
+        try {
+          return await this.prismaRepository.message.create({
+            data: { ...updateData, messageTimestamp: originalSendTimestamp, archiveOrigin },
+          });
+        } catch (error) {
+          if (error?.code !== 'P2002') throw error;
+          continue;
+        }
+      }
+      // Preserve stronger receipt state if it changed while processing.
+      const changed = await this.prismaRepository.message.updateMany({
+        where: {
+          id: existing.id,
+          instanceId: this.instanceId,
+          archiveState: existing.archiveState,
+          statusKind: existing.statusKind,
+          key: { equals: existing.key as any },
+          status: existing.status,
+          serverAcceptedAt: existing.serverAcceptedAt,
+          deliveredAt: existing.deliveredAt,
+          readAt: existing.readAt,
+          playedAt: existing.playedAt,
+        },
+        data: updateData,
+      });
+      if (changed.count) return this.prismaRepository.message.findUniqueOrThrow({ where });
+    }
+    throw new Error('Archived message changed concurrently');
   }
 
   private readonly messageHandle = {
@@ -1577,9 +1414,6 @@ export class BaileysStartupService extends ChannelStartupService {
           ]);
         }
 
-        if (syncType === proto.HistorySync.HistorySyncType.ON_DEMAND) {
-          console.log('received on-demand history sync, messages=', messages);
-        }
         console.log(
           `recv ${chats.length} chats, ${contacts.length} contacts, ${messages.length} msgs (is latest: ${isLatest}, progress: ${progress}%), type: ${syncType}`,
         );
@@ -1633,6 +1467,7 @@ export class BaileysStartupService extends ChannelStartupService {
         }
 
         const messagesRaw: any[] = [];
+        const batchIds = new Set<string>();
 
         const messagesRepository: Set<string> = new Set(
           chatwootImport.getRepositoryMessagesCache(instance) ??
@@ -1653,7 +1488,7 @@ export class BaileysStartupService extends ChannelStartupService {
         }
 
         for (const m of messages) {
-          if (!m.message || !m.key || !m.messageTimestamp) {
+          if (!m.message || !m.key?.id || !m.key.remoteJid || !m.messageTimestamp) {
             continue;
           }
 
@@ -1667,7 +1502,7 @@ export class BaileysStartupService extends ChannelStartupService {
             }
           }
 
-          if (messagesRepository?.has(m.key.id)) {
+          if (messagesRepository?.has(m.key.id) || batchIds.has(m.key.id)) {
             continue;
           }
 
@@ -1681,6 +1516,7 @@ export class BaileysStartupService extends ChannelStartupService {
           }
 
           messagesRaw.push(this.prepareMessage(m));
+          batchIds.add(m.key.id);
         }
 
         this.sendDataWebhook(Events.MESSAGES_SET, [...messagesRaw], true, undefined, {
@@ -1702,6 +1538,7 @@ export class BaileysStartupService extends ChannelStartupService {
             ),
           }));
           await this.prismaRepository.message.createMany({ data: archivedMessages, skipDuplicates: true });
+          for (const id of batchIds) messagesRepository.add(id);
         }
 
         if (
@@ -1729,395 +1566,273 @@ export class BaileysStartupService extends ChannelStartupService {
     },
 
     'messages.upsert': async (
-      { messages, type, requestId }: { messages: WAMessage[]; type: MessageUpsertType; requestId?: string },
+      { messages, type }: { messages: WAMessage[]; type: MessageUpsertType; requestId?: string },
       settings: any,
     ) => {
       try {
         for (const received of messages) {
-          if (
-            received?.messageStubParameters?.some?.((param) =>
-              [
-                'No matching sessions found for message',
-                'Bad MAC',
-                'failed to decrypt message',
-                'SessionError',
-                'Invalid PreKey ID',
-                'No session record',
-                'No session found to decrypt message',
-                'Message absent from node',
-              ].some((err) => param?.includes?.(err)),
-            )
-          ) {
-            this.logger.warn(`Message ignored with messageStubParameters: ${JSON.stringify(received, null, 2)}`);
-            continue;
-          }
-          if (received.message?.conversation || received.message?.extendedTextMessage?.text) {
-            const text = received.message?.conversation || received.message?.extendedTextMessage?.text;
+          try {
+            if (!received?.key?.id || !received.key.remoteJid) continue;
+            const replayKey = inboundReplayKey(received);
+            if (replayKey && this.inboundReplay.has(replayKey)) continue;
+            if (
+              received?.messageStubParameters?.some?.((param) =>
+                [
+                  'No matching sessions found for message',
+                  'Bad MAC',
+                  'failed to decrypt message',
+                  'SessionError',
+                  'Invalid PreKey ID',
+                  'No session record',
+                  'No session found to decrypt message',
+                  'Message absent from node',
+                ].some((err) => param?.includes?.(err)),
+              )
+            ) {
+              this.logger.warn('Message ignored due to decryption or session failure');
+              continue;
+            }
+            const protocol =
+              received?.message?.protocolMessage || received?.message?.editedMessage?.message?.protocolMessage;
 
-            if (text == 'requestPlaceholder' && !requestId) {
-              const messageId = await this.client.requestPlaceholderResend(received.key);
-
-              console.log('requested placeholder resync, id=', messageId);
-            } else if (requestId) {
-              console.log('Message received from phone, id=', requestId, received);
+            if (protocol) {
+              // A native revoke update may carry the admin's outer key, not
+              // the original author's key. Resolve the raw target in this chat.
+              if (protocol.type === proto.Message.ProtocolMessage.Type.REVOKE) {
+                const lookup = revokeArchiveLookup(received.key, protocol.key);
+                const row = lookup && ((await this.getMessage(lookup, true)) as any);
+                if (row?.key && typeof row.key.fromMe === 'boolean') {
+                  await this.messageHandle['messages.update'](
+                    [{ key: row.key, update: { message: null, key: received.key }, protocol }],
+                    settings,
+                  );
+                }
+              } else if (protocol.key?.id && protocol.editedMessage) {
+                const timestamp = protocol.timestampMs
+                  ? Math.floor(Number(protocol.timestampMs) / 1000)
+                  : received.messageTimestamp;
+                await this.baileysCache.set(
+                  `protocol_${this.instanceId}_${received.key.id}`,
+                  protocol.key.id,
+                  60 * 60 * 24,
+                );
+                await this.messageHandle['messages.update'](
+                  [
+                    {
+                      key: { ...received.key, id: protocol.key.id },
+                      update: {
+                        message: { editedMessage: { message: protocol.editedMessage } },
+                        messageTimestamp: timestamp,
+                      },
+                      protocol,
+                    },
+                  ],
+                  settings,
+                );
+              }
+              continue;
             }
 
-            if (text == 'onDemandHistSync') {
-              const messageId = await this.client.fetchMessageHistory(50, received.key, received.messageTimestamp!);
-              console.log('requested on-demand sync, id=', messageId);
+            if ((type !== 'notify' && type !== 'append') || !received?.message) continue;
+
+            if (Long.isLong(received.messageTimestamp)) {
+              received.messageTimestamp = received.messageTimestamp?.toNumber();
             }
-          }
 
-          const editedMessage =
-            received?.message?.protocolMessage || received?.message?.editedMessage?.message?.protocolMessage;
+            if (settings?.groupsIgnore && received.key.remoteJid.includes('@g.us')) {
+              continue;
+            }
 
-          if (editedMessage) {
-            if (this.configService.get<Chatwoot>('CHATWOOT').ENABLED && this.localChatwoot?.enabled)
-              this.chatwootService.eventWhatsapp(
-                'messages.edit',
-                { instanceName: this.instance.name, instanceId: this.instance.id },
-                editedMessage,
+            const publicationKind = statusKind(received);
+            if (!publicationKind) {
+              const activityTimestamp = Number(received.messageTimestamp);
+              let engagementRecipient = received.key.remoteJid;
+              if (engagementRecipient?.endsWith('@lid')) {
+                engagementRecipient =
+                  (await this.client.signalRepository.lidMapping.getPNForLID(engagementRecipient).catch(() => null)) ??
+                  engagementRecipient;
+              }
+              await this.outboundSafety.recordActivity(
+                this.instanceId,
+                engagementRecipient ?? '',
+                Boolean(received.key.fromMe),
+                Number.isFinite(activityTimestamp) ? new Date(activityTimestamp * 1000) : new Date(),
               );
 
-            await this.sendDataWebhook(Events.MESSAGES_EDITED, editedMessage);
-
-            if (received.key?.id && editedMessage.key?.id) {
-              await this.baileysCache.set(`protocol_${received.key.id}`, editedMessage.key.id, 60 * 60 * 24);
-            }
-
-            const oldMessage = await this.getMessage(editedMessage.key, true);
-            if ((oldMessage as any)?.id) {
-              const editedMessageTimestamp = Long.isLong(received?.messageTimestamp)
-                ? Math.floor(received?.messageTimestamp.toNumber())
-                : Math.floor(received?.messageTimestamp as number);
-
-              await this.prismaRepository.message.update({
-                where: { id: (oldMessage as any).id },
-                data: {
-                  message: editedMessage.editedMessage as any,
-                  messageTimestamp: editedMessageTimestamp,
-                  status: 'EDITED',
-                },
+              const existingChat = await this.prismaRepository.chat.findFirst({
+                where: { instanceId: this.instanceId, remoteJid: received.key.remoteJid },
+                select: { id: true, name: true },
               });
-              await this.prismaRepository.messageUpdate.create({
-                data: {
-                  fromMe: editedMessage.key.fromMe,
-                  keyId: editedMessage.key.id,
-                  remoteJid: editedMessage.key.remoteJid,
-                  status: 'EDITED',
-                  instanceId: this.instanceId,
-                  messageId: (oldMessage as any).id,
-                },
-              });
-            }
-          }
 
-          if ((type !== 'notify' && type !== 'append') || editedMessage || !received?.message) {
-            continue;
-          }
-
-          if (Long.isLong(received.messageTimestamp)) {
-            received.messageTimestamp = received.messageTimestamp?.toNumber();
-          }
-
-          const activityTimestamp = Number(received.messageTimestamp);
-          let engagementRecipient = received.key.remoteJid;
-          if (engagementRecipient?.endsWith('@lid')) {
-            engagementRecipient =
-              (await this.client.signalRepository.lidMapping.getPNForLID(engagementRecipient).catch(() => null)) ??
-              engagementRecipient;
-          }
-          await this.outboundSafety.recordActivity(
-            this.instanceId,
-            engagementRecipient ?? '',
-            Boolean(received.key.fromMe),
-            Number.isFinite(activityTimestamp) ? new Date(activityTimestamp * 1000) : new Date(),
-          );
-
-          if (settings?.groupsIgnore && received.key.remoteJid.includes('@g.us')) {
-            continue;
-          }
-
-          const existingChat = await this.prismaRepository.chat.findFirst({
-            where: { instanceId: this.instanceId, remoteJid: received.key.remoteJid },
-            select: { id: true, name: true },
-          });
-
-          if (
-            existingChat &&
-            received.pushName &&
-            existingChat.name !== received.pushName &&
-            received.pushName.trim().length > 0 &&
-            !received.key.fromMe &&
-            !received.key.remoteJid.includes('@g.us')
-          ) {
-            this.sendDataWebhook(Events.CHATS_UPSERT, [{ ...existingChat, name: received.pushName }]);
-            if (this.configService.get<Database>('DATABASE').SAVE_DATA.CHATS) {
-              try {
-                await this.prismaRepository.chat.update({
-                  where: { id: existingChat.id },
-                  data: { name: received.pushName },
-                });
-              } catch {
-                console.log(`Chat insert record ignored: ${received.key.remoteJid} - ${this.instanceId}`);
-              }
-            }
-          }
-
-          const messageRaw = this.prepareMessage(received);
-
-          if (messageRaw.messageType === 'pollUpdateMessage') {
-            const pollCreationKey = messageRaw.message.pollUpdateMessage.pollCreationMessageKey;
-            const pollMessage = (await this.getMessage(pollCreationKey, true)) as proto.IWebMessageInfo;
-            const pollMessageSecret = (await this.getMessage(pollCreationKey)) as any;
-
-            if (pollMessage) {
-              const pollOptions =
-                (pollMessage.message as any).pollCreationMessage?.options ||
-                (pollMessage.message as any).pollCreationMessageV3?.options ||
-                [];
-              const pollVote = messageRaw.message.pollUpdateMessage.vote;
-
-              const voterJid = received.key.fromMe
-                ? this.instance.wuid
-                : received.key.participant || received.key.remoteJid;
-
-              let pollEncKey = pollMessageSecret?.messageContextInfo?.messageSecret;
-
-              let successfulVoterJid = voterJid;
-
-              if (typeof pollEncKey === 'string') {
-                pollEncKey = Buffer.from(pollEncKey, 'base64');
-              } else if (pollEncKey?.type === 'Buffer' && Array.isArray(pollEncKey.data)) {
-                pollEncKey = Buffer.from(pollEncKey.data);
-              }
-
-              if (Buffer.isBuffer(pollEncKey) && pollEncKey.length === 44) {
-                pollEncKey = Buffer.from(pollEncKey.toString('utf8'), 'base64');
-              }
-
-              if (pollVote.encPayload && pollEncKey) {
-                const creatorCandidates = [
-                  this.instance.wuid,
-                  this.client.user?.lid,
-                  pollMessage.key.participant,
-                  (pollMessage.key as any).participantAlt,
-                  pollMessage.key.remoteJid,
-                ];
-
-                const key = received.key as any;
-                const voterCandidates = [
-                  this.instance.wuid,
-                  this.client.user?.lid,
-                  key.participant,
-                  key.participantAlt,
-                  key.remoteJidAlt,
-                  key.remoteJid,
-                ];
-
-                const uniqueCreators = [
-                  ...new Set(creatorCandidates.filter(Boolean).map((id) => jidNormalizedUser(id))),
-                ];
-                const uniqueVoters = [...new Set(voterCandidates.filter(Boolean).map((id) => jidNormalizedUser(id)))];
-
-                let decryptedVote;
-
-                for (const creator of uniqueCreators) {
-                  for (const voter of uniqueVoters) {
-                    try {
-                      decryptedVote = decryptPollVote(pollVote, {
-                        pollCreatorJid: creator,
-                        pollMsgId: pollMessage.key.id,
-                        pollEncKey,
-                        voterJid: voter,
-                      } as any);
-                      if (decryptedVote) {
-                        successfulVoterJid = voter;
-                        break;
-                      }
-                    } catch {
-                      // Continue trying
-                    }
-                  }
-                  if (decryptedVote) break;
-                }
-
-                if (decryptedVote) {
-                  Object.assign(pollVote, decryptedVote);
-                }
-              }
-
-              const selectedOptions = pollVote?.selectedOptions || [];
-
-              const selectedOptionNames = pollOptions
-                .filter((option) => {
-                  const hash = createHash('sha256').update(option.optionName).digest();
-                  return selectedOptions.some((selected) => Buffer.compare(selected, hash) === 0);
-                })
-                .map((option) => option.optionName);
-
-              messageRaw.message.pollUpdateMessage.vote.selectedOptions = selectedOptionNames;
-
-              const pollUpdates = pollOptions.map((option) => ({
-                name: option.optionName,
-                voters: selectedOptionNames.includes(option.optionName) ? [successfulVoterJid] : [],
-              }));
-
-              messageRaw.pollUpdates = pollUpdates;
-            }
-          }
-
-          const isMedia =
-            received?.message?.imageMessage ||
-            received?.message?.videoMessage ||
-            received?.message?.stickerMessage ||
-            received?.message?.documentMessage ||
-            received?.message?.documentWithCaptionMessage ||
-            received?.message?.ptvMessage ||
-            received?.message?.audioMessage;
-
-          const isVideo = received?.message?.videoMessage;
-
-          if (this.localSettings.readMessages && received.key.id !== 'status@broadcast') {
-            await this.client.readMessages([received.key]);
-          }
-
-          if (this.localSettings.readStatus && received.key.id === 'status@broadcast') {
-            await this.client.readMessages([received.key]);
-          }
-
-          if (
-            this.configService.get<Chatwoot>('CHATWOOT').ENABLED &&
-            this.localChatwoot?.enabled &&
-            !received.key.id.includes('@broadcast')
-          ) {
-            const chatwootSentMessage = await this.chatwootService.eventWhatsapp(
-              Events.MESSAGES_UPSERT,
-              { instanceName: this.instance.name, instanceId: this.instanceId },
-              messageRaw,
-            );
-
-            if (chatwootSentMessage?.id) {
-              messageRaw.chatwootMessageId = chatwootSentMessage.id;
-              messageRaw.chatwootInboxId = chatwootSentMessage.inbox_id;
-              messageRaw.chatwootConversationId = chatwootSentMessage.conversation_id;
-            }
-          }
-
-          if (this.configService.get<Openai>('OPENAI').ENABLED && received?.message?.audioMessage) {
-            const openAiDefaultSettings = await this.prismaRepository.openaiSetting.findFirst({
-              where: { instanceId: this.instanceId },
-              include: { OpenaiCreds: true },
-            });
-
-            if (openAiDefaultSettings && openAiDefaultSettings.openaiCredsId && openAiDefaultSettings.speechToText) {
-              messageRaw.message.speechToText = `[audio] ${await this.openaiService.speechToText(received, this)}`;
-            }
-          }
-
-          if (this.configService.get<Database>('DATABASE').SAVE_DATA.NEW_MESSAGE) {
-            // eslint-disable-next-line @typescript-eslint/no-unused-vars
-            const { pollUpdates, ...messageData } = messageRaw;
-            const msg = await this.persistArchivedMessage(messageData, 'WHATSAPP_EVENT');
-
-            const { remoteJid } = received.key;
-            const timestamp = msg.messageTimestamp;
-            const fromMe = received.key.fromMe.toString();
-            const messageKey = `${remoteJid}_${timestamp}_${fromMe}`;
-
-            const cachedTimestamp = await this.baileysCache.get(messageKey);
-
-            if (!cachedTimestamp) {
-              if (!received.key.fromMe) {
-                if (msg.status === status[3]) {
-                  this.logger.log(`Update not read messages ${remoteJid}`);
-                  await this.updateChatUnreadMessages(remoteJid);
-                } else if (msg.status === status[4]) {
-                  this.logger.log(`Update readed messages ${remoteJid} - ${timestamp}`);
-                  await this.updateMessagesReadedByTimestamp(remoteJid, timestamp);
-                }
-              } else {
-                // is send message by me
-                this.logger.log(`Update readed messages ${remoteJid} - ${timestamp}`);
-                await this.updateMessagesReadedByTimestamp(remoteJid, timestamp);
-              }
-
-              await this.baileysCache.set(messageKey, true, this.MESSAGE_CACHE_TTL_SECONDS);
-            } else {
-              this.logger.info(`Update readed messages duplicated ignored [avoid deadlock]: ${messageKey}`);
-            }
-
-            if (isMedia) {
-              if (this.configService.get<S3>('S3').ENABLE) {
-                try {
-                  if (isVideo && !this.configService.get<S3>('S3').SAVE_VIDEO) {
-                    this.logger.warn('Video upload is disabled. Skipping video upload.');
-                    // Skip video upload by returning early from this block
-                    return;
-                  }
-
-                  const message: any = received;
-
-                  // Confirm that the message contains actual media content.
-                  const hasRealMedia = this.hasValidMediaContent(message);
-
-                  if (!hasRealMedia) {
-                    this.logger.warn('Message detected as media but contains no valid media content');
-                  } else {
-                    const media = await this.getBase64FromMediaMessage({ message }, true);
-
-                    if (!media) {
-                      this.logger.verbose('No valid media to upload (messageContextInfo only), skipping MinIO');
-                      return;
-                    }
-
-                    const { buffer, mediaType, fileName, size } = media;
-                    const mimetype = mimeTypes.lookup(fileName).toString();
-                    const fullName = join(
-                      `${this.instance.id}`,
-                      received.key.remoteJid,
-                      mediaType,
-                      `${Date.now()}_${fileName}`,
-                    );
-                    await s3Service.uploadFile(fullName, buffer, size.fileLength?.low, { 'Content-Type': mimetype });
-
-                    await this.prismaRepository.media.create({
-                      data: {
-                        messageId: msg.id,
-                        instanceId: this.instanceId,
-                        type: mediaType,
-                        fileName: fullName,
-                        mimetype,
-                      },
+              if (
+                existingChat &&
+                received.pushName &&
+                existingChat.name !== received.pushName &&
+                received.pushName.trim().length > 0 &&
+                !received.key.fromMe &&
+                !received.key.remoteJid.includes('@g.us')
+              ) {
+                this.sendDataWebhook(Events.CHATS_UPSERT, [{ ...existingChat, name: received.pushName }]);
+                if (this.configService.get<Database>('DATABASE').SAVE_DATA.CHATS) {
+                  try {
+                    await this.prismaRepository.chat.update({
+                      where: { id: existingChat.id },
+                      data: { name: received.pushName },
                     });
-
-                    const mediaUrl = await s3Service.getObjectUrl(fullName);
-
-                    messageRaw.message.mediaUrl = mediaUrl;
-
-                    await this.prismaRepository.message.update({ where: { id: msg.id }, data: messageRaw });
+                  } catch {
+                    console.log(`Chat insert record ignored: ${received.key.remoteJid} - ${this.instanceId}`);
                   }
-                } catch (error) {
-                  this.logger.error(['Error on upload file to minio', error?.message, error?.stack]);
                 }
               }
             }
-          }
 
-          if (this.localWebhook.enabled) {
-            if (isMedia && this.localWebhook.webhookBase64) {
-              try {
-                const buffer = await downloadMediaMessage(
-                  { key: received.key, message: received?.message },
-                  'buffer',
-                  {},
-                  { logger: P({ level: 'error' }) as any, reuploadRequest: this.client.updateMediaMessage },
-                );
+            const messageRaw = this.prepareMessage(received);
 
-                if (buffer) {
-                  messageRaw.message.base64 = buffer.toString('base64');
+            const originalPollMessage = await this.projectIncomingPollVote(received, messageRaw);
+
+            const isMedia =
+              received?.message?.imageMessage ||
+              received?.message?.videoMessage ||
+              received?.message?.stickerMessage ||
+              received?.message?.audioStickerMessage?.message?.stickerMessage ||
+              received?.message?.documentMessage ||
+              received?.message?.documentWithCaptionMessage ||
+              received?.message?.ptvMessage ||
+              received?.message?.audioMessage;
+
+            const isVideo = received?.message?.videoMessage;
+
+            if (statusReadEnabled(received, this.localSettings)) {
+              await this.client.readMessages([received.key]);
+            }
+
+            if (
+              this.configService.get<Chatwoot>('CHATWOOT').ENABLED &&
+              this.localChatwoot?.enabled &&
+              !publicationKind &&
+              !received.key.remoteJid?.includes('@broadcast')
+            ) {
+              const chatwootSentMessage = await this.chatwootService.eventWhatsapp(
+                Events.MESSAGES_UPSERT,
+                { instanceName: this.instance.name, instanceId: this.instanceId },
+                messageRaw,
+              );
+
+              if (chatwootSentMessage?.id) {
+                messageRaw.chatwootMessageId = chatwootSentMessage.id;
+                messageRaw.chatwootInboxId = chatwootSentMessage.inbox_id;
+                messageRaw.chatwootConversationId = chatwootSentMessage.conversation_id;
+              }
+            }
+
+            if (this.configService.get<Openai>('OPENAI').ENABLED && received?.message?.audioMessage) {
+              const openAiDefaultSettings = await this.prismaRepository.openaiSetting.findFirst({
+                where: { instanceId: this.instanceId },
+                include: { OpenaiCreds: true },
+              });
+
+              if (openAiDefaultSettings && openAiDefaultSettings.openaiCredsId && openAiDefaultSettings.speechToText) {
+                messageRaw.message.speechToText = `[audio] ${await this.openaiService.speechToText(received, this)}`;
+              }
+            }
+
+            if (this.configService.get<Database>('DATABASE').SAVE_DATA.NEW_MESSAGE) {
+              // eslint-disable-next-line @typescript-eslint/no-unused-vars
+              const { pollUpdates, ...messageData } = messageRaw;
+              const msg = await this.persistArchivedMessage(
+                originalPollMessage ? { ...messageData, message: originalPollMessage } : messageData,
+                'WHATSAPP_EVENT',
+              );
+
+              if (isArchivedMessageDeleted(msg)) continue;
+              if (!publicationKind) {
+                const { remoteJid } = received.key;
+                const timestamp = msg.messageTimestamp;
+                const fromMe = received.key.fromMe.toString();
+                const messageKey = `${remoteJid}_${timestamp}_${fromMe}`;
+
+                const cachedTimestamp = await this.baileysCache.get(messageKey);
+
+                if (!cachedTimestamp) {
+                  if (!received.key.fromMe) {
+                    if (msg.status === status[3]) {
+                      this.logger.log(`Update not read messages ${remoteJid}`);
+                      await this.updateChatUnreadMessages(remoteJid);
+                    } else if (msg.status === status[4]) {
+                      this.logger.log(`Update readed messages ${remoteJid} - ${timestamp}`);
+                      await this.updateMessagesReadedByTimestamp(remoteJid, timestamp);
+                    }
+                  } else {
+                    // is send message by me
+                    this.logger.log(`Update readed messages ${remoteJid} - ${timestamp}`);
+                    await this.updateMessagesReadedByTimestamp(remoteJid, timestamp);
+                  }
+
+                  await this.baileysCache.set(messageKey, true, this.MESSAGE_CACHE_TTL_SECONDS);
                 } else {
-                  // retry to download media
+                  this.logger.info(`Update readed messages duplicated ignored [avoid deadlock]: ${messageKey}`);
+                }
+              }
+
+              if (isMedia) {
+                if (this.configService.get<S3>('S3').ENABLE) {
+                  try {
+                    if (isVideo && !this.configService.get<S3>('S3').SAVE_VIDEO) {
+                      this.logger.warn('Video upload is disabled. Skipping video upload.');
+                    } else {
+                      const message: any = received;
+
+                      // Confirm that the message contains actual media content.
+                      const hasRealMedia = this.hasValidMediaContent(message);
+
+                      if (!hasRealMedia) {
+                        this.logger.warn('Message detected as media but contains no valid media content');
+                      } else {
+                        const media = await this.getBase64FromMediaMessage({ message }, true);
+
+                        if (!media) {
+                          this.logger.verbose('No valid media to upload (messageContextInfo only), skipping MinIO');
+                        } else {
+                          const { buffer, mediaType, fileName, size } = media;
+                          const mimetype = mimeTypes.lookup(fileName).toString();
+                          const fullName = join(
+                            `${this.instance.id}`,
+                            received.key.remoteJid,
+                            mediaType,
+                            `${Date.now()}_${fileName}`,
+                          );
+                          await s3Service.uploadFile(fullName, buffer, size.fileLength?.low, {
+                            'Content-Type': mimetype,
+                          });
+
+                          await this.prismaRepository.media.create({
+                            data: {
+                              messageId: msg.id,
+                              instanceId: this.instanceId,
+                              type: mediaType,
+                              fileName: fullName,
+                              mimetype,
+                            },
+                          });
+
+                          const mediaUrl = await s3Service.getObjectUrl(fullName);
+
+                          messageRaw.message.mediaUrl = mediaUrl;
+
+                          await this.prismaRepository.message.update({ where: { id: msg.id }, data: messageRaw });
+                        }
+                      }
+                    }
+                  } catch (error) {
+                    this.logger.error(['Error on upload file to minio', error?.message, error?.stack]);
+                  }
+                }
+              }
+            }
+
+            if (this.localWebhook.enabled) {
+              if (isMedia && this.localWebhook.webhookBase64) {
+                try {
                   const buffer = await downloadMediaMessage(
                     { key: received.key, message: received?.message },
                     'buffer',
@@ -2127,218 +1842,254 @@ export class BaileysStartupService extends ChannelStartupService {
 
                   if (buffer) {
                     messageRaw.message.base64 = buffer.toString('base64');
+                  } else {
+                    // retry to download media
+                    const buffer = await downloadMediaMessage(
+                      { key: received.key, message: received?.message },
+                      'buffer',
+                      {},
+                      { logger: P({ level: 'error' }) as any, reuploadRequest: this.client.updateMediaMessage },
+                    );
+
+                    if (buffer) {
+                      messageRaw.message.base64 = buffer.toString('base64');
+                    }
                   }
+                } catch (error) {
+                  this.logger.error(['Error converting media to base64', error?.message]);
                 }
-              } catch (error) {
-                this.logger.error(['Error converting media to base64', error?.message]);
               }
             }
-          }
 
-          this.logger.verbose(messageRaw);
+            this.logger.verbose(`Received message type=${messageRaw.messageType ?? 'unknown'}`);
 
-          sendTelemetry(`received.message.${messageRaw.messageType ?? 'unknown'}`);
-          if (messageRaw.key.remoteJid?.includes('@lid') && messageRaw.key.remoteJidAlt) {
-            messageRaw.key.remoteJid = messageRaw.key.remoteJidAlt;
-          }
-          console.log(messageRaw);
+            sendTelemetry(`received.message.${messageRaw.messageType ?? 'unknown'}`);
+            if (messageRaw.key.remoteJid?.includes('@lid') && messageRaw.key.remoteJidAlt) {
+              messageRaw.key.remoteJid = messageRaw.key.remoteJidAlt;
+            }
 
-          this.sendDataWebhook(Events.MESSAGES_UPSERT, messageRaw);
+            const interactiveResponse = getInteractiveResponse(received);
+            await this.sendDataWebhook(Events.MESSAGES_UPSERT, {
+              ...messageRaw,
+              ...(publicationKind ? { statusKind: publicationKind, isGroupStatus: publicationKind === 'group' } : {}),
+              ...(interactiveResponse ? { interactiveResponse } : {}),
+            });
+            if (replayKey) this.inboundReplay.remember(replayKey);
+            if (publicationKind) continue;
 
-          await chatbotController.emit({
-            instance: { instanceName: this.instance.name, instanceId: this.instanceId },
-            remoteJid: messageRaw.key.remoteJid,
-            msg: messageRaw,
-            pushName: messageRaw.pushName,
-          });
+            await chatbotController.emit({
+              instance: { instanceName: this.instance.name, instanceId: this.instanceId },
+              remoteJid: messageRaw.key.remoteJid,
+              msg: messageRaw,
+              pushName: messageRaw.pushName,
+            });
 
-          const contact = await this.prismaRepository.contact.findFirst({
-            where: { remoteJid: received.key.remoteJid, instanceId: this.instanceId },
-          });
+            const contact = await this.prismaRepository.contact.findFirst({
+              where: { remoteJid: received.key.remoteJid, instanceId: this.instanceId },
+            });
 
-          const contactRaw: {
-            remoteJid: string;
-            pushName: string;
-            profilePicUrl?: string;
-            instanceId: string;
-          } = {
-            remoteJid: received.key.remoteJid,
-            pushName: received.key.fromMe ? '' : received.key.fromMe == null ? '' : received.pushName,
-            instanceId: this.instanceId,
-          };
+            const contactRaw: {
+              remoteJid: string;
+              pushName: string;
+              profilePicUrl?: string;
+              instanceId: string;
+            } = {
+              remoteJid: received.key.remoteJid,
+              pushName: received.key.fromMe ? '' : received.key.fromMe == null ? '' : received.pushName,
+              instanceId: this.instanceId,
+            };
 
-          if (contactRaw.remoteJid === 'status@broadcast') {
-            continue;
-          }
+            if (contactRaw.remoteJid === 'status@broadcast') {
+              continue;
+            }
 
-          if (contactRaw.remoteJid.includes('@s.whatsapp') || contactRaw.remoteJid.includes('@lid')) {
-            await saveOnWhatsappCache(
-              [
-                {
-                  remoteJid:
-                    messageRaw.key.addressingMode === 'lid' ? messageRaw.key.remoteJidAlt : messageRaw.key.remoteJid,
-                  remoteJidAlt: messageRaw.key.remoteJidAlt,
-                  lid:
-                    messageRaw.key.addressingMode === 'lid'
-                      ? messageRaw.key.remoteJid
-                      : messageRaw.key.remoteJidAlt?.endsWith('@lid')
-                        ? messageRaw.key.remoteJidAlt
-                        : null,
-                },
-              ],
-              this.instanceId,
-            );
-          }
-
-          if (contact) {
-            this.sendDataWebhook(Events.CONTACTS_UPDATE, contactRaw);
-
-            if (this.configService.get<Chatwoot>('CHATWOOT').ENABLED && this.localChatwoot?.enabled) {
-              await this.chatwootService.eventWhatsapp(
-                Events.CONTACTS_UPDATE,
-                { instanceName: this.instance.name, instanceId: this.instanceId },
-                contactRaw,
+            if (contactRaw.remoteJid.includes('@s.whatsapp') || contactRaw.remoteJid.includes('@lid')) {
+              await saveOnWhatsappCache(
+                [
+                  {
+                    remoteJid:
+                      messageRaw.key.addressingMode === 'lid' ? messageRaw.key.remoteJidAlt : messageRaw.key.remoteJid,
+                    remoteJidAlt: messageRaw.key.remoteJidAlt,
+                    lid:
+                      messageRaw.key.addressingMode === 'lid'
+                        ? messageRaw.key.remoteJid
+                        : messageRaw.key.remoteJidAlt?.endsWith('@lid')
+                          ? messageRaw.key.remoteJidAlt
+                          : null,
+                  },
+                ],
+                this.instanceId,
               );
             }
+
+            if (contact) {
+              this.sendDataWebhook(Events.CONTACTS_UPDATE, contactRaw);
+
+              if (this.configService.get<Chatwoot>('CHATWOOT').ENABLED && this.localChatwoot?.enabled) {
+                await this.chatwootService.eventWhatsapp(
+                  Events.CONTACTS_UPDATE,
+                  { instanceName: this.instance.name, instanceId: this.instanceId },
+                  contactRaw,
+                );
+              }
+
+              if (this.configService.get<Database>('DATABASE').SAVE_DATA.CONTACTS)
+                await this.prismaRepository.contact.upsert({
+                  where: {
+                    remoteJid_instanceId: { remoteJid: contactRaw.remoteJid, instanceId: contactRaw.instanceId },
+                  },
+                  create: contactRaw,
+                  update: contactRaw,
+                });
+
+              continue;
+            }
+
+            this.sendDataWebhook(Events.CONTACTS_UPSERT, contactRaw);
 
             if (this.configService.get<Database>('DATABASE').SAVE_DATA.CONTACTS)
               await this.prismaRepository.contact.upsert({
                 where: { remoteJid_instanceId: { remoteJid: contactRaw.remoteJid, instanceId: contactRaw.instanceId } },
-                create: contactRaw,
                 update: contactRaw,
+                create: contactRaw,
               });
-
-            continue;
+          } catch {
+            // A malformed/failed item must not suppress the rest of an offline batch.
+            this.logger.warn('WhatsApp inbound item failed; continuing remaining batch');
           }
-
-          this.sendDataWebhook(Events.CONTACTS_UPSERT, contactRaw);
-
-          if (this.configService.get<Database>('DATABASE').SAVE_DATA.CONTACTS)
-            await this.prismaRepository.contact.upsert({
-              where: { remoteJid_instanceId: { remoteJid: contactRaw.remoteJid, instanceId: contactRaw.instanceId } },
-              update: contactRaw,
-              create: contactRaw,
-            });
         }
       } catch (error) {
         this.logger.error(error);
       }
     },
 
-    'messages.update': async (args: { update: Partial<WAMessage>; key: WAMessageKey }[], settings: any) => {
-      this.logger.verbose(`Update messages ${JSON.stringify(args, undefined, 2)}`);
+    'messages.update': async (
+      args: { update: Partial<WAMessage>; key: WAMessageKey; protocol?: proto.Message.IProtocolMessage }[],
+      settings: any,
+    ) => {
+      this.logger.verbose(`Update message batch: ${args.length} items`);
 
       const readChatToUpdate: Record<string, true> = {}; // {remoteJid: true}
 
-      for await (const { key, update } of args) {
-        if (settings?.groupsIgnore && key.remoteJid?.includes('@g.us')) {
-          continue;
-        }
+      for await (const { key, update, protocol } of args) {
+        try {
+          if (settings?.groupsIgnore && key.remoteJid?.includes('@g.us')) continue;
+          if (!key.id || !key.remoteJid || typeof key.fromMe !== 'boolean') continue;
 
-        const updateKey = `${this.instance.id}_${key.id}_${update.status}`;
-
-        const cached = await this.baileysCache.get(updateKey);
-
-        const secondsSinceEpoch = Math.floor(Date.now() / 1000);
-        console.log('CACHE:', { cached, updateKey, messageTimestamp: update.messageTimestamp, secondsSinceEpoch });
-
-        if (
-          (update.messageTimestamp && update.messageTimestamp === cached) ||
-          (!update.messageTimestamp && secondsSinceEpoch === cached)
-        ) {
-          this.logger.info(`Update Message duplicated ignored [avoid deadlock]: ${updateKey}`);
-          continue;
-        }
-
-        if (update.messageTimestamp) {
-          await this.baileysCache.set(updateKey, update.messageTimestamp, 30 * 60);
-        } else {
-          await this.baileysCache.set(updateKey, secondsSinceEpoch, 30 * 60);
-        }
-
-        if (status[update.status] === 'READ' && key.fromMe) {
-          if (this.configService.get<Chatwoot>('CHATWOOT').ENABLED && this.localChatwoot?.enabled) {
-            this.chatwootService.eventWhatsapp(
-              'messages.read',
-              { instanceName: this.instance.name, instanceId: this.instanceId },
-              { key: key },
-            );
+          if (!protocol && this.pendingLinkedParentAcks?.defer(this.client, key, update)) continue;
+          const configDatabaseData = this.configService.get<Database>('DATABASE').SAVE_DATA;
+          let findMessage: any;
+          if (configDatabaseData.HISTORIC || configDatabaseData.NEW_MESSAGE) {
+            const originalMessageId = (await this.baileysCache.get(`protocol_${this.instanceId}_${key.id}`)) as string;
+            findMessage = await this.getMessage({ ...key, id: originalMessageId || key.id }, true, true);
+            if (!findMessage?.id) {
+              this.logger.warn('Original message not found for update; skipping');
+              continue;
+            }
           }
-        }
+          if (isArchivedMessageDeleted(findMessage)) continue;
+          const canonical = (findMessage?.key ?? key) as WAMessageKey;
+          const publicationKind = statusKind(findMessage) ?? statusKind({ ...update, key: canonical });
+          const edited = update.message?.editedMessage?.message;
+          const deleted = update.message === null && update.status === undefined;
+          const contentUpdate = Boolean(edited || update.pollUpdates || update.eventResponses || update.message);
+          const resolvedStatus = deleted ? 'DELETED' : edited ? 'EDITED' : (status[update.status] ?? 'SERVER_ACK');
+          const newsletterAck =
+            resolvedStatus === 'SERVER_ACK' ? mergeNewsletterAckKey(canonical, update.key) : undefined;
+          const replayKey = inboundEventReplayKey(
+            canonical,
+            'message-update',
+            deleted
+              ? ['delete']
+              : [
+                  resolvedStatus,
+                  update.messageTimestamp,
+                  update.message,
+                  update.pollUpdates,
+                  update.eventResponses,
+                  newsletterAck?.server_id,
+                ],
+          );
+          if (replayKey && this.inboundReplay.has(replayKey)) continue;
 
-        if (key.remoteJid && key.remoteJid !== 'status@broadcast' && key.id !== undefined) {
+          if (!publicationKind && status[update.status] === 'READ' && key.fromMe) {
+            if (this.configService.get<Chatwoot>('CHATWOOT').ENABLED && this.localChatwoot?.enabled) {
+              this.chatwootService.eventWhatsapp(
+                'messages.read',
+                { instanceName: this.instance.name, instanceId: this.instanceId },
+                { key: canonical },
+              );
+            }
+          }
+
           let pollUpdates: any;
 
           if (update.pollUpdates) {
-            const pollCreation = await this.getMessage(key);
-
-            if (pollCreation) {
-              pollUpdates = getAggregateVotesInPollMessage({
-                message: pollCreation as proto.IMessage,
-                pollUpdates: update.pollUpdates,
-              });
-            }
+            pollUpdates = await this.projectPollAggregate(canonical, update.pollUpdates);
           }
 
-          const resolvedStatus =
-            update.message === null && update.status === undefined
-              ? 'DELETED'
-              : (status[update.status] ?? 'SERVER_ACK');
+          const identity = messageUpdateIdentity(
+            canonical.id,
+            resolvedStatus,
+            canonical.remoteJid,
+            canonical.participant,
+          );
           const message: any = {
-            keyId: key.id,
-            remoteJid: key?.remoteJid,
-            fromMe: key.fromMe,
-            participant: key?.participant,
+            keyId: canonical.id,
+            remoteJid: canonical.remoteJid,
+            fromMe: canonical.fromMe,
+            participant: canonical.participant,
             status: resolvedStatus,
             pollUpdates,
             instanceId: this.instanceId,
-            updateIdentity: messageUpdateIdentity(key.id, resolvedStatus, key.remoteJid, key.participant),
+            updateIdentity: contentUpdate && replayKey ? identity + ':' + replayKey : identity,
+            ...(findMessage?.id ? { messageId: findMessage.id } : {}),
+            ...(update.message ? { message: update.message } : {}),
+            ...(update.eventResponses ? { eventResponses: update.eventResponses } : {}),
           };
 
-          if (update.message) {
-            message.message = update.message;
-          }
-
-          let findMessage: any;
-          const configDatabaseData = this.configService.get<Database>('DATABASE').SAVE_DATA;
-          if (configDatabaseData.HISTORIC || configDatabaseData.NEW_MESSAGE) {
-            // Use raw SQL to avoid JSON path issues
-            const protocolMapKey = `protocol_${key.id}`;
-            const originalMessageId = (await this.baileysCache.get(protocolMapKey)) as string;
-
-            if (originalMessageId) {
-              message.keyId = originalMessageId;
-            }
-
-            const searchId = originalMessageId || key.id;
-
-            findMessage = await this.prismaRepository.message.findUnique({
-              where: {
-                instanceId_waMessageId: { instanceId: this.instanceId, waMessageId: searchId },
+          if (edited && findMessage) {
+            const prepared = this.prepareMessage({
+              key: canonical,
+              message: edited,
+              messageTimestamp: findMessage.messageTimestamp,
+            });
+            // An edit does not replace the original send timestamp or erase
+            // the archived parent secret if the edit has no context secret.
+            const originalContext = findMessage.message?.messageContextInfo;
+            const editedContent = originalContext
+              ? {
+                  ...prepared.message,
+                  messageContextInfo: { ...originalContext, ...prepared.message.messageContextInfo },
+                }
+              : prepared.message;
+            await this.prismaRepository.message.update({
+              where: { id: findMessage.id },
+              data: {
+                message: editedContent,
+                messageType: prepared.messageType,
+                contextInfo: prepared.contextInfo,
+                status: 'EDITED',
               },
             });
-
-            if (!findMessage) {
-              const jsonPath = this.configService.get<Database>('DATABASE').PROVIDER === 'mysql' ? '$.id' : ['id'];
-              findMessage = await this.prismaRepository.message.findFirst({
-                where: {
-                  instanceId: this.instanceId,
-                  key: { path: jsonPath, equals: searchId } as any,
-                },
-              });
-            }
-
-            if (!findMessage?.id) {
-              this.logger.warn(`Original message not found for update. Skipping. Key: ${JSON.stringify(key)}`);
-              continue;
-            }
-            message.messageId = findMessage.id;
           }
 
-          if (update.message === null && update.status === undefined) {
-            this.sendDataWebhook(Events.MESSAGES_DELETE, { ...key, status: 'DELETED' });
-
-            if (this.configService.get<Database>('DATABASE').SAVE_DATA.MESSAGE_UPDATE)
+          if (deleted) {
+            if (findMessage?.id) {
+              // Single conditional transition; later delivery/edit/replay cannot
+              // restore the visible status or resend the retained payload.
+              const changed = await this.prismaRepository.message.updateMany({
+                where: {
+                  id: findMessage.id,
+                  instanceId: this.instanceId,
+                  status: findMessage.status,
+                  key: { equals: findMessage.key },
+                },
+                data: { key: { ...canonical, deleted: true, deletionScope: 'EVERYONE' }, status: 'DELETED' },
+              });
+              if (changed.count !== 1) continue;
+            }
+            if (findMessage?.id && configDatabaseData.MESSAGE_UPDATE)
               await this.prismaRepository.messageUpdate.upsert({
                 where: {
                   instanceId_updateIdentity: {
@@ -2350,7 +2101,18 @@ export class BaileysStartupService extends ChannelStartupService {
                 update: { pollUpdates: message.pollUpdates },
               });
 
-            if (this.configService.get<Chatwoot>('CHATWOOT').ENABLED && this.localChatwoot?.enabled) {
+            await this.sendDataWebhook(Events.MESSAGES_DELETE, {
+              ...canonical,
+              status: 'DELETED',
+              ...(publicationKind ? { statusKind: publicationKind, isGroupStatus: publicationKind === 'group' } : {}),
+            });
+            if (replayKey) this.inboundReplay.remember(replayKey);
+
+            if (
+              !publicationKind &&
+              this.configService.get<Chatwoot>('CHATWOOT').ENABLED &&
+              this.localChatwoot?.enabled
+            ) {
               this.chatwootService.eventWhatsapp(
                 Events.MESSAGES_DELETE,
                 { instanceName: this.instance.name, instanceId: this.instanceId },
@@ -2362,7 +2124,7 @@ export class BaileysStartupService extends ChannelStartupService {
           }
 
           if (findMessage && update.status !== undefined) {
-            if (!key.fromMe && key.remoteJid) {
+            if (!publicationKind && !key.fromMe && key.remoteJid) {
               readChatToUpdate[key.remoteJid] = true;
 
               const { remoteJid } = key;
@@ -2403,6 +2165,7 @@ export class BaileysStartupService extends ChannelStartupService {
                 status: archiveState === incomingArchiveState ? observedStatus : findMessage.status,
                 archiveState,
                 ...(remoteJidAlt ? { remoteJidAlt } : {}),
+                ...(newsletterAck ? { key: newsletterAck } : {}),
                 serverAcceptedAt: findMessage.serverAcceptedAt ?? incomingTimestamps.serverAcceptedAt,
                 deliveredAt: findMessage.deliveredAt ?? incomingTimestamps.deliveredAt,
                 readAt: findMessage.readAt ?? incomingTimestamps.readAt,
@@ -2411,7 +2174,7 @@ export class BaileysStartupService extends ChannelStartupService {
 
             const pnJid = [originalRemoteJid, key.remoteJid].find((jid) => jid?.endsWith('@s.whatsapp.net'));
             const lidJid = [originalRemoteJid, key.remoteJid].find((jid) => jid?.endsWith('@lid'));
-            if (pnJid && lidJid) {
+            if (!publicationKind && pnJid && lidJid) {
               await saveOnWhatsappCache(
                 [{ remoteJid: pnJid, remoteJidAlt: lidJid, lid: lidJid, exists: true }],
                 this.instanceId,
@@ -2419,11 +2182,9 @@ export class BaileysStartupService extends ChannelStartupService {
             }
           }
 
-          this.sendDataWebhook(Events.MESSAGES_UPDATE, message);
-
-          if (this.configService.get<Database>('DATABASE').SAVE_DATA.MESSAGE_UPDATE) {
+          if (findMessage?.id && configDatabaseData.MESSAGE_UPDATE) {
             // eslint-disable-next-line @typescript-eslint/no-unused-vars
-            const { message: _msg, ...messageData } = message;
+            const { message: _msg, eventResponses: _events, ...messageData } = message;
             await this.prismaRepository.messageUpdate.upsert({
               where: {
                 instanceId_updateIdentity: {
@@ -2435,6 +2196,33 @@ export class BaileysStartupService extends ChannelStartupService {
               update: { pollUpdates: messageData.pollUpdates },
             });
           }
+
+          if (edited) {
+            const editEvent = protocol ?? {
+              key: canonical,
+              editedMessage: edited,
+              type: proto.Message.ProtocolMessage.Type.MESSAGE_EDIT,
+              ...(Number(update.messageTimestamp) > 0 ? { timestampMs: Number(update.messageTimestamp) * 1000 } : {}),
+            };
+            await this.sendDataWebhook(Events.MESSAGES_EDITED, editEvent);
+            if (
+              !publicationKind &&
+              this.configService.get<Chatwoot>('CHATWOOT').ENABLED &&
+              this.localChatwoot?.enabled
+            ) {
+              this.chatwootService.eventWhatsapp(
+                'messages.edit',
+                { instanceName: this.instance.name, instanceId: this.instanceId },
+                editEvent,
+              );
+            }
+          }
+          await this.sendDataWebhook(Events.MESSAGES_UPDATE, {
+            ...message,
+            ...(publicationKind ? { statusKind: publicationKind, isGroupStatus: publicationKind === 'group' } : {}),
+          });
+          if (replayKey) this.inboundReplay.remember(replayKey);
+          if (publicationKind) continue;
 
           const existingChat = await this.prismaRepository.chat.findFirst({
             where: { instanceId: this.instanceId, remoteJid: message.remoteJid },
@@ -2452,6 +2240,8 @@ export class BaileysStartupService extends ChannelStartupService {
               }
             }
           }
+        } catch {
+          this.logger.warn('WhatsApp message update failed; continuing remaining batch');
         }
       }
 
@@ -2500,60 +2290,20 @@ export class BaileysStartupService extends ChannelStartupService {
 
     'group-participants.update': async (participantsUpdate: {
       id: string;
-      participants: string[];
+      participants: unknown[];
       action: ParticipantAction;
     }) => {
-      // Preserve the original event and add identity-safe PN/LID metadata. A LID's
-      // numeric local part is never represented as a verified phone number.
-
+      // Preserve the established webhook JID array even when the installed
+      // socket emits objects. A failed enrichment must not discard native PN/LID.
+      let metadata: unknown[] = [];
       try {
-        // Use the same lookup as the /group/participants endpoint.
-        const groupParticipants = await this.findParticipants({ groupJid: participantsUpdate.id });
-
-        // Validate that the participant lookup returned usable data.
-        if (!groupParticipants?.participants || !Array.isArray(groupParticipants.participants)) {
-          throw new Error('Invalid participant data received from findParticipants');
-        }
-
-        // Resolve only the participants included in this event.
-        const resolvedParticipants = participantsUpdate.participants.map((participantId) => {
-          const participantData = groupParticipants.participants.find((participant) =>
-            [participant.id, participant.phoneNumber, participant.lid].includes(participantId),
-          );
-          const identity = normalizeParticipantIdentity(participantData, participantId);
-
-          return {
-            jid: participantId,
-            username: identity.username,
-            lid: identity.lid,
-            phoneNumber: identity.phoneNumber,
-            phoneNumberDigits: identity.phoneNumberDigits,
-            canonicalJid: identity.canonicalJid,
-            identifierType: identity.identifierType,
-            identityResolved: identity.identityResolved,
-            resolutionReason: identity.resolutionReason,
-            participantDigits: identity.participantDigits,
-            name: participantData?.name,
-            imgUrl: participantData?.imgUrl,
-          };
-        });
-
-        // Mantém formato original + adiciona dados resolvidos
-        const enhancedParticipantsUpdate = {
-          ...participantsUpdate,
-          participants: participantsUpdate.participants, // Mantém array original de strings
-          // Add resolved identities in a separate backward-compatible field.
-          participantsData: resolvedParticipants,
-        };
-
-        this.sendDataWebhook(Events.GROUP_PARTICIPANTS_UPDATE, enhancedParticipantsUpdate);
-      } catch (error) {
-        this.logger.error(
-          `Failed to resolve participant data for GROUP_PARTICIPANTS_UPDATE webhook: ${error.message} | Group: ${participantsUpdate.id} | Participants: ${participantsUpdate.participants.length}`,
-        );
-        // Fall back to the original event when identity resolution fails.
-        this.sendDataWebhook(Events.GROUP_PARTICIPANTS_UPDATE, participantsUpdate);
+        const resolved = (await this.findParticipants({ groupJid: participantsUpdate.id }))?.participants;
+        metadata = Array.isArray(resolved) ? resolved : [];
+      } catch {
+        this.logger.warn('Group participant metadata unavailable; preserving socket-observed identities');
       }
+      const projection = projectGroupParticipantEvent(participantsUpdate.participants, metadata);
+      this.sendDataWebhook(Events.GROUP_PARTICIPANTS_UPDATE, { ...participantsUpdate, ...projection });
 
       this.updateGroupMetadataCache(participantsUpdate.id);
       await localReadService.invalidate(this.instanceId, [
@@ -2635,239 +2385,260 @@ export class BaileysStartupService extends ChannelStartupService {
 
   private eventHandler() {
     const socket = this.client;
+    const authState = this.instance.authState;
     socket.ev.process(async (events) => {
-      // Never queue connection state behind slow settings/database/message work.
-      // A native close must be handled even when the general queue is blocked.
-      if (events['connection.update']) {
-        void this.connectionUpdate(events['connection.update'], socket).catch((error) =>
-          this.logger.error(`WhatsApp connection update failed: ${String(error)}`),
-        );
-      }
-      this.eventProcessingQueue = this.eventProcessingQueue
-        .catch((error) => {
-          this.logger.error(`WhatsApp event processing queue recovered: ${String(error)}`);
-        })
-        .then(async () => {
-          try {
-            if (!this.endSession) {
-              const database = this.configService.get<Database>('DATABASE');
-              const settings = await this.findSettings();
+      this.eventProcessingQueue = this.eventProcessingQueue.then(async () => {
+        try {
+          if (!this.endSession) {
+            const database = this.configService.get<Database>('DATABASE');
+            const settings = await this.findSettings();
+            if (socket !== this.client || this.endSession) return;
 
-              if (events.call) {
-                const call = events.call[0];
-
-                if (settings?.rejectCall && call.status == 'offer') {
-                  this.client.rejectCall(call.id, call.from);
+            if (events.call) {
+              for (const call of events.call) {
+                if (socket !== this.client || this.endSession) break;
+                try {
+                  await this.sendDataWebhook(Events.CALL, { ...call });
+                } catch {
+                  this.logger.warn('WhatsApp call webhook dispatch failed');
                 }
-
-                if (settings?.msgCall?.trim().length > 0 && call.status == 'offer') {
-                  if (call.from.endsWith('@lid')) {
-                    call.from = await this.client.signalRepository.lidMapping.getPNForLID(call.from as string);
-                  }
-                  const msg = await this.sendBaileysMessage(call.from, { text: settings.msgCall });
-
-                  this.client.ev.emit('messages.upsert', { messages: [msg], type: 'notify' });
-                }
-
-                this.sendDataWebhook(Events.CALL, call);
-              }
-
-              if (events['creds.update']) {
-                this.instance.authState.saveCreds();
-                this.sendDataWebhook(Events.CREDS_UPDATE, { instance: this.instance.name });
-              }
-
-              if (events['messaging-history.set']) {
-                const payload = events['messaging-history.set'];
-                this.sendDataWebhook(Events.MESSAGING_HISTORY_SET, payload);
-                await this.messageHandle['messaging-history.set'](payload);
-              }
-
-              if (events['messaging-history.status']) {
-                this.sendDataWebhook(Events.MESSAGING_HISTORY_STATUS, events['messaging-history.status']);
-              }
-
-              if (events['lid-mapping.update']) {
-                const mapping = events['lid-mapping.update'];
-                this.sendDataWebhook(Events.LID_MAPPING_UPDATE, mapping);
-                await saveOnWhatsappCache(
-                  [{ remoteJid: mapping.pn, remoteJidAlt: mapping.lid, lid: mapping.lid, exists: true }],
-                  this.instanceId,
-                );
-                await localReadService.invalidate(this.instanceId, [
-                  'onWhatsapp',
-                  'chat.whatsappNumbers',
-                  'chat.fetchProfile',
-                ]);
-              }
-
-              if (events['messages.upsert']) {
-                const payload = events['messages.upsert'];
-
-                // this.messageProcessor.processMessage(payload, settings);
-                await this.messageHandle['messages.upsert'](payload, settings);
-              }
-
-              if (events['messages.update']) {
-                const payload = events['messages.update'];
-                await this.messageHandle['messages.update'](payload, settings);
-              }
-
-              if (events['messages.media-update']) {
-                this.sendDataWebhook(Events.MESSAGES_MEDIA_UPDATE, events['messages.media-update']);
-              }
-
-              if (events['messages.reaction']) {
-                this.sendDataWebhook(Events.MESSAGES_REACTION, events['messages.reaction']);
-              }
-
-              if (events['message-receipt.update']) {
-                const payload = events['message-receipt.update'] as MessageUserReceiptUpdate[];
-                this.sendDataWebhook(Events.MESSAGE_RECEIPT_UPDATE, payload);
-                const remotesJidMap: Record<string, number> = {};
-
-                for (const event of payload) {
-                  if (typeof event.key.remoteJid === 'string' && typeof event.receipt.readTimestamp === 'number') {
-                    remotesJidMap[event.key.remoteJid] = event.receipt.readTimestamp;
+                if (!this.callOffers.take(call) || this.nativeVoiceRequested()) continue;
+                if (settings?.rejectCall) {
+                  try {
+                    await socket.rejectCall(call.id, call.from);
+                  } catch {
+                    this.logger.warn('WhatsApp call rejection failed');
                   }
                 }
-
-                await Promise.all(
-                  Object.keys(remotesJidMap).map(async (remoteJid) =>
-                    this.updateMessagesReadedByTimestamp(remoteJid, remotesJidMap[remoteJid]),
-                  ),
-                );
-              }
-
-              if (events['presence.update']) {
-                const payload = events['presence.update'];
-
-                if (settings?.groupsIgnore && payload.id.includes('@g.us')) {
-                  return;
+                const recipient = callReplyRecipient(call);
+                if (recipient && settings?.msgCall?.trim() && socket === this.client && !this.endSession) {
+                  try {
+                    await this.textMessage({ number: recipient, text: settings.msgCall });
+                  } catch {
+                    this.logger.warn('WhatsApp call auto-reply failed or was blocked');
+                  }
                 }
-
-                this.sendDataWebhook(Events.PRESENCE_UPDATE, payload);
-              }
-
-              if (!settings?.groupsIgnore) {
-                if (events['groups.upsert']) {
-                  const payload = events['groups.upsert'];
-                  await this.groupHandler['groups.upsert'](payload);
-                }
-
-                if (events['groups.update']) {
-                  const payload = events['groups.update'];
-                  await this.groupHandler['groups.update'](payload);
-                }
-
-                if (events['group-participants.update']) {
-                  const payload = events['group-participants.update'] as any;
-                  await this.groupHandler['group-participants.update'](payload);
-                }
-
-                if (events['group.join-request']) {
-                  this.sendDataWebhook(Events.GROUP_JOIN_REQUEST, events['group.join-request']);
-                }
-
-                if (events['group.member-tag.update']) {
-                  this.sendDataWebhook(Events.GROUP_MEMBER_TAG_UPDATE, events['group.member-tag.update']);
-                }
-              }
-
-              if (events['chats.upsert']) {
-                const payload = events['chats.upsert'];
-                this.chatHandle['chats.upsert'](payload);
-              }
-
-              if (events['chats.update']) {
-                const payload = events['chats.update'];
-                this.chatHandle['chats.update'](payload);
-              }
-
-              if (events['chats.delete']) {
-                const payload = events['chats.delete'];
-                this.chatHandle['chats.delete'](payload);
-              }
-
-              if (events['contacts.upsert']) {
-                const payload = events['contacts.upsert'];
-                await this.contactHandle['contacts.upsert'](payload);
-              }
-
-              if (events['contacts.update']) {
-                const payload = events['contacts.update'];
-                await this.contactHandle['contacts.update'](payload);
-              }
-
-              if (events['blocklist.set']) {
-                this.sendDataWebhook(Events.BLOCKLIST_SET, events['blocklist.set']);
-                await localReadService.store(this.instanceId, 'fetchBlocklist', [], {
-                  method: 'fetchBlocklist',
-                  result: events['blocklist.set'].blocklist,
-                });
-              }
-
-              if (events['blocklist.update']) {
-                this.sendDataWebhook(Events.BLOCKLIST_UPDATE, events['blocklist.update']);
-                await localReadService.invalidate(this.instanceId, ['fetchBlocklist']);
-              }
-
-              if (events['newsletter.reaction']) {
-                this.sendDataWebhook(Events.NEWSLETTER_REACTION, events['newsletter.reaction']);
-              }
-
-              if (events['newsletter.view']) {
-                this.sendDataWebhook(Events.NEWSLETTER_VIEW, events['newsletter.view']);
-              }
-
-              if (events['newsletter-participants.update']) {
-                this.sendDataWebhook(Events.NEWSLETTER_PARTICIPANTS_UPDATE, events['newsletter-participants.update']);
-                await localReadService.invalidate(this.instanceId, [
-                  'newsletterSubscribers',
-                  'newsletterMetadata',
-                  'newsletterAdminCount',
-                ]);
-              }
-
-              if (events['newsletter-settings.update']) {
-                this.sendDataWebhook(Events.NEWSLETTER_SETTINGS_UPDATE, events['newsletter-settings.update']);
-                await localReadService.invalidate(this.instanceId, ['newsletterMetadata']);
-              }
-
-              if (events['message-capping.update']) {
-                this.sendDataWebhook(Events.MESSAGE_CAPPING_UPDATE, events['message-capping.update']);
-                await localReadService.invalidate(this.instanceId, ['fetchNewChatMessageCap']);
-              }
-
-              if (events['chats.lock']) {
-                this.sendDataWebhook(Events.CHATS_LOCK, events['chats.lock']);
-              }
-
-              if (events['settings.update']) {
-                this.sendDataWebhook(Events.SETTINGS_UPDATE, events['settings.update']);
-                await localReadService.invalidate(this.instanceId, [
-                  'fetchPrivacySettings',
-                  'fetchDisappearingDuration',
-                  'chat.fetchPrivacySettings',
-                ]);
-              }
-
-              if (events[Events.LABELS_ASSOCIATION]) {
-                const payload = events[Events.LABELS_ASSOCIATION];
-                this.labelHandle[Events.LABELS_ASSOCIATION](payload, database);
-                return;
-              }
-
-              if (events[Events.LABELS_EDIT]) {
-                const payload = events[Events.LABELS_EDIT];
-                this.labelHandle[Events.LABELS_EDIT](payload);
-                return;
               }
             }
-          } catch (error) {
-            this.logger.error(error);
+
+            if (events['connection.update']) {
+              if (this.nativeLifecycleEnabled()) await this.connectionUpdate(events['connection.update']);
+              else this.connectionUpdate(events['connection.update']);
+            }
+
+            if (socket !== this.client || this.endSession) return;
+
+            if (events['creds.update']) {
+              if (this.nativeLifecycleEnabled()) await authState.saveCreds();
+              else this.instance.authState.saveCreds();
+              this.sendDataWebhook(Events.CREDS_UPDATE, { instance: this.instance.name });
+            }
+
+            if (events['messaging-history.set']) {
+              const payload = events['messaging-history.set'];
+              this.sendDataWebhook(Events.MESSAGING_HISTORY_SET, payload);
+              await this.messageHandle['messaging-history.set'](payload);
+            }
+
+            if (events['messaging-history.status']) {
+              this.sendDataWebhook(Events.MESSAGING_HISTORY_STATUS, events['messaging-history.status']);
+            }
+
+            if (events['lid-mapping.update']) {
+              const mapping = events['lid-mapping.update'];
+              this.sendDataWebhook(Events.LID_MAPPING_UPDATE, mapping);
+              await saveOnWhatsappCache(
+                [{ remoteJid: mapping.pn, remoteJidAlt: mapping.lid, lid: mapping.lid, exists: true }],
+                this.instanceId,
+              );
+              await localReadService.invalidate(this.instanceId, [
+                'onWhatsapp',
+                'chat.whatsappNumbers',
+                'chat.fetchProfile',
+              ]);
+            }
+
+            if (events['messages.upsert']) {
+              const payload = events['messages.upsert'];
+
+              // this.messageProcessor.processMessage(payload, settings);
+              await this.messageHandle['messages.upsert'](payload, settings);
+            }
+
+            if (events['messages.update']) {
+              const payload = events['messages.update'];
+              await this.messageHandle['messages.update'](payload, settings);
+            }
+
+            if (events['messages.media-update']) {
+              this.sendDataWebhook(Events.MESSAGES_MEDIA_UPDATE, events['messages.media-update']);
+            }
+
+            if (events['messages.reaction']) {
+              for (const event of events['messages.reaction']) {
+                if (settings?.groupsIgnore && event.key.remoteJid?.includes('@g.us')) continue;
+                try {
+                  const row = (await this.getMessage(event.key, true, true)) as any;
+                  const canonical = row?.key ?? event.key;
+                  const replayKey = inboundEventReplayKey(canonical, 'message-reaction', event.reaction);
+                  if (replayKey && this.inboundReplay.has(replayKey)) continue;
+                  await this.sendDataWebhook(Events.MESSAGES_REACTION, [{ ...event, key: canonical }]);
+                  if (replayKey) this.inboundReplay.remember(replayKey);
+                } catch {
+                  this.logger.warn('WhatsApp reaction webhook failed; continuing remaining batch');
+                }
+              }
+            }
+
+            if (events['message-receipt.update']) {
+              const payload = events['message-receipt.update'] as MessageUserReceiptUpdate[];
+              this.sendDataWebhook(Events.MESSAGE_RECEIPT_UPDATE, payload);
+              for (const event of payload) {
+                await this.persistDirectReceipt(event);
+              }
+            }
+
+            if (events['presence.update']) {
+              const payload = events['presence.update'];
+
+              if (!(settings?.groupsIgnore && payload.id.includes('@g.us'))) {
+                this.sendDataWebhook(Events.PRESENCE_UPDATE, payload);
+              }
+            }
+
+            if (!settings?.groupsIgnore) {
+              if (events['groups.upsert']) {
+                const payload = events['groups.upsert'];
+                await this.groupHandler['groups.upsert'](payload);
+              }
+
+              if (events['groups.update']) {
+                const payload = events['groups.update'];
+                await this.groupHandler['groups.update'](payload);
+              }
+
+              if (events['group-participants.update']) {
+                const payload = events['group-participants.update'] as any;
+                await this.groupHandler['group-participants.update'](payload);
+              }
+
+              if (events['group.join-request']) {
+                this.sendDataWebhook(Events.GROUP_JOIN_REQUEST, events['group.join-request']);
+              }
+
+              if (events['group.member-tag.update']) {
+                const tag = events['group.member-tag.update'];
+                this.sendDataWebhook(Events.GROUP_MEMBER_TAG_UPDATE, tag);
+                // An empty label explicitly removes the tag. Invalidate instead of retaining old metadata.
+                if (tag.groupId && isJidGroup(tag.groupId)) {
+                  await groupMetadataCache.delete(scopedGroupCacheKey(this.instanceId, tag.groupId));
+                  await localReadService.invalidate(this.instanceId, [
+                    'groupMetadata',
+                    'communityMetadata',
+                    'groupFetchAllParticipating',
+                    'communityFetchAllParticipating',
+                    'group.findGroupInfos',
+                    'group.fetchAllGroups',
+                    'group.participants',
+                  ]);
+                }
+              }
+            }
+
+            if (events['chats.upsert']) {
+              const payload = events['chats.upsert'];
+              this.chatHandle['chats.upsert'](payload);
+            }
+
+            if (events['chats.update']) {
+              const payload = events['chats.update'];
+              this.chatHandle['chats.update'](payload);
+            }
+
+            if (events['chats.delete']) {
+              const payload = events['chats.delete'];
+              this.chatHandle['chats.delete'](payload);
+            }
+
+            if (events['contacts.upsert']) {
+              const payload = events['contacts.upsert'];
+              await this.contactHandle['contacts.upsert'](payload);
+            }
+
+            if (events['contacts.update']) {
+              const payload = events['contacts.update'];
+              await this.contactHandle['contacts.update'](payload);
+            }
+
+            if (events['blocklist.set']) {
+              this.sendDataWebhook(Events.BLOCKLIST_SET, events['blocklist.set']);
+              await localReadService.store(this.instanceId, 'fetchBlocklist', [], {
+                method: 'fetchBlocklist',
+                result: events['blocklist.set'].blocklist,
+              });
+            }
+
+            if (events['blocklist.update']) {
+              this.sendDataWebhook(Events.BLOCKLIST_UPDATE, events['blocklist.update']);
+              await localReadService.invalidate(this.instanceId, ['fetchBlocklist']);
+            }
+
+            if (events['newsletter.reaction']) {
+              this.sendDataWebhook(Events.NEWSLETTER_REACTION, events['newsletter.reaction']);
+            }
+
+            if (events['newsletter.view']) {
+              this.sendDataWebhook(Events.NEWSLETTER_VIEW, events['newsletter.view']);
+            }
+
+            if (events['newsletter-participants.update']) {
+              this.sendDataWebhook(Events.NEWSLETTER_PARTICIPANTS_UPDATE, events['newsletter-participants.update']);
+              await localReadService.invalidate(this.instanceId, [
+                'newsletterSubscribers',
+                'newsletterMetadata',
+                'newsletterAdminCount',
+              ]);
+            }
+
+            if (events['newsletter-settings.update']) {
+              this.sendDataWebhook(Events.NEWSLETTER_SETTINGS_UPDATE, events['newsletter-settings.update']);
+              await localReadService.invalidate(this.instanceId, ['newsletterMetadata']);
+            }
+
+            if (events['message-capping.update']) {
+              this.sendDataWebhook(Events.MESSAGE_CAPPING_UPDATE, events['message-capping.update']);
+              await localReadService.invalidate(this.instanceId, ['fetchNewChatMessageCap']);
+            }
+
+            if (events['chats.lock']) {
+              this.sendDataWebhook(Events.CHATS_LOCK, events['chats.lock']);
+            }
+
+            if (events['settings.update']) {
+              this.sendDataWebhook(Events.SETTINGS_UPDATE, events['settings.update']);
+              await localReadService.invalidate(this.instanceId, [
+                'fetchPrivacySettings',
+                'fetchDisappearingDuration',
+                'chat.fetchPrivacySettings',
+              ]);
+            }
+
+            if (events[Events.LABELS_ASSOCIATION]) {
+              const payload = events[Events.LABELS_ASSOCIATION];
+              this.labelHandle[Events.LABELS_ASSOCIATION](payload, database);
+              return;
+            }
+
+            if (events[Events.LABELS_EDIT]) {
+              const payload = events[Events.LABELS_EDIT];
+              this.labelHandle[Events.LABELS_EDIT](payload);
+              return;
+            }
           }
-        });
+        } catch (error) {
+          this.logger.error(error);
+        }
+      });
     });
   }
 
@@ -2974,7 +2745,68 @@ export class BaileysStartupService extends ChannelStartupService {
     }
   }
 
+  private async requireNativeVoice() {
+    const socket = this.client;
+    const owner = this.nativeVoiceOwner;
+    if (
+      !this.nativeVoiceRequested() ||
+      !this.nativeLifecycleEnabled() ||
+      !owner ||
+      !socket ||
+      this.endSession ||
+      this.nativeStopping
+    )
+      throw new BadRequestException('Native voice unavailable for this instance');
+    try {
+      assertNativeVoicePolicy((await this.findSettings()) ?? {});
+      if (socket !== this.client || this.nativeStopping || this.endSession) throw new Error('Voice connection changed');
+      return owner.get(socket);
+    } catch {
+      throw new BadRequestException('Native voice unavailable for this instance');
+    }
+  }
+
+  public async nativeVoiceControl(data: NativeVoiceCommandDto) {
+    let command: ReturnType<typeof voiceCommand>;
+    try {
+      command = voiceCommand(data);
+    } catch (error) {
+      throw new BadRequestException(error.message);
+    }
+    const adapter = await this.requireNativeVoice();
+    try {
+      switch (command.action) {
+        case 'offers':
+          return { offers: adapter.listOffers() };
+        case 'answer':
+          return { ...(await adapter.answer(command.id)), active: true };
+        case 'reject':
+          await adapter.reject(command.id);
+          return { accepted: true, remoteStateVerified: false };
+        case 'hangup':
+          await adapter.hangup(command.id);
+          return { accepted: true, remoteStateVerified: false };
+        case 'playPcm':
+          adapter.playPcm(command.id, Readable.from([command.pcm]));
+          return { accepted: true, playbackCompleted: false };
+      }
+    } catch {
+      throw new BadRequestException('Native call operation failed or call is unavailable');
+    }
+  }
+
+  public async nativeVoiceReceive(data: NativeVoiceReceiveDto) {
+    try {
+      const id = voiceCallId(data.id);
+      if (data.consent !== true) throw new Error('Explicit media consent required');
+      return (await this.requireNativeVoice()).receivePcm(id, data.consent);
+    } catch {
+      throw new BadRequestException('Native audio unavailable or consent missing');
+    }
+  }
+
   public async offerCall({ number, isVideo, callDuration }: OfferCallDto) {
+    if (this.nativeVoiceRequested()) throw new BadRequestException('Outbound native voice calls are not supported');
     const jid = createJid(number);
 
     try {
@@ -2986,6 +2818,40 @@ export class BaileysStartupService extends ChannelStartupService {
     } catch (error) {
       return error;
     }
+  }
+
+  private readonly nativeSendGate = new NativeSendGate();
+
+  private sendDeadlineMs(): number {
+    const value = Number(process.env.EVOLUTION_SEND_TIMEOUT_MS);
+    return Number.isFinite(value) && value > 0 ? Math.min(value, 300_000) : 60_000;
+  }
+
+  private instanceMinimumGapMs(): number {
+    const value = Number(process.env.EVOLUTION_INSTANCE_MINIMUM_INTERVAL_MS ?? '750');
+    return Number.isFinite(value) && value >= 0 ? Math.min(value, 300_000) : 750;
+  }
+
+  private runNativeTransport<T>(socket: WASocket, operation: () => Promise<T>) {
+    return this.nativeSendGate.run(
+      () => {
+        if (!socket || socket !== this.client || this.endSession || this.nativeStopping)
+          throw new Error('Socket changed or stopping before send');
+        return operation();
+      },
+      this.sendDeadlineMs(),
+      this.instanceMinimumGapMs(),
+    );
+  }
+
+  private sendBaileysMessage(...args: Parameters<WASocket['sendMessage']>) {
+    const socket = this.client;
+    return this.runNativeTransport(socket, () => socket.sendMessage(...args));
+  }
+
+  private relayBaileysMessage(...args: Parameters<WASocket['relayMessage']>) {
+    const socket = this.client;
+    return this.runNativeTransport(socket, () => socket.relayMessage(...args));
   }
 
   private async sendMessage(
@@ -3016,6 +2882,11 @@ export class BaileysStartupService extends ChannelStartupService {
     // Do not generate messageId here. Use it only when supplied by the caller; generating it here prevents WhatsApp from identifying the source.
     if (messageId) option.messageId = messageId;
 
+    if (message.interactive || message.list) {
+      if (process.env.EVOLUTION_NATIVE_INTERACTIVE !== 'true' || BAILEYS_VERSION !== TARGET_NATIVE_BAILEYS_VERSION)
+        throw new BadRequestException('Native interactive is disabled');
+      return this.sendBaileysMessage(sender, message, { ...option, linkPreview });
+    }
     if (message['viewOnceMessage']) {
       const m = generateWAMessageFromContent(sender, message, {
         timestamp: new Date(),
@@ -3123,9 +2994,9 @@ export class BaileysStartupService extends ChannelStartupService {
 
       if (batches.length === 0) return firstMessage;
 
-      await Promise.allSettled(
-        batches.map(async (batch) => {
-          const messageSent = await this.sendBaileysMessage(
+      for (const batch of batches) {
+        try {
+          await this.sendBaileysMessage(
             sender,
             message['status'].content as unknown as AnyMessageContent,
             {
@@ -3135,10 +3006,10 @@ export class BaileysStartupService extends ChannelStartupService {
               messageId: msgId,
             } as unknown as MiscMessageGenerationOptions,
           );
-
-          return messageSent;
-        }),
-      );
+        } catch {
+          throw new DeliveryUnknownError();
+        }
+      }
 
       return firstMessage;
     }
@@ -3169,7 +3040,7 @@ export class BaileysStartupService extends ChannelStartupService {
     const templateSettings = await this.settingsTemplates.resolve(
       this.instanceId,
       requestedRecipient,
-      settingsTemplateId,
+      settingsTemplateId ?? options?.settingsTemplateId,
     );
     const effectiveSafety = templateSettings?.automationSafety ?? this.localSettings.automationSafety;
     const effectiveMistakes = templateSettings?.mistakesGenerator ?? this.localSettings.mistakesGenerator;
@@ -3308,6 +3179,7 @@ export class BaileysStartupService extends ChannelStartupService {
         messageSent?.message?.imageMessage ||
         messageSent?.message?.videoMessage ||
         messageSent?.message?.stickerMessage ||
+        messageSent?.message?.audioStickerMessage?.message?.stickerMessage ||
         messageSent?.message?.ptvMessage ||
         messageSent?.message?.documentMessage ||
         messageSent?.message?.documentWithCaptionMessage ||
@@ -3438,11 +3310,25 @@ export class BaileysStartupService extends ChannelStartupService {
     } catch (error) {
       if (!deliveryRecorded) {
         try {
-          await this.outboundSafety.failed(this.instanceId, safety.auditId, error?.message ?? error?.toString());
+          if (error instanceof DeliveryUnknownError)
+            await this.outboundSafety.uncertain(this.instanceId, safety.auditId);
+          else await this.outboundSafety.failed(this.instanceId, safety.auditId, error?.message ?? error?.toString());
         } catch (auditError) {
           this.logger.warn(['Could not update failed outbound delivery audit', auditError?.message]);
         }
       }
+      if (deliveryRecorded) {
+        this.logger.warn('WhatsApp send accepted, but local result processing failed; do not retry automatically');
+        throw new BadRequestException({
+          code: 'post_acceptance_failed',
+          message: 'WhatsApp send accepted, but local processing failed. Reconcile before any retry.',
+          retryable: false,
+        });
+      }
+      if (error instanceof DeliveryUnknownError)
+        throw new BadRequestException({ code: DELIVERY_UNKNOWN, message: error.message, retryable: false });
+      if (error instanceof SendBusyError)
+        throw new TooManyRequestsException({ code: error.code, retryAfterSeconds: 1, message: error.message });
       this.logger.error(error);
       throw new BadRequestException(error.toString());
     }
@@ -3462,16 +3348,176 @@ export class BaileysStartupService extends ChannelStartupService {
     }
   }
 
-  private async sendRawBaileysMessageWithSafety(sender: string, message: AnyMessageContent, options?: any) {
+  private async sendRawBaileysMessageWithSafety(
+    sender: string,
+    message: AnyMessageContent,
+    options?: any,
+    legacyRequest?: { settingsTemplateId?: string; delay?: number; queueLinked?: boolean; expectedOwner?: string },
+  ) {
     if (typeof sender !== 'string' || sender.length === 0) throw new BadRequestException('A recipient JID is required');
     const recipient = sender.toLowerCase();
-    const safety = await this.outboundSafety.begin(
-      this.instanceId,
+    const socket = this.client;
+    const owner = socket?.user?.id ? jidNormalizedUser(socket.user.id) : '';
+    const assertCurrentSocket = () => {
+      if (!socket || socket !== this.client || this.endSession || this.nativeStopping)
+        throw new BadRequestException('Socket changed or stopping before native publication');
+      if (
+        legacyRequest?.expectedOwner &&
+        (!socket.user?.id || jidNormalizedUser(socket.user.id) !== legacyRequest.expectedOwner)
+      )
+        throw new BadRequestException('Queued linked publication belongs to a different account');
+    };
+    assertCurrentSocket();
+    validateStatusOptions(
       recipient,
       message,
-      this.localSettings.automationSafety,
+      options,
+      process.env.EVOLUTION_NATIVE_STATUS === 'true' && BAILEYS_VERSION === TARGET_NATIVE_BAILEYS_VERSION,
     );
+    const groupStatus = options?.groupStatus === true;
+    if (groupStatus) {
+      const raw = message as any;
+      const canonical = async (key: MessageKeyLike) => {
+        if (!key?.id || typeof key.fromMe !== 'boolean')
+          throw new BadRequestException('Original group status key required');
+        const row = await this.prismaRepository.message.findUnique({
+          where: { instanceId_waMessageId: { instanceId: this.instanceId, waMessageId: key.id } },
+        });
+        const canonicalKey = canonicalGroupStatusTarget(row, this.instanceId, recipient, key);
+        return { key: canonicalKey, message: row.message, messageTimestamp: row.messageTimestamp };
+      };
+      if (raw.delete) message = { ...raw, delete: (await canonical(raw.delete)).key };
+      if (raw.edit) message = { ...raw, edit: (await canonical(raw.edit)).key };
+      if (raw.react?.key) message = { ...raw, react: { ...raw.react, key: (await canonical(raw.react.key)).key } };
+      if (options?.quoted?.key) options = { ...options, quoted: await canonical(options.quoted.key) };
+    }
+    const linked = isLinkedMedia(message);
+    const newsletter = isJidNewsletter(recipient);
+    let channelMutation = false;
+    let part: ReturnType<typeof linkedMediaPart>;
+    if (linked) {
+      if (process.env.EVOLUTION_NATIVE_LINKED_MEDIA !== 'true' || BAILEYS_VERSION !== TARGET_NATIVE_BAILEYS_VERSION)
+        throw new BadRequestException('Experimental linked media disabled');
+      if (!this.configService.get<Database>('DATABASE').SAVE_DATA.NEW_MESSAGE)
+        throw new BadRequestException('Local message archive required for linked media');
+      message = normalizeLinkedMedia(message);
+      const association = validateLinkedMedia(recipient, message);
+      if (association) {
+        const row = await this.prismaRepository.message.findUnique({
+          where: { instanceId_waMessageId: { instanceId: this.instanceId, waMessageId: association.id } },
+        });
+        message = {
+          ...message,
+          association: canonicalMediaParent(row, this.instanceId, recipient, association, message),
+        } as AnyMessageContent;
+        part = linkedMediaPart(this.instanceId, recipient, message, row, options?.messageId);
+      } else {
+        part = linkedMediaParentPart(this.instanceId, options?.messageId);
+      }
+      if (options?.messageId) {
+        if (!legacyRequest?.expectedOwner) {
+          try {
+            await this.outboundMessageQueue.assertLinkedNotQueued(this.instanceId, options.messageId);
+          } catch (error) {
+            if (error instanceof OutboundQueueDuplicateError)
+              throw new BadRequestException({
+                code: 'linked_publication_already_queued',
+                queueId: error.queueId,
+                message: error.message,
+              });
+            throw error;
+          }
+        }
+        const existing = await this.prismaRepository.message.findUnique({
+          where: { instanceId_waMessageId: { instanceId: this.instanceId, waMessageId: options.messageId } },
+        });
+        if (existing?.key && (existing.key as MessageKeyLike).id === options.messageId)
+          throw new BadRequestException('Message ID already exists in this instance; inspect the original message');
+      }
+    }
+    if (newsletter) {
+      if (process.env.EVOLUTION_NATIVE_NEWSLETTER !== 'true' || BAILEYS_VERSION !== TARGET_NATIVE_BAILEYS_VERSION)
+        throw new BadRequestException('Experimental native channel sending disabled');
+      validateNewsletterPublication(message, options);
+      const metadata: any = await socket.newsletterMetadata('jid', recipient);
+      assertCurrentSocket();
+      const role = metadata?.viewer_metadata?.role;
+      const self = [socket.user?.id, (socket.user as any)?.lid].filter(Boolean).map(jidNormalizedUser);
+      if (
+        metadata?.id !== recipient ||
+        (!['OWNER', 'ADMIN'].includes(role) && !(metadata.owner && self.includes(jidNormalizedUser(metadata.owner))))
+      )
+        throw new BadRequestException('Channel publishing authority could not be verified');
+      const mutation = newsletterMutationKey(recipient, message);
+      if (mutation) {
+        const row = await this.prismaRepository.message.findUnique({
+          where: { instanceId_waMessageId: { instanceId: this.instanceId, waMessageId: mutation.id } },
+        });
+        const key = canonicalNewsletterKey(row, this.instanceId, recipient, mutation.id);
+        message = { ...message, ...((message as any).delete ? { delete: key } : { edit: key }) } as AnyMessageContent;
+        channelMutation = true;
+      }
+    }
+    const templateSettings = await this.settingsTemplates.resolve(
+      this.instanceId,
+      recipient,
+      legacyRequest?.settingsTemplateId,
+    );
+    const effectiveSafety = templateSettings?.automationSafety ?? this.localSettings.automationSafety;
+    assertCurrentSocket();
+    const safety = await this.outboundSafety.begin(this.instanceId, recipient, message, effectiveSafety);
     if (safety.allowed === false) {
+      if (linked && legacyRequest?.queueLinked && QUEUEABLE_OUTBOUND_SAFETY_CODES.has(safety.code)) {
+        assertCurrentSocket();
+        if (!owner || !socket.user?.id || jidNormalizedUser(socket.user.id) !== owner)
+          throw new BadRequestException('Connected account changed before queue admission');
+        let payload;
+        try {
+          payload = buildLinkedQueuePayload(
+            recipient,
+            owner,
+            {
+              messageId: options?.messageId,
+              settingsTemplateId: legacyRequest.settingsTemplateId,
+              delay: legacyRequest.delay,
+            },
+            message,
+            (value) => this.serializeBaileysApiValue(value),
+          );
+        } catch (error) {
+          throw new TooManyRequestsException({
+            code: 'linked_queue_unsupported',
+            retryAfterSeconds: safety.retryAfterSeconds,
+            message: error.message,
+          });
+        }
+        try {
+          const queued = await this.outboundMessageQueue.enqueueLinked(
+            this.instanceId,
+            payload,
+            safety.code,
+            safety.retryAfterSeconds,
+            effectiveSafety,
+          );
+          this.startOutboundQueueWorker();
+          return queued;
+        } catch (queueError) {
+          if (queueError instanceof OutboundQueueDuplicateError)
+            throw new BadRequestException({
+              code: 'linked_publication_already_queued',
+              queueId: queueError.queueId,
+              message: queueError.message,
+            });
+          if (queueError instanceof OutboundQueueCapacityError || queueError instanceof OutboundQueueWaitTooLongError)
+            throw new TooManyRequestsException({
+              code: queueError.code,
+              retryAfterSeconds: queueError.retryAfterSeconds,
+              message: queueError.message,
+              ...queueError.details,
+            });
+          throw queueError;
+        }
+      }
       throw new TooManyRequestsException({
         code: safety.code,
         retryAfterSeconds: safety.retryAfterSeconds,
@@ -3480,25 +3526,108 @@ export class BaileysStartupService extends ChannelStartupService {
     }
 
     let delivered = false;
+    let claim: LinkedMediaClaim | undefined;
+    let pendingParent: ReturnType<PendingLinkedParentAcks['begin']> | undefined;
+    const ledger = part ? linkedMediaLedger(this.prismaRepository) : undefined;
     try {
-      await this.applyOutboundPresence(recipient, safety.delayMs, safety.presence);
-      const result = await this.sendBaileysMessage(recipient, message, options);
+      assertCurrentSocket();
+      const pacingDelay = Math.max(safety.delayMs, legacyRequest?.delay ?? 0);
+      if (newsletter || groupStatus || recipient === 'status@broadcast') {
+        if (pacingDelay > 0) await delay(pacingDelay);
+      } else await this.applyOutboundPresence(recipient, pacingDelay, safety.presence);
+      assertCurrentSocket();
+      if (part && ledger) claim = await claimLinkedMediaPart(ledger, part);
+      // A claim is durable; if ownership changed while inserting it, do not
+      // dispatch on the replacement socket or reclaim the slot automatically.
+      assertCurrentSocket();
+      if (linked && !(message as any).association && options?.messageId) {
+        pendingParent = this.pendingLinkedParentAcks.begin(socket, recipient, options.messageId);
+      }
+      const result = await this.sendBaileysMessage(
+        recipient,
+        message,
+        newsletter ? { ...options, awaitServerAck: true } : options,
+      );
+      if (claim && (!result?.key?.id || (options?.messageId && result.key.id !== options.messageId)))
+        throw new DeliveryUnknownError();
       delivered = true;
+      if (claim && ledger) {
+        try {
+          await ledger.finish(claim, 'DISPATCHED', result.key.id);
+        } catch {
+          this.logger.warn('Linked media was dispatched but ledger update failed; reconcile without retrying');
+        }
+      }
       try {
         await this.outboundSafety.sent(this.instanceId, safety.auditId);
       } catch (auditError) {
         this.logger.warn(['Could not update raw Baileys delivery audit', auditError?.message]);
       }
-      return result;
+      let legacyProjection: any;
+      if (
+        (linked || groupStatus || recipient === 'status@broadcast' || (newsletter && !channelMutation)) &&
+        result?.key?.id
+      ) {
+        let archived = false;
+        try {
+          const raw = this.prepareMessage(result);
+          legacyProjection = raw;
+          if (groupStatus) raw.statusKind = 'group';
+          if (this.configService.get<Database>('DATABASE').SAVE_DATA.NEW_MESSAGE) {
+            try {
+              await this.persistArchivedMessage(raw, 'LOCAL_OUTBOUND');
+              archived = true;
+            } catch {
+              this.logger.warn('Native publication sent but archive write failed; do not retry automatically');
+            }
+          }
+          await this.sendDataWebhook(Events.SEND_MESSAGE, raw);
+        } catch {
+          // The provider already accepted this publication. A local projection
+          // or webhook failure must not turn it into a retryable send failure.
+          this.logger.warn(
+            'Native publication sent but local projection or webhook failed; do not retry automatically',
+          );
+        } finally {
+          if (pendingParent && archived) {
+            const parent = pendingParent;
+            const deferred = this.pendingLinkedParentAcks.finish(parent);
+            pendingParent = undefined;
+            if (deferred.length && parent.socket === this.client) {
+              try {
+                const settings = await this.findSettings();
+                if (parent.socket === this.client) await this.messageHandle['messages.update'](deferred, settings);
+              } catch {
+                this.logger.warn('Early linked parent ACK could not be archived; inspect before sending children');
+              }
+            }
+          }
+        }
+      }
+      return legacyRequest ? (legacyProjection ?? result) : result;
     } catch (error) {
+      // A channel publication waits for the real ACK. A timeout or lost
+      // connection can follow a successful wire dispatch; never replay it.
+      let failure = newsletter && [408, 428].includes(error?.output?.statusCode) ? new DeliveryUnknownError() : error;
+      if (!delivered && claim && ledger) {
+        // The native send may have dispatched before throwing. Never free a
+        // claimed slot, even if the process restarts before recording failure.
+        await ledger.finish(claim, 'UNCERTAIN', null).catch(() => undefined);
+        failure = new DeliveryUnknownError();
+      }
       if (!delivered) {
         try {
-          await this.outboundSafety.failed(this.instanceId, safety.auditId, error?.message ?? error?.toString());
+          if (failure instanceof DeliveryUnknownError)
+            await this.outboundSafety.uncertain(this.instanceId, safety.auditId);
+          else
+            await this.outboundSafety.failed(this.instanceId, safety.auditId, failure?.message ?? failure?.toString());
         } catch (auditError) {
           this.logger.warn(['Could not update failed raw Baileys delivery audit', auditError?.message]);
         }
       }
-      throw error;
+      throw failure;
+    } finally {
+      if (pendingParent) this.pendingLinkedParentAcks.finish(pendingParent);
     }
   }
 
@@ -3678,10 +3807,36 @@ export class BaileysStartupService extends ChannelStartupService {
       if (!queued) return;
       this.logger.info(`Processing outbound queue item ${queued.id} (attempt ${queued.attempts})`);
       try {
-        const payload = queued.payload as unknown as { data?: SendTextDto; isIntegration?: boolean } & SendTextDto;
-        await this.textMessage(payload.data ?? payload, payload.isIntegration ?? false, true);
-        await this.outboundMessageQueue.complete(queued.id);
-        this.logger.info(`Delivered outbound queue item ${queued.id}`);
+        const payload = queued.payload as unknown as {
+          kind?: string;
+          data?: SendTextDto;
+          isIntegration?: boolean;
+        } & SendTextDto;
+        if (payload?.kind === 'linked-publication') {
+          const owner = this.client?.user?.id ? jidNormalizedUser(this.client.user.id) : '';
+          const linked = readLinkedQueuePayload(payload, {
+            recipient: queued.recipient,
+            owner,
+            settingsTemplateId: queued.settingsTemplateId,
+          });
+          const content = this.deserializeBaileysApiValue(linked.content) as AnyMessageContent;
+          if (!isLinkedMedia(content)) throw new Error('Queued linked publication is missing its association');
+          await this.sendRawBaileysMessageWithSafety(
+            linked.recipient,
+            content,
+            { messageId: linked.messageId },
+            {
+              settingsTemplateId: linked.settingsTemplateId,
+              delay: linked.delay,
+              expectedOwner: linked.owner,
+            },
+          );
+        } else {
+          await this.textMessage(payload.data ?? payload, payload.isIntegration ?? false, true);
+        }
+        const completed = await this.outboundMessageQueue.complete(queued.id, queued);
+        if (completed) this.logger.info(`Accepted outbound queue item ${queued.id}`);
+        else this.logger.warn(`Outbound queue item ${queued.id} lost its claim before completion; no automatic replay`);
       } catch (error) {
         const safetyError = this.parseOutboundSafetyError(error);
         if (safetyError && QUEUEABLE_OUTBOUND_SAFETY_CODES.has(safetyError.code)) {
@@ -3690,11 +3845,14 @@ export class BaileysStartupService extends ChannelStartupService {
             safetyError.code,
             safetyError.retryAfterSeconds,
             JSON.stringify(error),
+            queued,
           );
           if (retry.rescheduled) {
             this.logger.info(
               `Rescheduled outbound queue item ${queued.id} after ${safetyError.code} for ${safetyError.retryAfterSeconds}s`,
             );
+          } else if (retry.claimLost) {
+            this.logger.warn(`Outbound queue item ${queued.id} lost its claim; no automatic replay`);
           } else {
             this.logger.warn(
               `Rejected outbound queue item ${queued.id} after policy recheck: ${retry.rejection?.message}`,
@@ -3703,8 +3861,12 @@ export class BaileysStartupService extends ChannelStartupService {
         } else {
           await this.outboundMessageQueue.fail(
             queued.id,
-            error?.message ?? error?.toString() ?? 'Queue send failed',
-            safetyError?.code ?? 'delivery_failed',
+            typeof error?.message === 'string' ? error.message : JSON.stringify(error?.message ?? String(error)),
+            error instanceof DeliveryUnknownError ||
+              (Array.isArray(error?.message) && error.message[0]?.code === DELIVERY_UNKNOWN)
+              ? DELIVERY_UNKNOWN
+              : (safetyError?.code ?? 'delivery_failed'),
+            queued,
           );
           this.logger.error([`Outbound queue item ${queued.id} failed`, error?.message ?? error]);
         }
@@ -3723,6 +3885,15 @@ export class BaileysStartupService extends ChannelStartupService {
   }
 
   public async pollMessage(data: SendPollDto) {
+    if (hasLegacyImagePoll(data)) {
+      let content: AnyMessageContent;
+      try {
+        content = legacyImagePollContent(data) as AnyMessageContent;
+      } catch (error) {
+        throw new BadRequestException(error.message);
+      }
+      return this.sendLegacyLinkedPublication(data, content);
+    }
     return await this.sendMessageWithTyping(
       data.number,
       { poll: { name: data.name, selectableCount: data.selectableCount, values: data.values } },
@@ -3818,7 +3989,43 @@ export class BaileysStartupService extends ChannelStartupService {
     return statusSent;
   }
 
+  // Preparation uploads media but cannot dispatch a WhatsApp message. Keep its
+  // lease until the native work settles, even when the caller's deadline expires.
+  private readonly mediaPreparationGate = new NativeSendGate();
+
   private async prepareMediaMessage(mediaMessage: MediaMessage) {
+    const socket = this.client;
+    try {
+      return await this.mediaPreparationGate.run(
+        () => {
+          if (!socket || socket !== this.client || this.endSession || this.nativeStopping)
+            throw new BadRequestException('Socket changed or stopping before media preparation');
+          return this.prepareMediaMessageInternal(mediaMessage);
+        },
+        this.sendDeadlineMs(),
+        0,
+        () => new MediaPreparationTimeoutError(),
+      );
+    } catch (error) {
+      if (error instanceof MediaPreparationTimeoutError)
+        throw new BadRequestException({ code: error.code, message: error.message, retryable: false });
+      if (error instanceof SendBusyError)
+        throw new TooManyRequestsException({
+          code: 'media_preparation_busy',
+          message: 'An earlier media preparation is still running',
+          retryAfterSeconds: 1,
+        });
+      throw error;
+    }
+  }
+
+  private async prepareMediaMessageInternal(mediaMessage: MediaMessage) {
+    let gifOptions: ReturnType<typeof normalizeVideoGifOptions>;
+    try {
+      gifOptions = normalizeVideoGifOptions(mediaMessage);
+    } catch (error) {
+      throw new BadRequestException(error.message);
+    }
     try {
       const type = mediaMessage.mediatype === 'ptv' ? 'video' : mediaMessage.mediatype;
 
@@ -3860,7 +4067,10 @@ export class BaileysStartupService extends ChannelStartupService {
         {
           [type]: mediaInput,
         } as any,
-        { upload: this.client.waUploadToServer },
+        {
+          upload: this.client.waUploadToServer,
+          mediaUploadTimeoutMs: nativeMediaIdleTimeout(this.sendDeadlineMs()),
+        } as any,
       );
 
       const mediaType = mediaMessage.mediatype + 'Message';
@@ -3904,7 +4114,7 @@ export class BaileysStartupService extends ChannelStartupService {
 
           const response = await axios.get(mediaMessage.media, config);
 
-          mimetype = response.headers['content-type'];
+          mimetype = httpContentType(response.headers['content-type']);
         }
       }
 
@@ -3943,19 +4153,17 @@ export class BaileysStartupService extends ChannelStartupService {
       }
 
       if (mediaMessage?.fileName) {
-        mimetype = mimeTypes.lookup(mediaMessage.fileName).toString();
+        mimetype = mimeTypes.lookup(mediaMessage.fileName) || mimetype;
         if (mimetype === 'application/mp4') {
           mimetype = 'video/mp4';
         }
       }
 
       prepareMedia[mediaType].caption = mediaMessage?.caption;
-      prepareMedia[mediaType].mimetype = mimetype;
+      prepareMedia[mediaType].mimetype = mimetype || 'application/octet-stream';
       prepareMedia[mediaType].fileName = mediaMessage.fileName;
 
-      if (mediaMessage.mediatype === 'video') {
-        prepareMedia[mediaType].gifPlayback = false;
-      }
+      if (gifOptions) Object.assign(prepareMedia[mediaType], gifOptions);
 
       return generateWAMessageFromContent(
         '',
@@ -4034,10 +4242,10 @@ export class BaileysStartupService extends ChannelStartupService {
 
     if (file) mediaData.sticker = file.buffer.toString('base64');
 
-    const convert = data?.notConvertSticker
-      ? Buffer.from(data.sticker, 'base64')
-      : await this.convertToWebP(data.sticker);
-    const gifPlayback = data.sticker.includes('.gif');
+    const convert = mediaData?.notConvertSticker
+      ? Buffer.from(mediaData.sticker, 'base64')
+      : await this.convertToWebP(mediaData.sticker);
+    const gifPlayback = mediaData.sticker.includes('.gif');
     const result = await this.sendMessageWithTyping(
       data.number,
       { sticker: convert, gifPlayback },
@@ -4054,7 +4262,32 @@ export class BaileysStartupService extends ChannelStartupService {
     return result;
   }
 
+  private async sendLegacyLinkedPublication(data: SendMediaDto | SendPollDto, content: AnyMessageContent) {
+    // Associations are exact archived identities, not new phone-number lookups.
+    if (!/^\d+(?:-\d+)?@(g\.us|lid|s\.whatsapp\.net)$/.test(data.number))
+      throw new BadRequestException('Linked media requires a full canonical recipient JID');
+    if (data.quoted || data.mentionsEveryOne || (data as any).everyOne || data.mentioned?.length)
+      throw new BadRequestException('Quotes and mentions are not supported on experimental linked publications');
+    if (data.delay !== undefined && (!Number.isSafeInteger(data.delay) || data.delay < 0))
+      throw new BadRequestException('Invalid linked publication delay');
+    return this.sendRawBaileysMessageWithSafety(
+      data.number,
+      content,
+      { ...(data.messageId !== undefined ? { messageId: data.messageId } : {}) },
+      { settingsTemplateId: data.settingsTemplateId, delay: data.delay, queueLinked: true },
+    );
+  }
+
   public async mediaMessage(data: SendMediaDto, file?: any, isIntegration = false) {
+    if (hasLegacyLinkedMedia(data)) {
+      let content: AnyMessageContent;
+      try {
+        content = legacyLinkedMediaContent(data, file) as AnyMessageContent;
+      } catch (error) {
+        throw new BadRequestException(error.message);
+      }
+      return this.sendLegacyLinkedPublication(data, content);
+    }
     const mediaData: SendMediaDto = { ...data };
 
     if (file) mediaData.media = file.buffer.toString('base64');
@@ -4393,6 +4626,16 @@ export class BaileysStartupService extends ChannelStartupService {
   ]);
 
   public async buttonMessage(data: SendButtonsDto) {
+    if (process.env.EVOLUTION_NATIVE_INTERACTIVE === 'true') {
+      return this.sendMessageWithTyping(data.number, nativeButtons(data) as any, {
+        delay: data.delay,
+        presence: 'composing',
+        quoted: data.quoted,
+        mentioned: data.mentioned,
+        mentionsEveryOne: data.mentionsEveryOne,
+        settingsTemplateId: data.settingsTemplateId,
+      });
+    }
     if (data.buttons.length === 0) {
       throw new BadRequestException('At least one button is required');
     }
@@ -4519,6 +4762,16 @@ export class BaileysStartupService extends ChannelStartupService {
   }
 
   public async listMessage(data: SendListDto) {
+    if (process.env.EVOLUTION_NATIVE_INTERACTIVE === 'true') {
+      return this.sendMessageWithTyping(data.number, nativeList(data) as any, {
+        delay: data.delay,
+        presence: 'composing',
+        quoted: data.quoted,
+        mentioned: data.mentioned,
+        mentionsEveryOne: data.mentionsEveryOne,
+        settingsTemplateId: data.settingsTemplateId,
+      });
+    }
     return await this.sendMessageWithTyping(
       data.number,
       {
@@ -4882,38 +5135,36 @@ export class BaileysStartupService extends ChannelStartupService {
           remoteJid: del.remoteJid,
         });
       }
-      let storedMessage = await this.prismaRepository.message.findUnique({
-        where: { instanceId_waMessageId: { instanceId: this.instanceId, waMessageId: del.id } },
+      const socket = this.client;
+      const assertCurrentSocket = () => {
+        if (this.client !== socket)
+          throw new BadRequestException({
+            code: 'SOCKET_REPLACED',
+            message: 'Connection changed before deletion.',
+            retryable: false,
+          });
+      };
+      const jsonPath = this.configService.get<Database>('DATABASE').PROVIDER === 'mysql' ? '$.id' : ['id'];
+      const candidates = await this.prismaRepository.message.findMany({
+        where: {
+          instanceId: this.instanceId,
+          OR: [{ waMessageId: del.id }, { key: { path: jsonPath, equals: del.id } as any }],
+        },
       });
-      if (!storedMessage) {
-        const jsonPath = this.configService.get<Database>('DATABASE').PROVIDER === 'mysql' ? '$.id' : ['id'];
-        storedMessage = await this.prismaRepository.message.findFirst({
-          where: {
-            instanceId: this.instanceId,
-            key: { path: jsonPath, equals: del.id } as any,
-          },
+      const exact = candidates.filter((row) => (row.key as MessageKeyLike)?.id === del.id);
+      const storedMessage = selectArchivedMessage(exact, this.instanceId, {
+        id: del.id,
+        remoteJid: del.remoteJid,
+        participant: del.participant,
+      });
+      if (exact.length && !storedMessage) {
+        throw new BadRequestException({
+          code: 'MESSAGE_IDENTITY_MISMATCH',
+          message: 'The original message chat or participant is mismatched or ambiguous.',
+          retryable: false,
         });
       }
-      const storedKey =
-        storedMessage?.key && typeof storedMessage.key === 'object' && !Array.isArray(storedMessage.key)
-          ? (storedMessage.key as Record<string, unknown>)
-          : null;
-      if (storedMessage) {
-        const storedJids = [
-          storedMessage.remoteJid,
-          storedMessage.remoteJidAlt,
-          storedKey?.remoteJid,
-          storedKey?.remoteJidAlt,
-        ].filter(Boolean);
-        if (!storedJids.includes(del.remoteJid)) {
-          throw new BadRequestException({
-            code: 'MESSAGE_CHAT_MISMATCH',
-            message: 'The message ID does not belong to the supplied remoteJid.',
-            remoteJid: del.remoteJid,
-            id: del.id,
-          });
-        }
-      }
+      const storedKey = storedMessage?.key as MessageKeyLike | undefined;
 
       const ownership = resolveDeleteMessageOwnership(del, storedKey, storedMessage?.participant);
       const detectedFromMe = ownership.fromMe;
@@ -4972,6 +5223,16 @@ export class BaileysStartupService extends ChannelStartupService {
         });
       };
 
+      const persistAcceptedDeletion = async (scope: 'EVERYONE' | 'ME') => {
+        try {
+          await persistDeletedMessage(scope);
+          return undefined;
+        } catch {
+          this.logger.warn('Accepted deletion could not be persisted locally; reconcile before retrying');
+          return 'Deletion accepted by WhatsApp; local archive update failed.';
+        }
+      };
+
       const deleteForMe = async (
         fallbackReason?:
           | 'INCOMING_DIRECT_MESSAGE'
@@ -4994,7 +5255,8 @@ export class BaileysStartupService extends ChannelStartupService {
         const timestampSeconds = Math.floor(
           numericTimestamp > 10_000_000_000 ? numericTimestamp / 1000 : numericTimestamp,
         );
-        await this.client.chatModify(
+        assertCurrentSocket();
+        await socket.chatModify(
           {
             deleteForMe: {
               deleteMedia: del.deleteMedia ?? true,
@@ -5004,7 +5266,7 @@ export class BaileysStartupService extends ChannelStartupService {
           },
           deleteKey.remoteJid,
         );
-        await persistDeletedMessage('ME');
+        const archiveWarning = await persistAcceptedDeletion('ME');
         return {
           key: deleteKey,
           status: 'APP_STATE_PATCH_ACCEPTED',
@@ -5020,6 +5282,7 @@ export class BaileysStartupService extends ChannelStartupService {
             everyoneAttempted,
             everyoneConfirmed: false,
             status: 'APP_STATE_PATCH_ACCEPTED',
+            ...(archiveWarning ? { archiveWarning } : {}),
           },
         };
       };
@@ -5027,7 +5290,7 @@ export class BaileysStartupService extends ChannelStartupService {
       let connectedAccountIsGroupAdmin: boolean | undefined;
       if (deletingAnotherUsersMessage && isJidGroup(deleteKey.remoteJid)) {
         try {
-          const metadata = await this.client.groupMetadata(deleteKey.remoteJid);
+          const metadata = await socket.groupMetadata(deleteKey.remoteJid);
           const ownJids = [this.instance.wuid, this.client.user?.id, this.client.user?.lid]
             .filter(Boolean)
             .map((jid) => jidNormalizedUser(jid));
@@ -5059,26 +5322,29 @@ export class BaileysStartupService extends ChannelStartupService {
         return deleteForMe('GROUP_PARTICIPANT_REQUIRED');
       }
 
-      const revokeMessageId = generateMessageIDV2(this.client.user?.id);
+      assertCurrentSocket();
+      const revokeMessageId = generateMessageIDV2(socket.user?.id);
+      const matchesRevoke = (key: MessageKeyLike) =>
+        key?.id === revokeMessageId && key.remoteJid === deleteKey.remoteJid && key.fromMe === true;
       let acknowledgedStatus: number | undefined;
-      const waitForMessageUpdate = bindWaitForEvent(this.client.ev, 'messages.update');
-      const waitForMessageUpsert = bindWaitForEvent(this.client.ev, 'messages.upsert');
-      const waitForMessageReceipt = bindWaitForEvent(this.client.ev, 'message-receipt.update');
+      const waitForMessageUpdate = bindWaitForEvent(socket.ev, 'messages.update');
+      const waitForMessageUpsert = bindWaitForEvent(socket.ev, 'messages.upsert');
+      const waitForMessageReceipt = bindWaitForEvent(socket.ev, 'message-receipt.update');
       const acknowledgement = Promise.race([
         waitForMessageUpdate(async (updates) => {
-          const matchingUpdate = updates.find(({ key }) => key.id === revokeMessageId);
+          const matchingUpdate = updates.find(({ key }) => matchesRevoke(key));
           if (!matchingUpdate?.update.status) return false;
           acknowledgedStatus = matchingUpdate.update.status;
           return matchingUpdate.update.status >= WAMessageStatus.SERVER_ACK;
         }, 10_000),
         waitForMessageUpsert(async ({ messages }) => {
-          const matchingMessage = messages.find(({ key }) => key.id === revokeMessageId);
+          const matchingMessage = messages.find(({ key }) => matchesRevoke(key));
           if (!matchingMessage?.status || matchingMessage.status < WAMessageStatus.SERVER_ACK) return false;
           acknowledgedStatus = matchingMessage.status;
           return true;
         }, 10_000),
         waitForMessageReceipt(async (receipts) => {
-          const matchingReceipt = receipts.some(({ key }) => key.id === revokeMessageId);
+          const matchingReceipt = receipts.some(({ key }) => matchesRevoke(key));
           if (!matchingReceipt) return false;
           acknowledgedStatus = WAMessageStatus.DELIVERY_ACK;
           return true;
@@ -5096,17 +5362,23 @@ export class BaileysStartupService extends ChannelStartupService {
           { messageId: revokeMessageId },
         );
       } catch (error) {
-        this.logger.warn(
-          `Delete-for-everyone request failed for ${del.id}; falling back to delete-for-me: ${error?.message ?? error}`,
-        );
-        return deleteForMe('EVERYONE_NOT_CONFIRMED', true);
+        if (error instanceof SendBusyError)
+          throw new TooManyRequestsException({ code: error.code, retryAfterSeconds: 1 });
+        throw new BadRequestException({
+          code: DELIVERY_UNKNOWN,
+          message: 'Revoke outcome is unknown; inspect the original message before retrying.',
+          retryable: false,
+        });
       }
       const acknowledgementResult = await acknowledgement;
       if (!acknowledgementResult.acknowledged) {
-        this.logger.warn(`Delete-for-everyone was not acknowledged for ${del.id}; falling back to delete-for-me.`);
-        return deleteForMe('EVERYONE_NOT_CONFIRMED', true);
+        throw new BadRequestException({
+          code: DELIVERY_UNKNOWN,
+          message: 'Revoke acknowledgement was not received; inspect the original message before retrying.',
+          retryable: false,
+        });
       }
-      await persistDeletedMessage('EVERYONE', response?.key ?? deleteKey);
+      const archiveWarning = await persistAcceptedDeletion('EVERYONE');
 
       return {
         ...response,
@@ -5122,6 +5394,7 @@ export class BaileysStartupService extends ChannelStartupService {
           everyoneAttempted: true,
           everyoneConfirmed: true,
           status: status[acknowledgedStatus ?? WAMessageStatus.SERVER_ACK],
+          ...(archiveWarning ? { archiveWarning } : {}),
         },
       };
     } catch (error) {
@@ -5143,11 +5416,16 @@ export class BaileysStartupService extends ChannelStartupService {
   }
 
   public async getBase64FromMediaMessage(data: getBase64FromMediaMessageDto, getBuffer = false) {
+    const m = data?.message;
+    if (!m?.key?.id) throw new BadRequestException('Message key is required');
+    const archived = getBuffer ? undefined : ((await this.getMessage(m.key, true, true)) as proto.IWebMessageInfo);
+    if (isArchivedMessageDeleted(archived as any)) throw new BadRequestException('Original message was deleted');
     try {
-      const m = data?.message;
       const convertToMp4 = data?.convertToMp4 ?? false;
-
-      const msg = m?.message ? m : ((await this.getMessage(m.key, true)) as proto.IWebMessageInfo);
+      const trusted = Boolean(getBuffer && m.message) || Boolean(archived);
+      // Raw client payloads may still be downloaded but cannot request a peer reupload.
+      const source = archived ?? (m.message ? m : undefined);
+      const msg = source ? structuredClone(source) : undefined;
 
       if (!msg) {
         throw 'Message not found';
@@ -5197,46 +5475,35 @@ export class BaileysStartupService extends ChannelStartupService {
         }
       }
 
-      if (typeof mediaMessage['mediaKey'] === 'object') {
-        msg.message[mediaType].mediaKey = Uint8Array.from(Object.values(mediaMessage['mediaKey']));
-      }
-
-      let buffer: Buffer;
-
-      try {
-        buffer = await downloadMediaMessage(
-          { key: msg?.key, message: msg?.message },
+      const selectedMedia = msg.message[mediaType];
+      if (selectedMedia?.mediaKey != null) selectedMedia.mediaKey = hydrateMediaBytes(selectedMedia.mediaKey);
+      const socket = this.client;
+      let requestedReupload = false;
+      const buffer = await boundedMediaRead((signal) =>
+        downloadMediaMessage(
+          { key: msg.key, message: msg.message },
           'buffer',
-          {},
-          { logger: P({ level: 'error' }) as any, reuploadRequest: this.client.updateMediaMessage },
-        );
-      } catch {
-        this.logger.error('Download Media failed, trying to retry in 5 seconds...');
-        await new Promise((resolve) => setTimeout(resolve, 5000));
-        const mediaType = Object.keys(msg.message).find((key) => key.endsWith('Message'));
-        if (!mediaType) throw new Error('Could not determine mediaType for fallback');
-
-        try {
-          const media = await downloadContentFromMessage(
-            {
-              mediaKey: msg.message?.[mediaType]?.mediaKey,
-              directPath: msg.message?.[mediaType]?.directPath,
-              url: `https://mmg.whatsapp.net${msg?.message?.[mediaType]?.directPath}`,
-            },
-            await this.mapMediaType(mediaType),
-            {},
-          );
-          const chunks = [];
-          for await (const chunk of media) {
-            chunks.push(chunk);
-          }
-          buffer = Buffer.concat(chunks);
-          this.logger.info('Download Media with downloadContentFromMessage was successful!');
-        } catch (fallbackErr) {
-          this.logger.error('Download Media with downloadContentFromMessage also failed!');
-          throw fallbackErr;
-        }
-      }
+          { options: { signal } },
+          trusted
+            ? {
+                logger: P({ level: 'silent' }) as any,
+                reuploadRequest: async (message) => {
+                  if (signal.aborted || requestedReupload || socket !== this.client || this.endSession) {
+                    throw new Error('Media reupload unavailable');
+                  }
+                  requestedReupload = true;
+                  const result = await (archived
+                    ? coalesceArchivedReupload(this, socket, msg.key, () => socket.updateMediaMessage(message))
+                    : socket.updateMediaMessage(message));
+                  if (signal.aborted || socket !== this.client || this.endSession) {
+                    throw new Error('Media reupload unavailable');
+                  }
+                  return result;
+                },
+              }
+            : undefined,
+        ),
+      );
       const typeMessage = getContentType(msg.message);
 
       const ext = mimeTypes.extension(mediaMessage?.['mimetype']);
@@ -5279,10 +5546,9 @@ export class BaileysStartupService extends ChannelStartupService {
         base64: buffer.toString('base64'),
         buffer: getBuffer ? buffer : null,
       };
-    } catch (error) {
-      this.logger.error('Error processing media message:');
-      this.logger.error(error);
-      throw new BadRequestException(error.toString());
+    } catch {
+      this.logger.warn('Media download or conversion failed');
+      throw new BadRequestException('Media download or conversion failed');
     }
   }
 
@@ -5308,7 +5574,7 @@ export class BaileysStartupService extends ChannelStartupService {
       await this.client.updateLastSeenPrivacy(settings.last);
       await this.client.updateGroupsAddPrivacy(settings.groupadd);
 
-      this.reloadConnection();
+      void this.reloadConnection().catch(() => this.logger.warn('Profile or privacy reload failed'));
 
       return {
         update: 'success',
@@ -5326,14 +5592,21 @@ export class BaileysStartupService extends ChannelStartupService {
     }
   }
 
-  public async fetchBusinessProfile(number: string, forceLive = false): Promise<NumberBusiness> {
+  public async fetchBusinessProfile(
+    number: string,
+    forceLive = false,
+    assertActive?: () => void,
+  ): Promise<NumberBusiness> {
     try {
       const jid = number ? createJid(number) : this.instance.wuid;
 
+      assertActive?.();
       const profile = await this.client.getBusinessProfile(jid);
+      assertActive?.();
 
       if (!profile) {
         const info = await this.whatsappNumber({ numbers: [jid] }, forceLive);
+        assertActive?.();
 
         return { isBusiness: false, message: 'Not is business profile', ...info?.shift() };
       }
@@ -5397,7 +5670,7 @@ export class BaileysStartupService extends ChannelStartupService {
 
       await this.client.updateProfilePicture(this.instance.wuid, pic);
 
-      this.reloadConnection();
+      void this.reloadConnection().catch(() => this.logger.warn('Profile or privacy reload failed'));
 
       return { update: 'success' };
     } catch (error) {
@@ -5409,7 +5682,7 @@ export class BaileysStartupService extends ChannelStartupService {
     try {
       await this.client.removeProfilePicture(this.instance.wuid);
 
-      this.reloadConnection();
+      void this.reloadConnection().catch(() => this.logger.warn('Profile or privacy reload failed'));
 
       return { update: 'success' };
     } catch (error) {
@@ -5504,15 +5777,15 @@ export class BaileysStartupService extends ChannelStartupService {
           const messageId = messageSent.message?.protocolMessage?.key?.id;
           if (messageId && this.configService.get<Database>('DATABASE').SAVE_DATA.NEW_MESSAGE) {
             let message = await this.prismaRepository.message.findFirst({
-              where: { key: { path: ['id'], equals: messageId } },
+              where: await this.prismaRepository.messageKeyWhere(this.instanceId, 'id', messageId, { first: true }),
             });
             if (!message) throw new NotFoundException('Message not found');
 
             if (!(message.key.valueOf() as any).fromMe) {
-              new BadRequestException('You cannot edit others messages');
+              throw new BadRequestException('You cannot edit others messages');
             }
             if ((message.key.valueOf() as any)?.deleted) {
-              new BadRequestException('You cannot edit deleted messages');
+              throw new BadRequestException('You cannot edit deleted messages');
             }
 
             if (oldMessage.messageType === 'conversation' || oldMessage.messageType === 'extendedTextMessage') {
@@ -5594,13 +5867,20 @@ export class BaileysStartupService extends ChannelStartupService {
   // Group
   private async updateGroupMetadataCache(groupJid: string) {
     try {
-      const meta = await this.client.groupMetadata(groupJid);
+      const socket = this.client;
+      const owner = socket?.user?.id ? jidNormalizedUser(socket.user.id) : '';
+      const meta = await socket.groupMetadata(groupJid);
+      if (socket !== this.client || this.endSession || this.nativeStopping) return null;
 
       const cacheConf = this.configService.get<CacheConf>('CACHE');
 
       if ((cacheConf?.REDIS?.ENABLED && cacheConf?.REDIS?.URI !== '') || cacheConf?.LOCAL?.ENABLED) {
         this.logger.verbose(`Updating cache for group: ${groupJid}`);
-        await groupMetadataCache.set(groupJid, { timestamp: Date.now(), data: meta });
+        await groupMetadataCache.set(scopedGroupCacheKey(this.instanceId, groupJid), {
+          timestamp: Date.now(),
+          owner,
+          data: meta,
+        });
       }
 
       return meta;
@@ -5616,15 +5896,12 @@ export class BaileysStartupService extends ChannelStartupService {
     const cacheConf = this.configService.get<CacheConf>('CACHE');
 
     if ((cacheConf?.REDIS?.ENABLED && cacheConf?.REDIS?.URI !== '') || cacheConf?.LOCAL?.ENABLED) {
-      if (await groupMetadataCache?.has(groupJid)) {
-        console.log(`Cache request for group: ${groupJid}`);
-        const meta = await groupMetadataCache.get(groupJid);
-
-        if (Date.now() - meta.timestamp > 3600000) {
-          await this.updateGroupMetadataCache(groupJid);
-        }
-
-        return meta.data;
+      const cacheKey = scopedGroupCacheKey(this.instanceId, groupJid);
+      if (await groupMetadataCache?.has(cacheKey)) {
+        const meta = await groupMetadataCache.get(cacheKey);
+        if (meta?.data && Date.now() - meta.timestamp <= 3600000) return meta.data;
+        await groupMetadataCache.delete(cacheKey);
+        return await this.updateGroupMetadataCache(groupJid);
       }
 
       console.log(`Cache request for group: ${groupJid} - not found`);
@@ -5876,10 +6153,70 @@ export class BaileysStartupService extends ChannelStartupService {
     }
   }
 
+  private async mutateGroupParticipants(
+    socket: WASocket,
+    method: 'groupParticipantsUpdate' | 'groupRequestParticipantsUpdate',
+    groupJid: string,
+    participants: string[],
+    action: string,
+  ) {
+    const current = () => {
+      if (!socket || socket !== this.client || this.endSession || this.nativeStopping)
+        throw new Error('Socket changed or stopping during group participant resolution');
+    };
+    current();
+    const owner = socket.user?.id ? jidNormalizedUser(socket.user.id) : '';
+    if (!owner) throw new Error('Connected account required for group participant mutation');
+    if (!isJidGroup(groupJid) || !Array.isArray(participants) || !participants.length)
+      throw new Error('Group JID and participant list required');
+    const actions =
+      method === 'groupParticipantsUpdate' ? ['add', 'remove', 'promote', 'demote', 'modify'] : ['approve', 'reject'];
+    if (!actions.includes(action)) throw new Error('Invalid group participant action');
+    const cacheKey = scopedGroupCacheKey(this.instanceId, groupJid);
+    const cached = await groupMetadataCache?.get(cacheKey).catch(() => undefined);
+    current();
+    const meta =
+      cached?.data?.id === groupJid &&
+      cached.owner === owner &&
+      Date.now() - cached.timestamp <= 3600000 &&
+      ['lid', 'pn'].includes(cached.data.addressingMode)
+        ? cached.data
+        : await socket.groupMetadata(groupJid);
+    current();
+    if (meta?.id !== groupJid) throw new Error('Group metadata identity mismatch');
+    const mapped = await resolveGroupParticipantAddresses(
+      participants,
+      meta,
+      async (jid, mode) => {
+        current();
+        const store = socket.signalRepository.lidMapping;
+        const result = mode === 'lid' ? await store.getLIDForPN(jid) : await store.getPNForLID(jid);
+        current();
+        return result;
+      },
+      method === 'groupRequestParticipantsUpdate',
+    );
+    current();
+    if (!socket.user?.id || jidNormalizedUser(socket.user.id) !== owner)
+      throw new Error('Connected account changed during group participant resolution');
+    const result =
+      method === 'groupParticipantsUpdate'
+        ? await socket.groupParticipantsUpdate(groupJid, mapped, action as ParticipantAction)
+        : await socket.groupRequestParticipantsUpdate(groupJid, mapped, action as 'approve' | 'reject');
+    try {
+      await groupMetadataCache?.delete(cacheKey);
+    } catch {
+      this.logger.warn('Accepted group participant mutation; local metadata cache invalidation failed');
+    }
+    return result;
+  }
+
   public async updateGParticipant(update: GroupUpdateParticipantDto) {
     try {
       const participants = update.participants.map((p) => createJid(p));
-      const updateParticipants = await this.client.groupParticipantsUpdate(
+      const updateParticipants = await this.mutateGroupParticipants(
+        this.client,
+        'groupParticipantsUpdate',
         update.groupJid,
         participants,
         update.action,
@@ -5960,11 +6297,156 @@ export class BaileysStartupService extends ChannelStartupService {
     return obj;
   }
 
+  // Keep the original poll wire data in the archive. Hidden-participant polls
+  // must not acquire a derived per-voter projection through either event path.
+  private pollCreationForProjection(message?: proto.IMessage) {
+    const variants = [
+      message?.pollCreationMessage,
+      message?.pollCreationMessageV2,
+      message?.pollCreationMessageV3,
+      message?.pollCreationMessageV5,
+      message?.pollCreationMessageV6,
+    ].filter(Boolean);
+    return variants.length === 1 && !variants[0].hideParticipantName ? variants[0] : undefined;
+  }
+
+  private isPollVoter(jid?: string) {
+    return typeof jid === 'string' && /^\d+(?::\d+)?@(s\.whatsapp\.net|lid)$/.test(jid);
+  }
+
+  private pollAuthorCandidates(key?: MessageKeyLike) {
+    if (!key || typeof key.fromMe !== 'boolean' || !key.remoteJid) return [];
+    const candidates = key.fromMe
+      ? [this.instance.wuid, this.client.user?.lid]
+      : key.remoteJid.endsWith('@g.us')
+        ? [key.participant, key.participantAlt]
+        : [key.remoteJid, key.remoteJidAlt];
+    return [...new Set(candidates.filter((id) => this.isPollVoter(id)).map((id) => jidNormalizedUser(id)))];
+  }
+
+  private pollChatMatches(parent?: MessageKeyLike, vote?: MessageKeyLike) {
+    if (!parent?.remoteJid || !vote?.remoteJid) return false;
+    if (parent.remoteJid.endsWith('@g.us') || vote.remoteJid.endsWith('@g.us'))
+      return parent.remoteJid === vote.remoteJid;
+    const chat = [parent.remoteJid, parent.remoteJidAlt].filter((id) => this.isPollVoter(id));
+    return [vote.remoteJid, vote.remoteJidAlt].some((id) => this.isPollVoter(id) && chat.includes(id));
+  }
+
+  private async projectIncomingPollVote(received: proto.IWebMessageInfo, messageRaw: any) {
+    if (messageRaw.messageType !== 'pollUpdateMessage') return;
+    const pollUpdate = messageRaw.message?.pollUpdateMessage;
+    if (!pollUpdate?.vote) return;
+    const pollMessage = (await this.getMessage(pollUpdate.pollCreationMessageKey, true, true)) as proto.IWebMessageInfo;
+    if (isArchivedMessageDeleted(pollMessage as any)) return;
+    const creation = this.pollCreationForProjection(pollMessage?.message);
+    if (!creation || !this.pollChatMatches(pollMessage?.key, received.key)) return;
+
+    const originalMessage = messageRaw.message;
+    const pollOptions = creation.options || [];
+    let pollVote = pollUpdate.vote;
+    const voterCandidates = this.pollAuthorCandidates(received.key);
+    if (!voterCandidates.length) return;
+    let successfulVoterJid = voterCandidates[0];
+    const pollEncKey = hydrateArchivedMessageSecret(pollMessage.message)?.messageContextInfo?.messageSecret;
+    if (pollVote.encPayload) {
+      if (!(pollEncKey instanceof Uint8Array) || pollEncKey.byteLength !== 32) return;
+      const uniqueCreators = this.pollAuthorCandidates(pollMessage.key);
+      const uniqueVoters = voterCandidates;
+      let decryptedVote;
+      for (const creator of uniqueCreators) {
+        for (const voter of uniqueVoters) {
+          try {
+            decryptedVote = decryptPollVote(pollVote, {
+              pollCreatorJid: creator,
+              pollMsgId: pollMessage.key.id,
+              pollEncKey,
+              voterJid: voter,
+            } as any);
+            if (decryptedVote) {
+              successfulVoterJid = voter;
+              break;
+            }
+          } catch {
+            // Continue trying the established PN/LID alternatives.
+          }
+        }
+        if (decryptedVote) break;
+      }
+      if (!decryptedVote) return;
+      pollVote = { ...pollVote, ...decryptedVote };
+    }
+
+    if (!this.isPollVoter(successfulVoterJid) || !Array.isArray(pollVote.selectedOptions)) return;
+    const selectedOptionNames = pollOptions
+      .filter((option) => {
+        if (typeof option.optionName !== 'string') return false;
+        const hash = createHash('sha256').update(option.optionName).digest();
+        return pollVote.selectedOptions.some(
+          (selected) => selected instanceof Uint8Array && Buffer.compare(selected, hash) === 0,
+        );
+      })
+      .map((option) => option.optionName);
+
+    // Keep the legacy webhook projection, but persist the original binary vote
+    // and envelope in the archive for recovery and later native aggregation.
+    messageRaw.message = {
+      ...originalMessage,
+      pollUpdateMessage: { ...pollUpdate, vote: { ...pollVote, selectedOptions: selectedOptionNames } },
+    };
+    messageRaw.pollUpdates = pollOptions.map((option) => ({
+      name: option.optionName,
+      voters: selectedOptionNames.includes(option.optionName) ? [successfulVoterJid] : [],
+    }));
+    return originalMessage;
+  }
+
+  private async projectPollAggregate(canonical: MessageKeyLike, updates: any) {
+    const message = (await this.getMessage(canonical, false, true)) as proto.IMessage;
+    const creation = this.pollCreationForProjection(message);
+    if (!creation) return undefined;
+    const validHashes = new Set(
+      (creation.options ?? [])
+        .filter((option) => typeof option.optionName === 'string')
+        .map((option) => createHash('sha256').update(option.optionName).digest('hex')),
+    );
+    const verified = (Array.isArray(updates) ? updates : []).flatMap((update) => {
+      const key = update?.pollUpdateMessageKey as MessageKeyLike;
+      if (!this.pollChatMatches(canonical, key)) return [];
+      const author = this.pollAuthorCandidates(key)[0];
+      if (!author || !Array.isArray(update?.vote?.selectedOptions)) return [];
+      // Baileys compares byte hashes via Buffer.toString(); Uint8Array.toString()
+      // produces comma-separated numbers instead. Normalize before aggregation.
+      const selectedOptions = update.vote.selectedOptions
+        .filter((option) => option instanceof Uint8Array && validHashes.has(Buffer.from(option).toString('hex')))
+        .map((option) => Buffer.from(option));
+      // The native aggregate prioritizes alternate identifiers. Use only the
+      // validated direction-aware author instead of an unrelated alternate.
+      return [
+        {
+          ...update,
+          vote: { ...update.vote, selectedOptions },
+          pollUpdateMessageKey: {
+            ...key,
+            participant: author,
+            participantAlt: undefined,
+            remoteJidAlt: undefined,
+          },
+        },
+      ];
+    });
+    return getAggregateVotesInPollMessage({ message, pollUpdates: verified }, this.instance.wuid).map((option) => ({
+      ...option,
+      voters: [...new Set(option.voters.filter((voter) => this.isPollVoter(voter)))],
+    }));
+  }
+
   private prepareMessage(message: proto.IWebMessageInfo): any {
     const contentType = getContentType(message.message);
     const contentMsg = message?.message[contentType] as any;
+    const publicationKind = statusKind(message);
 
     const messageRaw = {
+      ...(publicationKind ? { statusKind: publicationKind } : {}),
       key: message.key, // Save key exactly as it comes from Baileys
       pushName:
         message.pushName ||
@@ -6042,14 +6524,55 @@ export class BaileysStartupService extends ChannelStartupService {
     }
   }
 
+  private async persistDirectReceipt(event: MessageUserReceiptUpdate): Promise<void> {
+    // Group/status receipts describe a recipient, not aggregate message evidence.
+    if (!/^[^@]+@(s\.whatsapp\.net|lid)$/.test(event.key.remoteJid ?? '') || typeof event.key.fromMe !== 'boolean')
+      return;
+    if (!this.configService.get<Database>('DATABASE').SAVE_DATA.MESSAGE_UPDATE) return;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const row = (await this.getMessage(event.key, true, true)) as any;
+      if (!row?.id || isArchivedMessageDeleted(row)) return;
+      const evidence = directReceiptEvidence(event.key, event.receipt, row, Number(row.messageTimestamp));
+      if (!evidence) return;
+      const result = await this.prismaRepository.message.updateMany({
+        where: {
+          id: row.id,
+          instanceId: this.instanceId,
+          archiveState: row.archiveState,
+          status: row.status,
+          deliveredAt: row.deliveredAt ?? null,
+          readAt: row.readAt ?? null,
+          playedAt: row.playedAt ?? null,
+        },
+        data: evidence,
+      });
+      if (result.count > 0) return;
+    }
+    this.logger.warn('Direct receipt could not be persisted after concurrent archive updates');
+  }
+
   private async updateMessagesReadedByTimestamp(remoteJid: string, timestamp?: number): Promise<number> {
     if (timestamp === undefined || timestamp === null) return 0;
 
     // Use raw SQL to avoid JSON path issues
-    const result = await this.prismaRepository.$executeRaw`
+    const mysql = this.configService.get<Database>('DATABASE').PROVIDER === 'mysql';
+    const result = mysql
+      ? await this.prismaRepository.$executeRaw`
+          UPDATE \`Message\`
+          SET \`status\` = ${status[4]}
+          WHERE \`instanceId\` = ${this.instanceId}
+            AND \`statusKind\` IS NULL
+            AND BINARY JSON_UNQUOTE(JSON_EXTRACT(\`key\`, '$.remoteJid')) = BINARY ${remoteJid}
+            AND JSON_TYPE(JSON_EXTRACT(\`key\`, '$.fromMe')) = 'BOOLEAN'
+            AND JSON_UNQUOTE(JSON_EXTRACT(\`key\`, '$.fromMe')) = 'false'
+            AND \`messageTimestamp\` <= ${timestamp}
+            AND (\`status\` IS NULL OR \`status\` = ${status[3]})
+        `
+      : await this.prismaRepository.$executeRaw`
       UPDATE "Message"
       SET "status" = ${status[4]}
       WHERE "instanceId" = ${this.instanceId}
+      AND "statusKind" IS NULL
       AND "key"->>'remoteJid' = ${remoteJid}
       AND ("key"->>'fromMe')::boolean = false
       AND "messageTimestamp" <= ${timestamp}
@@ -6068,17 +6591,29 @@ export class BaileysStartupService extends ChannelStartupService {
   }
 
   private async updateChatUnreadMessages(remoteJid: string): Promise<number> {
-    const [chat, unreadMessages] = await Promise.all([
-      this.prismaRepository.chat.findFirst({ where: { remoteJid } }),
-      // Use raw SQL to avoid JSON path issues
-      this.prismaRepository.$queryRaw`
+    const mysql = this.configService.get<Database>('DATABASE').PROVIDER === 'mysql';
+    const [chat, unreadRows] = await Promise.all([
+      this.prismaRepository.chat.findFirst({ where: { remoteJid, instanceId: this.instanceId } }),
+      mysql
+        ? this.prismaRepository.$queryRaw<{ count: bigint }[]>`
+            SELECT COUNT(*) AS count FROM \`Message\`
+            WHERE \`instanceId\` = ${this.instanceId}
+              AND \`statusKind\` IS NULL
+              AND BINARY JSON_UNQUOTE(JSON_EXTRACT(\`key\`, '$.remoteJid')) = BINARY ${remoteJid}
+              AND JSON_TYPE(JSON_EXTRACT(\`key\`, '$.fromMe')) = 'BOOLEAN'
+              AND JSON_UNQUOTE(JSON_EXTRACT(\`key\`, '$.fromMe')) = 'false'
+              AND \`status\` = ${status[3]}
+          `
+        : this.prismaRepository.$queryRaw<{ count: number }[]>`
         SELECT COUNT(*)::int as count FROM "Message"
         WHERE "instanceId" = ${this.instanceId}
+        AND "statusKind" IS NULL
         AND "key"->>'remoteJid' = ${remoteJid}
         AND ("key"->>'fromMe')::boolean = false
         AND "status" = ${status[3]}
-      `.then((result: any[]) => result[0]?.count || 0),
+      `,
     ]);
+    const unreadMessages = Number(unreadRows[0]?.count ?? 0);
 
     if (chat && chat.unreadMessages !== unreadMessages) {
       await this.prismaRepository.chat.update({ where: { id: chat.id }, data: { unreadMessages } });
@@ -6087,7 +6622,32 @@ export class BaileysStartupService extends ChannelStartupService {
     return unreadMessages;
   }
 
+  private async updateMysqlLabel(labelId: string, instanceId: string, chatId: string, add: boolean) {
+    await this.prismaRepository.$transaction(async (tx) => {
+      await tx.$executeRaw`
+        INSERT INTO \`Chat\` (\`id\`, \`instanceId\`, \`remoteJid\`, \`labels\`, \`createdAt\`, \`updatedAt\`)
+        VALUES (${cuid()}, ${instanceId}, ${chatId}, JSON_ARRAY(), CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        ON DUPLICATE KEY UPDATE \`id\` = \`id\`
+      `;
+      const rows = await tx.$queryRaw<{ id: string; labels: unknown }[]>`
+        SELECT \`id\`, \`labels\` FROM \`Chat\`
+        WHERE \`instanceId\` = ${instanceId} AND \`remoteJid\` = ${chatId} FOR UPDATE
+      `;
+      if (rows.length !== 1) throw new Error('Expected one instance-scoped chat for label update');
+      const raw = rows[0].labels;
+      const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (parsed !== null && (!Array.isArray(parsed) || parsed.some((v) => typeof v !== 'string')))
+        throw new Error('Invalid stored chat labels');
+      const labels = new Set<string>(parsed ?? []);
+      if (add) labels.add(labelId);
+      else labels.delete(labelId);
+      await tx.chat.update({ where: { id: rows[0].id }, data: { labels: [...labels] } });
+    });
+  }
+
   private async addLabel(labelId: string, instanceId: string, chatId: string) {
+    if (this.configService.get<Database>('DATABASE').PROVIDER === 'mysql')
+      return this.updateMysqlLabel(labelId, instanceId, chatId, true);
     const id = cuid();
 
     await this.prismaRepository.$executeRawUnsafe(
@@ -6112,6 +6672,8 @@ export class BaileysStartupService extends ChannelStartupService {
   }
 
   private async removeLabel(labelId: string, instanceId: string, chatId: string) {
+    if (this.configService.get<Database>('DATABASE').PROVIDER === 'mysql')
+      return this.updateMysqlLabel(labelId, instanceId, chatId, false);
     const id = cuid();
 
     await this.prismaRepository.$executeRawUnsafe(
@@ -6171,10 +6733,16 @@ export class BaileysStartupService extends ChannelStartupService {
   }
 
   public async baileysSendNode(stanza: any) {
-    console.log('stanza', JSON.stringify(stanza));
-    const response = await this.client.sendNode(stanza);
-
-    return response;
+    const socket = this.client;
+    try {
+      return await this.runNativeTransport(socket, () => socket.sendNode(stanza));
+    } catch (error) {
+      if (error instanceof DeliveryUnknownError)
+        throw new BadRequestException({ code: DELIVERY_UNKNOWN, message: error.message, retryable: false });
+      if (error instanceof SendBusyError)
+        throw new TooManyRequestsException({ code: error.code, retryAfterSeconds: 1, message: error.message });
+      throw error;
+    }
   }
 
   public async baileysGetUSyncDevices(jids: string[], useCache: boolean, ignoreZeroDevices: boolean) {
@@ -6285,30 +6853,194 @@ export class BaileysStartupService extends ChannelStartupService {
     return value;
   }
 
+  private checkHistoryControlEnabled() {
+    if (
+      process.env.EVOLUTION_NATIVE_GROUP_HISTORY !== 'true' ||
+      process.env.EVOLUTION_NATIVE_GROUP_HISTORY_CONTROL !== 'true' ||
+      BAILEYS_VERSION !== TARGET_NATIVE_BAILEYS_VERSION
+    )
+      throw new BadRequestException('Experimental group history control disabled');
+  }
+
+  private async historyMembership(socket: WASocket, groupJid: string, adminRequired: boolean, recipient?: string) {
+    const current = () =>
+      !!socket?.user?.id &&
+      socket === this.client &&
+      !this.endSession &&
+      !this.nativeStopping &&
+      socket.getStatus() === 'open';
+    if (!current()) throw new Error('Current connected account required');
+    const group = await socket.groupMetadata(groupJid);
+    if (!current() || group.id !== groupJid) throw new Error('Group or connection changed');
+    return requireHistoryMembership(
+      group.participants ?? [],
+      [socket.user.id, (socket.user as { lid?: string }).lid].filter(Boolean),
+      adminRequired,
+      recipient,
+    );
+  }
+
+  public async importSelectedGroupHistory(data: unknown) {
+    this.checkHistoryControlEnabled();
+    if (!this.configService.get<Database>('DATABASE').SAVE_DATA.HISTORIC || this.localSettings.groupsIgnore)
+      throw new BadRequestException('Group history storage must be enabled');
+    const socket = this.client;
+    if (typeof socket?.importGroupHistoryBundle !== 'function')
+      throw new BadRequestException('Native history import unavailable');
+    try {
+      const selection = validateHistoryImport(data);
+      const self = await this.historyMembership(socket, selection.groupJid, false);
+      const row = await this.prismaRepository.message.findFirst({
+        where: { instanceId: this.instanceId, id: selection.messageId },
+      });
+      const prepared = prepareHistoryImport(row, selection, this.instanceId, self, hydrateMediaBytes);
+      const key = { instanceId: this.instanceId, groupJid: selection.groupJid, bundleId: prepared.bundleId };
+      return await dispatchHistoryOnce(groupHistoryImportLedger(this.prismaRepository), key, async () => {
+        const currentRow = await this.prismaRepository.message.findFirst({
+          where: { instanceId: this.instanceId, id: selection.messageId },
+        });
+        if (!this.configService.get<Database>('DATABASE').SAVE_DATA.HISTORIC || this.localSettings.groupsIgnore)
+          throw new Error('Group history storage disabled');
+        const current = await this.historyMembership(socket, selection.groupJid, false);
+        const currentBundle = prepareHistoryImport(currentRow, selection, this.instanceId, current, hydrateMediaBytes);
+        if (currentBundle.bundleId !== prepared.bundleId) throw new Error('Stored history bundle changed');
+        // Keep the original received message identity; native Baileys validates its recipient and hashes again.
+        const message = proto.WebMessageInfo.fromObject(currentBundle.message) as WAMessage;
+        const imported = await boundedMediaRead(() => socket.importGroupHistoryBundle(message), this.sendDeadlineMs());
+        return imported.length;
+      });
+    } catch {
+      throw new BadRequestException('History import refused or outcome unknown; reconcile before retry');
+    }
+  }
+
+  public async setGroupHistoryPolicy(data: unknown) {
+    this.checkHistoryControlEnabled();
+    const socket = this.client;
+    try {
+      const policy = validateHistoryPolicy(data);
+      await this.historyMembership(socket, policy.groupJid, true);
+      await this.nativeSendGate.run(
+        async () => {
+          const started = performance.now();
+          await this.historyMembership(socket, policy.groupJid, true);
+          if (performance.now() - started >= this.sendDeadlineMs()) throw new Error('Policy deadline expired');
+          if (policy.kind === 'member-share-mode') {
+            if (typeof socket.groupMemberShareHistoryMode !== 'function') throw new Error('Policy unavailable');
+            await socket.groupMemberShareHistoryMode(policy.groupJid, policy.mode);
+          } else {
+            await socket.chatModify({ groupHistoryToggle: policy.enabled }, policy.groupJid);
+          }
+        },
+        this.sendDeadlineMs(),
+        this.instanceMinimumGapMs(),
+      );
+      return { accepted: true, remoteStateVerified: false };
+    } catch {
+      throw new BadRequestException('History policy change refused or outcome unknown; reconcile before retry');
+    }
+  }
+
+  public async shareSelectedGroupHistory(data: unknown) {
+    if (process.env.EVOLUTION_NATIVE_GROUP_HISTORY !== 'true' || BAILEYS_VERSION !== TARGET_NATIVE_BAILEYS_VERSION)
+      throw new BadRequestException('Experimental group history disabled');
+    const selection = validateHistorySelection(data);
+    const socket = this.client;
+    const method = socket?.sendGroupHistory;
+    if (typeof method !== 'function' || this.localSettings.groupsIgnore)
+      throw new BadRequestException('Group history unavailable');
+    await this.historyMembership(socket, selection.groupJid, true, selection.recipient);
+    const rows = await this.prismaRepository.message.findMany({
+      where: { instanceId: this.instanceId, id: { in: selection.messageIds } },
+    });
+    selectGroupHistoryRows(rows, selection, this.instanceId);
+    const settings = await this.settingsTemplates.resolve(this.instanceId, selection.recipient);
+    const safety = await this.outboundSafety.begin(
+      this.instanceId,
+      selection.recipient,
+      { groupHistory: selection.messageIds },
+      settings?.automationSafety ?? this.localSettings.automationSafety,
+    );
+    if (safety.allowed === false)
+      throw new TooManyRequestsException({
+        code: safety.code,
+        retryAfterSeconds: safety.retryAfterSeconds,
+        message: 'History sharing blocked by safety policy',
+      });
+    try {
+      if (socket !== this.client) throw new Error('Socket changed before history share');
+      await this.applyOutboundPresence(selection.recipient, safety.delayMs, safety.presence);
+      const result = await this.nativeSendGate.run(
+        async () => {
+          const started = performance.now();
+          // Re-read after the pacing delay: deleted/expired messages must not leave the archive.
+          const currentRows = await this.prismaRepository.message.findMany({
+            where: { instanceId: this.instanceId, id: { in: selection.messageIds } },
+          });
+          const messages = selectGroupHistoryRows(currentRows, selection, this.instanceId);
+          await this.historyMembership(socket, selection.groupJid, true, selection.recipient);
+          if (this.localSettings.groupsIgnore || performance.now() - started >= this.sendDeadlineMs())
+            throw new Error('History sharing disabled or deadline expired');
+          return method.call(socket, selection.groupJid, [selection.recipient], messages, {
+            sendNotice: false,
+            limit: messages.length,
+          });
+        },
+        this.sendDeadlineMs(),
+        this.instanceMinimumGapMs(),
+      );
+      await this.outboundSafety.sent(this.instanceId, safety.auditId);
+      return this.serializeBaileysApiValue(result);
+    } catch {
+      // No automatic resend: an accepted bundle might have been sent.
+      await this.outboundSafety
+        .uncertain(this.instanceId, safety.auditId)
+        .catch(() => this.logger.warn('History share audit reconciliation failed'));
+      throw new BadRequestException('History share failed or has unknown delivery; reconcile before retry');
+    }
+  }
+
   public async baileysInvoke(method: BaileysApiMethod, args: unknown[] = []) {
     if (!isBaileysApiMethod(method)) {
       throw new BadRequestException(`Unsupported Baileys API method: ${method}`);
     }
 
-    const socketMethod = this.client?.[method] as unknown;
+    if (method === 'rejectCall' && this.nativeVoiceRequested())
+      throw new BadRequestException('Native voice owns call rejection for this instance');
+    const socket = this.client;
+    const socketMethod = socket?.[method] as unknown;
     if (typeof socketMethod !== 'function') {
       throw new BadRequestException(`Baileys method is unavailable on this connection: ${method}`);
     }
 
     const normalizedArgs = args.map((argument) => this.deserializeBaileysApiValue(argument));
+    const assertCurrentSocket = () => {
+      if (socket !== this.client || this.endSession || this.nativeStopping)
+        throw new Error('Socket changed or stopping during Baileys operation');
+    };
+    let newsletterCreateStarted = false;
 
     try {
+      assertCurrentSocket();
       let result: unknown;
-      if (method === 'communityMetadata') {
+      if (method === 'groupParticipantsUpdate' || method === 'groupRequestParticipantsUpdate') {
+        const [jid, participants, action] = normalizedArgs;
+        if (typeof jid !== 'string' || !Array.isArray(participants) || typeof action !== 'string')
+          throw new Error('Group JID, participant list and action required');
+        result = await this.mutateGroupParticipants(socket, method, jid, participants, action);
+      } else if (method === 'communityMetadata') {
         const jid = normalizedArgs[0];
         if (typeof jid !== 'string' || !jid.endsWith('@g.us')) {
           throw new Error('Community JID must end with @g.us');
         }
 
-        // Baileys rc14's community parser assumes a <community> response. WhatsApp
-        // can return the equivalent <group> node, causing an undefined.attrs crash.
-        // The group parser supports community flags and validates missing nodes.
-        const metadata = await this.client.groupMetadata(jid);
+        // 7.2.1 handles both community and group response nodes natively.
+        // Retain the RC14 compatibility fallback only for the older artifact.
+        const metadata =
+          BAILEYS_VERSION === TARGET_NATIVE_BAILEYS_VERSION
+            ? await socket.communityMetadata(jid)
+            : await socket.groupMetadata(jid);
+        assertCurrentSocket();
         if (!metadata.isCommunity) {
           if (metadata.linkedParent) {
             throw new Error(
@@ -6323,7 +7055,8 @@ export class BaileysStartupService extends ChannelStartupService {
         if (typeof jid !== 'string' || !jid.endsWith('@g.us')) {
           throw new Error('Community JID must end with @g.us');
         }
-        const metadata = await this.client.groupMetadata(jid);
+        const metadata = await socket.groupMetadata(jid);
+        assertCurrentSocket();
         if (!metadata.isCommunity) {
           throw new Error(
             metadata.linkedParent
@@ -6331,10 +7064,11 @@ export class BaileysStartupService extends ChannelStartupService {
               : `${jid} is a regular group. Use groupUpdateDescription instead.`,
           );
         }
-        result = await this.client.groupUpdateDescription(jid, description as string | undefined);
+        result = await socket.groupUpdateDescription(jid, description as string | undefined);
       } else if (method === 'groupFetchAllParticipating') {
         const includeParticipants = normalizedArgs[0] !== false;
-        const groups = await this.client.groupFetchAllParticipating();
+        const groups = await socket.groupFetchAllParticipating();
+        assertCurrentSocket();
         result = includeParticipants
           ? groups
           : Object.fromEntries(
@@ -6345,14 +7079,15 @@ export class BaileysStartupService extends ChannelStartupService {
               }),
             );
       } else if (method === 'communityFetchLinkedGroups') {
-        const linked = await this.client.communityFetchLinkedGroups(normalizedArgs[0] as string);
+        const linked = await socket.communityFetchLinkedGroups(normalizedArgs[0] as string);
+        assertCurrentSocket();
         result = {
           ...linked,
           linkedGroups: await Promise.all(
             linked.linkedGroups.map(async (partial) => {
               if (!partial.id || (partial.creation !== undefined && partial.owner !== undefined)) return partial;
               try {
-                const metadata = await this.client.groupMetadata(partial.id);
+                const metadata = await socket.groupMetadata(partial.id);
                 const details = { ...metadata } as Record<string, unknown>;
                 delete details.participants;
                 return { ...partial, ...details, metadataComplete: true };
@@ -6362,19 +7097,22 @@ export class BaileysStartupService extends ChannelStartupService {
             }),
           ),
         };
+        assertCurrentSocket();
       } else if (method === 'sendMessage') {
         result = await this.sendRawBaileysMessageWithSafety(
           normalizedArgs[0] as string,
           normalizedArgs[1] as AnyMessageContent,
           normalizedArgs[2],
         );
-      } else if (method === 'relayMessage') {
-        result = await this.withSendTimeout(() => socketMethod.apply(this.client, normalizedArgs));
+      } else if (isGatedApiTransport(method)) {
+        result = await this.runNativeTransport(socket, () => socketMethod.apply(socket, normalizedArgs));
       } else {
-        result = await socketMethod.apply(this.client, normalizedArgs);
+        newsletterCreateStarted = method === 'newsletterCreate';
+        result = await socketMethod.apply(socket, normalizedArgs);
       }
 
       if (method === 'groupRequestParticipantsList' && Array.isArray(result)) {
+        assertCurrentSocket();
         this.authoritativeLids.observeJoinRequests(result);
         result = result.map((request) => normalizeGroupJoinRequestIdentity(request as Record<string, unknown>));
       }
@@ -6385,12 +7123,30 @@ export class BaileysStartupService extends ChannelStartupService {
         method === 'groupFetchAllParticipating' ||
         method === 'communityFetchAllParticipating'
       ) {
+        assertCurrentSocket();
         result = this.clarifyGroupParticipantIdentifiers(result);
       }
 
+      let serialized: unknown;
+      let projectionWarning: string | undefined;
+      if (method === 'newsletterCreate') {
+        const id = (result as { id?: unknown } | null)?.id;
+        if (typeof id !== 'string' || !isJidNewsletter(id)) throw new DeliveryUnknownError();
+        try {
+          serialized = this.serializeBaileysApiValue(result);
+        } catch {
+          // A provider-accepted channel ID is sufficient to reconcile creation.
+          // Do not turn a local projection failure into an apparent rejection.
+          serialized = { id };
+          projectionWarning =
+            'Channel created; response projection incomplete. Fetch channel metadata before another mutation.';
+          this.logger.warn('Accepted newsletter creation could not be fully projected');
+        }
+      } else serialized = this.serializeBaileysApiValue(result);
       const response: Record<string, unknown> = {
         method,
-        result: this.serializeBaileysApiValue(result),
+        result: serialized,
+        ...(projectionWarning ? { projectionWarning } : {}),
       };
       if (
         (method === 'getCatalog' &&
@@ -6415,15 +7171,37 @@ export class BaileysStartupService extends ChannelStartupService {
                     ? 'group'
                     : 'unknown',
           explanation:
-            'WhatsApp returned no commerce records. Catalog methods require the business profile owner JID; group JIDs are not catalog owners. Baileys also has a known upstream empty-after-timeout catalog issue.',
-          upstreamIssue: 'https://github.com/WhiskeySockets/Baileys/issues/2717',
+            'WhatsApp returned an empty catalog or collection. Catalog methods require a business profile owner JID, not a group JID. Query failures are returned separately.',
         };
       }
       return response;
     } catch (error) {
       if (error && typeof error === 'object' && (error as any).status === 429) throw error;
+      if (error instanceof DeliveryUnknownError)
+        throw new BadRequestException({ code: DELIVERY_UNKNOWN, message: error.message, retryable: false });
+      if (error instanceof SendBusyError)
+        throw new TooManyRequestsException({ code: error.code, retryAfterSeconds: 1, message: error.message });
+      const queryCode = queryFailureCode(error);
       const message = error instanceof Error ? error.message : String(error);
       const isConnectionFailure = /connection closed|timed? ?out|socket|disconnected/i.test(message);
+      if (
+        newsletterCreateStarted &&
+        (queryCode === 'baileys_query_timeout' || isConnectionFailure || error?.output?.statusCode === 428)
+      )
+        throw new BadRequestException({
+          code: DELIVERY_UNKNOWN,
+          method,
+          retryable: false,
+          message:
+            'Channel creation outcome is unknown. Inspect the connected account before another creation request.',
+        });
+      if (queryCode)
+        throw new BadRequestException({
+          code: queryCode,
+          method,
+          retryable: false,
+          message: 'WhatsApp query did not complete successfully; verify before retrying.',
+        });
       const methodMetadata = BAILEYS_METHOD_METADATA[method] as unknown as { parameters?: { name: string }[] };
       const hasJidParameter = ['jid', 'to', 'toJid', 'participants'].some((name) =>
         methodMetadata.parameters?.some((parameter) => parameter.name === name),
@@ -6432,8 +7210,9 @@ export class BaileysStartupService extends ChannelStartupService {
         code: isConnectionFailure ? 'baileys_connection_unavailable' : 'baileys_operation_failed',
         method,
         message,
+        ...(method === 'newsletterCreate' ? { retryable: false } : {}),
         remediation: isConnectionFailure
-          ? 'Reconnect the WhatsApp instance and retry this read operation after the connection is open.'
+          ? 'Reconnect the WhatsApp instance and verify the operation outcome before retrying.'
           : hasJidParameter
             ? 'Verify that the JID belongs to the selected resource and that the connected account has permission.'
             : 'Verify that the connected WhatsApp account supports and has permission for this operation.',
@@ -6441,55 +7220,87 @@ export class BaileysStartupService extends ChannelStartupService {
     }
   }
 
-  // Business controller compatibility methods.
-  public async fetchCatalog(instanceName: string, data: getCollectionsDto) {
-    const jid = data.number ? createJid(data.number) : this.client?.user?.id;
-    const limit = data.limit || 10;
-    const cursor = null;
+  // Business controller compatibility methods. Native 7.2.1 catalog reads
+  // use MEX and an opaque cursor; never decode or rewrite the server cursor.
+  private async resolveCatalogOwner(number?: string) {
+    const connected = this.client?.user?.id ? createJid(this.client.user.id) : undefined;
+    if (!connected) throw new BadRequestException('WhatsApp account is not connected');
 
-    const onWhatsapp = (await this.whatsappNumber({ numbers: [jid] }))?.shift();
-
-    if (!onWhatsapp.exists) {
-      throw new BadRequestException(onWhatsapp);
+    if (number && !/^\d+(?::\d+)?@(s\.whatsapp\.net|lid)$/.test(number) && !/^\+?[\d\s()-]+$/.test(number))
+      throw new BadRequestException('Catalog owner must be a user PN or LID');
+    const supplied = number ? createJid(number) : connected;
+    const validOwner = (jid: string) => /^\d+@(s\.whatsapp\.net|lid)$/.test(jid);
+    if (!validOwner(supplied)) throw new BadRequestException('Catalog owner must be a user PN or LID');
+    const ownLid = this.client.authState.creds.me?.lid;
+    if (!number || supplied === connected || (ownLid && supplied === createJid(ownLid))) {
+      // Omitting the native owner lets Baileys choose the connected account LID.
+      return { wuid: supplied, queryJid: undefined, name: this.client.user?.name };
     }
 
-    try {
-      const info = (await this.whatsappNumber({ numbers: [jid] }))?.shift();
-      const business = await this.fetchBusinessProfile(info?.jid);
+    const info = (await this.whatsappNumber({ numbers: [supplied] }))?.[0];
+    if (!info?.exists || !info.jid) throw new BadRequestException('Catalog owner was not found');
+    const wuid = createJid(info.jid);
+    const lid = info.lid ? createJid(info.lid) : undefined;
+    const queryJid = lid && /^\d+@lid$/.test(lid) ? lid : wuid;
+    if (!validOwner(wuid) || !validOwner(queryJid)) throw new BadRequestException('Invalid catalog owner identity');
+    return { wuid, queryJid, name: info.name };
+  }
 
-      let catalog = await this.getCatalog({ jid: info?.jid, limit, cursor });
-      let nextPageCursor = catalog.nextPageCursor;
-      let nextPageCursorJson = nextPageCursor ? JSON.parse(atob(nextPageCursor)) : null;
-      let pagination = nextPageCursorJson?.pagination_cursor
-        ? JSON.parse(atob(nextPageCursorJson.pagination_cursor))
-        : null;
-      let fetcherHasMore = pagination?.fetcher_has_more === true ? true : false;
+  private runCatalogRead<T>(operation: (assertActive: () => void) => Promise<T>): Promise<T> {
+    const socket = this.client;
+    return boundedRead(
+      (signal) => {
+        const assertActive = () => {
+          signal.throwIfAborted();
+          if (this.client !== socket) throw new BadRequestException('WhatsApp connection changed during catalog read');
+        };
+        assertActive();
+        return operation(assertActive);
+      },
+      60_000,
+      'Business catalog read deadline exceeded',
+    );
+  }
 
-      let productsCatalog = catalog.products || [];
-      let countLoops = 0;
-      while (fetcherHasMore && countLoops < 4) {
-        catalog = await this.getCatalog({ jid: info?.jid, limit, cursor: nextPageCursor });
-        nextPageCursor = catalog.nextPageCursor;
-        nextPageCursorJson = nextPageCursor ? JSON.parse(atob(nextPageCursor)) : null;
-        pagination = nextPageCursorJson?.pagination_cursor
-          ? JSON.parse(atob(nextPageCursorJson.pagination_cursor))
-          : null;
-        fetcherHasMore = pagination?.fetcher_has_more === true ? true : false;
-        productsCatalog = [...productsCatalog, ...catalog.products];
-        countLoops++;
+  public async fetchCatalog(instanceName: string, data: getCatalogDto) {
+    return this.runCatalogRead(async (assertActive) => {
+      const limit = data.limit ?? 10;
+      if (!Number.isSafeInteger(limit) || limit < 1)
+        throw new BadRequestException('Catalog limit must be a positive integer');
+      const owner = await this.resolveCatalogOwner(data.number);
+      assertActive();
+      const business = await this.fetchBusinessProfile(owner.wuid, false, assertActive);
+      assertActive();
+      const products: Product[] = [];
+      const seen = new Set<string>();
+      let cursor = data.cursor || undefined;
+
+      // Preserve the historical maximum of five pages per compatibility request.
+      // The returned cursor allows callers to continue a larger catalog.
+      for (let page = 0; page < 5; page++) {
+        if (cursor) {
+          if (seen.has(cursor)) throw new BadRequestException('Catalog pagination cursor repeated');
+          seen.add(cursor);
+        }
+        assertActive();
+        const result = await this.getCatalog({ jid: owner.queryJid, limit, cursor });
+        assertActive();
+        products.push(...result.products);
+        cursor = result.nextPageCursor;
+        if (!cursor) break;
       }
+      if (cursor && seen.has(cursor)) throw new BadRequestException('Catalog pagination cursor repeated');
 
       return {
-        wuid: info?.jid || jid,
-        numberExists: info?.exists,
+        wuid: owner.wuid,
+        numberExists: true,
         isBusiness: business.isBusiness,
-        catalogLength: productsCatalog.length,
-        catalog: productsCatalog,
+        catalogLength: products.length,
+        catalog: products,
+        catalogComplete: !cursor,
+        nextPageCursor: cursor,
       };
-    } catch (error) {
-      console.log(error);
-      return { wuid: jid, name: null, isBusiness: false };
-    }
+    });
   }
 
   public async getCatalog({
@@ -6497,63 +7308,46 @@ export class BaileysStartupService extends ChannelStartupService {
     limit,
     cursor,
   }: GetCatalogOptions): Promise<{ products: Product[]; nextPageCursor: string | undefined }> {
-    try {
-      jid = jid ? createJid(jid) : this.instance.wuid;
-
-      const catalog = await this.client.getCatalog({ jid, limit: limit, cursor: cursor });
-
-      if (!catalog) {
-        return { products: undefined, nextPageCursor: undefined };
-      }
-
-      return catalog;
-    } catch (error) {
-      throw new InternalServerErrorException('Error getCatalog', error.toString());
+    const catalog = await this.client.getCatalog({ jid: jid ? createJid(jid) : undefined, limit, cursor });
+    if (
+      !Array.isArray(catalog?.products) ||
+      (catalog.nextPageCursor != null && typeof catalog.nextPageCursor !== 'string')
+    ) {
+      throw new InternalServerErrorException('Invalid WhatsApp catalog response');
     }
+    return { products: catalog.products, nextPageCursor: catalog.nextPageCursor || undefined };
   }
 
   public async fetchCollections(instanceName: string, data: getCollectionsDto) {
-    const jid = data.number ? createJid(data.number) : this.client?.user?.id;
-    // WhatsApp caps collection queries at 20 items in this compatibility route.
-    const limit = data.limit <= 20 ? data.limit : 20;
-
-    const onWhatsapp = (await this.whatsappNumber({ numbers: [jid] }))?.shift();
-
-    if (!onWhatsapp.exists) {
-      throw new BadRequestException(onWhatsapp);
-    }
-
-    try {
-      const info = (await this.whatsappNumber({ numbers: [jid] }))?.shift();
-      const business = await this.fetchBusinessProfile(info?.jid);
-      const collections = await this.getCollections(info?.jid, limit);
+    return this.runCatalogRead(async (assertActive) => {
+      const requested = data.limit ?? 20;
+      if (!Number.isSafeInteger(requested) || requested < 1) {
+        throw new BadRequestException('Collection limit must be a positive integer');
+      }
+      // Preserve the existing compatibility cap.
+      const limit = Math.min(requested, 20);
+      const owner = await this.resolveCatalogOwner(data.number);
+      assertActive();
+      const business = await this.fetchBusinessProfile(owner.wuid, false, assertActive);
+      assertActive();
+      const collections = await this.getCollections(owner.queryJid, limit);
+      assertActive();
 
       return {
-        wuid: info?.jid || jid,
-        name: info?.name,
-        numberExists: info?.exists,
+        wuid: owner.wuid,
+        name: owner.name,
+        numberExists: true,
         isBusiness: business.isBusiness,
-        collectionsLength: collections?.length,
-        collections: collections,
+        collectionsLength: collections.length,
+        collections,
       };
-    } catch {
-      return { wuid: jid, name: null, isBusiness: false };
-    }
+    });
   }
 
-  public async getCollections(jid?: string | undefined, limit?: number): Promise<CatalogCollection[]> {
-    try {
-      jid = jid ? createJid(jid) : this.instance.wuid;
-
-      const result = await this.client.getCollections(jid, limit);
-
-      if (!result) {
-        return [{ id: undefined, name: undefined, products: [], status: undefined }];
-      }
-
-      return result.collections;
-    } catch (error) {
-      throw new InternalServerErrorException('Error getCatalog', error.toString());
-    }
+  public async getCollections(jid?: string, limit?: number): Promise<CatalogCollection[]> {
+    const result = await this.client.getCollections(jid ? createJid(jid) : undefined, limit);
+    if (!Array.isArray(result?.collections))
+      throw new InternalServerErrorException('Invalid WhatsApp collections response');
+    return result.collections;
   }
 }

@@ -8,6 +8,11 @@ import {
   resolveDeleteMessageOwnership,
 } from '../src/api/services/message-key.service';
 import { coerceFormValue } from '../src/utils/coerceFormBody';
+import { validateMessageKeyRemoteJid } from '../src/utils/whatsappIdentity';
+
+assert.equal(validateMessageKeyRemoteJid('120363000000000000@g.us').valid, true);
+assert.equal(validateMessageKeyRemoteJid('123456-123456@g.us').valid, true);
+assert.equal(validateMessageKeyRemoteJid('123abc@g.us').valid, false);
 
 const groupLidKey = {
   id: '3EB0A_MESSAGE',

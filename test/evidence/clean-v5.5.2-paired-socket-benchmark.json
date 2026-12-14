@@ -1,0 +1,269 @@
+{
+  "deployment": "82cbjx7eqkk1v7zw2oh1grhv",
+  "baseline": {
+    "version": "7.0.0-rc14",
+    "revision": "ddc6e9c65d429bf53adffff6866916cabc06925d",
+    "lockSha256": "7e8f6c2d96641d5898a674d21c1655260fb065a380461b038954f5efe4562e2d",
+    "node": "v24.24.0",
+    "arch": "x64",
+    "cpu": "13th Gen Intel(R) Core(TM) i5-13500",
+    "warmup": 10,
+    "cycles": 50,
+    "queries": 10,
+    "medianMs": {
+      "constructMs": 5.111817500000029,
+      "queryMs": 0.4375129999999956,
+      "closeMs": 0.12930900000000634
+    },
+    "initial": {
+      "rss": 121630720,
+      "heapUsed": 16557168,
+      "external": 15207377,
+      "arrayBuffers": 4363054
+    },
+    "final": {
+      "rss": 122777600,
+      "heapUsed": 16694872,
+      "external": 10919827,
+      "arrayBuffers": 147419
+    },
+    "memoryCurve": [
+      {
+        "cycle": 1,
+        "rss": 122122240,
+        "heapUsed": 16573968,
+        "external": 12106342,
+        "arrayBuffers": 1251677
+      },
+      {
+        "cycle": 5,
+        "rss": 122286080,
+        "heapUsed": 16580704,
+        "external": 10919955,
+        "arrayBuffers": 147419
+      },
+      {
+        "cycle": 10,
+        "rss": 122449920,
+        "heapUsed": 16578768,
+        "external": 12106470,
+        "arrayBuffers": 1234525
+      },
+      {
+        "cycle": 15,
+        "rss": 122449920,
+        "heapUsed": 16587376,
+        "external": 12106470,
+        "arrayBuffers": 1236829
+      },
+      {
+        "cycle": 20,
+        "rss": 122613760,
+        "heapUsed": 16599248,
+        "external": 12106470,
+        "arrayBuffers": 1258589
+      },
+      {
+        "cycle": 25,
+        "rss": 122613760,
+        "heapUsed": 16628360,
+        "external": 12106470,
+        "arrayBuffers": 1281245
+      },
+      {
+        "cycle": 30,
+        "rss": 122613760,
+        "heapUsed": 16635424,
+        "external": 12106470,
+        "arrayBuffers": 1264605
+      },
+      {
+        "cycle": 35,
+        "rss": 122613760,
+        "heapUsed": 16647512,
+        "external": 12106470,
+        "arrayBuffers": 1291997
+      },
+      {
+        "cycle": 40,
+        "rss": 122613760,
+        "heapUsed": 16664776,
+        "external": 12106470,
+        "arrayBuffers": 1240157
+      },
+      {
+        "cycle": 45,
+        "rss": 122777600,
+        "heapUsed": 16677016,
+        "external": 12106470,
+        "arrayBuffers": 1278045
+      },
+      {
+        "cycle": 50,
+        "rss": 122777600,
+        "heapUsed": 16694712,
+        "external": 12106470,
+        "arrayBuffers": 1277021
+      }
+    ],
+    "listenersBeforeClose": 14,
+    "listenersAfterClose": 11,
+    "listenerNamesAfterClose": {
+      "CB:failure": 1,
+      "CB:ib,,downgrade_webclient": 1,
+      "CB:ib,,edge_routing": 1,
+      "CB:ib,,offline": 1,
+      "CB:ib,,offline_preview": 1,
+      "CB:iq,,pair-success": 1,
+      "CB:iq,type:set,pair-device": 1,
+      "CB:stream:error": 1,
+      "CB:success": 1,
+      "CB:xmlstreamend": 1,
+      "error": 1
+    },
+    "exclusions": [
+      "real network/handshake",
+      "message encryption or delivery throughput",
+      "native reconnect reuse (separately tested on candidate)",
+      "peak memory",
+      "production account"
+    ]
+  },
+  "candidate": {
+    "version": "7.2.0",
+    "revision": "84ef51bbcae550a0b70060dc7aa68dfc61438235",
+    "lockSha256": "f99b0fc7f899876422aaad8d2894a1029d06f43a134ef8f92a9a92134b8dc277",
+    "node": "v24.24.0",
+    "arch": "x64",
+    "cpu": "13th Gen Intel(R) Core(TM) i5-13500",
+    "warmup": 10,
+    "cycles": 50,
+    "queries": 10,
+    "medianMs": {
+      "constructMs": 0.5331790000000183,
+      "queryMs": 0.3259699999999839,
+      "closeMs": 0.0838774999999714
+    },
+    "initial": {
+      "rss": 112361472,
+      "heapUsed": 17890936,
+      "external": 13026473,
+      "arrayBuffers": 212638
+    },
+    "final": {
+      "rss": 112689152,
+      "heapUsed": 17989592,
+      "external": 13091669,
+      "arrayBuffers": 278174
+    },
+    "memoryCurve": [
+      {
+        "cycle": 1,
+        "rss": 112361472,
+        "heapUsed": 17904688,
+        "external": 13026171,
+        "arrayBuffers": 212638
+      },
+      {
+        "cycle": 5,
+        "rss": 112525312,
+        "heapUsed": 17915544,
+        "external": 13026285,
+        "arrayBuffers": 212638
+      },
+      {
+        "cycle": 10,
+        "rss": 112525312,
+        "heapUsed": 17906216,
+        "external": 13026323,
+        "arrayBuffers": 212638
+      },
+      {
+        "cycle": 15,
+        "rss": 112525312,
+        "heapUsed": 17923880,
+        "external": 13026323,
+        "arrayBuffers": 212638
+      },
+      {
+        "cycle": 20,
+        "rss": 112689152,
+        "heapUsed": 17928192,
+        "external": 13091859,
+        "arrayBuffers": 278174
+      },
+      {
+        "cycle": 25,
+        "rss": 112689152,
+        "heapUsed": 17936704,
+        "external": 13091859,
+        "arrayBuffers": 278174
+      },
+      {
+        "cycle": 30,
+        "rss": 112689152,
+        "heapUsed": 17941440,
+        "external": 13091859,
+        "arrayBuffers": 278174
+      },
+      {
+        "cycle": 35,
+        "rss": 112689152,
+        "heapUsed": 17961472,
+        "external": 13091859,
+        "arrayBuffers": 278174
+      },
+      {
+        "cycle": 40,
+        "rss": 112689152,
+        "heapUsed": 17962768,
+        "external": 13091859,
+        "arrayBuffers": 278174
+      },
+      {
+        "cycle": 45,
+        "rss": 112689152,
+        "heapUsed": 17986808,
+        "external": 13091859,
+        "arrayBuffers": 278174
+      },
+      {
+        "cycle": 50,
+        "rss": 112689152,
+        "heapUsed": 17989336,
+        "external": 13091859,
+        "arrayBuffers": 278174
+      }
+    ],
+    "listenersBeforeClose": 15,
+    "listenersAfterClose": 12,
+    "listenerNamesAfterClose": {
+      "CB:failure": 1,
+      "CB:ib,,downgrade_webclient": 1,
+      "CB:ib,,edge_routing": 1,
+      "CB:ib,,offline": 1,
+      "CB:ib,,offline_preview": 1,
+      "CB:iq,,pair-success": 1,
+      "CB:iq,type:set,pair-device": 1,
+      "CB:notification,type:companion_reg_refresh": 1,
+      "CB:stream:error": 1,
+      "CB:success": 1,
+      "CB:xmlstreamend": 1,
+      "error": 1
+    },
+    "exclusions": [
+      "real network/handshake",
+      "message encryption or delivery throughput",
+      "native reconnect reuse (separately tested on candidate)",
+      "peak memory",
+      "production account"
+    ]
+  },
+  "baselineExit": 0,
+  "candidateExit": 0,
+  "limitations": [
+    "No real WebSocket handshake or WhatsApp messages",
+    "After terminal close, callback listeners remain on both retired socket objects; no drift across cycles, not a proof of garbage collection",
+    "Timing sampled on the same host, not production throughput"
+  ]
+}

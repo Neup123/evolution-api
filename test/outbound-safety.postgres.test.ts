@@ -36,8 +36,19 @@ async function main() {
       retryAfterSeconds: 86400,
     });
 
+    // Force a future, fractional timestamp to reproduce DB rounding or clock skew.
+    // An explicitly disabled recipient interval must not mask duplicate detection.
+    assert.equal(first.allowed, true);
+    if (!first.allowed) throw new Error('First send unexpectedly refused');
+    const future = new Date(Math.floor(Date.now() / 1000) * 1000 + 5000 + 123);
+    const precise = await prisma.outboundMessageAudit.update({
+      where: { id: first.auditId },
+      data: { sentAt: future },
+    });
+    assert.equal(precise.sentAt?.getTime(), future.getTime());
     const duplicate = await service.begin(instance.id, '15551234567@s.whatsapp.net', message, policy);
     assert.deepEqual(duplicate, { allowed: false, code: 'duplicate_message', retryAfterSeconds: 60 });
+    await prisma.outboundMessageAudit.update({ where: { id: first.auditId }, data: { sentAt: new Date() } });
 
     const fuzzyFirst = await service.begin(
       instance.id,

@@ -1,0 +1,396 @@
+{
+  "commit": "aac19b6395f5bee44d94c505bf38ad549b807c7a",
+  "environment": "isolated Coolify MySQL 8.4 / PostgreSQL 17 / Redis 7 / Node24",
+  "result": {
+    "sha": "aac19b6395f5bee44d94c505bf38ad549b807c7a",
+    "results": [
+      {
+        "label": "mysql-generate",
+        "exit": 0,
+        "signal": null,
+        "ms": 1273
+      },
+      {
+        "label": "mysql-typecheck",
+        "exit": 0,
+        "signal": null,
+        "ms": 5143
+      },
+      {
+        "label": "mysql-migration",
+        "exit": 0,
+        "signal": null,
+        "ms": 6695
+      },
+      {
+        "label": "mysql-fixture-original-key",
+        "exit": 0,
+        "signal": null,
+        "ms": 547
+      },
+      {
+        "label": "mysql-fixture-archive",
+        "exit": 0,
+        "signal": null,
+        "ms": 686
+      },
+      {
+        "label": "mysql-fixture-queue",
+        "exit": 0,
+        "signal": null,
+        "ms": 475
+      },
+      {
+        "label": "mysql-fixture-safety",
+        "exit": 1,
+        "signal": null,
+        "ms": 519
+      },
+      {
+        "label": "postgresql-generate",
+        "exit": 0,
+        "signal": null,
+        "ms": 1282
+      },
+      {
+        "label": "postgresql-typecheck",
+        "exit": 0,
+        "signal": null,
+        "ms": 4040
+      },
+      {
+        "label": "postgresql-migration",
+        "exit": 0,
+        "signal": null,
+        "ms": 1584
+      },
+      {
+        "label": "postgresql-fixture-original-key",
+        "exit": 0,
+        "signal": null,
+        "ms": 446
+      },
+      {
+        "label": "postgresql-fixture-archive",
+        "exit": 0,
+        "signal": null,
+        "ms": 620
+      },
+      {
+        "label": "postgresql-fixture-queue",
+        "exit": 0,
+        "signal": null,
+        "ms": 382
+      },
+      {
+        "label": "postgresql-fixture-safety",
+        "exit": 0,
+        "signal": null,
+        "ms": 425
+      },
+      {
+        "label": "postgresql-build",
+        "exit": 0,
+        "signal": null,
+        "ms": 8278
+      },
+      {
+        "label": "fixture-local-read",
+        "exit": 0,
+        "signal": null,
+        "ms": 415
+      },
+      {
+        "label": "fixture-log-redaction",
+        "exit": 0,
+        "signal": null,
+        "ms": 441
+      },
+      {
+        "label": "fixture-message-archive",
+        "exit": 0,
+        "signal": null,
+        "ms": 322
+      },
+      {
+        "label": "fixture-outbound-safety",
+        "exit": 0,
+        "signal": null,
+        "ms": 354
+      },
+      {
+        "label": "fixture-outbound-queue",
+        "exit": 0,
+        "signal": null,
+        "ms": 357
+      },
+      {
+        "label": "fixture-delete-message",
+        "exit": 0,
+        "signal": null,
+        "ms": 329
+      },
+      {
+        "label": "fixture-settings-templates",
+        "exit": 0,
+        "signal": null,
+        "ms": 311
+      },
+      {
+        "label": "fixture-review-surfaces",
+        "exit": 0,
+        "signal": null,
+        "ms": 346
+      },
+      {
+        "label": "fixture-mistakes-generator",
+        "exit": 0,
+        "signal": null,
+        "ms": 337
+      },
+      {
+        "label": "fixture-pure-features",
+        "exit": 0,
+        "signal": null,
+        "ms": 1002
+      },
+      {
+        "label": "fixture-native",
+        "exit": 0,
+        "signal": null,
+        "ms": 4380
+      },
+      {
+        "label": "fixture-critical-dependencies",
+        "exit": 0,
+        "signal": null,
+        "ms": 251
+      },
+      {
+        "label": "fixture-watch",
+        "exit": 0,
+        "signal": null,
+        "ms": 103
+      },
+      {
+        "label": "fixture-redis-auth",
+        "exit": 0,
+        "signal": null,
+        "ms": 1803
+      },
+      {
+        "label": "audit:archive-docs",
+        "exit": 0,
+        "signal": null,
+        "ms": 261
+      },
+      {
+        "label": "audit:runtime-openapi",
+        "exit": 0,
+        "signal": null,
+        "ms": 922
+      },
+      {
+        "label": "audit:chat-docs",
+        "exit": 0,
+        "signal": null,
+        "ms": 131
+      },
+      {
+        "label": "audit:baileys-docs",
+        "exit": 0,
+        "signal": null,
+        "ms": 290
+      },
+      {
+        "label": "audit:webhook-docs",
+        "exit": 0,
+        "signal": null,
+        "ms": 231
+      },
+      {
+        "label": "lint",
+        "exit": 1,
+        "signal": null,
+        "ms": 7819
+      },
+      {
+        "label": "fixture-native-security",
+        "exit": 0,
+        "signal": null,
+        "ms": 618
+      },
+      {
+        "label": "fixture-thumbnail-argv",
+        "exit": 0,
+        "signal": null,
+        "ms": 227
+      }
+    ],
+    "mysqlOnly": false,
+    "excluded": [
+      "live WhatsApp account",
+      "live-read API audit",
+      "production image"
+    ],
+    "releaseApproved": false
+  },
+  "logs": [
+    "Cloning into '/tmp/evo'...",
+    "HEAD is now at aac19b63 docs(voip): record lifecycle contract and exact fixture evidence",
+    "",
+    "> evolution-api@5.5.2 postinstall",
+    "> node scripts/patch-libsignal-logging.mjs && node scripts/patch-baileys-stable-pairing.mjs",
+    "",
+    "libsignal session logger patch skipped: dependency file is not installed",
+    "Stable Baileys native status and pairing guards verified",
+    "",
+    "> evolution-api@5.5.2 prepare",
+    "> husky",
+    "",
+    "HUSKY=0 skip install",
+    "added 1114 packages in 21s",
+    "npm warn install-scripts 10 packages have install scripts not yet covered by allowScripts:",
+    "npm warn install-scripts   @ffmpeg-installer/linux-x64@4.1.0 (postinstall: chmod u+x ffmpeg)",
+    "npm warn install-scripts   @prisma/client@6.19.0 (postinstall: node scripts/postinstall.js)",
+    "npm warn install-scripts   @prisma/engines@6.19.0 (postinstall: node scripts/postinstall.js)",
+    "npm warn install-scripts   @scarf/scarf@1.4.0 (postinstall: node ./report.js)",
+    "npm warn install-scripts   baileys@7.2.0 (preinstall: node ./engine-requirements.js)",
+    "npm warn install-scripts   esbuild@0.27.0 (postinstall: node install.js)",
+    "npm warn install-scripts   prisma@6.19.0 (preinstall: node scripts/preinstall-entry.js)",
+    "npm warn install-scripts   protobufjs@7.6.6 (postinstall: node scripts/postinstall)",
+    "npm warn install-scripts   sharp@0.34.5 (install: node install/check.js || npm run build)",
+    "npm warn install-scripts   esbuild@0.25.12 (postinstall: node install.js)",
+    "npm warn install-scripts",
+    "npm warn install-scripts Run `npm install-scripts ls` to review, or `npm install-scripts approve <pkg>` to allow.",
+    "npm notice",
+    "npm notice New major version of npm available! 11.21.3 -> 12.2.3",
+    "npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3",
+    "npm notice To update run: npm install -g npm@12.2.3",
+    "npm notice",
+    "TEST_SOURCE {\"sha\":\"aac19b6395f5bee44d94c505bf38ad549b807c7a\",\"source\":\"git\",\"node\":\"v24.24.0\",\"baileys\":\"7.2.0\"}",
+    "STEP {\"label\":\"mysql-generate\",\"exit\":0,\"signal\":null,\"ms\":1273}",
+    "STEP {\"label\":\"mysql-typecheck\",\"exit\":0,\"signal\":null,\"ms\":5143}",
+    "STEP {\"label\":\"mysql-migration\",\"exit\":0,\"signal\":null,\"ms\":6695}",
+    "PASS {\"label\":\"mysql-migration\",\"output\":\"ation.sql\\n  └─ 20260916010000_message_archive_integrity/\\n    └─ migration.sql\\n  └─ 20260916020000_fuzzy_duplicate_similarity/\\n    └─ migration.sql\\n  └─ 20260920010000_settings_template_hierarchy/\\n    └─ migration.sql\\n  └─ 20260922010000_mistakes_generator/\\n    └─ migration.sql\\n  └─ 20260923010000_outbound_message_queue/\\n    └─ migration.sql\\n  └─ 20261211010000_direct_receipt_played_at/\\n    └─ migration.sql\\n  └─ 20261211020000_archive_provider_parity/\\n    └─ migration.sql\\n  └─ 20261211030000_group_history_import_ledger/\\n    └─ migration.sql\\n      \\nAll migrations have been successfully applied.\\n┌─────────────────────────────────────────────────────────┐\\n│  Update available 6.19.0 -> 8.0.0-rc.43                 │\\n│                                                         │\\n│  This is a major update - please follow the guide at    │\\n│  https://pris.ly/d/major-version-upgrade                │\\n│                                                         │\\n│  Run the following to update                            │\\n│    npm i --save-dev prisma@latest                       │\\n│    npm i @prisma/client@latest                          │\\n└─────────────────────────────────────────────────────────┘\\n\"}",
+    "STEP {\"label\":\"mysql-fixture-original-key\",\"exit\":0,\"signal\":null,\"ms\":547}",
+    "PASS {\"label\":\"mysql-fixture-original-key\",\"output\":\"provider-parity: original JSON key type/case, tenant isolation, labels, chat uniqueness and durable history claim passed\\n\"}",
+    "STEP {\"label\":\"mysql-fixture-archive\",\"exit\":0,\"signal\":null,\"ms\":686}",
+    "PASS {\"label\":\"mysql-fixture-archive\",\"output\":\"\\n> evolution-api@5.5.2 test:archive\\n> tsx ./test/archive.test.ts\\n\\nArchive capture, encryption, policy, purge, tamper detection, and integrity tests passed.\\n\"}",
+    "STEP {\"label\":\"mysql-fixture-queue\",\"exit\":0,\"signal\":null,\"ms\":475}",
+    "PASS {\"label\":\"mysql-fixture-queue\",\"output\":\"\\n> evolution-api@5.5.2 test:outbound-queue:postgres\\n> tsx ./test/outbound-message-queue.postgres.test.ts\\n\\noutbound-message-queue-postgres-tests-pass\\n\"}",
+    "STEP {\"label\":\"mysql-fixture-safety\",\"exit\":1,\"signal\":null,\"ms\":519}",
+    "FAIL {\"label\":\"mysql-fixture-safety\",\"output\":\"\\n> evolution-api@5.5.2 test:outbound-safety:postgres\\n> tsx ./test/outbound-safety.postgres.test.ts\\n\\nnode:internal/process/promises:394\\n    triggerUncaughtException(err, true /* fromPromise */);\\n    ^\\n\\nAssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:\\n+ actual - expected\\n\\n  {\\n    allowed: false,\\n+   code: 'minimum_interval',\\n+   retryAfterSeconds: 1\\n-   code: 'duplicate_message',\\n-   retryAfterSeconds: 60\\n  }\\n\\n    at main (/tmp/evo/test/outbound-safety.postgres.test.ts:40:12) {\\n  generatedMessage: true,\\n  code: 'ERR_ASSERTION',\\n  actual: { allowed: false, code: 'minimum_interval', retryAfterSeconds: 1 },\\n  expected: { allowed: false, code: 'duplicate_message', retryAfterSeconds: 60 },\\n  operator: 'deepStrictEqual',\\n  diff: 'simple'\\n}\\n\\nNode.js v24.24.0\\n\"}",
+    "STEP {\"label\":\"postgresql-generate\",\"exit\":0,\"signal\":null,\"ms\":1282}",
+    "STEP {\"label\":\"postgresql-typecheck\",\"exit\":0,\"signal\":null,\"ms\":4040}",
+    "STEP {\"label\":\"postgresql-migration\",\"exit\":0,\"signal\":null,\"ms\":1584}",
+    "PASS {\"label\":\"postgresql-migration\",\"output\":\"ql\\n  └─ 20250613143000_add_lid_column_to_is_onwhatsapp/\\n    └─ migration.sql\\n  └─ 20250918182355_add_kafka_integration/\\n    └─ migration.sql\\n  └─ 20251122003044_add_chat_instance_remotejid_unique/\\n    └─ migration.sql\\n  └─ 20260906030000_add_webhook_endpoints/\\n    └─ migration.sql\\n  └─ 20260907010000_add_webhook_endpoint_name/\\n    └─ migration.sql\\n  └─ 20260909010000_add_local_read_through/\\n    └─ migration.sql\\n  └─ 20260909020000_add_whatsapp_archive/\\n    └─ migration.sql\\n  └─ 20260910010000_instance_local_read_ttl/\\n    └─ migration.sql\\n  └─ 20260914010000_outbound_automation_safety/\\n    └─ migration.sql\\n  └─ 20260914020000_recipient_engagement/\\n    └─ migration.sql\\n  └─ 20260916010000_message_archive_integrity/\\n    └─ migration.sql\\n  └─ 20260916020000_fuzzy_duplicate_similarity/\\n    └─ migration.sql\\n  └─ 20260920010000_settings_template_hierarchy/\\n    └─ migration.sql\\n  └─ 20260922010000_mistakes_generator/\\n    └─ migration.sql\\n  └─ 20260923010000_outbound_message_queue/\\n    └─ migration.sql\\n  └─ 20261211010000_direct_receipt_played_at/\\n    └─ migration.sql\\n  └─ 20261211030000_group_history_import_ledger/\\n    └─ migration.sql\\n      \\nAll migrations have been successfully applied.\\n\"}",
+    "STEP {\"label\":\"postgresql-fixture-original-key\",\"exit\":0,\"signal\":null,\"ms\":446}",
+    "PASS {\"label\":\"postgresql-fixture-original-key\",\"output\":\"provider-parity: original JSON key type/case, tenant isolation, labels, chat uniqueness and durable history claim passed\\n\"}",
+    "STEP {\"label\":\"postgresql-fixture-archive\",\"exit\":0,\"signal\":null,\"ms\":620}",
+    "PASS {\"label\":\"postgresql-fixture-archive\",\"output\":\"\\n> evolution-api@5.5.2 test:archive\\n> tsx ./test/archive.test.ts\\n\\nArchive capture, encryption, policy, purge, tamper detection, and integrity tests passed.\\n\"}",
+    "STEP {\"label\":\"postgresql-fixture-queue\",\"exit\":0,\"signal\":null,\"ms\":382}",
+    "PASS {\"label\":\"postgresql-fixture-queue\",\"output\":\"\\n> evolution-api@5.5.2 test:outbound-queue:postgres\\n> tsx ./test/outbound-message-queue.postgres.test.ts\\n\\noutbound-message-queue-postgres-tests-pass\\n\"}",
+    "STEP {\"label\":\"postgresql-fixture-safety\",\"exit\":0,\"signal\":null,\"ms\":425}",
+    "PASS {\"label\":\"postgresql-fixture-safety\",\"output\":\"\\n> evolution-api@5.5.2 test:outbound-safety:postgres\\n> tsx ./test/outbound-safety.postgres.test.ts\\n\\noutbound-safety-postgres-tests-pass\\n\"}",
+    "STEP {\"label\":\"postgresql-build\",\"exit\":0,\"signal\":null,\"ms\":8278}",
+    "PASS {\"label\":\"postgresql-build\",\"output\":\"ations/chatbot/flowise/controllers/flowise.controller.mjs.map           1.89 MB\\nESM dist/api/integrations/chatbot/evoai/controllers/evoai.controller.mjs.map               1.89 MB\\nESM dist/api/integrations/chatbot/typebot/controllers/typebot.controller.mjs.map           1.89 MB\\nESM dist/api/integrations/chatbot/openai/routes/openai.router.mjs.map                      2.69 MB\\nESM dist/api/integrations/chatbot/dify/routes/dify.router.mjs.map                          2.69 MB\\nESM dist/api/integrations/chatbot/flowise/routes/flowise.router.mjs.map                    2.69 MB\\nESM dist/api/integrations/chatbot/evoai/routes/evoai.router.mjs.map                        2.69 MB\\nESM dist/api/integrations/storage/s3/routes/s3.router.mjs.map                              2.69 MB\\nESM dist/api/integrations/chatbot/typebot/routes/typebot.router.mjs.map                    2.69 MB\\nESM dist/api/integrations/chatbot/n8n/routes/n8n.router.mjs.map                            2.69 MB\\nESM dist/api/integrations/chatbot/chatwoot/routes/chatwoot.router.mjs.map                  2.69 MB\\nESM dist/api/integrations/chatbot/evolutionBot/routes/evolutionBot.router.mjs.map          2.69 MB\\nESM ⚡️ Build success in 5834ms\\n\"}",
+    "STEP {\"label\":\"fixture-local-read\",\"exit\":0,\"signal\":null,\"ms\":415}",
+    "PASS {\"label\":\"fixture-local-read\",\"output\":\"\\n> evolution-api@5.5.2 test:local-read\\n> tsx ./test/local-read.test.ts\\n\\nlocal read-through tests passed\\n\"}",
+    "STEP {\"label\":\"fixture-log-redaction\",\"exit\":0,\"signal\":null,\"ms\":441}",
+    "PASS {\"label\":\"fixture-log-redaction\",\"output\":\"\\n> evolution-api@5.5.2 test:log-redaction\\n> tsx ./test/log-redaction.test.ts\\n\\nlog redaction tests passed\\n\"}",
+    "STEP {\"label\":\"fixture-message-archive\",\"exit\":0,\"signal\":null,\"ms\":322}",
+    "PASS {\"label\":\"fixture-message-archive\",\"output\":\"\\n> evolution-api@5.5.2 test:message-archive\\n> tsx ./test/message-archive.test.ts\\n\\nmessage archive tests passed\\n\"}",
+    "STEP {\"label\":\"fixture-outbound-safety\",\"exit\":0,\"signal\":null,\"ms\":354}",
+    "PASS {\"label\":\"fixture-outbound-safety\",\"output\":\"\\n> evolution-api@5.5.2 test:outbound-safety\\n> tsx ./test/outbound-safety.test.ts\\n\\noutbound-safety-tests-pass\\n\"}",
+    "STEP {\"label\":\"fixture-outbound-queue\",\"exit\":0,\"signal\":null,\"ms\":357}",
+    "PASS {\"label\":\"fixture-outbound-queue\",\"output\":\"\\n> evolution-api@5.5.2 test:outbound-queue\\n> tsx ./test/outbound-message-queue.test.ts\\n\\noutbound-message-queue-tests-pass\\n\"}",
+    "STEP {\"label\":\"fixture-delete-message\",\"exit\":0,\"signal\":null,\"ms\":329}",
+    "PASS {\"label\":\"fixture-delete-message\",\"output\":\"\\n> evolution-api@5.5.2 test:delete-message\\n> tsx ./test/message-key.test.ts\\n\\nmessage deletion and guided form tests passed\\n\"}",
+    "STEP {\"label\":\"fixture-settings-templates\",\"exit\":0,\"signal\":null,\"ms\":311}",
+    "PASS {\"label\":\"fixture-settings-templates\",\"output\":\"\\n> evolution-api@5.5.2 test:settings-templates\\n> tsx ./test/settings-template-hierarchy.test.ts\\n\\nsettings template hierarchy tests passed\\n\"}",
+    "STEP {\"label\":\"fixture-review-surfaces\",\"exit\":0,\"signal\":null,\"ms\":346}",
+    "PASS {\"label\":\"fixture-review-surfaces\",\"output\":\"\\n> evolution-api@5.5.2 test:review-surfaces\\n> tsx ./test/review-surfaces.test.ts\\n\\nreview surface regression tests passed\\n\"}",
+    "STEP {\"label\":\"fixture-mistakes-generator\",\"exit\":0,\"signal\":null,\"ms\":337}",
+    "PASS {\"label\":\"fixture-mistakes-generator\",\"output\":\"\\n> evolution-api@5.5.2 test:mistakes-generator\\n> tsx ./test/mistakes-generator.test.ts\\n\\nmistakes generator tests passed\\n\"}",
+    "STEP {\"label\":\"fixture-pure-features\",\"exit\":0,\"signal\":null,\"ms\":1002}",
+    "PASS {\"label\":\"fixture-pure-features\",\"output\":\"t grace cases (0.539985ms)\\n✔ simultaneous initial construction shares one promise and failures release it (0.504236ms)\\n✔ channel mutation requires original confirmed same-instance key (0.700357ms)\\n✔ reject invalid combinations (0.199859ms)\\n✔ disabled adapter cannot attach (2.276631ms)\\n✔ explicit answer/reject, group and video refusal, one call, idempotent destroy (3.037516ms)\\n✔ remote hangup frees both media streams and permits the next call (2.480128ms)\\n✔ destroy during answer prevents late call and cleans it up (10.766046ms)\\n✔ byte limit and source errors terminate media without releasing the call (15.608282ms)\\n✔ cold start, offline fallback, persisted restart and server rollback (8.736464ms)\\n✔ concurrent calls serialize and use a single fresh fetch (4.407402ms)\\n✔ malformed cache and unsupported protocol are not accepted (2.714783ms)\\n✔ fetch timeout and retry budget are enforced even if fetch ignores abort (12.080477ms)\\n✔ write failure is observable and never prevents version resolution (1.702288ms)\\n✔ failed upstream fallback is not mistaken for a verified live fetch (1.479271ms)\\nℹ tests 61\\nℹ suites 0\\nℹ pass 61\\nℹ fail 0\\nℹ cancelled 0\\nℹ skipped 0\\nℹ todo 0\\nℹ duration_ms 917.537516\\n\"}",
+    "STEP {\"label\":\"fixture-native\",\"exit\":0,\"signal\":null,\"ms\":4380}",
+    "PASS {\"label\":\"fixture-native\",\"output\":\"ure and might change at any time\\n(Use `node --trace-warnings ...` to show where the warning was created)\\n(node:3982) DeprecationWarning: mock.module(): options.namedExports is deprecated. Use options.exports instead.\\n✔ installed native offline pagination 0 stanzas (609.842394ms)\\n✔ installed native offline pagination 100 stanzas (604.591354ms)\\n✔ installed native offline pagination 101 stanzas (805.57901ms)\\n✔ installed native offline pagination 250 stanzas (1012.306107ms)\\n✔ installed socket retries failed offline request and stops on close (805.876329ms)\\n✔ installed query rejects duplicate and timeout instead of ambiguous undefined (208.628485ms)\\n✔ installed manual socket lifecycle closes/reopens and terminal destroy rejects reuse (23.026855ms)\\n✔ stable patch only adds the missing guard and is idempotent (0.706572ms)\\n✔ missing native fixes or unexpected artifact fail closed (0.320446ms)\\nStable Baileys native status and pairing guards verified\\nStable Baileys native status and pairing guards verified\\n✔ installed 7.2.0 artifact is compatible and install guard is idempotent (8.922179ms)\\nℹ tests 10\\nℹ suites 0\\nℹ pass 10\\nℹ fail 0\\nℹ cancelled 0\\nℹ skipped 0\\nℹ todo 0\\nℹ duration_ms 4352.967772\\n\"}",
+    "STEP {\"label\":\"fixture-critical-dependencies\",\"exit\":0,\"signal\":null,\"ms\":251}",
+    "PASS {\"label\":\"fixture-critical-dependencies\",\"output\":\"✔ patched proxy trust preserves correct IPv4 CIDR and rejects unrelated addresses (2.03729ms)\\n✔ both scoped parser releases preserve ordinary XML and escaped entity round trips (77.903055ms)\\nℹ tests 2\\nℹ suites 0\\nℹ pass 2\\nℹ fail 0\\nℹ cancelled 0\\nℹ skipped 0\\nℹ todo 0\\nℹ duration_ms 224.215988\\n\"}",
+    "STEP {\"label\":\"fixture-watch\",\"exit\":0,\"signal\":null,\"ms\":103}",
+    "PASS {\"label\":\"fixture-watch\",\"output\":\"✔ stable selection excludes RCs even when GitHub marks them stable, old releases and drafts (1.805265ms)\\n✔ deduplication is exact, upstream-specific, and includes closed reviews (0.245832ms)\\n✔ registry metadata must match exact version, integrity and upstream repository (0.490092ms)\\n✔ review reports license and activation signals and never asserts a clean scan from absent evidence (0.541693ms)\\n✔ public dry-run API paginates without auth and fails closed on upstream errors (17.785777ms)\\n✔ dry-run handles simultaneous release candidates, no change, and closed duplicate (7.620126ms)\\n✔ dry-run rejects registry failure and incomplete issue or release scans (4.725872ms)\\nℹ tests 7\\nℹ suites 0\\nℹ pass 7\\nℹ fail 0\\nℹ cancelled 0\\nℹ skipped 0\\nℹ todo 0\\nℹ duration_ms 75.837591\\n\"}",
+    "STEP {\"label\":\"fixture-redis-auth\",\"exit\":0,\"signal\":null,\"ms\":1803}",
+    "PASS {\"label\":\"fixture-redis-auth\",\"output\":\"[Evolution API]  4040 - Sat Dec 12 2026 20:37:21   VERBOSE  [CacheService] [string] cacheservice created using cache engine: RedisCache\\n[Evolution API]  4040 - Sat Dec 12 2026 20:37:21   VERBOSE  [Redis] [string] redis connecting\\n[Evolution API]  4040 - Sat Dec 12 2026 20:37:21   VERBOSE  [Redis] [string] redis ready\\n[Evolution API]  4040 - Sat Dec 12 2026 20:37:21   WARN  [useMultiFileAuthStateRedisDb] [object] {\\n  action: 'redis.delete',\\n  instanceName: 'fixture-b-dbdf6c7c-3525-485c-bf5f-2ee087f7accc'\\n}\\nREDIS_AUTH_FIXTURE_PASS {\\\"legacyDoubleEncoding\\\":true,\\\"prekeys\\\":812,\\\"restart\\\":true,\\\"separateInstances\\\":true,\\\"retention\\\":true,\\\"corruptCredsRejected\\\":true,\\\"elapsed\\\":{\\\"prekeysWriteMs\\\":14.14,\\\"prekeysReadMs\\\":11.68}}\\n[Evolution API]  4040 - Sat Dec 12 2026 20:37:21   VERBOSE  [Redis] [string] redis connection ended\\n\"}",
+    "STEP {\"label\":\"audit:archive-docs\",\"exit\":0,\"signal\":null,\"ms\":261}",
+    "STEP {\"label\":\"audit:runtime-openapi\",\"exit\":0,\"signal\":null,\"ms\":922}",
+    "STEP {\"label\":\"audit:chat-docs\",\"exit\":0,\"signal\":null,\"ms\":131}",
+    "STEP {\"label\":\"audit:baileys-docs\",\"exit\":0,\"signal\":null,\"ms\":290}",
+    "STEP {\"label\":\"audit:webhook-docs\",\"exit\":0,\"signal\":null,\"ms\":231}",
+    "STEP {\"label\":\"lint\",\"exit\":1,\"signal\":null,\"ms\":7819}",
+    "FAIL {\"label\":\"lint\",\"output\":\"\\n> evolution-api@5.5.2 lint:check\\n> eslint --ext .ts src\\n\\n\\n/tmp/evo/src/utils/optional-voip.ts\\n  129:9  error  'timer' is never reassigned. Use 'const' instead  prefer-const\\n\\n✖ 1 problem (1 error, 0 warnings)\\n\\n\"}",
+    "STEP {\"label\":\"fixture-native-security\",\"exit\":0,\"signal\":null,\"ms\":618}",
+    "PASS {\"label\":\"fixture-native-security\",\"output\":\"✔ installed Noise chain validates root, issuer, signature, static key and malformed certificates (8.314695ms)\\n✔ installed WebSocket client rejects untrusted TLS and accepts an explicitly trusted fixture certificate (357.648813ms)\\nℹ tests 2\\nℹ suites 0\\nℹ pass 2\\nℹ fail 0\\nℹ cancelled 0\\nℹ skipped 0\\nℹ todo 0\\nℹ duration_ms 590.038315\\n\"}",
+    "STEP {\"label\":\"fixture-thumbnail-argv\",\"exit\":0,\"signal\":null,\"ms\":227}",
+    "PASS {\"label\":\"fixture-thumbnail-argv\",\"output\":\"(node:4279) ExperimentalWarning: Module mocking is an experimental feature and might change at any time\\n(Use `node --trace-warnings ...` to show where the warning was created)\\n(node:4279) DeprecationWarning: mock.module(): options.namedExports is deprecated. Use options.exports instead.\\n✔ installed thumbnail passes special characters as one argument without shell execution (3.668946ms)\\nℹ tests 1\\nℹ suites 0\\nℹ pass 1\\nℹ fail 0\\nℹ cancelled 0\\nℹ skipped 0\\nℹ todo 0\\nℹ duration_ms 194.740819\\n\"}",
+    "PROVIDER_GATE_RESULT {\"sha\":\"aac19b6395f5bee44d94c505bf38ad549b807c7a\",\"results\":[{\"label\":\"mysql-generate\",\"exit\":0,\"signal\":null,\"ms\":1273},{\"label\":\"mysql-typecheck\",\"exit\":0,\"signal\":null,\"ms\":5143},{\"label\":\"mysql-migration\",\"exit\":0,\"signal\":null,\"ms\":6695},{\"label\":\"mysql-fixture-original-key\",\"exit\":0,\"signal\":null,\"ms\":547},{\"label\":\"mysql-fixture-archive\",\"exit\":0,\"signal\":null,\"ms\":686},{\"label\":\"mysql-fixture-queue\",\"exit\":0,\"signal\":null,\"ms\":475},{\"label\":\"mysql-fixture-safety\",\"exit\":1,\"signal\":null,\"ms\":519},{\"label\":\"postgresql-generate\",\"exit\":0,\"signal\":null,\"ms\":1282},{\"label\":\"postgresql-typecheck\",\"exit\":0,\"signal\":null,\"ms\":4040},{\"label\":\"postgresql-migration\",\"exit\":0,\"signal\":null,\"ms\":1584},{\"label\":\"postgresql-fixture-original-key\",\"exit\":0,\"signal\":null,\"ms\":446},{\"label\":\"postgresql-fixture-archive\",\"exit\":0,\"signal\":null,\"ms\":620},{\"label\":\"postgresql-fixture-queue\",\"exit\":0,\"signal\":null,\"ms\":382},{\"label\":\"postgresql-fixture-safety\",\"exit\":0,\"signal\":null,\"ms\":425},{\"label\":\"postgresql-build\",\"exit\":0,\"signal\":null,\"ms\":8278},{\"label\":\"fixture-local-read\",\"exit\":0,\"signal\":null,\"ms\":415},{\"label\":\"fixture-log-redaction\",\"exit\":0,\"signal\":null,\"ms\":441},{\"label\":\"fixture-message-archive\",\"exit\":0,\"signal\":null,\"ms\":322},{\"label\":\"fixture-outbound-safety\",\"exit\":0,\"signal\":null,\"ms\":354},{\"label\":\"fixture-outbound-queue\",\"exit\":0,\"signal\":null,\"ms\":357},{\"label\":\"fixture-delete-message\",\"exit\":0,\"signal\":null,\"ms\":329},{\"label\":\"fixture-settings-templates\",\"exit\":0,\"signal\":null,\"ms\":311},{\"label\":\"fixture-review-surfaces\",\"exit\":0,\"signal\":null,\"ms\":346},{\"label\":\"fixture-mistakes-generator\",\"exit\":0,\"signal\":null,\"ms\":337},{\"label\":\"fixture-pure-features\",\"exit\":0,\"signal\":null,\"ms\":1002},{\"label\":\"fixture-native\",\"exit\":0,\"signal\":null,\"ms\":4380},{\"label\":\"fixture-critical-dependencies\",\"exit\":0,\"signal\":null,\"ms\":251},{\"label\":\"fixture-watch\",\"exit\":0,\"signal\":null,\"ms\":103},{\"label\":\"fixture-redis-auth\",\"exit\":0,\"signal\":null,\"ms\":1803},{\"label\":\"audit:archive-docs\",\"exit\":0,\"signal\":null,\"ms\":261},{\"label\":\"audit:runtime-openapi\",\"exit\":0,\"signal\":null,\"ms\":922},{\"label\":\"audit:chat-docs\",\"exit\":0,\"signal\":null,\"ms\":131},{\"label\":\"audit:baileys-docs\",\"exit\":0,\"signal\":null,\"ms\":290},{\"label\":\"audit:webhook-docs\",\"exit\":0,\"signal\":null,\"ms\":231},{\"label\":\"lint\",\"exit\":1,\"signal\":null,\"ms\":7819},{\"label\":\"fixture-native-security\",\"exit\":0,\"signal\":null,\"ms\":618},{\"label\":\"fixture-thumbnail-argv\",\"exit\":0,\"signal\":null,\"ms\":227}],\"mysqlOnly\":false,\"excluded\":[\"live WhatsApp account\",\"live-read API audit\",\"production image\"],\"releaseApproved\":false}",
+    "PARITY_RUN_EXIT=1",
+    "",
+    "> evolution-api@5.5.2 generate:baileys-api",
+    "> node scripts/generate-baileys-openapi.mjs",
+    "",
+    "file:///tmp/evo/scripts/generate-baileys-openapi.mjs:635",
+    "              groupJid: { type: 'string', pattern: '^\\\\d+(?:-\\\\d+)?@g\\\\.us",
+    "                                                   ^^^^^^^^^^^^^^^^^^^^^^^",
+    "",
+    "SyntaxError: Invalid or unexpected token",
+    "    at compileSourceTextModule (node:internal/modules/esm/utils:319:16)",
+    "    at ModuleLoader.moduleStrategy (node:internal/modules/esm/translators:89:18)",
+    "    at #translate (node:internal/modules/esm/loader:438:20)",
+    "    at afterLoad (node:internal/modules/esm/loader:506:29)",
+    "    at ModuleLoader.loadAndTranslate (node:internal/modules/esm/loader:511:12)",
+    "    at #getOrCreateModuleJobAfterResolve (node:internal/modules/esm/loader:564:36)",
+    "    at afterResolve (node:internal/modules/esm/loader:611:52)",
+    "    at ModuleLoader.getOrCreateModuleJob (node:internal/modules/esm/loader:617:12)",
+    "    at node:internal/modules/esm/loader:636:32",
+    "    at TracingChannel.tracePromise (node:diagnostics_channel:370:14)",
+    "",
+    "Node.js v24.24.0",
+    "node:internal/errors:986",
+    "  const err = new Error(message);",
+    "              ^",
+    "",
+    "Error: Command failed: npm run generate:baileys-api",
+    "    at genericNodeError (node:internal/errors:986:15)",
+    "    at wrappedFn (node:internal/errors:540:14)",
+    "    at checkExecSyncError (node:child_process:1010:11)",
+    "    at execFileSync (node:child_process:1046:15)",
+    "    at run (file:///tmp/evo/scripts/check-baileys-contract-repeatable.mjs:4:21)",
+    "    at generate (file:///tmp/evo/scripts/check-baileys-contract-repeatable.mjs:5:21)",
+    "    at file:///tmp/evo/scripts/check-baileys-contract-repeatable.mjs:7:1",
+    "    at ModuleJob.run (node:internal/modules/esm/module_job:561:25)",
+    "    at async node:internal/modules/esm/loader:647:26",
+    "    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:101:5) {",
+    "  status: 1,",
+    "  signal: null,",
+    "  output: [ null, null, null ],",
+    "  pid: 4297,",
+    "  stdout: null,",
+    "  stderr: null",
+    "}",
+    "",
+    "Node.js v24.24.0",
+    "CONTRACT_REPEAT_EXIT=1",
+    "CONTRACT_CLEAN_TREE_EXIT=0",
+    "DRY RUN: Upstream stable baileys 7.2.1 - review for adoption",
+    "DRY RUN: Upstream stable protococktail 3.1058448691.0 - review for adoption",
+    "Upstream release review complete",
+    "WATCH_DRY_RUN_EXIT=0",
+    "AUDIT_COMMAND_EXIT=1",
+    "AUDIT_METADATA {\"info\":0,\"low\":0,\"moderate\":26,\"high\":59,\"critical\":0,\"total\":85}",
+    "AUDIT_HIGH [{\"name\":\"@figuro/chatwoot-sdk\",\"severity\":\"high\",\"isDirect\":true,\"fixAvailable\":false,\"via\":[\"axios\"]},{\"name\":\"@jimp/core\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":true,\"via\":[\"@jimp/types\",\"@jimp/utils\"]},{\"name\":\"@jimp/diff\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":true,\"via\":[\"@jimp/plugin-resize\",\"@jimp/types\",\"@jimp/utils\"]},{\"name\":\"@jimp/js-bmp\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":true,\"via\":[\"@jimp/core\",\"@jimp/types\",\"@jimp/utils\"]},{\"name\":\"@jimp/js-gif\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":true,\"via\":[\"@jimp/core\",\"@jimp/types\"]},{\"name\":\"@jimp/js-jpeg\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":true,\"via\":[\"@jimp/core\",\"@jimp/types\"]},{\"name\":\"@jimp/js-png\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":true,\"via\":[\"@jimp/core\",\"@jimp/types\"]},{\"name\":\"@jimp/js-tiff\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":true,\"via\":[\"@jimp/core\",\"@jimp/types\"]},{\"name\":\"@jimp/plugin-blit\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":true,\"via\":[\"@jimp/types\",\"@jimp/utils\",\"zod\"]},{\"name\":\"@jimp/plugin-blur\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":true,\"via\":[\"@jimp/core\",\"@jimp/utils\"]},{\"name\":\"@jimp/plugin-circle\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":true,\"via\":[\"@jimp/types\",\"zod\"]},{\"name\":\"@jimp/plugin-color\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":true,\"via\":[\"@jimp/core\",\"@jimp/types\",\"@jimp/utils\",\"zod\"]},{\"name\":\"@jimp/plugin-contain\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":true,\"via\":[\"@jimp/core\",\"@jimp/plugin-blit\",\"@jimp/plugin-resize\",\"@jimp/types\",\"@jimp/utils\",\"zod\"]},{\"name\":\"@jimp/plugin-cover\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":true,\"via\":[\"@jimp/core\",\"@jimp/plugin-crop\",\"@jimp/plugin-resize\",\"@jimp/types\",\"zod\"]},{\"name\":\"@jimp/plugin-crop\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":true,\"via\":[\"@jimp/core\",\"@jimp/types\",\"@jimp/utils\",\"zod\"]},{\"name\":\"@jimp/plugin-displace\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":true,\"via\":[\"@jimp/types\",\"@jimp/utils\",\"zod\"]},{\"name\":\"@jimp/plugin-dither\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":true,\"via\":[\"@jimp/types\"]},{\"name\":\"@jimp/plugin-fisheye\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":true,\"via\":[\"@jimp/types\",\"@jimp/utils\",\"zod\"]},{\"name\":\"@jimp/plugin-flip\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":true,\"via\":[\"@jimp/types\",\"zod\"]},{\"name\":\"@jimp/plugin-hash\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":true,\"via\":[\"@jimp/core\",\"@jimp/js-bmp\",\"@jimp/js-jpeg\",\"@jimp/js-png\",\"@jimp/js-tiff\",\"@jimp/plugin-color\",\"@jimp/plugin-resize\",\"@jimp/types\",\"@jimp/utils\"]},{\"name\":\"@jimp/plugin-mask\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":true,\"via\":[\"@jimp/types\",\"zod\"]},{\"name\":\"@jimp/plugin-print\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":true,\"via\":[\"@jimp/core\",\"@jimp/js-jpeg\",\"@jimp/js-png\",\"@jimp/plugin-blit\",\"@jimp/types\",\"zod\"]},{\"name\":\"@jimp/plugin-quantize\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":true,\"via\":[\"zod\"]},{\"name\":\"@jimp/plugin-resize\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":true,\"via\":[\"@jimp/core\",\"@jimp/types\",\"zod\"]},{\"name\":\"@jimp/plugin-rotate\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":true,\"via\":[\"@jimp/core\",\"@jimp/plugin-crop\",\"@jimp/plugin-resize\",\"@jimp/types\",\"@jimp/utils\",\"zod\"]},{\"name\":\"@jimp/plugin-threshold\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":true,\"via\":[\"@jimp/core\",\"@jimp/plugin-color\",\"@jimp/plugin-hash\",\"@jimp/types\",\"@jimp/utils\",\"zod\"]},{\"name\":\"@jimp/types\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":true,\"via\":[\"zod\"]},{\"name\":\"@jimp/utils\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":true,\"via\":[\"@jimp/types\"]},{\"name\":\"@prisma/config\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":true,\"via\":[\"deepmerge-ts\",\"effect\"]},{\"name\":\"axios\",\"severity\":\"high\",\"isDirect\":true,\"fixAvailable\":false,\"via\":[{\"source\":1097679,\"severity\":\"moderate\",\"title\":\"Axios Cross-Site Request Forgery Vulnerability\",\"url\":\"https://github.com/advisories/GHSA-wf5p-g6vw-rhxx\"},{\"source\":1111034,\"severity\":\"high\",\"title\":\"axios Requests Vulnerable To Possible SSRF and Credential Leakage via Absolute URL\",\"url\":\"https://github.com/advisories/GHSA-jr5f-v2jv-69x6\"},{\"source\":1116672,\"severity\":\"moderate\",\"title\":\"Axios has a NO_PROXY Hostname Normalization Bypass that Leads to SSRF\",\"url\":\"https://github.com/advisories/GHSA-3p68-rc4w-qgx5\"},{\"source\":1116673,\"severity\":\"moderate\",\"title\":\"Axios has a NO_PROXY Hostname Normalization Bypass that Leads to SSRF\",\"url\":\"https://github.com/advisories/GHSA-3p68-rc4w-qgx5\"},{\"source\":1117573,\"severity\":\"moderate\",\"title\":\"Axios: Authentication Bypass via Prototype Pollution Gadget in `validateStatus` Merge Strategy\",\"url\":\"https://github.com/advisories/GHSA-w9j2-pvgh-6h63\"},{\"source\":1117574,\"severity\":\"moderate\",\"title\":\"Axios: Authentication Bypass via Prototype Pollution Gadget in `validateStatus` Merge Strategy\",\"url\":\"https://github.com/advisories/GHSA-w9j2-pvgh-6h63\"},{\"source\":1117575,\"severity\":\"high\",\"title\":\"Axios: Incomplete Fix for CVE-2025-62718 — NO_PROXY Protection Bypassed via RFC 1122 Loopback Subnet (127.0.0.0/8) in Axios 1.15.0\",\"url\":\"https://github.com/advisories/GHSA-pmwg-cvhr-8vh7\"},{\"source\":1117576,\"severity\":\"high\",\"title\":\"Axios: Incomplete Fix for CVE-2025-62718 — NO_PROXY Protection Bypassed via RFC 1122 Loopback Subnet (127.0.0.0/8) in Axios 1.15.0\",\"url\":\"https://github.com/advisories/GHSA-pmwg-cvhr-8vh7\"},{\"source\":1117577,\"severity\":\"moderate\",\"title\":\"Axios: Invisible JSON Response Tampering via Prototype Pollution Gadget in `parseReviver`\",\"url\":\"https://github.com/advisories/GHSA-3w6x-2g7m-8v23\"},{\"source\":1117579,\"severity\":\"low\",\"title\":\"Axios: Null Byte Injection via Reverse-Encoding in AxiosURLSearchParams\",\"url\":\"https://github.com/advisories/GHSA-xhjh-pmcv-23jw\"},{\"source\":1117580,\"severity\":\"low\",\"title\":\"Axios: Null Byte Injection via Reverse-Encoding in AxiosURLSearchParams\",\"url\":\"https://github.com/advisories/GHSA-xhjh-pmcv-23jw\"},{\"source\":1117581,\"severity\":\"moderate\",\"title\":\"Axios: CRLF Injection in multipart/form-data body via unsanitized blob.type in formDataToStream\",\"url\":\"https://github.com/advisories/GHSA-445q-vr5w-6q77\"},{\"source\":1117582,\"severity\":\"moderate\",\"title\":\"Axios: no_proxy bypass via IP alias allows SSRF\",\"url\":\"https://github.com/advisories/GHSA-m7pr-hjqh-92cm\"},{\"source\":1117583,\"severity\":\"moderate\",\"title\":\"Axios: no_proxy bypass via IP alias allows SSRF\",\"url\":\"https://github.com/advisories/GHSA-m7pr-hjqh-92cm\"},{\"source\":1117586,\"severity\":\"moderate\",\"title\":\"Axios' HTTP adapter-streamed uploads bypass maxBodyLength when maxRedirects: 0\",\"url\":\"https://github.com/advisories/GHSA-5c9x-8gcm-mpgx\"},{\"source\":1117587,\"severity\":\"moderate\",\"title\":\"Axios' HTTP adapter-streamed uploads bypass maxBodyLength when maxRedirects: 0\",\"url\":\"https://github.com/advisories/GHSA-5c9x-8gcm-mpgx\"},{\"source\":1117588,\"severity\":\"moderate\",\"title\":\"Axios: HTTP adapter streamed responses bypass maxContentLength\",\"url\":\"https://github.com/advisories/GHSA-vf2m-468p-8v99\"},{\"source\":1117589,\"severity\":\"moderate\",\"title\":\"Axios: HTTP adapter streamed responses bypass maxContentLength\",\"url\":\"https://github.com/advisories/GHSA-vf2m-468p-8v99\"},{\"source\":1117590,\"severity\":\"high\",\"title\":\"Axios: Prototype Pollution Gadgets - Response Tampering, Data Exfiltration, and Request Hijacking\",\"url\":\"https://github.com/advisories/GHSA-pf86-5x62-jrwf\"},{\"source\":1117591,\"severity\":\"high\",\"title\":\"Axios: Prototype Pollution Gadgets - Response Tampering, Data Exfiltration, and Request Hijacking\",\"url\":\"https://github.com/advisories/GHSA-pf86-5x62-jrwf\"},{\"source\":1117592,\"severity\":\"high\",\"title\":\"Axios: Header Injection via Prototype Pollution\",\"url\":\"https://github.com/advisories/GHSA-6chq-wfr3-2hj9\"},{\"source\":1117593,\"severity\":\"high\",\"title\":\"Axios: Header Injection via Prototype Pollution\",\"url\":\"https://github.com/advisories/GHSA-6chq-wfr3-2hj9\"},{\"source\":1117594,\"severity\":\"moderate\",\"title\":\"Axios: XSRF Token Cross-Origin Leakage via Prototype Pollution Gadget in `withXSRFToken` Boolean Coercion\",\"url\":\"https://github.com/advisories/GHSA-xx6v-rp6x-q39c\"},{\"source\":1117595,\"severity\":\"moderate\",\"title\":\"Axios: XSRF Token Cross-Origin Leakage via Prototype Pollution Gadget in `withXSRFToken` Boolean Coercion\",\"url\":\"https://github.com/advisories/GHSA-xx6v-rp6x-q39c\"},{\"source\":1117857,\"severity\":\"high\",\"title\":\"Axios is Vulnerable to Denial of Service via __proto__ Key in mergeConfig\",\"url\":\"https://github.com/advisories/GHSA-43fc-jf86-j433\"},{\"source\":1117858,\"severity\":\"high\",\"title\":\"Axios is Vulnerable to Denial of Service via __proto__ Key in mergeConfig\",\"url\":\"https://github.com/advisories/GHSA-43fc-jf86-j433\"},{\"source\":1118607,\"severity\":\"high\",\"title\":\"Axios has prototype pollution read-side gadgets in HTTP adapter that allow credential injection and request hijacking\",\"url\":\"https://github.com/advisories/GHSA-q8qp-cvcw-x6jj\"},{\"source\":1119403,\"severity\":\"moderate\",\"title\":\"Axios has Unrestricted Cloud Metadata Exfiltration via Header Injection Chain\",\"url\":\"https://github.com/advisories/GHSA-fvcv-3m26-pcqx\"},{\"source\":1119404,\"severity\":\"moderate\",\"title\":\"Axios has Unrestricted Cloud Metadata Exfiltration via Header Injection Chain\",\"url\":\"https://github.com/advisories/GHSA-fvcv-3m26-pcqx\"},{\"source\":1120124,\"severity\":\"moderate\",\"title\":\"Axios: unbounded recursion in toFormData causes DoS via deeply nested request data\",\"url\":\"https://github.com/advisories/GHSA-62hf-57xw-28j9\"},{\"source\":1120125,\"severity\":\"moderate\",\"title\":\"Axios: unbounded recursion in toFormData causes DoS via deeply nested request data\",\"url\":\"https://github.com/advisories/GHSA-62hf-57xw-28j9\"},{\"source\":1120546,\"severity\":\"high\",\"title\":\"Axios: Regular Expression Denial of Service (ReDoS) via Cookie Name Injection\",\"url\":\"https://github.com/advisories/GHSA-hfxv-24rg-xrqf\"},{\"source\":1120547,\"severity\":\"high\",\"title\":\"Axios: Regular Expression Denial of Service (ReDoS) via Cookie Name Injection\",\"url\":\"https://github.com/advisories/GHSA-hfxv-24rg-xrqf\"},{\"source\":1120643,\"severity\":\"high\",\"title\":\"Allocation of Resources Without Limits or Throttling in Axios\",\"url\":\"https://github.com/advisories/GHSA-777c-7fjr-54vf\"},{\"source\":1120644,\"severity\":\"high\",\"title\":\"Axios: Proxy-Authorization Credential Leak to Origin Server Across HTTP-to-HTTPS Redirect in Axios Node.js HTTP Adapter\",\"url\":\"https://github.com/advisories/GHSA-p92q-9vqr-4j8v\"},{\"source\":1120645,\"severity\":\"high\",\"title\":\"Axios: Proxy-Authorization Credential Leak to Origin Server Across HTTP-to-HTTPS Redirect in Axios Node.js HTTP Adapter\",\"url\":\"https://github.com/advisories/GHSA-p92q-9vqr-4j8v\"},{\"source\":1120646,\"severity\":\"high\",\"title\":\"Axios: Proxy-Authorization header leaks to redirect target when proxy is re-evaluated to direct connection\",\"url\":\"https://github.com/advisories/GHSA-j5f8-grm9-p9fc\"},{\"source\":1120647,\"severity\":\"high\",\"title\":\"Axios: Proxy-Authorization header leaks to redirect target when proxy is re-evaluated to direct connection\",\"url\":\"https://github.com/advisories/GHSA-j5f8-grm9-p9fc\"},{\"source\":1120648,\"severity\":\"high\",\"title\":\"axios Vulnerable to Credential Theft and Response Hijacking via Prototype Pollution Gadget in Config Merge\",\"url\":\"https://github.com/advisories/GHSA-3g43-6gmg-66jw\"},{\"source\":1120649,\"severity\":\"high\",\"title\":\"axios Vulnerable to Credential Theft and Response Hijacking via Prototype Pollution Gadget in Config Merge\",\"url\":\"https://github.com/advisories/GHSA-3g43-6gmg-66jw\"},{\"source\":1120650,\"severity\":\"high\",\"title\":\"axios Vulnerable to Full Man-in-the-Middle via Prototype Pollution Gadget in `config.proxy`\",\"url\":\"https://github.com/advisories/GHSA-35jp-ww65-95wh\"},{\"source\":1120651,\"severity\":\"moderate\",\"title\":\"axios has DoS & Header Injection via Prototype Pollution Read-Side Gadgets in axios merge functions\",\"url\":\"https://github.com/advisories/GHSA-898c-q2cr-xwhg\"},{\"source\":1120652,\"severity\":\"moderate\",\"title\":\"axios has DoS & Header Injection via Prototype Pollution Read-Side Gadgets in axios merge functions\",\"url\":\"https://github.com/advisories/GHSA-898c-q2cr-xwhg\"},{\"source\":1123825,\"severity\":\"high\",\"title\":\"axios's shouldBypassProxy does not recognize IPv4-mapped IPv6 addresses, allowing NO_PROXY bypass (incomplete fix for CVE-2025-62718)\",\"url\":\"https://github.com/advisories/GHSA-pjwm-pj3p-43mv\"},{\"source\":1147948,\"severity\":\"moderate\",\"title\":\"Axios: Prototype pollution gadgets can alter axios request construction\",\"url\":\"https://github.com/advisories/GHSA-mmx7-hfxf-jppx\"},{\"source\":1147949,\"severity\":\"moderate\",\"title\":\"Axios: Prototype pollution gadgets can alter axios request construction\",\"url\":\"https://github.com/advisories/GHSA-mmx7-hfxf-jppx\"},{\"source\":1147950,\"severity\":\"moderate\",\"title\":\"Axios: Deep formToJSON Key Recursion Can Cause Denial of Service\",\"url\":\"https://github.com/advisories/GHSA-pmv8-rq9r-6j72\"},{\"source\":1153175,\"severity\":\"moderate\",\"title\":\"Axios: HTTP/2 streamed uploads bypass `maxBodyLength`\",\"url\":\"https://github.com/advisories/GHSA-mwf2-3pr3-8698\"},{\"source\":1153180,\"severity\":\"moderate\",\"title\":\"Axios: Nested axios option objects can consume polluted prototype values\",\"url\":\"https://github.com/advisories/GHSA-7q8q-rj6j-mhjq\"},{\"source\":1153181,\"severity\":\"moderate\",\"title\":\"Axios: Nested axios option objects can consume polluted prototype values\",\"url\":\"https://github.com/advisories/GHSA-7q8q-rj6j-mhjq\"},{\"source\":1153182,\"severity\":\"moderate\",\"title\":\"Axios: Fetch adapter `ReadableStream` uploads bypass `maxBodyLength`\",\"url\":\"https://github.com/advisories/GHSA-jqh4-m9w3-8hp9\"},{\"source\":1153185,\"severity\":\"moderate\",\"title\":\"Axios: Excessive recursion in formDataToJSON can cause denial of service\",\"url\":\"https://github.com/advisories/GHSA-42h9-826w-cgv3\"},{\"source\":1240600,\"severity\":\"moderate\",\"title\":\"Axios: Prototype pollution gadget in fetch adapter can alter outbound requests\",\"url\":\"https://github.com/advisories/GHSA-vh66-26gq-q6x8\"},{\"source\":1240601,\"severity\":\"moderate\",\"title\":\"Axios: Prototype-Pollution Gadget in the Default Instance Allows Inherited Object.prototype.method to Override HTTP Method\",\"url\":\"https://github.com/advisories/GHSA-9fr6-4gfg-395g\"},{\"source\":1240602,\"severity\":\"moderate\",\"title\":\"Axios: Prototype-Pollution Gadget in the Default Instance Allows Inherited Object.prototype.method to Override HTTP Method\",\"url\":\"https://github.com/advisories/GHSA-9fr6-4gfg-395g\"},{\"source\":1240607,\"severity\":\"high\",\"title\":\"Axios: HTTP/2 adapter bypasses configured DNS lookup and proxy controls\",\"url\":\"https://github.com/advisories/GHSA-3pq3-5fj3-cg6v\"},{\"source\":1240608,\"severity\":\"high\",\"title\":\"Axios: Denial of Service via Unhandled 'error' Event in HTTP/2 ClientHttp2Session Initialization\",\"url\":\"https://github.com/advisories/GHSA-542g-h47m-68v8\"},{\"source\":1240626,\"severity\":\"moderate\",\"title\":\"Axios: Header Injection via Inherited headers After Minimal Interceptor\",\"url\":\"https://github.com/advisories/GHSA-j8rh-479h-cp32\"},{\"source\":1240627,\"severity\":\"moderate\",\"title\":\"Axios: Fetch Adapter Header Injection via Inherited FormData getHeaders\",\"url\":\"https://github.com/advisories/GHSA-4hqw-qxg8-jxx2\"}]},{\"name\":\"body-parser\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":true,\"via\":[{\"source\":1123977,\"severity\":\"low\",\"title\":\"body-parser vulnerable to denial of service when invalid limit value silently disables size enforcement\",\"url\":\"https://github.com/advisories/GHSA-v422-hmwv-36x6\"},{\"source\":1243073,\"severity\":\"high\",\"title\":\"body-parser vulnerable to Denial of Service via trailing bytes after a compressed request body\",\"url\":\"https://github.com/advisories/GHSA-27r3-jxmh-p828\"},\"qs\"]},{\"name\":\"brace-expansion\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":true,\"via\":[{\"source\":1115541,\"severity\":\"moderate\",\"title\":\"brace-expansion: Zero-step sequence causes process hang and memory exhaustion\",\"url\":\"https://github.com/advisories/GHSA-f886-m6hf-6m8v\"},{\"source\":1123896,\"severity\":\"high\",\"title\":\"brace-expansion: DoS via exponential-time expansion of consecutive non-expanding {} groups\",\"url\":\"https://github.com/advisories/GHSA-3jxr-9vmj-r5cp\"},{\"source\":1130589,\"severity\":\"high\",\"title\":\"brace-expansion: DoS via unbounded expansion length causing an out-of-memory process crash\",\"url\":\"https://github.com/advisories/GHSA-mh99-v99m-4gvg\"},{\"source\":1130736,\"severity\":\"high\",\"title\":\"brace-expansion: DoS via unbounded intermediate arrays, bypassing the CVE-2026-14257 mitigation\",\"url\":\"https://github.com/advisories/GHSA-rgw5-rvv9-x895\"},{\"source\":1240101,\"severity\":\"moderate\",\"title\":\"brace-expansion: Quadratic-time expansion of the `{a},b}` rewrite causes CPU denial of service\",\"url\":\"https://github.com/advisories/GHSA-q2hr-2g5m-vwhr\"},{\"source\":1240105,\"severity\":\"high\",\"title\":\"brace-expansion: DoS via uncontrolled recursion on nested brace groups causing stack exhaustion\",\"url\":\"https://github.com/advisories/GHSA-qhr7-859c-m2p7\"},{\"source\":1240109,\"severity\":\"high\",\"title\":\"brace-expansion: DoS via uncontrolled recursion in parseCommaParts causing stack exhaustion\",\"url\":\"https://github.com/advisories/GHSA-6j4f-fj2g-mc7p\"}]},{\"name\":\"compression\",\"severity\":\"high\",\"isDirect\":true,\"fixAvailable\":true,\"via\":[{\"source\":1241221,\"severity\":\"high\",\"title\":\"compression vulnerable to Denial of Service via memory leak on premature response close\",\"url\":\"https://github.com/advisories/GHSA-vc2v-76pw-4v95\"}]},{\"name\":\"decode-uri-component\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":true,\"via\":[{\"source\":1147955,\"severity\":\"moderate\",\"title\":\"decode-uri-component: Denial of service via exponential decoding of malformed percent-encoded input\",\"url\":\"https://github.com/advisories/GHSA-vcc3-ghjq-m6fr\"},{\"source\":1243857,\"severity\":\"high\",\"title\":\"decode-uri-component vulnerable to denial of service via quadratic replacement of percent-encoded runs\",\"url\":\"https://github.com/advisories/GHSA-qr28-fpjm-wq7f\"}]},{\"name\":\"deepmerge-ts\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":true,\"via\":[{\"source\":1145093,\"severity\":\"high\",\"title\":\"DeepmergeTS has stack exhaustion when merging recursive object graphs\",\"url\":\"https://github.com/advisories/GHSA-ggr8-5vv4-36mx\"}]},{\"name\":\"defu\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":true,\"via\":[{\"source\":1116102,\"severity\":\"high\",\"title\":\"defu: Prototype pollution via `__proto__` key in defaults argument\",\"url\":\"https://github.com/advisories/GHSA-737v-mqg7-c878\"}]},{\"name\":\"effect\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":true,\"via\":[{\"source\":1115356,\"severity\":\"high\",\"title\":\"Effect `AsyncLocalStorage` context lost/contaminated inside Effect fibers under concurrent load with RPC\",\"url\":\"https://github.com/advisories/GHSA-38f7-945m-qr2g\"},{\"source\":1248071,\"severity\":\"high\",\"title\":\"Effect: ReDoS in Schema.TemplateLiteral compiled regex\",\"url\":\"https://github.com/advisories/GHSA-7589-6fvf-x4pw\"}]},{\"name\":\"engine.io\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":true,\"via\":[{\"source\":1123943,\"severity\":\"high\",\"title\":\"Socket.IO: Engine.IO Polling Transport Connection Exhaustion\",\"url\":\"https://github.com/advisories/GHSA-r635-g3xr-vw7x\"},{\"source\":1147953,\"severity\":\"high\",\"title\":\"Socket.IO: Engine.IO WebTransport SID DoS\",\"url\":\"https://github.com/advisories/GHSA-gr94-w7qr-f4j3\"},{\"source\":1240112,\"severity\":\"high\",\"title\":\"Socket.IO: Engine.IO Protocol Revision Mismatch DoS\",\"url\":\"https://github.com/advisories/GHSA-2gc4-cqfq-p2gv\"},{\"source\":1250824,\"severity\":\"high\",\"title\":\"Socket.IO: Engine.IO DoS via unhandled upgrade error\",\"url\":\"https://github.com/advisories/GHSA-v775-f652-7rv6\"},{\"source\":1251592,\"severity\":\"high\",\"title\":\"Socket.IO: Engine.IO DoS via memory exhaustion\",\"url\":\"https://github.com/advisories/GHSA-c8pq-854x-25q2\"},\"ws\"]},{\"name\":\"express\",\"severity\":\"high\",\"isDirect\":true,\"fixAvailable\":true,\"via\":[\"body-parser\",\"path-to-regexp\",\"qs\"]},{\"name\":\"form-data\",\"severity\":\"high\",\"isDirect\":true,\"fixAvailable\":true,\"via\":[{\"source\":1120743,\"severity\":\"high\",\"title\":\"form-data: CRLF injection in form-data via unescaped multipart field names and filenames\",\"url\":\"https://github.com/advisories/GHSA-hmw2-7cc7-3qxx\"}]},{\"name\":\"ip-address\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":true,\"via\":[{\"source\":1118827,\"severity\":\"moderate\",\"title\":\"ip-address has XSS in Address6 HTML-emitting methods\",\"url\":\"https://github.com/advisories/GHSA-v2v4-37r5-5v8g\"},{\"source\":1130722,\"severity\":\"high\",\"title\":\"ip-address: Address4 decodes leading-zero octets as decimal while resolvers decode them as octal, allowing SSRF and trust-boundary bypass\",\"url\":\"https://github.com/advisories/GHSA-mwp4-54f8-5fhr\"},{\"source\":1239948,\"severity\":\"moderate\",\"title\":\"ip-address: Address6.isLinkLocal() recognizes fe80::/64 rather than fe80::/10, allowing SSRF and trust-boundary bypass to on-link hosts\",\"url\":\"https://github.com/advisories/GHSA-rpw4-54j3-4h4q\"},{\"source\":1240097,\"severity\":\"moderate\",\"title\":\"ip-address: isInSubnet() and isHostInSubnet() compare addresses of different families as if they shared an address space, allowing an allowlist check to admit an address outside its range\",\"url\":\"https://github.com/advisories/GHSA-j6r3-76f7-8jcv\"},{\"source\":1240098,\"severity\":\"moderate\",\"title\":\"ip-address: Address6 builds a parse diagnostic proportional to the input with no length bound, allowing a single long string to stall or crash the process\",\"url\":\"https://github.com/advisories/GHSA-h3mg-xc3c-68pw\"},{\"source\":1242883,\"severity\":\"moderate\",\"title\":\"ip-address: Address6 matches a zone identifier in quadratic time ahead of its length limit, allowing a single long string to stall the process\",\"url\":\"https://github.com/advisories/GHSA-rxp7-6hxx-x8q5\"}]},{\"name\":\"jimp\",\"severity\":\"high\",\"isDirect\":true,\"fixAvailable\":true,\"via\":[\"@jimp/core\",\"@jimp/diff\",\"@jimp/js-bmp\",\"@jimp/js-gif\",\"@jimp/js-jpeg\",\"@jimp/js-png\",\"@jimp/js-tiff\",\"@jimp/plugin-blit\",\"@jimp/plugin-blur\",\"@jimp/plugin-circle\",\"@jimp/plugin-color\",\"@jimp/plugin-contain\",\"@jimp/plugin-cover\",\"@jimp/plugin-crop\",\"@jimp/plugin-displace\",\"@jimp/plugin-dither\",\"@jimp/plugin-fisheye\",\"@jimp/plugin-flip\",\"@jimp/plugin-hash\",\"@jimp/plugin-mask\",\"@jimp/plugin-print\",\"@jimp/plugin-quantize\",\"@jimp/plugin-resize\",\"@jimp/plugin-rotate\",\"@jimp/plugin-threshold\",\"@jimp/types\",\"@jimp/utils\"]},{\"name\":\"jws\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":true,\"via\":[{\"source\":1111244,\"severity\":\"high\",\"title\":\"auth0/node-jws Improperly Verifies HMAC Signature\",\"url\":\"https://github.com/advisories/GHSA-869p-cjfg-cm3x\"}]},{\"name\":\"link-preview-js\",\"severity\":\"high\",\"isDirect\":true,\"fixAvailable\":{\"name\":\"link-preview-js\",\"version\":\"6.0.1\",\"isSemVerMajor\":true},\"via\":[{\"source\":1118723,\"severity\":\"high\",\"title\":\"link-preview-js vulnerable to IPv6 and internal loopback attacks\",\"url\":\"https://github.com/advisories/GHSA-4gp8-rjrq-ch6q\"},{\"source\":1164702,\"severity\":\"high\",\"title\":\"link-preview-js DNS Rebinding SSRF Bypass / Incomplete Fix for CVE-2026-43897\",\"url\":\"https://github.com/advisories/GHSA-cpjf-6666-r8fx\"},\"cheerio\"]},{\"name\":\"lodash\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":true,\"via\":[{\"source\":1115806,\"severity\":\"high\",\"title\":\"lodash vulnerable to Code Injection via `_.template` imports key names\",\"url\":\"https://github.com/advisories/GHSA-r5fr-rjxr-66jc\"},{\"source\":1244531,\"severity\":\"moderate\",\"title\":\"Lodash has Prototype Pollution Vulnerability in `_.unset`, `_.omit`, and `_.pullAt` functions\",\"url\":\"https://github.com/advisories/GHSA-xxjr-mmjv-4gpg\"}]},{\"name\":\"minimatch\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":true,\"via\":[{\"source\":1113465,\"severity\":\"high\",\"title\":\"minimatch has a ReDoS via repeated wildcards with non-matching literal in pattern\",\"url\":\"https://github.com/advisories/GHSA-3ppc-4f35-3m26\"},{\"source\":1113544,\"severity\":\"high\",\"title\":\"minimatch has ReDoS: matchOne() combinatorial backtracking via multiple non-adjacent GLOBSTAR segments\",\"url\":\"https://github.com/advisories/GHSA-7r86-cg39-jmmj\"},{\"source\":1113552,\"severity\":\"high\",\"title\":\"minimatch ReDoS: nested *() extglobs generate catastrophically backtracking regular expressions\",\"url\":\"https://github.com/advisories/GHSA-23c5-xmqv-rm74\"},{\"source\":1244623,\"severity\":\"moderate\",\"title\":\"minimatch has potential denial of service via globparts amplification\",\"url\":\"https://github.com/advisories/GHSA-g3hv-75wg-m249\"},{\"source\":1251034,\"severity\":\"moderate\",\"title\":\"minimatch: minimatch.escape() output matches more or less than the literal input\",\"url\":\"https://github.com/advisories/GHSA-c859-jr93-m5j4\"}]},{\"name\":\"minio\",\"severity\":\"high\",\"isDirect\":true,\"fixAvailable\":true,\"via\":[\"fast-xml-parser\",\"query-string\",\"stream-json\"]},{\"name\":\"multer\",\"severity\":\"high\",\"isDirect\":true,\"fixAvailable\":true,\"via\":[{\"source\":1113635,\"severity\":\"high\",\"title\":\"Multer vulnerable to Denial of Service via incomplete cleanup\",\"url\":\"https://github.com/advisories/GHSA-xf7r-hgr6-v32p\"},{\"source\":1113636,\"severity\":\"high\",\"title\":\"Multer vulnerable to Denial of Service via resource exhaustion\",\"url\":\"https://github.com/advisories/GHSA-v52c-386h-88mc\"},{\"source\":1113996,\"severity\":\"high\",\"title\":\"Multer Vulnerable to Denial of Service via Uncontrolled Recursion\",\"url\":\"https://github.com/advisories/GHSA-5528-5vmv-3xc2\"},{\"source\":1121089,\"severity\":\"high\",\"title\":\"Multer vulnerable to Denial of Service via deeply nested field names\",\"url\":\"https://github.com/advisories/GHSA-72gw-mp4g-v24j\"},{\"source\":1121091,\"severity\":\"moderate\",\"title\":\"Multer vulnerable to Denial of Service via incomplete cleanup of aborted uploads\",\"url\":\"https://github.com/advisories/GHSA-3p4h-7m6x-2hcm\"},{\"source\":1193790,\"severity\":\"high\",\"title\":\"multer vulnerable to Denial of Service via crafted multipart field names\",\"url\":\"https://github.com/advisories/GHSA-wc9g-mqfw-jrwm\"},{\"source\":1193792,\"severity\":\"low\",\"title\":\"multer vulnerable to file size limit bypass via async fileFilter race condition\",\"url\":\"https://github.com/advisories/GHSA-qvfw-j98x-7q72\"},{\"source\":1193793,\"severity\":\"high\",\"title\":\"multer vulnerable to Denial of Service via oversized array index in field names\",\"url\":\"https://github.com/advisories/GHSA-535w-7cp7-47q4\"},{\"source\":1243083,\"severity\":\"high\",\"title\":\"multer vulnerable to Denial of Service via a pending asynchronous fileFilter after request teardown\",\"url\":\"https://github.com/advisories/GHSA-q7qp-rjg7-q26m\"}]},{\"name\":\"openai\",\"severity\":\"high\",\"isDirect\":true,\"fixAvailable\":{\"name\":\"openai\",\"version\":\"7.74.0\",\"isSemVerMajor\":true},\"via\":[\"zod\"]},{\"name\":\"path-to-regexp\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":true,\"via\":[{\"source\":1115527,\"severity\":\"high\",\"title\":\"path-to-regexp vulnerable to Regular Expression Denial of Service via multiple route parameters\",\"url\":\"https://github.com/advisories/GHSA-37ch-88jc-xwx2\"}]},{\"name\":\"picomatch\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":true,\"via\":[{\"source\":1115551,\"severity\":\"moderate\",\"title\":\"Picomatch: Method Injection in POSIX Character Classes causes incorrect Glob Matching\",\"url\":\"https://github.com/advisories/GHSA-3v7f-55p6-f55p\"},{\"source\":1115554,\"severity\":\"high\",\"title\":\"Picomatch has a ReDoS vulnerability via extglob quantifiers\",\"url\":\"https://github.com/advisories/GHSA-c2c7-rcm5-vvqj\"}]},{\"name\":\"prisma\",\"severity\":\"high\",\"isDirect\":true,\"fixAvailable\":true,\"via\":[\"@prisma/config\"]},{\"name\":\"query-string\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":true,\"via\":[\"decode-uri-component\"]},{\"name\":\"rollup\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":true,\"via\":[{\"source\":1113515,\"severity\":\"high\",\"title\":\"Rollup 4 has Arbitrary File Write via Path Traversal\",\"url\":\"https://github.com/advisories/GHSA-mw96-cpmx-2vgc\"}]},{\"name\":\"sharp\",\"severity\":\"high\",\"isDirect\":true,\"fixAvailable\":{\"name\":\"sharp\",\"version\":\"0.35.6\",\"isSemVerMajor\":true},\"via\":[{\"source\":1124066,\"severity\":\"high\",\"title\":\"sharp inherited vulnerabilities in libvips: CVE-2026-33327, CVE-2026-33328, CVE-2026-35590, CVE-2026-35591\",\"url\":\"https://github.com/advisories/GHSA-f88m-g3jw-g9cj\"},{\"source\":1193725,\"severity\":\"high\",\"title\":\"sharp: Vulnerabilities in libheif: GHSA-g89c-p67h-r497 and GHSA-2jg2-4ch7-h545\",\"url\":\"https://github.com/advisories/GHSA-rgj7-g3m4-5g8c\"},{\"source\":1241331,\"severity\":\"high\",\"title\":\"sharp : Vulnerability in librsvg dependency CVE-2026-96889\",\"url\":\"https://github.com/advisories/GHSA-wq5f-xc86-pv6w\"}]},{\"name\":\"socket.io-parser\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":true,\"via\":[{\"source\":1115154,\"severity\":\"high\",\"title\":\"socket.io allows an unbounded number of binary attachments\",\"url\":\"https://github.com/advisories/GHSA-677m-j7p3-52f9\"},{\"source\":1130713,\"severity\":\"high\",\"title\":\"Socket.IO: Zero-attachment Memory Exhaustion\",\"url\":\"https://github.com/advisories/GHSA-2m8v-j782-fhvr\"}]},{\"name\":\"undici\",\"severity\":\"high\",\"isDirect\":true,\"fixAvailable\":true,\"via\":[{\"source\":1112497,\"severity\":\"moderate\",\"title\":\"Undici has an unbounded decompression chain in HTTP responses on Node.js Fetch API via Content-Encoding leads to resource exhaustion\",\"url\":\"https://github.com/advisories/GHSA-g9mf-h72j-4rw9\"},{\"source\":1114591,\"severity\":\"high\",\"title\":\"Undici: Malicious WebSocket 64-bit length overflows parser and crashes the client\",\"url\":\"https://github.com/advisories/GHSA-f269-vfmq-vjvj\"},{\"source\":1114593,\"severity\":\"moderate\",\"title\":\"Undici has an HTTP Request/Response Smuggling issue\",\"url\":\"https://github.com/advisories/GHSA-2mjp-6q6p-2qxm\"},{\"source\":1114637,\"severity\":\"high\",\"title\":\"Undici has Unbounded Memory Consumption in WebSocket permessage-deflate Decompression\",\"url\":\"https://github.com/advisories/GHSA-vrm6-8vpv-qv8q\"},{\"source\":1114639,\"severity\":\"high\",\"title\":\"Undici has Unhandled Exception in WebSocket Client Due to Invalid server_max_window_bits Validation\",\"url\":\"https://github.com/advisories/GHSA-v9p9-hfj2-hcw8\"},{\"source\":1114641,\"severity\":\"moderate\",\"title\":\"Undici has CRLF Injection in undici via `upgrade` option\",\"url\":\"https://github.com/advisories/GHSA-4992-7rv2-5pvq\"},{\"source\":1121241,\"severity\":\"moderate\",\"title\":\"undici vulnerable to HTTP header injection via Set-Cookie percent-decoding\",\"url\":\"https://github.com/advisories/GHSA-p88m-4jfj-68fv\"},{\"source\":1121254,\"severity\":\"low\",\"title\":\"undici vulnerable to Set-Cookie SameSite attribute downgrade via permissive substring matching\",\"url\":\"https://github.com/advisories/GHSA-g8m3-5g58-fq7m\"},{\"source\":1121428,\"severity\":\"moderate\",\"title\":\"undici vulnerable to cross-user information disclosure via shared cache whitespace bypass\",\"url\":\"https://github.com/advisories/GHSA-pr7r-676h-xcf6\"},{\"source\":1130715,\"severity\":\"moderate\",\"title\":\"undici vulnerable to downstream response desynchronization via retry interceptor\",\"url\":\"https://github.com/advisories/GHSA-8xcm-r25x-g524\"},{\"source\":1130718,\"severity\":\"high\",\"title\":\"undici vulnerable to cross-user information disclosure and parse-time crash via degenerate private cache directives\",\"url\":\"https://github.com/advisories/GHSA-4cwx-7wf7-3272\"},{\"source\":1130726,\"severity\":\"moderate\",\"title\":\"undici vulnerable to CRLF Injection via blob-like body 'type' property\",\"url\":\"https://github.com/advisories/GHSA-m8rv-5g2x-5cg5\"},{\"source\":1130729,\"severity\":\"moderate\",\"title\":\"undici vulnerable to cross-user information disclosure via whitespace around equals in Cache-Control directives\",\"url\":\"https://github.com/advisories/GHSA-jr45-8vmc-qm54\"},{\"source\":1130731,\"severity\":\"moderate\",\"title\":\"undici vulnerable to cookie attribute injection via unsanitized domain and unparsed setCookie fields\",\"url\":\"https://github.com/advisories/GHSA-v3r7-h72x-cjcm\"},{\"source\":1137242,\"severity\":\"low\",\"title\":\"undici vulnerable to HTTP response queue poisoning via keep-alive socket reuse\",\"url\":\"https://github.com/advisories/GHSA-35p6-xmwp-9g52\"},{\"source\":1240036,\"severity\":\"moderate\",\"title\":\"undici vulnerable to Denial of Service via orphaned RetryHandler response body\",\"url\":\"https://github.com/advisories/GHSA-pmjh-fq2x-6v4x\"},{\"source\":1240038,\"severity\":\"low\",\"title\":\"undici vulnerable to downstream response splitting via retry interceptor\",\"url\":\"https://github.com/advisories/GHSA-r53p-7pc4-xj5r\"},{\"source\":1240041,\"severity\":\"high\",\"title\":\"undici vulnerable to Denial of Service via unrequested WebSocket subprotocol\",\"url\":\"https://github.com/advisories/GHSA-rfgv-xxqx-mfg5\"},{\"source\":1240044,\"severity\":\"moderate\",\"title\":\"undici vulnerable to Denial of Service via unbounded decompression of compressed responses\",\"url\":\"https://github.com/advisories/GHSA-3xpg-4rpp-hhhm\"},{\"source\":1240046,\"severity\":\"moderate\",\"title\":\"undici vulnerable to cross-user cookie disclosure via Set-Cookie caching in shared caches\",\"url\":\"https://github.com/advisories/GHSA-2jfj-6hjv-fm6j\"},{\"source\":1240048,\"severity\":\"low\",\"title\":\"undici vulnerable to response truncation via oversized chunked responses in the dump interceptor\",\"url\":\"https://github.com/advisories/GHSA-2gqq-gqf2-x968\"},{\"source\":1240052,\"severity\":\"low\",\"title\":\"undici vulnerable to caching and replay of unsafe HTTP method responses\",\"url\":\"https://github.com/advisories/GHSA-8436-99hf-9mmv\"},{\"source\":1240055,\"severity\":\"moderate\",\"title\":\"undici vulnerable to Denial of Service via WebSocketStream unclean close\",\"url\":\"https://github.com/advisories/GHSA-rx4f-c7p8-82vq\"},{\"source\":1243078,\"severity\":\"moderate\",\"title\":\"undici vulnerable to Denial of Service via unbounded memory in the EventSource parser\",\"url\":\"https://github.com/advisories/GHSA-4qv8-2p9j-2685\"},{\"source\":1243081,\"severity\":\"moderate\",\"title\":\"undici vulnerable to Subresource Integrity bypass via non-lowercase algorithm tokens\",\"url\":\"https://github.com/advisories/GHSA-f72v-6w45-q472\"},{\"source\":1243473,\"severity\":\"high\",\"title\":\"undici vulnerable to cache poisoning and cross-user disclosure via cross-origin redirects\",\"url\":\"https://github.com/advisories/GHSA-4w7w-5xrc-9h26\"},{\"source\":1243475,\"severity\":\"high\",\"title\":\"undici vulnerable to TLS certificate validation bypass via dropped tls options in Agent\",\"url\":\"https://github.com/advisories/GHSA-2m5v-pch6-74hx\"},{\"source\":1243478,\"severity\":\"high\",\"title\":\"undici vulnerable to Denial of Service via TLS 1.2 certificate-changing renegotiation\",\"url\":\"https://github.com/advisories/GHSA-qrxm-fqhp-jwvm\"},{\"source\":1243481,\"severity\":\"moderate\",\"title\":\"undici WebSocket client vulnerable to Denial of Service via unbounded automatic PONG buffering\",\"url\":\"https://github.com/advisories/GHSA-9fm3-97px-rjf6\"},{\"source\":1243484,\"severity\":\"moderate\",\"title\":\"undici vulnerable to Denial of Service via unhandled exception in the decompress interceptor\",\"url\":\"https://github.com/advisories/GHSA-55wc-3pg8-jfw6\"},{\"source\":1244533,\"severity\":\"high\",\"title\":\"undici WebSocket client vulnerable to denial of service via fragment count bypass\",\"url\":\"https://github.com/advisories/GHSA-vxpw-j846-p89q\"}]},{\"name\":\"ws\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":true,\"via\":[{\"source\":1119108,\"severity\":\"moderate\",\"title\":\"ws: Uninitialized memory disclosure\",\"url\":\"https://github.com/advisories/GHSA-58qx-3vcg-4xpx\"},{\"source\":1123259,\"severity\":\"high\",\"title\":\"ws: Memory exhaustion DoS from tiny fragments and data chunks\",\"url\":\"https://github.com/advisories/GHSA-96hv-2xvq-fx4p\"},{\"source\":1251030,\"severity\":\"high\",\"title\":\"ws: Memory exhaustion DoS via unbounded automatic pong responses\",\"url\":\"https://github.com/advisories/GHSA-37g9-w4hg-h9qr\"}]},{\"name\":\"zod\",\"severity\":\"high\",\"isDirect\":false,\"fixAvailable\":{\"name\":\"openai\",\"version\":\"7.74.0\",\"isSemVerMajor\":true},\"via\":[{\"source\":1243066,\"severity\":\"high\",\"title\":\"Zod can exhaust memory while validating oversized constrained collections\",\"url\":\"https://github.com/advisories/GHSA-mrhx-c7xc-m3w5\"}]}]",
+    "ALL_GATE_RUN_EXIT=0"
+  ],
+  "nativeProbe": "{\n  \"version\": \"0.1.1\",\n  \"dist.integrity\": \"sha512-SwSKmIcoUjmbRiDzOf4IE/CCNK0xO/6vztKKTOHqUH3RWSadMLJ3WQGqnia4WiDPDGoJHCxxf6ZDead1Kt/SZw==\",\n  \"peerDependencies\": {\n    \"baileys\": \"^7.2.0\",\n    \"node-datachannel\": \">=0.33.6\"\n  }\n}\nnpm notice\nnpm notice New major version of npm available! 11.21.3 -> 12.2.3\nnpm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3\nnpm notice To update run: npm install -g npm@12.2.3\nnpm notice\n{\n  \"version\": \"0.33.6\",\n  \"dist.integrity\": \"sha512-n7RzImzysrOVFx/lXfkQQ4fL0wsuPXBFc8KM69V29iyIor/UX7Ej+edzNGWJm+3mApZG9nkLi7FsGAZhQCDA4w==\"\n}\n\nadded 67 packages in 6s\nnpm warn install-scripts 2 packages have install scripts not yet covered by allowScripts:\nnpm warn install-scripts   baileys@7.2.0 (preinstall: node ./engine-requirements.js)\nnpm warn install-scripts   protobufjs@7.6.6 (postinstall: node scripts/postinstall)\nnpm warn install-scripts\nnpm warn install-scripts Run `npm install-scripts ls` to review, or `npm install-scripts approve <pkg>` to allow.\nVOIP_NATIVE_IMPORT_PASS\nffmpeg version 9.1 Copyright (c) 2000-2026 the FFmpeg developers\nVOIP_PROBE_EXIT=0"
+}

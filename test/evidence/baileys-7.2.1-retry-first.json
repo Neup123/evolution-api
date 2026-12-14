@@ -1,0 +1,27 @@
+{
+  "date": "2026-12-13",
+  "testedCommit": "5880fe8198b415e79fc7e13e1a45a4c86fe1ea4c",
+  "lockSha256": "dce05e2ca5f634d9b55d5840d8bdb8f0164d433c1dfc37393f5bc0abc080b308",
+  "deployment": "0gr67w2yrvkygt4qwaoti1x7",
+  "suite": {
+    "tests": 29,
+    "pass": 28,
+    "fail": 1,
+    "skip": 0
+  },
+  "observed": {
+    "retryBudgets": [
+      1,
+      4
+    ],
+    "batchedIds": true,
+    "singleEncryptionDirectAndGroup": true,
+    "presence": "sequential partial me replacement caused one unexpected frame; separate-socket upstream fixture replay required"
+  },
+  "exclusions": [
+    "real account",
+    "partial prekey fan-out",
+    "provider parity",
+    "release"
+  ]
+}

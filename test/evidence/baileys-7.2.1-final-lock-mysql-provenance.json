@@ -1,0 +1,110 @@
+{
+  "source": "0fd719a52e38193e8d411bbee6182887888584e7",
+  "lockSha256": "3e6cf6fd2817206970799c87074e031a33ac7f5a4d2aa0922273100192c218fe",
+  "application": "nmajtipsfubri2l9b0htlpre",
+  "deployment": "ze845dtdoujlynzzqmrlnwmx",
+  "mysql": "8.4.13",
+  "initialAttempt": {
+    "deployment": "ge8yrkqsiw1cyn9iguazznda",
+    "result": "build failed before tests: coreutils conflicts with preinstalled coreutils-single; removed redundant package"
+  },
+  "steps": [
+    {
+      "label": "mysql-generate",
+      "exit": 0,
+      "signal": null,
+      "ms": 1344
+    },
+    {
+      "label": "mysql-typecheck",
+      "exit": 0,
+      "signal": null,
+      "ms": 5291
+    },
+    {
+      "label": "mysql-migration",
+      "exit": 0,
+      "signal": null,
+      "ms": 7676
+    },
+    {
+      "label": "mysql-fixture-original-key",
+      "exit": 0,
+      "signal": null,
+      "ms": 2678
+    },
+    {
+      "label": "mysql-fixture-archive",
+      "exit": 0,
+      "signal": null,
+      "ms": 788
+    },
+    {
+      "label": "mysql-fixture-queue",
+      "exit": 0,
+      "signal": null,
+      "ms": 407
+    },
+    {
+      "label": "mysql-fixture-safety",
+      "exit": 0,
+      "signal": null,
+      "ms": 435
+    },
+    {
+      "label": "fixture-mysql-migration-history",
+      "exit": 0,
+      "signal": null,
+      "ms": 269
+    },
+    {
+      "label": "fixture-native-security",
+      "exit": 0,
+      "signal": null,
+      "ms": 334
+    },
+    {
+      "label": "fixture-link-preview-security",
+      "exit": 0,
+      "signal": null,
+      "ms": 256
+    },
+    {
+      "label": "fixture-thumbnail-argv",
+      "exit": 0,
+      "signal": null,
+      "ms": 187
+    }
+  ],
+  "terminal": [
+    "SOURCE=0fd719a52e38193e8d411bbee6182887888584e7",
+    "TEST_SOURCE {\"sha\":\"0fd719a52e38193e8d411bbee6182887888584e7\",\"source\":\"git\",\"node\":\"v24.24.0\",\"baileys\":\"7.2.1\"}",
+    "STEP {\"label\":\"mysql-generate\",\"exit\":0,\"signal\":null,\"ms\":1344}",
+    "STEP {\"label\":\"mysql-typecheck\",\"exit\":0,\"signal\":null,\"ms\":5291}",
+    "STEP {\"label\":\"mysql-migration\",\"exit\":0,\"signal\":null,\"ms\":7676}",
+    "STEP {\"label\":\"mysql-fixture-original-key\",\"exit\":0,\"signal\":null,\"ms\":2678}",
+    "STEP {\"label\":\"mysql-fixture-archive\",\"exit\":0,\"signal\":null,\"ms\":788}",
+    "STEP {\"label\":\"mysql-fixture-queue\",\"exit\":0,\"signal\":null,\"ms\":407}",
+    "STEP {\"label\":\"mysql-fixture-safety\",\"exit\":0,\"signal\":null,\"ms\":435}",
+    "STEP {\"label\":\"fixture-mysql-migration-history\",\"exit\":0,\"signal\":null,\"ms\":269}",
+    "STEP {\"label\":\"fixture-native-security\",\"exit\":0,\"signal\":null,\"ms\":334}",
+    "STEP {\"label\":\"fixture-link-preview-security\",\"exit\":0,\"signal\":null,\"ms\":256}",
+    "STEP {\"label\":\"fixture-thumbnail-argv\",\"exit\":0,\"signal\":null,\"ms\":187}",
+    "MYSQL_GATE_EXIT=0",
+    "UPGRADE_SCENARIO_OK {\"mode\":\"canonical\",\"baselineMigrations\":29,\"pendingApplied\":[\"20261211010000_direct_receipt_played_at\",\"20261211020000_archive_provider_parity\",\"20261211030000_group_history_import_ledger\",\"20261212010000_outbound_audit_millisecond_precision\"],\"historyPreserved\":true,\"sentinelPreserved\":true,\"providerFixturePassed\":true,\"repeatDeployUnchanged\":true}",
+    "UPGRADE_SCENARIO_OK {\"mode\":\"simulated-legacy-checksums\",\"baselineMigrations\":29,\"pendingApplied\":[\"20261211010000_direct_receipt_played_at\",\"20261211020000_archive_provider_parity\",\"20261211030000_group_history_import_ledger\",\"20261212010000_outbound_audit_millisecond_precision\"],\"historyPreserved\":true,\"sentinelPreserved\":true,\"providerFixturePassed\":true,\"repeatDeployUnchanged\":true}",
+    "MYSQL_BASELINE_UPGRADE_OK {\"baseline\":\"ddc6e9c65d429bf53adffff6866916cabc06925d\",\"candidate\":\"0fd719a52e38193e8d411bbee6182887888584e7\",\"limitations\":[\"synthetic database only\",\"two known legacy SQL files executed in corrected form, historical checksums simulated in second scenario\",\"no production data or live account\"]}",
+    "MYSQL_UPGRADE_EXIT=0",
+    "MYSQL_GATE_END",
+    "REGISTRY_INTEGRITY_OK [{\"name\":\"baileys\",\"version\":\"7.2.1\",\"integrityMatches\":true,\"signatures\":2,\"attestationMetadata\":true},{\"name\":\"protococktail\",\"version\":\"3.1058448691.0\",\"integrityMatches\":true,\"signatures\":2,\"attestationMetadata\":true},{\"name\":\"css-what\",\"version\":\"8.1.0\",\"integrityMatches\":true,\"signatures\":2,\"attestationMetadata\":true},{\"name\":\"stream-json\",\"version\":\"3.9.0\",\"integrityMatches\":true,\"signatures\":2,\"attestationMetadata\":false}]",
+    "REGISTRY_INTEGRITY_EXIT=0",
+    "SIGNATURE_AUDIT_EXIT=0",
+    "SIGNATURE_AUDIT_SUMMARY {\"keys\":[\"invalid\",\"missing\"],\"invalid\":0,\"missing\":0}",
+    "MYSQL_PROVENANCE_END"
+  ],
+  "limitations": [
+    "disposable database only",
+    "legacy checksums simulated, not unmodified historical SQL installation",
+    "registry integrity and npm signature audit are not published image digest or live acceptance"
+  ]
+}

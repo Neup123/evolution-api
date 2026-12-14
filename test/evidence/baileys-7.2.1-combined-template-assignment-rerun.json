@@ -1,0 +1,68 @@
+{
+  "deployment": "j48g3ow64b0vwgfbxw91sawh",
+  "terminal": "STAGING_EXIT=0",
+  "setup": [
+    "STAGING_SETUP=postgres-init",
+    "STAGING_SETUP=redis-start",
+    "STAGING_SETUP=http-browser"
+  ],
+  "http": {
+    "source": "2aad8d9820d55276d75a3b45906b78456e98e891",
+    "managerRevision": "c91d8ace5e471590dafdf4b60c420f9b91ef2a96",
+    "lockSha256": "3e6cf6fd2817206970799c87074e031a33ac7f5a4d2aa0922273100192c218fe",
+    "webhookHtmlSha256": "b5c276755eb4781f1f4148b9ded547df1fddd03e6a0b94a568843a35070bd464",
+    "checks": [
+      "production-entrypoint-and-migrations",
+      "actual-runtime-contracts",
+      "actual-webhook-html-and-identity-contract",
+      "actual-manager-built-assets",
+      "authorization-and-empty-instance-isolation",
+      "actual-manager-browser-to-api-crud",
+      "metrics-forwarded-header-cannot-bypass-peer-allowlist",
+      "actual-api-settings-create",
+      "actual-http-offline-wa-version-persisted-restart",
+      "metrics-valid-peer-and-basic-auth",
+      "actual-api-persistence-restart-edit-duplicate-delete",
+      "actual-http-s3-media-tenant-and-url-isolation",
+      "actual-local-contact-and-method-lookup-isolation",
+      "actual-manager-named-targets-and-cache-rule-lookup",
+      "actual-manager-instance-template-assignments"
+    ],
+    "limitations": [
+      "test-only Alpine overlay adds local PostgreSQL/Redis",
+      "no connected WhatsApp account",
+      "no registry digest"
+    ]
+  },
+  "browser": {
+    "checks": [
+      "actual-login-with-fixture-api-key",
+      "actual-create-and-persist-one-send-policy",
+      "actual-edit-after-reload",
+      "actual-duplicate",
+      "actual-delete-and-empty-list"
+    ],
+    "blockedExternalOrigins": [
+      "https://evolution-api.com"
+    ],
+    "noExternalTraffic": true
+  },
+  "lookup": {
+    "checks": [
+      "actual-login-with-fixture-api-key",
+      "actual-saved-contact-and-group-name-lookup",
+      "actual-lookup-switch-isolates-instance-contacts",
+      "actual-recipient-and-cache-rule-persistence",
+      "actual-readable-values-after-reload",
+      "actual-instance-template-assignments-persist-exact-targets",
+      "actual-assigned-friendly-labels-survive-reload",
+      "actual-assignment-and-recipient-isolation-across-instances",
+      "actual-unassign-removes-only-the-target-binding"
+    ],
+    "blockedExternalOrigins": [
+      "https://evolution-api.com"
+    ],
+    "noExternalTraffic": true
+  },
+  "scope": "Repeat of real packaged Manager and HTTP gate using improved fixture-only cleanup and terminal evidence runner. No connected WhatsApp, registry digest or external browser traffic."
+}

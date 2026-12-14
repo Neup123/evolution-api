@@ -1,0 +1,224 @@
+{
+  "baseCommit": "80fc9e9ffb3ecd88414ab9c404f0664471f0cc2f",
+  "environment": "isolated Coolify Node 24 Dockerfile Application",
+  "command": "npm update axios compression express form-data multer undici --package-lock-only --ignore-scripts --no-audit --no-fund",
+  "before": {
+    "high": 59,
+    "moderate": 26,
+    "total": 85,
+    "critical": 0
+  },
+  "after": {
+    "high": 52,
+    "moderate": 24,
+    "total": 76,
+    "critical": 0
+  },
+  "lockDelta": [
+    {
+      "path": "node_modules/axios",
+      "before": "1.13.2",
+      "after": "1.22.0"
+    },
+    {
+      "path": "node_modules/body-parser",
+      "before": "1.20.3",
+      "after": "1.20.9"
+    },
+    {
+      "path": "node_modules/buffer-from",
+      "before": "1.1.2",
+      "after": null
+    },
+    {
+      "path": "node_modules/compression",
+      "before": "1.8.1",
+      "after": "1.8.2"
+    },
+    {
+      "path": "node_modules/concat-stream",
+      "before": "2.0.0",
+      "after": null
+    },
+    {
+      "path": "node_modules/express",
+      "before": "4.21.2",
+      "after": "4.22.3"
+    },
+    {
+      "path": "node_modules/follow-redirects",
+      "before": "1.15.11",
+      "after": "1.16.3"
+    },
+    {
+      "path": "node_modules/form-data",
+      "before": "4.0.5",
+      "after": "4.0.7"
+    },
+    {
+      "path": "node_modules/minimist",
+      "before": "1.2.8",
+      "after": "1.2.8"
+    },
+    {
+      "path": "node_modules/mkdirp",
+      "before": "0.5.6",
+      "after": null
+    },
+    {
+      "path": "node_modules/multer",
+      "before": "2.0.2",
+      "after": "2.5.0"
+    },
+    {
+      "path": "node_modules/path-to-regexp",
+      "before": "0.1.12",
+      "after": "0.1.13"
+    },
+    {
+      "path": "node_modules/proxy-from-env",
+      "before": "1.1.0",
+      "after": null
+    },
+    {
+      "path": "node_modules/qs",
+      "before": "6.13.0",
+      "after": "6.16.3"
+    },
+    {
+      "path": "node_modules/raw-body",
+      "before": "2.5.2",
+      "after": "2.5.3"
+    },
+    {
+      "path": "node_modules/side-channel",
+      "before": "1.1.0",
+      "after": "1.1.1"
+    },
+    {
+      "path": "node_modules/side-channel-list",
+      "before": "1.0.0",
+      "after": "1.0.1"
+    },
+    {
+      "path": "node_modules/typedarray",
+      "before": "0.0.6",
+      "after": null
+    },
+    {
+      "path": "node_modules/undici",
+      "before": "7.16.0",
+      "after": "7.30.5"
+    },
+    {
+      "path": "node_modules/axios/node_modules/agent-base",
+      "before": null,
+      "after": "6.0.2"
+    },
+    {
+      "path": "node_modules/axios/node_modules/https-proxy-agent",
+      "before": null,
+      "after": "5.0.1"
+    },
+    {
+      "path": "node_modules/body-parser/node_modules/http-errors",
+      "before": null,
+      "after": "2.0.1"
+    },
+    {
+      "path": "node_modules/body-parser/node_modules/statuses",
+      "before": null,
+      "after": "2.0.2"
+    },
+    {
+      "path": "node_modules/form-data/node_modules/hasown",
+      "before": null,
+      "after": "2.0.4"
+    },
+    {
+      "path": "node_modules/raw-body/node_modules/http-errors",
+      "before": null,
+      "after": "2.0.1"
+    },
+    {
+      "path": "node_modules/raw-body/node_modules/statuses",
+      "before": null,
+      "after": "2.0.2"
+    }
+  ],
+  "expectedGeneratedLockSha256": "52cb25d250f91d430b8339b71f1a8c87d9acabc3457d5238faef64be02539092",
+  "installExit": 0,
+  "generateExit": 0,
+  "typecheckExit": 2,
+  "criticalFixtureExit": 0,
+  "logs": [
+    "SOURCE=80fc9e9ffb3ecd88414ab9c404f0664471f0cc2f",
+    "npm notice",
+    "npm notice New major version of npm available! 11.21.3 -> 12.2.3",
+    "npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3",
+    "npm notice To update run: npm install -g npm@12.2.3",
+    "npm notice",
+    "BEFORE_AUDIT_EXIT=1",
+    "AUDIT_BEFORE {\"info\":0,\"low\":0,\"moderate\":26,\"high\":59,\"critical\":0,\"total\":85}",
+    "",
+    "up to date in 2s",
+    "UPDATE_EXIT=0",
+    "AFTER_AUDIT_EXIT=1",
+    "AUDIT_AFTER {\"info\":0,\"low\":0,\"moderate\":24,\"high\":52,\"critical\":0,\"total\":76}",
+    "HIGH_DIRECT_AFTER [{\"name\":\"@figuro/chatwoot-sdk\",\"severity\":\"high\",\"fix\":false},{\"name\":\"jimp\",\"severity\":\"high\",\"fix\":true},{\"name\":\"link-preview-js\",\"severity\":\"high\",\"fix\":{\"name\":\"link-preview-js\",\"version\":\"6.0.1\",\"isSemVerMajor\":true}},{\"name\":\"minio\",\"severity\":\"high\",\"fix\":true},{\"name\":\"openai\",\"severity\":\"high\",\"fix\":{\"name\":\"openai\",\"version\":\"7.74.0\",\"isSemVerMajor\":true}},{\"name\":\"prisma\",\"severity\":\"high\",\"fix\":true},{\"name\":\"sharp\",\"severity\":\"high\",\"fix\":{\"name\":\"sharp\",\"version\":\"0.35.6\",\"isSemVerMajor\":true}}]",
+    "LOCK_DELTA_COUNT=26",
+    "LOCK_HASH=52cb25d250f91d430b8339b71f1a8c87d9acabc3457d5238faef64be02539092",
+    " package-lock.json | 303 ++++++++++++++++++++++++++++++++----------------------",
+    " 1 file changed, 180 insertions(+), 123 deletions(-)",
+    "INSTALL_EXIT=0",
+    "HUSKY=0 skip install",
+    "added 1116 packages in 24s",
+    "npm warn install-scripts 10 packages have install scripts not yet covered by allowScripts:",
+    "npm warn install-scripts   @ffmpeg-installer/linux-x64@4.1.0 (postinstall: chmod u+x ffmpeg)",
+    "npm warn install-scripts   @prisma/client@6.19.0 (postinstall: node scripts/postinstall.js)",
+    "npm warn install-scripts   @prisma/engines@6.19.0 (postinstall: node scripts/postinstall.js)",
+    "npm warn install-scripts   @scarf/scarf@1.4.0 (postinstall: node ./report.js)",
+    "npm warn install-scripts   baileys@7.2.0 (preinstall: node ./engine-requirements.js)",
+    "npm warn install-scripts   esbuild@0.27.0 (postinstall: node install.js)",
+    "npm warn install-scripts   prisma@6.19.0 (preinstall: node scripts/preinstall-entry.js)",
+    "npm warn install-scripts   protobufjs@7.6.6 (postinstall: node scripts/postinstall)",
+    "npm warn install-scripts   sharp@0.34.5 (install: node install/check.js || npm run build)",
+    "npm warn install-scripts   esbuild@0.25.12 (postinstall: node install.js)",
+    "npm warn install-scripts",
+    "npm warn install-scripts Run `npm install-scripts ls` to review, or `npm install-scripts approve <pkg>` to allow.",
+    "",
+    "> evolution-api@5.5.2 db:generate",
+    "> node runWithProvider.js \"npx prisma generate --schema ./prisma/DATABASE_PROVIDER-schema.prisma\"",
+    "",
+    "Prisma schema loaded from prisma/postgresql-schema.prisma",
+    "",
+    "✔ Generated Prisma Client (v6.19.0) to ./node_modules/@prisma/client in 293ms",
+    "",
+    "Start by importing your Prisma Client (See: https://pris.ly/d/importing-client)",
+    "",
+    "Tip: Interested in query caching in just a few lines of code? Try Accelerate today! https://pris.ly/tip-3-accelerate",
+    "",
+    "GENERATE_EXIT=0",
+    "src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts(3701,11): error TS2322: Type 'AxiosHeaderValue' is not assignable to type 'string | false'.",
+    "  Type 'number' is not assignable to type 'string | false'.",
+    "src/api/integrations/chatbot/chatwoot/services/chatwoot.service.ts(1207,9): error TS2322: Type 'AxiosHeaderValue' is not assignable to type 'string'.",
+    "  Type 'number' is not assignable to type 'string'.",
+    "src/api/integrations/chatbot/chatwoot/services/chatwoot.service.ts(2192,49): error TS2345: Argument of type 'AxiosHeaderValue' is not assignable to parameter of type 'string'.",
+    "  Type 'number' is not assignable to type 'string'.",
+    "TYPECHECK_EXIT=2",
+    "✔ patched proxy trust preserves correct IPv4 CIDR and rejects unrelated addresses (3.13705ms)",
+    "✔ both scoped parser releases preserve ordinary XML and escaped entity round trips (74.613471ms)",
+    "ℹ tests 2",
+    "ℹ suites 0",
+    "ℹ pass 2",
+    "ℹ fail 0",
+    "ℹ cancelled 0",
+    "ℹ skipped 0",
+    "ℹ todo 0",
+    "ℹ duration_ms 232.773882",
+    "CRITICAL_TEST_EXIT=0",
+    "AUDIT_RUNNER_DONE"
+  ],
+  "remaining": "Three AxiosHeaderValue mismatches corrected in candidate source, not yet retested. No residual exception accepted.",
+  "releaseApproved": false
+}

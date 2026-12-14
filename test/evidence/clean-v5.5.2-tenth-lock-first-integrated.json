@@ -1,0 +1,333 @@
+{
+  "source": "11dc21ea5567dfad3c35448fa981c6443d0ad52c",
+  "lockSha256": "30ecb2ab45f77fbdae60044cdb8f8f7b5d7e04f9762058d3da27ea86fdcead1e",
+  "results": {
+    "postgresql": {
+      "deployment": "dpub6naov1dk6qetzfi5nbps",
+      "gate": {
+        "sha": "11dc21ea5567dfad3c35448fa981c6443d0ad52c",
+        "results": [
+          {
+            "label": "postgresql-generate",
+            "exit": 0,
+            "signal": null,
+            "ms": 1658
+          },
+          {
+            "label": "postgresql-typecheck",
+            "exit": 0,
+            "signal": null,
+            "ms": 6349
+          },
+          {
+            "label": "postgresql-migration",
+            "exit": 0,
+            "signal": null,
+            "ms": 2144
+          },
+          {
+            "label": "postgresql-fixture-original-key",
+            "exit": 0,
+            "signal": null,
+            "ms": 3648
+          },
+          {
+            "label": "postgresql-fixture-archive",
+            "exit": 0,
+            "signal": null,
+            "ms": 855
+          },
+          {
+            "label": "postgresql-fixture-queue",
+            "exit": 0,
+            "signal": null,
+            "ms": 582
+          },
+          {
+            "label": "postgresql-fixture-safety",
+            "exit": 0,
+            "signal": null,
+            "ms": 554
+          },
+          {
+            "label": "postgresql-build",
+            "exit": 0,
+            "signal": null,
+            "ms": 9055
+          },
+          {
+            "label": "fixture-local-read",
+            "exit": 0,
+            "signal": null,
+            "ms": 679
+          },
+          {
+            "label": "fixture-log-redaction",
+            "exit": 0,
+            "signal": null,
+            "ms": 468
+          },
+          {
+            "label": "fixture-message-archive",
+            "exit": 0,
+            "signal": null,
+            "ms": 340
+          },
+          {
+            "label": "fixture-outbound-safety",
+            "exit": 0,
+            "signal": null,
+            "ms": 360
+          },
+          {
+            "label": "fixture-outbound-queue",
+            "exit": 0,
+            "signal": null,
+            "ms": 353
+          },
+          {
+            "label": "fixture-delete-message",
+            "exit": 0,
+            "signal": null,
+            "ms": 344
+          },
+          {
+            "label": "fixture-settings-templates",
+            "exit": 0,
+            "signal": null,
+            "ms": 331
+          },
+          {
+            "label": "fixture-review-surfaces",
+            "exit": 0,
+            "signal": null,
+            "ms": 354
+          },
+          {
+            "label": "fixture-mistakes-generator",
+            "exit": 0,
+            "signal": null,
+            "ms": 341
+          },
+          {
+            "label": "fixture-pure-features",
+            "exit": 0,
+            "signal": null,
+            "ms": 3981
+          },
+          {
+            "label": "fixture-native",
+            "exit": 0,
+            "signal": null,
+            "ms": 6944
+          },
+          {
+            "label": "fixture-critical-dependencies",
+            "exit": 0,
+            "signal": null,
+            "ms": 201
+          },
+          {
+            "label": "fixture-security-dependency-compatibility",
+            "exit": 1,
+            "signal": null,
+            "ms": 213
+          },
+          {
+            "label": "fixture-media-dependency-compatibility",
+            "exit": 0,
+            "signal": null,
+            "ms": 1032
+          },
+          {
+            "label": "fixture-watch",
+            "exit": 0,
+            "signal": null,
+            "ms": 112
+          },
+          {
+            "label": "fixture-redis-auth",
+            "exit": 0,
+            "signal": null,
+            "ms": 1268
+          },
+          {
+            "label": "audit:archive-docs",
+            "exit": 0,
+            "signal": null,
+            "ms": 248
+          },
+          {
+            "label": "audit:runtime-openapi",
+            "exit": 0,
+            "signal": null,
+            "ms": 902
+          },
+          {
+            "label": "audit:chat-docs",
+            "exit": 0,
+            "signal": null,
+            "ms": 116
+          },
+          {
+            "label": "audit:baileys-docs",
+            "exit": 0,
+            "signal": null,
+            "ms": 303
+          },
+          {
+            "label": "audit:webhook-docs",
+            "exit": 0,
+            "signal": null,
+            "ms": 239
+          },
+          {
+            "label": "lint",
+            "exit": 0,
+            "signal": null,
+            "ms": 7359
+          },
+          {
+            "label": "fixture-mysql-migration-history",
+            "exit": 0,
+            "signal": null,
+            "ms": 162
+          },
+          {
+            "label": "fixture-native-security",
+            "exit": 0,
+            "signal": null,
+            "ms": 346
+          },
+          {
+            "label": "fixture-link-preview-security",
+            "exit": 0,
+            "signal": null,
+            "ms": 255
+          },
+          {
+            "label": "fixture-thumbnail-argv",
+            "exit": 0,
+            "signal": null,
+            "ms": 184
+          }
+        ],
+        "mysqlOnly": false,
+        "postgresOnly": true,
+        "loopback": true,
+        "excluded": [
+          "live WhatsApp account",
+          "live-read API audit",
+          "production image"
+        ],
+        "releaseApproved": false
+      },
+      "terminal": [
+        "PG_RUNNER_EXIT=1"
+      ],
+      "failures": [
+        "FAIL {\"label\":\"fixture-security-dependency-compatibility\",\"output\":\"✔ Chatwoot SDK retains JSON request, token header and response contract (15.843109ms)\\n✔ Socket.IO actual WebSocket transport retains event and acknowledgement contract (12.700558ms)\\n✖ i18next retains bundled translation and fallback behavior (7.788201ms)\\n✔ node-cron retains the Chatwoot half-hour schedule and stop lifecycle (16.408748ms)\\nℹ tests 4\\nℹ suites 0\\nℹ pass 3\\nℹ fail 1\\nℹ cancelled 0\\nℹ skipped 0\\nℹ todo 0\\nℹ duration_ms 185.398135\\n\\n✖ failing tests:\\n\\ntest at test/security-dependency-compatibility.test.mjs:60:1\\n✖ i18next retains bundled translation and fallback behavior (7.788201ms)\\n  TypeError [Error]: Cannot read properties of undefined (reading 'inbox')\\n      at file:///work/repo/test/security-dependency-compatibility.test.mjs:74:68\\n      at Array.reduce (<anonymous>)\\n      at TestContext.<anonymous> (file:///work/repo/test/security-dependency-compatibility.test.mjs:74:39)\\n      at async Test.run (node:internal/test_runner/test:1439:7)\\n      at async Test.processPendingSubtests (node:internal/test_runner/test:1004:7)\\n\"}"
+      ]
+    },
+    "mysql": {
+      "deployment": "phytdzbtvxmi2prwy0om8pph",
+      "gate": {
+        "sha": "11dc21ea5567dfad3c35448fa981c6443d0ad52c",
+        "results": [
+          {
+            "label": "mysql-generate",
+            "exit": 0,
+            "signal": null,
+            "ms": 1854
+          },
+          {
+            "label": "mysql-typecheck",
+            "exit": 0,
+            "signal": null,
+            "ms": 7610
+          },
+          {
+            "label": "mysql-migration",
+            "exit": 1,
+            "signal": null,
+            "ms": 1462
+          },
+          {
+            "label": "fixture-mysql-migration-history",
+            "exit": 0,
+            "signal": null,
+            "ms": 189
+          },
+          {
+            "label": "fixture-native-security",
+            "exit": 0,
+            "signal": null,
+            "ms": 505
+          },
+          {
+            "label": "fixture-link-preview-security",
+            "exit": 0,
+            "signal": null,
+            "ms": 302
+          },
+          {
+            "label": "fixture-thumbnail-argv",
+            "exit": 0,
+            "signal": null,
+            "ms": 241
+          }
+        ],
+        "mysqlOnly": true,
+        "postgresOnly": false,
+        "loopback": true,
+        "excluded": [
+          "live WhatsApp account",
+          "live-read API audit",
+          "production image"
+        ],
+        "releaseApproved": false
+      },
+      "terminal": [
+        "MYSQL_RUNNER_EXIT=1"
+      ],
+      "failures": [
+        "FAIL {\"label\":\"mysql-migration\",\"output\":\"\\n> evolution-api@5.5.2 db:deploy\\n> node scripts/deploy-database.mjs\\n\\nPrisma schema loaded from prisma/mysql-schema.prisma\\n\\n✔ Generated Prisma Client (v6.19.3) to ./node_modules/@prisma/client in 274ms\\n\\nStart by importing your Prisma Client (See: https://pris.ly/d/importing-client)\\n\\nTip: Want to turn off tips and other hints? https://pris.ly/tip-4-nohints\\n\\nDatabase deployment failed; check provider, migration history and database availability.\\n\"}"
+      ]
+    },
+    "staging": {
+      "deployment": "wogfodrcls5tk80vsakhmlku",
+      "gate": {
+        "source": "11dc21ea5567dfad3c35448fa981c6443d0ad52c",
+        "managerRevision": "cade71c4ec2f3ebdc08a894af029c76f2dba157e",
+        "lockSha256": "30ecb2ab45f77fbdae60044cdb8f8f7b5d7e04f9762058d3da27ea86fdcead1e",
+        "checks": [
+          "production-entrypoint-and-migrations",
+          "actual-runtime-contracts",
+          "actual-manager-built-assets",
+          "authorization-and-empty-instance-isolation",
+          "metrics-forwarded-header-cannot-bypass-peer-allowlist",
+          "actual-api-settings-create",
+          "metrics-valid-peer-and-basic-auth",
+          "actual-api-persistence-restart-edit-duplicate-delete"
+        ],
+        "limitations": [
+          "test-only Alpine overlay adds local PostgreSQL/Redis",
+          "no connected WhatsApp account",
+          "no registry digest",
+          "Manager assets and API tested separately, not full browser-to-API UI flow"
+        ]
+      },
+      "terminal": [
+        "STAGING_RUNNER_PASS",
+        "STAGING_RUNNER_EXIT=0"
+      ],
+      "failures": []
+    }
+  },
+  "limitations": [
+    "No live account or production deployment",
+    "PostgreSQL failing translation fixture expected nested properties although actual source uses dotted literal keys; corrected in fd3650d7",
+    "MySQL deployment preflight failed before migration; cause not established; retry with explicit loopback root account and diagnostic"
+  ],
+  "releaseApproved": false
+}

@@ -82,6 +82,10 @@ For message keys:
 
 When deduplicating people across group messages, use the participant identity fields, not the group's `remoteJid`.
 
+## Updating group participants
+
+Use either a full PN (`@s.whatsapp.net`) or LID (`@lid`) in the existing participant update operations. Evolution first uses fresh group metadata belonging to the current connected account, then the native mapping store if the participant needs translation to the group addressing mode. A conflicting or unknown opposite-mode identity is rejected before the update is sent. Never substitute a guessed phone number for a LID. For join moderation, retain the original LID returned by the join-request list even when the group uses PN addressing. Existing native actions, including `modify`, retain their response shape.
+
 ## Channels / newsletters
 
 A newsletter or channel has its own `...@newsletter` JID. That identifier belongs to the channel conversation; it is not a subscriber's person ID.

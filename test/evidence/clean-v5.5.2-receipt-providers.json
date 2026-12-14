@@ -1,0 +1,46 @@
+{
+  "source": "79e72bbf8e40b364acf86afcefd46529770a0c9f",
+  "lockSha256": "6bd4c8aa33dfd586f1a3b40b35d32ba6c648989786c2935f71f65e3ff6985f93",
+  "runs": [
+    {
+      "deployment": "l0xakxo3qgo1a7isovy66rxz",
+      "provider": "postgresql",
+      "result": {
+        "provider": "postgresql",
+        "canonicalAlias": true,
+        "concurrent": true,
+        "groupRecipientOnly": true,
+        "duplicate": true,
+        "instanceIsolation": true,
+        "directionIsolation": true,
+        "originalTimestamp": true
+      },
+      "terminal": [
+        "RECEIPT_GATE_OK",
+        "RECEIPT_RUNNER_EXIT=0"
+      ]
+    },
+    {
+      "deployment": "txtbfjk7yhccm3pj6fqstsvz",
+      "provider": "mysql",
+      "result": {
+        "provider": "mysql",
+        "canonicalAlias": true,
+        "concurrent": true,
+        "groupRecipientOnly": true,
+        "duplicate": true,
+        "instanceIsolation": true,
+        "directionIsolation": true,
+        "originalTimestamp": true
+      },
+      "terminal": [
+        "RECEIPT_GATE_OK",
+        "RECEIPT_RUNNER_EXIT=0"
+      ]
+    }
+  ],
+  "limitations": [
+    "Selected production method bodies, not full service bootstrap or connected webhook consumers",
+    "Group receipts preserve recipient semantics by not overwriting aggregate message evidence"
+  ]
+}

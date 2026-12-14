@@ -230,3 +230,7 @@ Use both:
 - versioned S3-compatible object replication/backups for media.
 
 A PostgreSQL dump alone is not a complete media backup when `ArchiveMedia.objectKey` refers to S3. Restore the database, object store, archive master key, and archive API key separately. Run `/archive/verify/{instanceName}` after restore.
+
+### Call observations and replay
+
+The archive retains every captured raw call event in its hash chain, including repeated events and raw websocket packets. The derived call list contains one lifecycle row per account/call ID/original peer/group/status; transport and latency observations may legitimately repeat. No phone number is inferred from an LID. A valid native call `date` is used as the observed event time; absent or invalid source time uses the archive observation timestamp, not a fabricated device timestamp. Raw packet observations without normalized call identity remain in the event archive but do not produce spurious call rows. Existing historical duplicate projection rows are not rewritten.

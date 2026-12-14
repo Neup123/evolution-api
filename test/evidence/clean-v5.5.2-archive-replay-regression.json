@@ -1,0 +1,75 @@
+{
+  "source": "7ef89256b7828ec6728bf470a2984e8b5d3a451e",
+  "lockSha256": "6bd4c8aa33dfd586f1a3b40b35d32ba6c648989786c2935f71f65e3ff6985f93",
+  "previousIntegrated": {
+    "source": "70b266ae0c8e64e45d1029de7864747425774323",
+    "postgres": {
+      "deployment": "mmdcnc2dm3dc5sumcnw2yp55",
+      "pass": 32,
+      "total": 34,
+      "failed": [
+        "test fixture duplicate reaction declaration",
+        "lint formatting"
+      ]
+    },
+    "mysql": {
+      "deployment": "hi9wqry7yi2gffjhrzb7arg1",
+      "pass": 10,
+      "total": 11,
+      "failed": [
+        "test fixture duplicate reaction declaration"
+      ]
+    },
+    "nativeGatePassed": true
+  },
+  "initialRetest": {
+    "source": "045d3c22fd64c69d4042bf24a9ca854f1b7a9904",
+    "postgres": "vycev2ss3pznil7etzb4iblk",
+    "mysql": "zinwpnfba7mmlfhgoyjxlgx2",
+    "failure": "Both providers emitted 3 edits rather than 2 when prepared content shared the update payload and parent context was assigned in place; corrected immutable merge."
+  },
+  "targetedRetest": {
+    "postgres": {
+      "deployment": "rjjbr3ijdcxjgiz5enbmm2cx",
+      "markers": [
+        "ARCHIVE_NATIVE_ADDON_OK",
+        "ARCHIVE_BACKLOG_PROVIDER_OK",
+        "ARCHIVE_EVENT_PROVIDER_OK",
+        "RECEIPT_PROVIDER_OK",
+        "TARGETED_REGRESSION_OK",
+        "PG_RUNNER_PASS"
+      ],
+      "lintPassed": true,
+      "sourceEvidence": "Exact source pinned in Dockerfile; log tail omits revision line."
+    },
+    "mysql": {
+      "deployment": "jgekadiaqjwln8ywmhqw522b",
+      "markers": [
+        "ARCHIVE_NATIVE_ADDON_OK",
+        "ARCHIVE_BACKLOG_PROVIDER_OK",
+        "ARCHIVE_EVENT_PROVIDER_OK",
+        "RECEIPT_PROVIDER_OK",
+        "TARGETED_REGRESSION_OK",
+        "MYSQL_RUNNER_PASS"
+      ],
+      "sourceEvidence": "Exact source and lock printed in runtime logs."
+    }
+  },
+  "verified": [
+    "actual selected service archive writes and event routing with real PostgreSQL and MySQL",
+    "explicit PN/LID pair and conflicting identity rejection",
+    "concurrent conflicting message ID create",
+    "two distinct same-second edits, protocol/native dedup, original send timestamp and parent secret retention",
+    "event responses, reaction and revoke dedup",
+    "skipped video, unavailable image, decryption failure, subsequent text, replay and live-after-backlog",
+    "tenant isolation"
+  ],
+  "excluded": [
+    "full service import and real connected WhatsApp socket",
+    "durable webhook exactly-once across restart",
+    "real deletion confirmation",
+    "live account",
+    "production deployment"
+  ],
+  "releaseApproved": false
+}

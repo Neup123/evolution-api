@@ -1,0 +1,20 @@
+{
+  "commit": "07ef94dfe40011221b3aca2af5d63f6c15a80765",
+  "deployment": "lcbrzip0e8satnwyitt59bux",
+  "lockSha256": "dce05e2ca5f634d9b55d5840d8bdb8f0164d433c1dfc37393f5bc0abc080b308",
+  "results": {
+    "nativeLifecycle": {
+      "passed": 34,
+      "failed": 0
+    },
+    "pollProjection": {
+      "passed": 7,
+      "failed": 0
+    },
+    "prismaPostgresqlGenerate": "pass",
+    "typecheck": "pass",
+    "lint": "pass",
+    "mediaMetadata": "failed before execution: TS fixture module export not resolved"
+  },
+  "scope": "isolated synthetic transport; no live account"
+}

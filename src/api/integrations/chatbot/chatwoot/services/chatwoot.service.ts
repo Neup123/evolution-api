@@ -2,7 +2,7 @@ import { InstanceDto } from '@api/dto/instance.dto';
 import { Options, Quoted, SendAudioDto, SendMediaDto, SendTextDto } from '@api/dto/sendMessage.dto';
 import { ChatwootDto } from '@api/integrations/chatbot/chatwoot/dto/chatwoot.dto';
 import { postgresClient } from '@api/integrations/chatbot/chatwoot/libs/postgres.client';
-import { chatwootImport } from '@api/integrations/chatbot/chatwoot/utils/chatwoot-import-helper';
+import { chatwootImport, HistoryContact } from '@api/integrations/chatbot/chatwoot/utils/chatwoot-import-helper';
 import { PrismaRepository } from '@api/repository/repository.service';
 import { CacheService } from '@api/services/cache.service';
 import { WAMonitoringService } from '@api/services/monitor.service';
@@ -20,6 +20,7 @@ import ChatwootClient, {
 } from '@figuro/chatwoot-sdk';
 import { request as chatwootRequest } from '@figuro/chatwoot-sdk/dist/core/request';
 import { Chatwoot as ChatwootModel, Contact as ContactModel, Message as MessageModel } from '@prisma/client';
+import { httpContentType } from '@utils/http-content-type';
 import i18next from '@utils/i18n';
 import { sendTelemetry } from '@utils/sendTelemetry';
 import axios from 'axios';
@@ -1204,7 +1205,7 @@ export class ChatwootService {
         const response = await axios.get(media, {
           responseType: 'arraybuffer',
         });
-        mimeType = response.headers['content-type'];
+        mimeType = httpContentType(response.headers['content-type']) || 'application/octet-stream';
       }
 
       let type = 'document';
@@ -1544,13 +1545,7 @@ export class ChatwootService {
         const chatwootRead = this.configService.get<Chatwoot>('CHATWOOT').MESSAGE_READ;
         if (chatwootRead) {
           const lastMessage = await this.prismaRepository.message.findFirst({
-            where: {
-              key: {
-                path: ['fromMe'],
-                equals: false,
-              },
-              instanceId: instance.instanceId,
-            },
+            where: await this.prismaRepository.messageKeyWhere(instance.instanceId, 'fromMe', false, { first: true }),
           });
           if (lastMessage && !lastMessage.chatwootIsRead) {
             const key = lastMessage.key as WAMessageKey;
@@ -1573,13 +1568,7 @@ export class ChatwootService {
             };
 
             await this.prismaRepository.message.updateMany({
-              where: {
-                instanceId: instance.instanceId,
-                key: {
-                  path: ['id'],
-                  equals: key.id,
-                },
-              },
+              where: await this.prismaRepository.messageKeyWhere(instance.instanceId, 'id', key.id),
               data: updateMessage,
             });
           }
@@ -1617,20 +1606,18 @@ export class ChatwootService {
       return;
     }
 
-    // Use raw SQL to avoid JSON path issues
-    const result = await this.prismaRepository.$executeRaw`
-      UPDATE "Message" 
-      SET 
-        "chatwootMessageId" = ${chatwootMessageIds.messageId},
-        "chatwootConversationId" = ${chatwootMessageIds.conversationId},
-        "chatwootInboxId" = ${chatwootMessageIds.inboxId},
-        "chatwootContactInboxSourceId" = ${chatwootMessageIds.contactInboxSourceId},
-        "chatwootIsRead" = ${chatwootMessageIds.isRead || false}
-      WHERE "instanceId" = ${instance.instanceId} 
-      AND "key"->>'id' = ${key.id}
-    `;
+    const result = await this.prismaRepository.message.updateMany({
+      where: await this.prismaRepository.messageKeyWhere(instance.instanceId, 'id', key.id),
+      data: {
+        chatwootMessageId: chatwootMessageIds.messageId,
+        chatwootConversationId: chatwootMessageIds.conversationId,
+        chatwootInboxId: chatwootMessageIds.inboxId,
+        chatwootContactInboxSourceId: chatwootMessageIds.contactInboxSourceId,
+        chatwootIsRead: chatwootMessageIds.isRead || false,
+      },
+    });
 
-    this.logger.verbose(`Update result: ${result} rows affected`);
+    this.logger.verbose(`Update result: ${result.count} rows affected`);
 
     if (this.isImportHistoryAvailable()) {
       try {
@@ -1642,15 +1629,9 @@ export class ChatwootService {
   }
 
   private async getMessageByKeyId(instance: InstanceDto, keyId: string): Promise<MessageModel> {
-    // Use raw SQL query to avoid JSON path issues with Prisma
-    const messages = await this.prismaRepository.$queryRaw`
-      SELECT * FROM "Message" 
-      WHERE "instanceId" = ${instance.instanceId} 
-      AND "key"->>'id' = ${keyId}
-      LIMIT 1
-    `;
-
-    return (messages as MessageModel[])[0] || null;
+    return this.prismaRepository.message.findFirst({
+      where: await this.prismaRepository.messageKeyWhere(instance.instanceId, 'id', keyId, { first: true }),
+    });
   }
 
   private async getReplyToIds(
@@ -2023,15 +2004,10 @@ export class ChatwootService {
 
         if (quotedId)
           quotedMsg = await this.prismaRepository.message.findFirst({
-            where: {
-              key: {
-                path: ['id'],
-                equals: quotedId,
-              },
-              chatwootMessageId: {
-                not: null,
-              },
-            },
+            where: await this.prismaRepository.messageKeyWhere(instance.instanceId, 'id', quotedId, {
+              first: true,
+              chatwootOnly: true,
+            }),
           });
 
         const isMedia = this.isMediaMessage(body.message);
@@ -2214,7 +2190,8 @@ export class ChatwootService {
         if (isAdsMessage) {
           const imgBuffer = await axios.get(adsMessage.thumbnailUrl, { responseType: 'arraybuffer' });
 
-          const extension = mimeTypes.extension(imgBuffer.headers['content-type']);
+          const contentType = httpContentType(imgBuffer.headers['content-type']);
+          const extension = contentType && mimeTypes.extension(contentType);
           const mimeType = extension && mimeTypes.lookup(extension);
 
           if (!mimeType) {
@@ -2335,13 +2312,7 @@ export class ChatwootService {
 
           if (message?.chatwootMessageId && message?.chatwootConversationId) {
             await this.prismaRepository.message.deleteMany({
-              where: {
-                key: {
-                  path: ['id'],
-                  equals: body.key.id,
-                },
-                instanceId: instance.instanceId,
-              },
+              where: await this.prismaRepository.messageKeyWhere(instance.instanceId, 'id', body.key.id),
             });
 
             return await client.messages.delete({
@@ -2559,7 +2530,7 @@ export class ChatwootService {
     chatwootImport.addHistoryMessages(instance, messagesRaw);
   }
 
-  public addHistoryContacts(instance: InstanceDto, contactsRaw: ContactModel[]) {
+  public addHistoryContacts(instance: InstanceDto, contactsRaw: HistoryContact[]) {
     if (!this.isImportHistoryAvailable()) {
       return;
     }
@@ -2679,13 +2650,16 @@ export class ChatwootService {
         where: {
           Instance: { name: instance.instanceName },
           messageTimestamp: { gte: Number(dayjs().subtract(6, 'hours').unix()) },
-          AND: ids.map((id) => ({ key: { path: ['id'], not: id } })),
         },
       });
 
-      const filteredMessages = savedMessages.filter(
-        (msg: any) => !chatwootImport.isIgnorePhoneNumber(msg.key?.remoteJid),
-      );
+      const importedIds = new Set(ids);
+      const filteredMessages = savedMessages.filter((msg) => {
+        const key = msg.key as WAMessageKey;
+        return (
+          typeof key?.id === 'string' && !importedIds.has(key.id) && !chatwootImport.isIgnorePhoneNumber(key?.remoteJid)
+        );
+      });
       const messagesRaw: any[] = [];
       for (const m of filteredMessages) {
         if (!m.message || !m.key || !m.messageTimestamp) {

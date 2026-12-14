@@ -1,0 +1,13 @@
+{
+  "source": "45a9b6d6fe3d927b4a1a049d3b495611f20b7971",
+  "deployment": "ieggjwobx3ttjczbh5sut1zf",
+  "lockSha256": "f9b184fbd5f21b0fde802b5d2bb0e6d235939169314931b2a67b509252a08150",
+  "status": "all three gates passed",
+  "log": "✔ patched proxy trust preserves correct IPv4 CIDR and rejects unrelated addresses (2.160448ms)\n✔ both scoped parser releases preserve ordinary XML and escaped entity round trips (58.593111ms)\n✔ installed image decoder converts a synthetic image to JPEG and WebP (7.121883ms)\n✔ MinIO resolves Lodash and retains client construction and signing behavior (64.605605ms)\n✔ MinIO lists synthetic bucket objects using the actual encoded query path (12.915159ms)\nℹ tests 5\nℹ suites 0\nℹ pass 5\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 201.020735\nMEDIA_EXIT=0\n\n> evolution-api@5.5.2 audit:baileys-docs\n> node scripts/audit-baileys-contract.mjs\n\nAudited 135 Baileys request/response documentation sections successfully.\nCONTRACT_EXIT=0\n\n> evolution-api@5.5.2 audit:runtime-openapi\n> node scripts/generate-runtime-openapi.mjs --check && node scripts/audit-runtime-openapi.mjs\n\nAudited 206 runtime operations and presentation conventions successfully.\nAudited exact validator fields for 124 runtime operations and response/error contracts for 206.\nRUNTIME_AUDIT_EXIT=0\nf9b184fbd5f21b0fde802b5d2bb0e6d235939169314931b2a67b509252a08150  package-lock.json\nnode_modules/minio/dist/main/helpers.js:9:var querystring = _interopRequireWildcard(require(\"query-string\"), true);\nnode_modules/minio/dist/main/internal/client.js:16:var qs = _interopRequireWildcard(require(\"query-string\"), true);",
+  "limitations": [
+    "synthetic loopback storage, not real S3",
+    "static API contract audit, not connected account",
+    "no dependency exception"
+  ],
+  "releaseApproved": false
+}

@@ -1,0 +1,346 @@
+{
+  "date": "2026-12-13",
+  "source": "e9cba806a48fbdc2e1eb5b857fe03e2cee046973",
+  "lockSha256": "30ecb2ab45f77fbdae60044cdb8f8f7b5d7e04f9762058d3da27ea86fdcead1e",
+  "runs": [
+    {
+      "uuid": "u3pzaxmkv6i4u1owlk8a3p0b",
+      "result": {
+        "sha": "e9cba806a48fbdc2e1eb5b857fe03e2cee046973",
+        "results": [
+          {
+            "label": "postgresql-generate",
+            "exit": 0,
+            "signal": null,
+            "ms": 1683
+          },
+          {
+            "label": "postgresql-typecheck",
+            "exit": 2,
+            "signal": null,
+            "ms": 5407
+          },
+          {
+            "label": "postgresql-migration",
+            "exit": 0,
+            "signal": null,
+            "ms": 1448
+          },
+          {
+            "label": "postgresql-fixture-original-key",
+            "exit": 0,
+            "signal": null,
+            "ms": 2700
+          },
+          {
+            "label": "postgresql-fixture-archive",
+            "exit": 0,
+            "signal": null,
+            "ms": 845
+          },
+          {
+            "label": "postgresql-fixture-queue",
+            "exit": 0,
+            "signal": null,
+            "ms": 475
+          },
+          {
+            "label": "postgresql-fixture-safety",
+            "exit": 0,
+            "signal": null,
+            "ms": 499
+          },
+          {
+            "label": "postgresql-build",
+            "exit": 1,
+            "signal": null,
+            "ms": 1957
+          },
+          {
+            "label": "fixture-local-read",
+            "exit": 0,
+            "signal": null,
+            "ms": 369
+          },
+          {
+            "label": "fixture-log-redaction",
+            "exit": 0,
+            "signal": null,
+            "ms": 422
+          },
+          {
+            "label": "fixture-message-archive",
+            "exit": 0,
+            "signal": null,
+            "ms": 322
+          },
+          {
+            "label": "fixture-outbound-safety",
+            "exit": 0,
+            "signal": null,
+            "ms": 351
+          },
+          {
+            "label": "fixture-outbound-queue",
+            "exit": 0,
+            "signal": null,
+            "ms": 345
+          },
+          {
+            "label": "fixture-delete-message",
+            "exit": 0,
+            "signal": null,
+            "ms": 394
+          },
+          {
+            "label": "fixture-settings-templates",
+            "exit": 0,
+            "signal": null,
+            "ms": 318
+          },
+          {
+            "label": "fixture-review-surfaces",
+            "exit": 0,
+            "signal": null,
+            "ms": 341
+          },
+          {
+            "label": "fixture-mistakes-generator",
+            "exit": 0,
+            "signal": null,
+            "ms": 353
+          },
+          {
+            "label": "fixture-pure-features",
+            "exit": 0,
+            "signal": null,
+            "ms": 5361
+          },
+          {
+            "label": "fixture-native",
+            "exit": 0,
+            "signal": null,
+            "ms": 6928
+          },
+          {
+            "label": "fixture-critical-dependencies",
+            "exit": 0,
+            "signal": null,
+            "ms": 207
+          },
+          {
+            "label": "fixture-security-dependency-compatibility",
+            "exit": 0,
+            "signal": null,
+            "ms": 222
+          },
+          {
+            "label": "fixture-media-dependency-compatibility",
+            "exit": 0,
+            "signal": null,
+            "ms": 1224
+          },
+          {
+            "label": "fixture-watch",
+            "exit": 0,
+            "signal": null,
+            "ms": 111
+          },
+          {
+            "label": "fixture-redis-auth",
+            "exit": 0,
+            "signal": null,
+            "ms": 1248
+          },
+          {
+            "label": "audit:archive-docs",
+            "exit": 0,
+            "signal": null,
+            "ms": 316
+          },
+          {
+            "label": "audit:runtime-openapi",
+            "exit": 0,
+            "signal": null,
+            "ms": 884
+          },
+          {
+            "label": "audit:chat-docs",
+            "exit": 0,
+            "signal": null,
+            "ms": 134
+          },
+          {
+            "label": "audit:baileys-docs",
+            "exit": 0,
+            "signal": null,
+            "ms": 256
+          },
+          {
+            "label": "audit:webhook-docs",
+            "exit": 0,
+            "signal": null,
+            "ms": 203
+          },
+          {
+            "label": "lint",
+            "exit": 1,
+            "signal": null,
+            "ms": 7323
+          },
+          {
+            "label": "fixture-mysql-migration-history",
+            "exit": 0,
+            "signal": null,
+            "ms": 167
+          },
+          {
+            "label": "fixture-native-security",
+            "exit": 0,
+            "signal": null,
+            "ms": 331
+          },
+          {
+            "label": "fixture-link-preview-security",
+            "exit": 0,
+            "signal": null,
+            "ms": 252
+          },
+          {
+            "label": "fixture-thumbnail-argv",
+            "exit": 0,
+            "signal": null,
+            "ms": 187
+          }
+        ],
+        "mysqlOnly": false,
+        "postgresOnly": true,
+        "loopback": true,
+        "excluded": [
+          "live WhatsApp account",
+          "live-read API audit",
+          "production image"
+        ],
+        "releaseApproved": false
+      },
+      "contactProof": {
+        "label": "postgresql-fixture-original-key",
+        "output": "ACKLOG_PROVIDER_OK {\"provider\":\"postgresql\",\"skippedVideo\":true,\"missingMedia\":true,\"decryptionFailure\":true,\"subsequentMessage\":true,\"replayDedup\":true,\"liveAfterBacklog\":true,\"tenantIsolation\":true}\nAPP_STATE_CONTACT_PROVIDER_OK {\"provider\":\"postgresql\",\"mixedDeltas\":true,\"removed\":true,\"changed\":true,\"absent\":true,\"invalidIgnored\":true,\"tenantIsolation\":true,\"scopedInvalidation\":true}\nAPP_STATE_ENCRYPTED_CONTACT_PROVIDER_OK {\"provider\":\"postgresql\",\"validAfterCorrupt\":true,\"updatedExisting\":true,\"retainedAvatar\":true,\"missingName\":true,\"duplicate\":true,\"aliasMapping\":true,\"tenantIsolation\":true}\nARCHIVE_EVENT_PROVIDER_OK {\"provider\":\"postgresql\",\"canonicalReplay\":true,\"collisionRace\":true,\"distinctEdits\":true,\"protocolDedup\":true,\"originalTimestamp\":true,\"parentSecret\":true,\"eventResponses\":true,\"reactionDedup\":true,\"revokeDedup\":true,\"tenantIsolation\":true}\nRECEIPT_PROVIDER_OK {\"provider\":\"postgresql\",\"canonicalAlias\":true,\"concurrent\":true,\"groupRecipientOnly\":true,\"duplicate\":true,\"instanceIsolation\":true,\"directionIsolation\":true,\"originalTimestamp\":true}\nprovider-parity: original JSON key type/case, tenant isolation, labels, chat uniqueness and durable history claim passed\n"
+      },
+      "failures": [
+        {
+          "label": "postgresql-typecheck",
+          "output": "src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts(1175,13): error TS2345: Argument of type '{ remoteJid: string; pushName: string; profilePicUrl: string; instanceId: string; }[]' is not assignable to parameter of type '{ id: string; remoteJid: string; instanceId: string; pushName: string; profilePicUrl: string; createdAt: Date; updatedAt: Date; }[]'.\n  Type '{ remoteJid: string; pushName: string; profilePicUrl: string; instanceId: string; }' is missing the following properties from type '{ id: string; remoteJid: string; instanceId: string; pushName: string; profilePicUrl: string; createdAt: Date; updatedAt: Date; }': id, createdAt, updatedAt\n"
+        },
+        {
+          "label": "postgresql-build",
+          "output": "\n> evolution-api@5.5.2 build\n> tsc --noEmit && tsup\n\nsrc/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts(1175,13): error TS2345: Argument of type '{ remoteJid: string; pushName: string; profilePicUrl: string; instanceId: string; }[]' is not assignable to parameter of type '{ id: string; remoteJid: string; instanceId: string; pushName: string; profilePicUrl: string; createdAt: Date; updatedAt: Date; }[]'.\n  Type '{ remoteJid: string; pushName: string; profilePicUrl: string; instanceId: string; }' is missing the following properties from type '{ id: string; remoteJid: string; instanceId: string; pushName: string; profilePicUrl: string; createdAt: Date; updatedAt: Date; }': id, createdAt, updatedAt\n"
+        },
+        {
+          "label": "lint",
+          "output": "\n> evolution-api@5.5.2 lint:check\n> eslint --ext .ts src\n\n\n/work/repo/src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts\n  1134:27  error  Replace `·remoteJid:·string;·pushName:·string·|·null;·profilePicUrl:·string·|·null;·instanceId:·string` with `⏎··········remoteJid:·string;⏎··········pushName:·string·|·null;⏎··········profilePicUrl:·string·|·null;⏎··········instanceId:·string;⏎·······`  prettier/prettier\n\n✖ 1 problem (1 error, 0 warnings)\n  1 error and 0 warnings potentially fixable with the `--fix` option.\n\n"
+        }
+      ]
+    },
+    {
+      "uuid": "ifpglzmxpwvai0rfgkfggswp",
+      "result": {
+        "sha": "e9cba806a48fbdc2e1eb5b857fe03e2cee046973",
+        "results": [
+          {
+            "label": "mysql-generate",
+            "exit": 0,
+            "signal": null,
+            "ms": 1450
+          },
+          {
+            "label": "mysql-typecheck",
+            "exit": 2,
+            "signal": null,
+            "ms": 5555
+          },
+          {
+            "label": "mysql-migration",
+            "exit": 0,
+            "signal": null,
+            "ms": 8218
+          },
+          {
+            "label": "mysql-fixture-original-key",
+            "exit": 0,
+            "signal": null,
+            "ms": 5785
+          },
+          {
+            "label": "mysql-fixture-archive",
+            "exit": 0,
+            "signal": null,
+            "ms": 692
+          },
+          {
+            "label": "mysql-fixture-queue",
+            "exit": 0,
+            "signal": null,
+            "ms": 446
+          },
+          {
+            "label": "mysql-fixture-safety",
+            "exit": 0,
+            "signal": null,
+            "ms": 446
+          },
+          {
+            "label": "fixture-mysql-migration-history",
+            "exit": 0,
+            "signal": null,
+            "ms": 171
+          },
+          {
+            "label": "fixture-native-security",
+            "exit": 0,
+            "signal": null,
+            "ms": 321
+          },
+          {
+            "label": "fixture-link-preview-security",
+            "exit": 0,
+            "signal": null,
+            "ms": 258
+          },
+          {
+            "label": "fixture-thumbnail-argv",
+            "exit": 0,
+            "signal": null,
+            "ms": 206
+          }
+        ],
+        "mysqlOnly": true,
+        "postgresOnly": false,
+        "loopback": true,
+        "excluded": [
+          "live WhatsApp account",
+          "live-read API audit",
+          "production image"
+        ],
+        "releaseApproved": false
+      },
+      "contactProof": {
+        "label": "mysql-fixture-original-key",
+        "output": "solation\":true}\nARCHIVE_BACKLOG_PROVIDER_OK {\"provider\":\"mysql\",\"skippedVideo\":true,\"missingMedia\":true,\"decryptionFailure\":true,\"subsequentMessage\":true,\"replayDedup\":true,\"liveAfterBacklog\":true,\"tenantIsolation\":true}\nAPP_STATE_CONTACT_PROVIDER_OK {\"provider\":\"mysql\",\"mixedDeltas\":true,\"removed\":true,\"changed\":true,\"absent\":true,\"invalidIgnored\":true,\"tenantIsolation\":true,\"scopedInvalidation\":true}\nAPP_STATE_ENCRYPTED_CONTACT_PROVIDER_OK {\"provider\":\"mysql\",\"validAfterCorrupt\":true,\"updatedExisting\":true,\"retainedAvatar\":true,\"missingName\":true,\"duplicate\":true,\"aliasMapping\":true,\"tenantIsolation\":true}\nARCHIVE_EVENT_PROVIDER_OK {\"provider\":\"mysql\",\"canonicalReplay\":true,\"collisionRace\":true,\"distinctEdits\":true,\"protocolDedup\":true,\"originalTimestamp\":true,\"parentSecret\":true,\"eventResponses\":true,\"reactionDedup\":true,\"revokeDedup\":true,\"tenantIsolation\":true}\nRECEIPT_PROVIDER_OK {\"provider\":\"mysql\",\"canonicalAlias\":true,\"concurrent\":true,\"groupRecipientOnly\":true,\"duplicate\":true,\"instanceIsolation\":true,\"directionIsolation\":true,\"originalTimestamp\":true}\nprovider-parity: original JSON key type/case, tenant isolation, labels, chat uniqueness and durable history claim passed\n"
+      },
+      "failures": [
+        {
+          "label": "mysql-typecheck",
+          "output": "src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts(1175,13): error TS2345: Argument of type '{ remoteJid: string; pushName: string; profilePicUrl: string; instanceId: string; }[]' is not assignable to parameter of type '{ id: string; remoteJid: string; instanceId: string; pushName: string; profilePicUrl: string; createdAt: Date; updatedAt: Date; }[]'.\n  Type '{ remoteJid: string; pushName: string; profilePicUrl: string; instanceId: string; }' is missing the following properties from type '{ id: string; remoteJid: string; instanceId: string; pushName: string; profilePicUrl: string; createdAt: Date; updatedAt: Date; }': id, createdAt, updatedAt\n"
+        }
+      ]
+    }
+  ],
+  "staging": {
+    "uuid": "k8cgrc5shi6hwqzomtecdi6h",
+    "deployment": "ry5oeqbkorxeoijzyunibavx",
+    "failure": "TS2345 in image build, before assertions"
+  },
+  "correction": "f672b80d0095e40f23eef701e550c15ce56b6784",
+  "releaseApproved": false
+}

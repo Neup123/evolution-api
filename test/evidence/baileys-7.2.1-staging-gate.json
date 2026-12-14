@@ -1,0 +1,33 @@
+{
+  "deployment": "ae8mrnmk3y3aue9dya4df9zs",
+  "lockSha256": "dce05e2ca5f634d9b55d5840d8bdb8f0164d433c1dfc37393f5bc0abc080b308",
+  "result": {
+    "source": "4148ba666919097222074ded6b825f1ef4405ca2",
+    "managerRevision": "c28b43a86952f417765fce9e24db9c4a54e54109",
+    "lockSha256": "dce05e2ca5f634d9b55d5840d8bdb8f0164d433c1dfc37393f5bc0abc080b308",
+    "checks": [
+      "production-entrypoint-and-migrations",
+      "actual-runtime-contracts",
+      "actual-manager-built-assets",
+      "authorization-and-empty-instance-isolation",
+      "metrics-forwarded-header-cannot-bypass-peer-allowlist",
+      "actual-api-settings-create",
+      "actual-http-offline-wa-version-persisted-restart",
+      "metrics-valid-peer-and-basic-auth",
+      "actual-api-persistence-restart-edit-duplicate-delete",
+      "actual-http-s3-media-tenant-and-url-isolation"
+    ],
+    "limitations": [
+      "test-only Alpine overlay adds local PostgreSQL/Redis",
+      "no connected WhatsApp account",
+      "no registry digest",
+      "Manager assets and API tested separately, not full browser-to-API UI flow"
+    ]
+  },
+  "markers": [
+    "STAGING_EXIT=0"
+  ],
+  "limitations": [
+    "isolated synthetic fixture only"
+  ]
+}

@@ -51,15 +51,37 @@ export class LocalCache implements ICache {
     return `${this.module}:${key}`;
   }
 
+  async hGetStrict(key: string, field: string) {
+    const data = LocalCache.localCache.get(this.buildKey(key)) as Record<string, string>;
+    return data && Object.prototype.hasOwnProperty.call(data, field)
+      ? JSON.parse(data[field], BufferJSON.reviver)
+      : null;
+  }
+
+  async hSetStrict(key: string, field: string, value: any): Promise<void> {
+    const cacheKey = this.buildKey(key);
+    const data = (LocalCache.localCache.get(cacheKey) as Record<string, string>) ?? {};
+    if (!LocalCache.localCache.set(cacheKey, { ...data, [field]: JSON.stringify(value, BufferJSON.replacer) })) {
+      throw new Error('Hash write failed');
+    }
+  }
+
+  async hDeleteStrict(key: string, field: string): Promise<void> {
+    const cacheKey = this.buildKey(key);
+    const data = LocalCache.localCache.get(cacheKey) as Record<string, string>;
+    if (!data || !Object.prototype.hasOwnProperty.call(data, field)) return;
+    delete data[field];
+    if (!LocalCache.localCache.set(cacheKey, data)) throw new Error('Hash delete failed');
+  }
+
+  async *hFields(key: string, prefix: string): AsyncIterable<string> {
+    const data = LocalCache.localCache.get(this.buildKey(key)) as Record<string, string>;
+    for (const field of Object.keys(data ?? {})) if (field.startsWith(prefix)) yield field;
+  }
+
   async hGet(key: string, field: string) {
     try {
-      const data = LocalCache.localCache.get(this.buildKey(key)) as object;
-
-      if (data && field in data) {
-        return JSON.parse(data[field], BufferJSON.reviver);
-      }
-
-      return null;
+      return await this.hGetStrict(key, field);
     } catch (error) {
       this.logger.error(error);
     }
@@ -67,16 +89,7 @@ export class LocalCache implements ICache {
 
   async hSet(key: string, field: string, value: any) {
     try {
-      const json = JSON.stringify(value, BufferJSON.replacer);
-
-      let hash = LocalCache.localCache.get(this.buildKey(key));
-
-      if (!hash) {
-        hash = {};
-      }
-
-      hash[field] = json;
-      LocalCache.localCache.set(this.buildKey(key), hash);
+      await this.hSetStrict(key, field, value);
     } catch (error) {
       this.logger.error(error);
     }

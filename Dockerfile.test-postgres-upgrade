@@ -1,0 +1,17 @@
+# Disposable test image only. No application server or WhatsApp login.
+FROM node:24-bookworm AS node
+FROM postgres:17-bookworm
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && \
+    ln -s /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx && \
+    apt-get update && apt-get install -y --no-install-recommends git ffmpeg redis-server ca-certificates && \
+    rm -rf /var/lib/apt/lists/*
+WORKDIR /evolution-test
+# Upgrade fixtures need baseline Git history; .dockerignore excludes .git.
+ARG TEST_SOURCE_REVISION
+ENV TEST_SOURCE_REVISION=$TEST_SOURCE_REVISION
+RUN test -n "$TEST_SOURCE_REVISION" && git clone --no-checkout https://github.com/Neup123/evolution-api.git . && \
+    git checkout --detach "$TEST_SOURCE_REVISION" && test "$(git rev-parse HEAD)" = "$TEST_SOURCE_REVISION"
+RUN test ! -e .env && npm ci --no-audit --no-fund
+ENTRYPOINT ["/bin/bash", "/evolution-test/scripts/run-disposable-baseline-upgrade.sh", "postgresql"]
