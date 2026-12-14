@@ -977,3 +977,68 @@ for(const initial of ['unmapped','same','changed']){
     }finally{stopped=true;await responder;await f.sock.end(undefined);}
   });
 }
+
+
+// Explicit presence is distinct from the connect preference and does not
+// disconnect the transport. Use actual installed socket, no real account.
+for (const markOnlineOnConnect of [false, true]) {
+  test('explicit presence remains available with connect preference '+markOnlineOnConnect, async () => {
+    const creds=initAuthCreds();
+    creds.me={id:'100000000001:1@s.whatsapp.net',name:'Synthetic'};
+    const f=setup(true,makeMessagesRecvSocket,{markOnlineOnConnect,auth:{creds,keys:{get:async()=>({}),set:async()=>{}}}});
+    try {
+      f.ws.sent.length=0;
+      await f.sock.sendPresenceUpdate('available');
+      await f.sock.sendPresenceUpdate('unavailable');
+      const nodes=await Promise.all(f.ws.sent.map(decodeBinaryNode));
+      assert.deepEqual(nodes.filter(node=>node.tag==='presence').map(node=>node.attrs.type),['available','unavailable']);
+      assert.equal(f.ws.isOpen,true);
+      assert.equal(f.ws.connects,1);
+    } finally { await f.sock.end(undefined); }
+  });
+}
+
+test('native offline preview reports the server count without marking backlog complete', async () => {
+  const logged=[];
+  const capture={...logger,level:'trace'};
+  for (const level of ['trace','debug','info','warn','error']) capture[level]=(...args)=>logged.push(args);
+  const f=setup(true,makeSocket,{logger:capture});
+  try {
+    await f.receive([preview(137)]);
+    const previewLogs=logged.map(args=>JSON.stringify(args,(_key,value)=>typeof value==='bigint'?String(value):value))
+      .filter(line=>/offline/i.test(line));
+    assert.ok(previewLogs.some(line=>/\b137\b/.test(line)),'offline preview log must include the count: '+previewLogs.join(' '));
+    assert.equal(f.updates.some(update=>update.receivedPendingNotifications===true),false);
+    assert.equal(await f.batchRequests(),1);
+    await f.receive(stanzas(0,100));
+    assert.equal(await f.batchRequests(),2);
+    assert.equal(f.updates.some(update=>update.receivedPendingNotifications===true),false);
+    await f.receive([...stanzas(100,37),end(137)]);
+    assert.equal(f.updates.filter(update=>update.receivedPendingNotifications===true).length,1);
+  } finally { await f.sock.end(undefined); }
+});
+
+test('repeated direct sends reuse valid companion sessions, one encrypted payload per target', {timeout:10000}, async()=>{
+  const f=await deviceFixture();
+  const nodes=[],answered=new Set();let stopped=false;
+  const pump=async()=>{
+    while(nodes.length<f.ws.sent.length)nodes.push(await decodeBinaryNode(f.ws.sent[nodes.length]));
+    for(const node of nodes){
+      const id=node.attrs.id;
+      if(node.tag!=='iq'||!id||answered.has(id))continue;
+      answered.add(id);
+      f.ws.emit('TAG:'+id,{tag:'iq',attrs:{id,type:'result',from:'s.whatsapp.net'},content:[{tag:'list',attrs:{}}]});
+    }
+  };
+  const responder=(async()=>{while(!stopped){await pump();await sleep(2);}})();
+  try{
+    for(let i=0;i<3;i++){
+      f.encrypted.length=0;
+      await f.sock.relayMessage(f.to,{conversation:'fixture'},{messageId:'established-'+i});
+      assert.deepEqual(f.encrypted.map(item=>item.jid).sort(),[f.primary,f.companion].sort());
+    }
+    await pump();
+    assert.deepEqual(nodes.filter(node=>node.tag==='message').map(node=>node.attrs.id),['established-0','established-1','established-2']);
+    assert.equal(nodes.filter(node=>node.tag==='iq'&&node.attrs.xmlns==='encrypt').length,0);
+  }finally{stopped=true;await responder;await f.sock.end(undefined);}
+});
