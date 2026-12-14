@@ -45,3 +45,9 @@ The detailed [disposable-account runbook](baileys-disposable-account-acceptance.
 ## Required external inputs
 
 A designated disposable WhatsApp account, a consenting peer/device and disposable group/channel ownership are required to run the connected matrix. Neither production credentials nor account activation are inferred from access to the repository or Coolify. A Docker host with a supported local image-inspection command is required for exact local OCI image sizing. Current connector has no Actions dispatch operation; the old default-branch watcher is not a substitute for the reviewed dry-run workflow. A release approval is separate from tests.
+
+## Integrated release version and publication boundary
+
+The integrated candidate identifies as Evolution **5.6.0**, Baileys 7.2.1. Commit `c491f5dc6448c9ced9a9882f81cad22216c3b707` changes only package and root-lock version metadata, generated OpenAPI info.version and contract-version.json. All dependency entries are unchanged. Historical test logs retain their actual source revision and lock hash. The n8n contract manifest is synchronized separately (Neup123/n8n-nodes-evolution-api#27). The final combined PR is the single large integration point; avoid repeating already verified unchanged application tests on intermediate stacked PRs.
+
+Main pushes may publish a SHA-addressed candidate image, but do not move `latest` or any version tag. A version-tag push or an explicit main-branch publish dispatch is a separate release action; the production service remains pinned to `v5.5.2` at the observed checkpoint. No connected-account acceptance, production upgrade, new tagged release or final image digest is claimed.
