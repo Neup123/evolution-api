@@ -2,6 +2,11 @@ name: Upstream release watch
 
 # Report stable Evolution, Baileys and protocol releases. Never adopt or deploy.
 on:
+  pull_request:
+    paths:
+      - ".github/workflows/upstream-release-watch.yml"
+      - "scripts/upstream-release-watch.mjs"
+      - "test/upstream-release-watch.test.mjs"
   schedule:
     - cron: "17 6 * * *"
   workflow_dispatch:
@@ -13,23 +18,40 @@ on:
 
 permissions:
   contents: read
-  issues: write
 
 concurrency:
-  group: upstream-release-watch
+  group: upstream-release-watch-${{ github.event_name == 'pull_request' && github.event.pull_request.number || 'report' }}
   cancel-in-progress: false
 
 jobs:
-  check-upstream:
+  verify:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v5
         with:
           node-version: 24
       - name: Test release selection and deduplication
         run: node --test test/upstream-release-watch.test.mjs
+
+  check-upstream:
+    if: github.event_name != 'pull_request'
+    needs: verify
+    permissions:
+      contents: read
+      issues: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
       - name: Review upstream stable releases
         env:
           GH_TOKEN: ${{ github.token }}
