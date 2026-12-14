@@ -1,0 +1,17 @@
+# Disposable paired benchmark only. No WhatsApp socket, real auth or production data.
+FROM node:24-bookworm
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
+ENV HUSKY=0
+WORKDIR /paired
+ARG BASELINE=ddc6e9c65d429bf53adffff6866916cabc06925d
+ARG CANDIDATE=d2c2a0f171e0003ee367bb7cd819db71e3d8369e
+RUN set -eu; for pair in "baseline:$BASELINE" "candidate:$CANDIDATE"; do \
+    target=${pair%%:*}; revision=${pair#*:}; \
+    git init "$target"; git -C "$target" remote add origin https://github.com/Neup123/evolution-api.git; \
+    git -C "$target" fetch --depth 1 origin "$revision"; git -C "$target" checkout --detach FETCH_HEAD; \
+    test "$(git -C "$target" rev-parse HEAD)" = "$revision"; \
+    (cd "$target" && test ! -e .env && npm ci --no-audit --no-fund); \
+  done
+COPY scripts/benchmark-baileys.mjs /paired/baseline/scripts/benchmark-baileys.mjs
+COPY scripts/run-paired-baileys-crypto.sh /paired/run.sh
+ENTRYPOINT ["/bin/bash", "/paired/run.sh"]
