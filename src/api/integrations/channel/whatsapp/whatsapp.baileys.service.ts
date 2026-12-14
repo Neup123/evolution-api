@@ -3360,9 +3360,10 @@ export class BaileysStartupService extends ChannelStartupService {
     const assertCurrentSocket = () => {
       if (!socket || socket !== this.client || this.endSession || this.nativeStopping)
         throw new BadRequestException('Socket changed or stopping before native publication');
-      if (legacyRequest?.expectedOwner && (
-        !socket.user?.id || jidNormalizedUser(socket.user.id) !== legacyRequest.expectedOwner
-      ))
+      if (
+        legacyRequest?.expectedOwner &&
+        (!socket.user?.id || jidNormalizedUser(socket.user.id) !== legacyRequest.expectedOwner)
+      )
         throw new BadRequestException('Queued linked publication belongs to a different account');
     };
     assertCurrentSocket();
@@ -3413,6 +3414,19 @@ export class BaileysStartupService extends ChannelStartupService {
         part = linkedMediaParentPart(this.instanceId, options?.messageId);
       }
       if (options?.messageId) {
+        if (!legacyRequest?.expectedOwner) {
+          try {
+            await this.outboundMessageQueue.assertLinkedNotQueued(this.instanceId, options.messageId);
+          } catch (error) {
+            if (error instanceof OutboundQueueDuplicateError)
+              throw new BadRequestException({
+                code: 'linked_publication_already_queued',
+                queueId: error.queueId,
+                message: error.message,
+              });
+            throw error;
+          }
+        }
         const existing = await this.prismaRepository.message.findUnique({
           where: { instanceId_waMessageId: { instanceId: this.instanceId, waMessageId: options.messageId } },
         });
@@ -3461,7 +3475,11 @@ export class BaileysStartupService extends ChannelStartupService {
           payload = buildLinkedQueuePayload(
             recipient,
             owner,
-            { messageId: options?.messageId, settingsTemplateId: legacyRequest.settingsTemplateId, delay: legacyRequest.delay },
+            {
+              messageId: options?.messageId,
+              settingsTemplateId: legacyRequest.settingsTemplateId,
+              delay: legacyRequest.delay,
+            },
             message,
             (value) => this.serializeBaileysApiValue(value),
           );
@@ -3474,14 +3492,20 @@ export class BaileysStartupService extends ChannelStartupService {
         }
         try {
           const queued = await this.outboundMessageQueue.enqueueLinked(
-            this.instanceId, payload, safety.code, safety.retryAfterSeconds, effectiveSafety,
+            this.instanceId,
+            payload,
+            safety.code,
+            safety.retryAfterSeconds,
+            effectiveSafety,
           );
           this.startOutboundQueueWorker();
           return queued;
         } catch (queueError) {
           if (queueError instanceof OutboundQueueDuplicateError)
             throw new BadRequestException({
-              code: 'linked_publication_already_queued', queueId: queueError.queueId, message: queueError.message,
+              code: 'linked_publication_already_queued',
+              queueId: queueError.queueId,
+              message: queueError.message,
             });
           if (queueError instanceof OutboundQueueCapacityError || queueError instanceof OutboundQueueWaitTooLongError)
             throw new TooManyRequestsException({
@@ -3782,11 +3806,17 @@ export class BaileysStartupService extends ChannelStartupService {
       if (!queued) return;
       this.logger.info(`Processing outbound queue item ${queued.id} (attempt ${queued.attempts})`);
       try {
-        const payload = queued.payload as unknown as { kind?: string; data?: SendTextDto; isIntegration?: boolean } & SendTextDto;
+        const payload = queued.payload as unknown as {
+          kind?: string;
+          data?: SendTextDto;
+          isIntegration?: boolean;
+        } & SendTextDto;
         if (payload?.kind === 'linked-publication') {
           const owner = this.client?.user?.id ? jidNormalizedUser(this.client.user.id) : '';
           const linked = readLinkedQueuePayload(payload, {
-            recipient: queued.recipient, owner, settingsTemplateId: queued.settingsTemplateId,
+            recipient: queued.recipient,
+            owner,
+            settingsTemplateId: queued.settingsTemplateId,
           });
           const content = this.deserializeBaileysApiValue(linked.content) as AnyMessageContent;
           if (!isLinkedMedia(content)) throw new Error('Queued linked publication is missing its association');
@@ -3794,7 +3824,11 @@ export class BaileysStartupService extends ChannelStartupService {
             linked.recipient,
             content,
             { messageId: linked.messageId },
-            { settingsTemplateId: linked.settingsTemplateId, delay: linked.delay, expectedOwner: linked.owner },
+            {
+              settingsTemplateId: linked.settingsTemplateId,
+              delay: linked.delay,
+              expectedOwner: linked.owner,
+            },
           );
         } else {
           await this.textMessage(payload.data ?? payload, payload.isIntegration ?? false, true);
@@ -3826,7 +3860,8 @@ export class BaileysStartupService extends ChannelStartupService {
           await this.outboundMessageQueue.fail(
             queued.id,
             typeof error?.message === 'string' ? error.message : JSON.stringify(error?.message ?? String(error)),
-            error instanceof DeliveryUnknownError || (Array.isArray(error?.message) && error.message[0]?.code === DELIVERY_UNKNOWN)
+            error instanceof DeliveryUnknownError ||
+              (Array.isArray(error?.message) && error.message[0]?.code === DELIVERY_UNKNOWN)
               ? DELIVERY_UNKNOWN
               : (safetyError?.code ?? 'delivery_failed'),
           );
