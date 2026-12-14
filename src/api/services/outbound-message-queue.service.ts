@@ -35,6 +35,33 @@ export type OutboundQueueSnapshot = {
   }>;
 };
 
+type QueueClaim = {
+  instanceId: string;
+  requestedAt: Date;
+  lockedAt: Date | null;
+  attempts: number;
+};
+
+function processingClaimWhere(id: string, claim?: QueueClaim) {
+  return {
+    id,
+    status: 'PROCESSING',
+    ...(claim ? {
+      instanceId: claim.instanceId,
+      requestedAt: claim.requestedAt,
+      lockedAt: claim.lockedAt,
+      attempts: claim.attempts,
+    } : {}),
+  };
+}
+
+function matchesClaim(row: QueueClaim, claim: QueueClaim) {
+  return row.instanceId === claim.instanceId &&
+    row.requestedAt.getTime() === claim.requestedAt.getTime() &&
+    row.lockedAt?.getTime() === claim.lockedAt?.getTime() &&
+    row.attempts === claim.attempts;
+}
+
 export class OutboundQueueCapacityError extends Error {
   constructor(
     public readonly code:
@@ -425,15 +452,27 @@ export class OutboundMessageQueueService {
     });
     if (!candidate) return null;
     const claim = await this.repository.outboundMessageQueue.updateMany({
-      where: { id: candidate.id, status: 'PENDING' },
+      where: {
+        id: candidate.id,
+        instanceId,
+        status: 'PENDING',
+        requestedAt: candidate.requestedAt,
+        attempts: candidate.attempts,
+      },
       data: { status: 'PROCESSING', lockedAt: now, attempts: { increment: 1 } },
     });
     if (claim.count !== 1) return null;
-    return this.repository.outboundMessageQueue.findUnique({ where: { id: candidate.id } });
+    const row = await this.repository.outboundMessageQueue.findUnique({ where: { id: candidate.id } });
+    return row?.status === 'PROCESSING' && matchesClaim(row, {
+      instanceId,
+      requestedAt: candidate.requestedAt,
+      lockedAt: now,
+      attempts: candidate.attempts + 1,
+    }) ? row : null;
   }
 
-  public async complete(id: string): Promise<boolean> {
-    const result = await this.repository.outboundMessageQueue.deleteMany({ where: { id, status: 'PROCESSING' } });
+  public async complete(id: string, claim?: QueueClaim): Promise<boolean> {
+    const result = await this.repository.outboundMessageQueue.deleteMany({ where: processingClaimWhere(id, claim) });
     return result.count === 1;
   }
 
@@ -442,6 +481,7 @@ export class OutboundMessageQueueService {
     reason: string,
     retryAfterSeconds: number,
     lastError?: string,
+    claim?: QueueClaim,
   ): Promise<{
     rescheduled: boolean;
     scheduledAt?: Date;
@@ -452,9 +492,10 @@ export class OutboundMessageQueueService {
     const requestedSendAt = new Date(now.getTime() + Math.max(1, retryAfterSeconds) * 1000);
     const item = await this.repository.outboundMessageQueue.findUnique({
       where: { id },
-      select: { instanceId: true, status: true },
+      select: { instanceId: true, status: true, requestedAt: true, lockedAt: true, attempts: true },
     });
-    if (item?.status !== 'PROCESSING') return { rescheduled: false, claimLost: true };
+    if (item?.status !== 'PROCESSING' || (claim && !matchesClaim(item, claim)))
+      return { rescheduled: false, claimLost: true };
     const queueTail = await this.repository.outboundMessageQueue.findFirst({
       where: { instanceId: item.instanceId, status: 'PENDING' },
       orderBy: { scheduledAt: 'desc' },
@@ -480,12 +521,13 @@ export class OutboundMessageQueueService {
           policyError: lastError,
         }),
         rejection.code,
+        claim,
       );
       return failed ? { rescheduled: false, rejection } : { rescheduled: false, claimLost: true };
     }
 
     const result = await this.repository.outboundMessageQueue.updateMany({
-      where: { id, status: 'PROCESSING' },
+      where: processingClaimWhere(id, claim),
       data: {
         status: 'PENDING',
         reason,
@@ -499,9 +541,9 @@ export class OutboundMessageQueueService {
       : { rescheduled: false, claimLost: true };
   }
 
-  public async fail(id: string, error: string, reason?: string): Promise<boolean> {
+  public async fail(id: string, error: string, reason?: string, claim?: QueueClaim): Promise<boolean> {
     const result = await this.repository.outboundMessageQueue.updateMany({
-      where: { id, status: 'PROCESSING' },
+      where: processingClaimWhere(id, claim),
       data: { status: 'FAILED', reason, lockedAt: null, lastError: error.slice(0, 4000) },
     });
     return result.count === 1;
