@@ -13,6 +13,7 @@ const require = createRequire(import.meta.url);
 const unregister = require('tsx/cjs/api').register();
 const { fixtureClass } = require('./helpers/production-method-fixture.ts');
 const { resolveGroupParticipantAddresses } = require('../src/utils/whatsappIdentity.ts');
+const { BadRequestException } = require('../src/exceptions/400.exception.ts');
 unregister();
 assert.equal(require('baileys/package.json').version, '7.2.2');
 const root = dirname(require.resolve('baileys/package.json'));
@@ -156,7 +157,7 @@ test('Evolution removal resolves PN/LID through the installed native socket, wit
       ['mutateGroupParticipants', 'updateGParticipant'], {
         resolveGroupParticipantAddresses, isJidGroup: jid => jid.endsWith('@g.us'),
         scopedGroupCacheKey: (instance, jid) => instance + ':' + jid,
-        jidNormalizedUser: jid => jid, groupMetadataCache: cache, createJid: jid => jid, BadRequestException: Error,
+        jidNormalizedUser: jid => jid, groupMetadataCache: cache, createJid: jid => jid, BadRequestException,
       });
     const service = Object.assign(new Service(), { instanceId: 'fixture', client: socket, logger: { warn() {} } });
     response = iq([{ tag: 'remove', attrs: {}, content: [
@@ -178,7 +179,8 @@ test('Evolution removal resolves PN/LID through the installed native socket, wit
     const conflict = mode === 'lid' ? { id: '888@lid', phoneNumber: pn } : { id: '15550000003@s.whatsapp.net', lid };
     cache.get = async () => ({ data: { ...metadata, participants: [...metadata.participants, conflict] }, timestamp: Date.now(), owner: own });
     const beforeConflict = sent.length;
-    await assert.rejects(service.updateGParticipant({ groupJid: parent, participants: [mode === 'lid' ? pn : lid], action: 'remove' }), /Conflicting/);
+    await assert.rejects(service.updateGParticipant({ groupJid: parent, participants: [mode === 'lid' ? pn : lid], action: 'remove' }), error =>
+      error?.status === 400 && error.message?.[0] === 'Error updating participants' && /Conflicting/.test(error.message?.[1]));
     assert.equal(sent.length, beforeConflict);
   }
 });
