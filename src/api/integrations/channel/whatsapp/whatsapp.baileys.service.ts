@@ -6853,8 +6853,14 @@ export class BaileysStartupService extends ChannelStartupService {
     }
 
     const normalizedArgs = args.map((argument) => this.deserializeBaileysApiValue(argument));
+    const assertCurrentSocket = () => {
+      if (socket !== this.client || this.endSession || this.nativeStopping)
+        throw new Error('Socket changed or stopping during Baileys operation');
+    };
+    let newsletterCreateStarted = false;
 
     try {
+      assertCurrentSocket();
       let result: unknown;
       if (method === 'communityMetadata') {
         const jid = normalizedArgs[0];
@@ -6862,10 +6868,13 @@ export class BaileysStartupService extends ChannelStartupService {
           throw new Error('Community JID must end with @g.us');
         }
 
-        // Baileys rc14's community parser assumes a <community> response. WhatsApp
-        // can return the equivalent <group> node, causing an undefined.attrs crash.
-        // The group parser supports community flags and validates missing nodes.
-        const metadata = await this.client.groupMetadata(jid);
+        // 7.2.1 handles both community and group response nodes natively.
+        // Retain the RC14 compatibility fallback only for the older artifact.
+        const metadata =
+          BAILEYS_VERSION === TARGET_NATIVE_BAILEYS_VERSION
+            ? await socket.communityMetadata(jid)
+            : await socket.groupMetadata(jid);
+        assertCurrentSocket();
         if (!metadata.isCommunity) {
           if (metadata.linkedParent) {
             throw new Error(
@@ -6880,7 +6889,8 @@ export class BaileysStartupService extends ChannelStartupService {
         if (typeof jid !== 'string' || !jid.endsWith('@g.us')) {
           throw new Error('Community JID must end with @g.us');
         }
-        const metadata = await this.client.groupMetadata(jid);
+        const metadata = await socket.groupMetadata(jid);
+        assertCurrentSocket();
         if (!metadata.isCommunity) {
           throw new Error(
             metadata.linkedParent
@@ -6888,10 +6898,11 @@ export class BaileysStartupService extends ChannelStartupService {
               : `${jid} is a regular group. Use groupUpdateDescription instead.`,
           );
         }
-        result = await this.client.groupUpdateDescription(jid, description as string | undefined);
+        result = await socket.groupUpdateDescription(jid, description as string | undefined);
       } else if (method === 'groupFetchAllParticipating') {
         const includeParticipants = normalizedArgs[0] !== false;
-        const groups = await this.client.groupFetchAllParticipating();
+        const groups = await socket.groupFetchAllParticipating();
+        assertCurrentSocket();
         result = includeParticipants
           ? groups
           : Object.fromEntries(
@@ -6902,14 +6913,15 @@ export class BaileysStartupService extends ChannelStartupService {
               }),
             );
       } else if (method === 'communityFetchLinkedGroups') {
-        const linked = await this.client.communityFetchLinkedGroups(normalizedArgs[0] as string);
+        const linked = await socket.communityFetchLinkedGroups(normalizedArgs[0] as string);
+        assertCurrentSocket();
         result = {
           ...linked,
           linkedGroups: await Promise.all(
             linked.linkedGroups.map(async (partial) => {
               if (!partial.id || (partial.creation !== undefined && partial.owner !== undefined)) return partial;
               try {
-                const metadata = await this.client.groupMetadata(partial.id);
+                const metadata = await socket.groupMetadata(partial.id);
                 const details = { ...metadata } as Record<string, unknown>;
                 delete details.participants;
                 return { ...partial, ...details, metadataComplete: true };
@@ -6919,6 +6931,7 @@ export class BaileysStartupService extends ChannelStartupService {
             }),
           ),
         };
+        assertCurrentSocket();
       } else if (method === 'sendMessage') {
         result = await this.sendRawBaileysMessageWithSafety(
           normalizedArgs[0] as string,
@@ -6928,10 +6941,12 @@ export class BaileysStartupService extends ChannelStartupService {
       } else if (isGatedApiTransport(method)) {
         result = await this.runNativeTransport(socket, () => socketMethod.apply(socket, normalizedArgs));
       } else {
+        newsletterCreateStarted = method === 'newsletterCreate';
         result = await socketMethod.apply(socket, normalizedArgs);
       }
 
       if (method === 'groupRequestParticipantsList' && Array.isArray(result)) {
+        assertCurrentSocket();
         this.authoritativeLids.observeJoinRequests(result);
         result = result.map((request) => normalizeGroupJoinRequestIdentity(request as Record<string, unknown>));
       }
@@ -6942,12 +6957,29 @@ export class BaileysStartupService extends ChannelStartupService {
         method === 'groupFetchAllParticipating' ||
         method === 'communityFetchAllParticipating'
       ) {
+        assertCurrentSocket();
         result = this.clarifyGroupParticipantIdentifiers(result);
       }
 
+      let serialized: unknown;
+      let projectionWarning: string | undefined;
+      if (method === 'newsletterCreate') {
+        const id = (result as { id?: unknown } | null)?.id;
+        if (typeof id !== 'string' || !isJidNewsletter(id)) throw new DeliveryUnknownError();
+        try {
+          serialized = this.serializeBaileysApiValue(result);
+        } catch {
+          // A provider-accepted channel ID is sufficient to reconcile creation.
+          // Do not turn a local projection failure into an apparent rejection.
+          serialized = { id };
+          projectionWarning = 'Channel created; response projection incomplete. Fetch channel metadata before another mutation.';
+          this.logger.warn('Accepted newsletter creation could not be fully projected');
+        }
+      } else serialized = this.serializeBaileysApiValue(result);
       const response: Record<string, unknown> = {
         method,
-        result: this.serializeBaileysApiValue(result),
+        result: serialized,
+        ...(projectionWarning ? { projectionWarning } : {}),
       };
       if (
         (method === 'getCatalog' &&
@@ -6983,6 +7015,15 @@ export class BaileysStartupService extends ChannelStartupService {
       if (error instanceof SendBusyError)
         throw new TooManyRequestsException({ code: error.code, retryAfterSeconds: 1, message: error.message });
       const queryCode = queryFailureCode(error);
+      const message = error instanceof Error ? error.message : String(error);
+      const isConnectionFailure = /connection closed|timed? ?out|socket|disconnected/i.test(message);
+      if (newsletterCreateStarted && (queryCode === 'baileys_query_timeout' || isConnectionFailure || error?.output?.statusCode === 428))
+        throw new BadRequestException({
+          code: DELIVERY_UNKNOWN,
+          method,
+          retryable: false,
+          message: 'Channel creation outcome is unknown. Inspect the connected account before another creation request.',
+        });
       if (queryCode)
         throw new BadRequestException({
           code: queryCode,
@@ -6990,8 +7031,6 @@ export class BaileysStartupService extends ChannelStartupService {
           retryable: false,
           message: 'WhatsApp query did not complete successfully; verify before retrying.',
         });
-      const message = error instanceof Error ? error.message : String(error);
-      const isConnectionFailure = /connection closed|timed? ?out|socket|disconnected/i.test(message);
       const methodMetadata = BAILEYS_METHOD_METADATA[method] as unknown as { parameters?: { name: string }[] };
       const hasJidParameter = ['jid', 'to', 'toJid', 'participants'].some((name) =>
         methodMetadata.parameters?.some((parameter) => parameter.name === name),
@@ -7000,8 +7039,9 @@ export class BaileysStartupService extends ChannelStartupService {
         code: isConnectionFailure ? 'baileys_connection_unavailable' : 'baileys_operation_failed',
         method,
         message,
+        ...(method === 'newsletterCreate' ? { retryable: false } : {}),
         remediation: isConnectionFailure
-          ? 'Reconnect the WhatsApp instance and retry this read operation after the connection is open.'
+          ? 'Reconnect the WhatsApp instance and verify the operation outcome before retrying.'
           : hasJidParameter
             ? 'Verify that the JID belongs to the selected resource and that the connected account has permission.'
             : 'Verify that the connected WhatsApp account supports and has permission for this operation.',
