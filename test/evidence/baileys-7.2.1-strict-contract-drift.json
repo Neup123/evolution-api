@@ -11,10 +11,10 @@
   ],
   "syntaxChecks": [
     "run-paired-final-image-sizes.sh",
-    "measure-final-image-payload.sh",
     "test-staging-http.mjs",
     "test-manager-staging-browser.mjs"
   ],
   "log": "> evolution-api@5.5.2 audit:baileys-docs\n> node scripts/generate-baileys-openapi.mjs --check && node scripts/audit-baileys-contract.mjs\n\nVerified 135 typed Baileys operations from 7.2.1.\nAudited 135 Baileys request/response documentation sections successfully.\n\n> evolution-api@5.5.2 audit:webhook-docs\n> node scripts/generate-webhook-asyncapi.mjs --check && node scripts/audit-webhook-docs.mjs\n\nVerified AsyncAPI documentation for 49 webhook events.\nAudited 49 webhook event contracts successfully.\nError: docs/baileys/groups.md is stale. Run npm run generate:baileys-api.\nDRIFT_REJECTED docs/baileys/groups.md\nError: docs/webhooks.md is stale. Run npm run generate:webhook-docs.\nDRIFT_REJECTED docs/webhooks.md\nError: docs/asyncapi.yaml is stale. Run npm run generate:webhook-docs.\nDRIFT_REJECTED docs/asyncapi.yaml\nCONTRACT_DRIFT_GATE_EXIT=0\nCONTRACT_RUNNER_EXIT=0",
-  "scope": "Read-only generation parity, embedded HTML version and join-request field; no full HTML semantic equivalence check for all schemas or live account."
+  "scope": "Read-only generation parity, embedded HTML version and join-request field; no full HTML semantic equivalence check for all schemas or live account.",
+  "measureScriptExecution": "Actual execution in paired final payload deployment vc9yr4euf1vllyhvfpzpqqd0; bash -n invocation in this gate treats the second path as a positional argument, not another syntax check."
 }
