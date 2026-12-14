@@ -1,0 +1,4 @@
+FROM node:24-alpine
+WORKDIR /probe
+COPY scripts/probe-public-evolution-registry.mjs /probe/probe.mjs
+ENTRYPOINT ["/bin/sh","-c","node /probe/probe.mjs; code=$?; echo REGISTRY_PROBE_EXIT=$code; sleep 300; exit $code"]
