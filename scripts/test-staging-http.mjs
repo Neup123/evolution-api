@@ -8,7 +8,8 @@ assert(process.argv.includes('--disposable'), 'Disposable local image and databa
 assert(!existsSync('.env'), 'Remove example .env in test-only image overlay; never use deployment configuration');
 assert(/^[a-f0-9]{40}$/.test(process.env.SOURCE_REVISION || ''), 'Exact source revision required');
 const source = process.env.SOURCE_REVISION;
-const managerRevision = 'c28b43a86952f417765fce9e24db9c4a54e54109';
+const managerRevision = readFileSync('manager/source-revision.pin', 'utf8').trim();
+assert(/^[a-f0-9]{40}$/.test(managerRevision), 'Exact Manager revision required');
 assert.equal(readFileSync('manager/dist/source-revision.txt', 'utf8').trim(), managerRevision);
 const apiKey = randomBytes(24).toString('hex');
 const metricsPassword = randomBytes(24).toString('hex');
