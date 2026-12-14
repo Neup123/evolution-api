@@ -1,0 +1,96 @@
+{
+  "rows": [
+    {
+      "pr": 133,
+      "base": "fix/baileys-721-status-archive",
+      "head": "fix/baileys-721-legacy-linked-media",
+      "baseSha": "536c2398914ba8271317acbe7b65468040a9b3c6",
+      "mergeBaseSha": "536c2398914ba8271317acbe7b65468040a9b3c6",
+      "ahead": 11,
+      "behind": 0,
+      "status": "ahead"
+    },
+    {
+      "pr": 134,
+      "base": "fix/baileys-721-legacy-linked-media",
+      "head": "fix/baileys-721-publication-socket-fence",
+      "baseSha": "c18c42a51362106fb0eed3f5fdccb72bd3adcb57",
+      "mergeBaseSha": "c18c42a51362106fb0eed3f5fdccb72bd3adcb57",
+      "ahead": 3,
+      "behind": 0,
+      "status": "ahead"
+    },
+    {
+      "pr": 136,
+      "base": "fix/baileys-721-publication-socket-fence",
+      "head": "fix/baileys-721-community-newsletter-results",
+      "baseSha": "d2c2a0f171e0003ee367bb7cd819db71e3d8369e",
+      "mergeBaseSha": "d2c2a0f171e0003ee367bb7cd819db71e3d8369e",
+      "ahead": 4,
+      "behind": 0,
+      "status": "ahead"
+    },
+    {
+      "pr": 137,
+      "base": "fix/baileys-721-community-newsletter-results",
+      "head": "test/baileys-721-retry-presence-preview",
+      "baseSha": "55d306e1ae4908292a09aa1a012de88033403def",
+      "mergeBaseSha": "55d306e1ae4908292a09aa1a012de88033403def",
+      "ahead": 1,
+      "behind": 0,
+      "status": "ahead"
+    },
+    {
+      "pr": 138,
+      "base": "test/baileys-721-retry-presence-preview",
+      "head": "feat/baileys-721-linked-media-queue",
+      "baseSha": "2c75a30614b6d8fd653cf19aac1d7b7d9f2c3ec5",
+      "mergeBaseSha": "2c75a30614b6d8fd653cf19aac1d7b7d9f2c3ec5",
+      "ahead": 17,
+      "behind": 0,
+      "status": "ahead"
+    },
+    {
+      "pr": 141,
+      "base": "feat/baileys-721-linked-media-queue",
+      "head": "fix/group-participant-addressing-140",
+      "baseSha": "b1863984eaf64311ae63754543d2ef633a2488cc",
+      "mergeBaseSha": "b1863984eaf64311ae63754543d2ef633a2488cc",
+      "ahead": 7,
+      "behind": 0,
+      "status": "ahead"
+    },
+    {
+      "pr": 142,
+      "base": "fix/group-participant-addressing-140",
+      "head": "fix/package-reviewed-manager-39",
+      "baseSha": "768f8ca4dad5e5de8addebb2dbe83536ec82b9d6",
+      "mergeBaseSha": "768f8ca4dad5e5de8addebb2dbe83536ec82b9d6",
+      "ahead": 6,
+      "behind": 0,
+      "status": "ahead"
+    },
+    {
+      "pr": 143,
+      "base": "fix/package-reviewed-manager-39",
+      "head": "fix/group-metadata-account-fence",
+      "baseSha": "28de54ab0e5da8b01cec712ee0045dcd351944ad",
+      "mergeBaseSha": "28de54ab0e5da8b01cec712ee0045dcd351944ad",
+      "ahead": 16,
+      "behind": 0,
+      "status": "ahead"
+    },
+    {
+      "pr": 144,
+      "base": "fix/group-metadata-account-fence",
+      "head": "test/baileys-721-combined-evidence",
+      "baseSha": "5b4c3130c0219ef757bca9887a5c9fc215885ccc",
+      "mergeBaseSha": "5b4c3130c0219ef757bca9887a5c9fc215885ccc",
+      "ahead": 44,
+      "behind": 0,
+      "status": "ahead"
+    }
+  ],
+  "allDirectBasesAreAncestors": true,
+  "scope": "Commit ancestry only; not merge approval, required CI, or a performed merge. Independent #135/#139 reconciled into #144."
+}
