@@ -107,3 +107,25 @@ test('installed group parser exposes the addressing mode used by Evolution parti
     assert.equal(metadata.participants[0].phoneNumber, pn);
   }
 });
+
+
+test('installed group join-request list and approval preserve LID-only moderation identity', async () => {
+  response = iq([{ tag: 'membership_approval_requests', attrs: {}, content: [
+    { tag: 'membership_approval_request', attrs: { jid: lid, username: 'fixture-user', request_time: '1700000000' } },
+  ] }]);
+  const pending = await groups.groupRequestParticipantsList(parent);
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].jid, lid);
+  assert.equal(pending[0].username, 'fixture-user');
+  assert.equal(sent.at(-1).attrs.type, 'get');
+  response = iq([{ tag: 'membership_requests_action', attrs: {}, content: [
+    { tag: 'approve', attrs: {}, content: [
+      { tag: 'participant', attrs: { jid: lid } },
+      { tag: 'participant', attrs: { jid: '999@lid', error: '403' } },
+    ] },
+  ] }]);
+  const approved = await groups.groupRequestParticipantsUpdate(parent, [lid, '999@lid'], 'approve');
+  assert.deepEqual(approved, [{ jid: lid, status: '200' }, { jid: '999@lid', status: '403' }]);
+  assert.equal(sent.at(-1).attrs.type, 'set');
+  assert.equal(sent.at(-1).content[0].content[0].content[0].attrs.jid, lid);
+});
