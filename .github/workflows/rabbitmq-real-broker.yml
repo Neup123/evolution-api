@@ -1,0 +1,83 @@
+name: RabbitMQ isolated real broker verification
+
+on:
+  push:
+    branches: ['test/rabbitmq-real-broker-148']
+  workflow_dispatch:
+    inputs:
+      source:
+        description: 'Exact published source commit (40 hex)'
+        required: true
+        default: '7d2b9cd5d1b9e08aec1c1208e78e7e23cb91e374'
+      digest:
+        description: 'Exact Evolution manifest digest'
+        required: true
+        default: 'sha256:50470714cc7cd41958b9127a54f51a9943d6df5b8c7b3397be491c346bf1b4a1'
+
+permissions:
+  contents: read
+  packages: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SOURCE: ${{ inputs.source || '7d2b9cd5d1b9e08aec1c1208e78e7e23cb91e374' }}
+      DIGEST: ${{ inputs.digest || 'sha256:50470714cc7cd41958b9127a54f51a9943d6df5b8c7b3397be491c346bf1b4a1' }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Verify published image and test real isolated RabbitMQ
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          image="ghcr.io/neup123/evolution-api@$DIGEST"
+          git diff --exit-code "$SOURCE" -- src/api/integrations/event/rabbitmq/rabbitmq.controller.ts
+          docker pull "$image"
+          test "$(docker image inspect "$image" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$SOURCE"
+          docker pull rabbitmq:3-management
+          docker image inspect rabbitmq:3-management --format '{{json .RepoDigests}}'
+          network="rabbitmq-fixture-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          broker="$network-broker"
+          runner="$network-runner"
+          cleanup() {
+            docker rm -fv "$runner" "$broker" >/dev/null 2>&1 || true
+            docker network rm "$network" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          docker network create --internal "$network"
+          broker_uid="$(docker run --rm --network none --entrypoint /bin/sh rabbitmq:3-management -c 'id -u rabbitmq')"
+          broker_gid="$(docker run --rm --network none --entrypoint /bin/sh rabbitmq:3-management -c 'id -g rabbitmq')"
+          [[ "$broker_uid" =~ ^[0-9]+$ && "$broker_gid" =~ ^[0-9]+$ ]]
+          # Use a fresh, writable data directory owned by the image-defined user.
+          docker run -d --name "$broker" --hostname rabbitmq-fixture --network "$network" --network-alias rabbitmq-fixture --user "$broker_uid:$broker_gid" --tmpfs "/var/lib/rabbitmq:rw,mode=0700,uid=$broker_uid,gid=$broker_gid" -e HOME=/var/lib/rabbitmq -e RABBITMQ_DEFAULT_USER=fixture -e RABBITMQ_DEFAULT_PASS=fixture rabbitmq:3-management
+          ready=false
+          for i in $(seq 1 30); do
+            if [[ "$(docker inspect "$broker" --format '{{.State.Running}}')" != true ]]; then
+              docker inspect "$broker" --format '{{json .State}}'
+              docker logs "$broker" 2>&1 | tail -100
+              exit 1
+            fi
+            if docker exec "$broker" rabbitmq-diagnostics -q ping >/dev/null 2>&1 && docker exec "$broker" rabbitmq-diagnostics -q check_running >/dev/null 2>&1; then ready=true; break; fi
+            sleep 2
+          done
+          if [[ "$ready" != true ]]; then docker logs "$broker" 2>&1 | tail -100; exit 1; fi
+          docker run --rm --name "$runner" --network "$network" --workdir /evolution --entrypoint /bin/sh \
+            -v "$PWD/src:/evolution/src:ro" -v "$PWD/test:/evolution/test:ro" -v "$PWD/tsconfig.json:/evolution/tsconfig.json:ro" \
+            "$image" -ec 'node -p "require(process.cwd() + \"/package.json\").version"; ./node_modules/.bin/tsx --test test/rabbitmq-recovery.test.ts test/rabbitmq-real-broker.test.ts' | tee rabbitmq-real-broker.log
+          grep -F 'REAL_BROKER_RECOVERY_PASS:' rabbitmq-real-broker.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rabbitmq-real-broker
+          path: rabbitmq-real-broker.log
+          if-no-files-found: warn
