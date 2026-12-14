@@ -93,3 +93,17 @@ test('native participant mutation response preserves original JID, optional PN a
   assert.equal(Object.hasOwn(result[1], 'phoneNumber'), false);
   assert.equal(sent.at(-1).attrs.type, 'set');
 });
+
+
+test('installed group parser exposes the addressing mode used by Evolution participant translation', async () => {
+  for (const mode of ['lid', 'pn']) {
+    const node = group(parent, false);
+    node.attrs.addressing_mode = mode;
+    response = iq([node]);
+    const metadata = await groups.groupMetadata(parent);
+    assert.equal(metadata.id, parent);
+    assert.equal(metadata.addressingMode, mode);
+    assert.equal(metadata.participants[0].id, lid);
+    assert.equal(metadata.participants[0].phoneNumber, pn);
+  }
+});
