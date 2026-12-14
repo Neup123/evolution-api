@@ -34,3 +34,14 @@ Coolify deployment fih5n8vd7somn6jj5gkxsd0d, harness e8c9ee63324d6310acfa8966ea5
 | Synthetic file prekeys | 432.80 | 393.59 | -9.06% |
 
 Process RSS high-water mark: 172032000 to 114012160 bytes (-33.73%). Keypair sampled RSS increased from 107773952 to 114012160 bytes; do not claim every resource metric improved. Sign/verify is an isolated synthetic operation, not a 151x increase in WhatsApp throughput. Runs were sequential on shared infrastructure, not an isolated CPU benchmark. No live WhatsApp, network throughput, DB writes or production image sizing measured by this run. Earlier socket and auth-store tests retain their separately recorded revisions.
+
+## Paired Redis auth latency — measured regression as well as improvement
+
+Existing final-lock [raw evidence](https://github.com/Neup123/evolution-api/blob/0cc6ae9575b934ecb602a193609659277bf0c613/test/evidence/baileys-7.2.1-final-lock-paired-auth.json) is a separate disposable Redis run (deployment v0wofmyfigjevdxkmhqriiuv; baseline `ddc6e9c65d429bf53adffff6866916cabc06925d`, candidate `0fd719a52e38193e8d411bbee6182887888584e7`, Node v24.24.0). Five rounds of 812 synthetic prekeys per version, same isolated Redis hash, medians calculated from the recorded raw samples:
+
+| Workload | RC14 median ms | 7.2.1 median ms | Change |
+| --- | ---: | ---: | ---: |
+| 812-key batch write | 51.266 | 9.539 | -81.39% |
+| 812-key batch read | 5.379 | 10.949 | 103.55% |
+
+The read path is slower in this measured run. This is a material trade-off, not a universal performance improvement. No causal inference or live session throughput claim: paired sequential synthetic samples, not independent controlled host-load replicates. Rollback read and all ten legacy auth categories passed on the disposable Redis/Prisma-backed fixture. Actual production image sizing and connected messaging remain unmeasured.
