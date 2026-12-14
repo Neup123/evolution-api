@@ -185,3 +185,10 @@ The existing generated native `modify` action remains accepted. Join-request LID
 - PR #139: exact paired RC14/7.2.1 synthetic crypto benchmark succeeded; raw samples committed on its separate test branch. Median sign/verify latency -99.34%, overall process RSS -33.73%; not live WhatsApp throughput, not image size.
 
 No production modifications, published image digest or connected disposable-account acceptance. The remaining live tests are explicitly covered by the [disposable-account runbook](baileys-disposable-account-acceptance.md); do not infer release approval from isolated gates.
+
+
+### Combined candidate terminal evidence
+
+The final application source `0cc6ae9575b934ecb602a193609659277bf0c613` completed all 34 PostgreSQL stages, 208 pure-feature and 68 installed-native cases, lint included. [Raw gate](../test/evidence/baileys-7.2.1-combined-account-fence-postgres.json). MySQL completed 11/11 stages on behavior-identical source `c08aed84e5a1c2708693c445aaa69e08eed101fe`; subsequent changes were native test, docs/evidence and formatting only. [Raw gate](../test/evidence/baileys-7.2.1-combined-account-fence-mysql.json).
+
+The formerly independent benchmark PR #139 and watcher PR #135 are reconciled on the combined candidate with the same benchmark harness, raw samples, and read-only PR test / report-only scheduled workflow. The watcher script and tests are byte-identical to #135, no automatic adoption. See [benchmark](baileys-benchmark.md) and [watch evidence](../test/evidence/upstream-release-watch-readonly.json). Scheduled writer permission and real GitHub Actions dispatch are still unverified. No production image digest or live account acceptance.
