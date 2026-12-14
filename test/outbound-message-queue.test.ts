@@ -3,9 +3,12 @@ import assert from 'node:assert/strict';
 import {
   OutboundMessageQueueService,
   OutboundQueueCapacityError,
+  OutboundQueueDuplicateError,
   OutboundQueueWaitTooLongError,
   QUEUEABLE_OUTBOUND_SAFETY_CODES,
 } from '../src/api/services/outbound-message-queue.service';
+
+import { buildLinkedQueuePayload, linkedQueueId } from '../src/utils/linked-publication-queue';
 
 async function main() {
   const rows: any[] = [];
@@ -55,7 +58,7 @@ async function main() {
       },
       findMany: async ({ where, take, distinct, select }: any) => {
         let matches = rows
-          .filter((row) => where.status.in.includes(row.status))
+          .filter((row) => row.instanceId === where.instanceId && where.status.in.includes(row.status))
           .filter((row) => !where.reason || row.reason === where.reason)
           .sort((left, right) => left.scheduledAt.getTime() - right.scheduledAt.getTime());
         if (distinct?.includes('recipient')) {
@@ -70,6 +73,8 @@ async function main() {
         return matches;
       },
       create: async ({ data }: any) => {
+        if (data.id && rows.some((row) => row.id === data.id))
+          throw Object.assign(new Error('duplicate fixture ID'), { code: 'P2002' });
         const row = {
           id: `queue-${rows.length + 1}`,
           status: 'PENDING',
@@ -108,7 +113,8 @@ async function main() {
           if (
             (!where.id || rows[index].id === where.id) &&
             (!where.instanceId || rows[index].instanceId === where.instanceId) &&
-            (!where.status || rows[index].status === where.status)
+            (!where.status || rows[index].status === where.status) &&
+            (!where.requestedAt?.lt || rows[index].requestedAt < where.requestedAt.lt)
           ) {
             rows.splice(index, 1);
           }
@@ -247,6 +253,34 @@ async function main() {
   const cleared = await service.clear('instance-1');
   assert.equal(cleared.deletedCount, 2);
   assert.equal((await service.snapshot('instance-1')).pendingCount, 0);
+
+  const recipient = '15551234567@s.whatsapp.net';
+  const owner = '123@s.whatsapp.net';
+  const linked = buildLinkedQueuePayload(recipient, owner, { messageId: 'album-stable' },
+    { album: { expectedImageCount: 2 } }, value => value);
+  const policy = { enabled: true, rateLimit: { instancePerMinute: 20, instancePerDay: 100, recipientPerMinute: 10, recipientPerDay: 50 } };
+  const duplicateRace = await Promise.allSettled([
+    service.enqueueLinked('instance-1', linked, 'minimum_interval', 1, policy),
+    service.enqueueLinked('instance-1', linked, 'minimum_interval', 1, policy),
+  ]);
+  assert.equal(duplicateRace.filter(result => result.status === 'fulfilled').length, 1);
+  assert.equal(duplicateRace.filter(result => result.status === 'rejected' && result.reason instanceof OutboundQueueDuplicateError).length, 1);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].id, linkedQueueId('instance-1', linked.messageId));
+  assert.deepEqual(rows[0].payload, linked);
+  await assert.rejects(service.assertLinkedNotQueued('instance-1', linked.messageId), OutboundQueueDuplicateError);
+  await service.assertLinkedNotQueued('instance-2', linked.messageId);
+  await service.enqueueLinked('instance-2', linked, 'minimum_interval', 1, policy);
+  assert.equal(rows.length, 2);
+  assert.equal((await service.snapshot('instance-1')).pendingCount, 1);
+  assert.equal((await service.snapshot('instance-2')).pendingCount, 1);
+  rows[0].scheduledAt = new Date(Date.now() - 1000);
+  const linkedClaim = await service.claimNext('instance-1');
+  assert.equal(linkedClaim?.id, linkedQueueId('instance-1', linked.messageId));
+  assert.deepEqual(linkedClaim?.payload, linked);
+  assert.equal(await service.complete(linkedClaim.id), true);
+  assert.equal((await service.snapshot('instance-1')).pendingCount, 0);
+  assert.equal((await service.snapshot('instance-2')).pendingCount, 1);
 
   console.log('outbound-message-queue-tests-pass');
 }
