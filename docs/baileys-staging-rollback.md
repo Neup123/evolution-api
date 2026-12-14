@@ -50,7 +50,7 @@ The overlay installs local PostgreSQL, Redis and Chromium and runs the existing 
 
 ## Current open-issue acceptance ledger
 
-See [the fifteen remaining issues, evidence and exact blockers](baileys-7.2.1-release-blockers.md). The ledger is the current readiness index, not a release approval. Official standalone HTML regenerated at blob `c119d643d33bef854d020f30b736f61d09226665`; [strict provider evidence](../test/evidence/baileys-7.2.1-standalone-webhook-postgres.json) and [actual HTTP/browser evidence](../test/evidence/baileys-7.2.1-combined-webhook-manager-staging.json) preserve exact revisions. Paired final application payload measurement is in [the benchmark ledger](baileys-benchmark.md).
+See [the integrated issue map and remaining acceptance blockers](baileys-7.2.1-release-blockers.md). The ledger is the current readiness index, not a release approval. Official standalone HTML regenerated at blob `c119d643d33bef854d020f30b736f61d09226665`; [strict provider evidence](../test/evidence/baileys-7.2.1-standalone-webhook-postgres.json) and [actual HTTP/browser evidence](../test/evidence/baileys-7.2.1-combined-webhook-manager-staging.json) preserve exact revisions. Paired final application payload measurement is in [the benchmark ledger](baileys-benchmark.md).
 
 
 ## Existing-database upgrade gate (both providers)
@@ -70,3 +70,7 @@ The shared fixture runner creates and removes a unique local database root; the 
 Exact source `524a6b95c94488b99a926abbc634e9fb2bc9d71a` passed [PostgreSQL 69→73 migrations and independent baseline restore](../test/evidence/baileys-7.2.1-combined-postgresql-baseline-upgrade.json) and [both MySQL 29→35 migration scenarios](../test/evidence/baileys-7.2.1-combined-mysql-baseline-upgrade.json), including historical checksums, five legacy message rows and idempotent repeat. The two historic MySQL migration variants were represented by corrected SQL and simulated old checksums. No real account or database was copied.
 
 The existing provider-parity Actions workflow now covers the combined branch, the two migration fixtures and the local final-image sizing script. No registry publishing step is present. Workflow configuration is committed; observed Actions execution remains a separate verification requirement.
+
+## Final combined CI from main
+
+After the integrated stack has landed, use **Actions → Clean Baileys provider parity → Run workflow → main**. This one deliberate full gate runs the existing provider parity, both existing-store upgrade/restore fixtures, and paired local Docker image sizing, without publishing or connecting WhatsApp. A manual run selects the exact dispatched main SHA, verifies checkout identity, and retains per-job artifacts. Historical candidate PR triggers are unchanged. Non-main manual runs skip these jobs. Ordinary documentation or small fixes do not schedule a new full gate. The workflow does not claim connected-device acceptance or a registry digest; those remain in #88 and #22. Do not retry failed steps blindly. Read the actual job conclusions and artifacts.
