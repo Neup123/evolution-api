@@ -58,6 +58,7 @@ try {
   assert.deepEqual(after.filter(([name])=>!before.some(([old])=>old===name)).map(([name])=>name),['20261211010000_direct_receipt_played_at','20261211030000_group_history_import_ledger','20261214010000_linked_media_dispatch','20261214020000_message_status_kind']);
   assert.equal(psql(db,"SELECT name FROM \"Instance\" WHERE id='upgrade-sentinel'"),'synthetic-upgrade-sentinel');
   assert.equal(psql(db,"SELECT \"id\", COALESCE(\"statusKind\",'<null>') FROM \"Message\" WHERE \"instanceId\"='upgrade-sentinel' ORDER BY \"id\""),"group-v1\tgroup\ngroup-v2\tgroup\nordinary\t<null>\npersonal-key\tpersonal\npersonal-remote\tpersonal",'Status migration must classify only unambiguous historical rows');
+  run('npm',['run','db:generate'],e);
   const fixture=run('./node_modules/.bin/tsx',['test/provider-parity.integration.test.ts'],e);
   assert.match(fixture,/durable history claim passed/);
   assert.match(fixture,/POLL_V6_PROVIDER_OK/);
