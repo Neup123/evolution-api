@@ -459,14 +459,14 @@ Response `result` structure:
 
 ## Participants Update (`groupParticipantsUpdate`)
 
-Add, remove, promote, or demote participants in a group.
+Add, remove, promote, demote, or modify group participants using PN or LID JIDs.
 
 `POST /baileys/groups/groupParticipantsUpdate/{instanceName}`
 
 | Field | Required | Meaning |
 |---|---:|---|
 | `jid` | yes | WhatsApp group JID ending in @g.us. |
-| `participants` | yes | Participant WhatsApp JIDs, each including the @s.whatsapp.net suffix. |
+| `participants` | yes | Participant JIDs ending in @s.whatsapp.net or @lid; mapped to the group addressing mode. |
 | `action` | yes | Action performed by Group Participants Update. |
 
 Response `result` structure:
