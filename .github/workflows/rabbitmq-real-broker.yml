@@ -55,12 +55,18 @@ jobs:
           }
           trap cleanup EXIT
           docker network create --internal "$network"
-          docker run -d --name "$broker" --network "$network" --network-alias rabbitmq-fixture -e RABBITMQ_DEFAULT_USER=fixture -e RABBITMQ_DEFAULT_PASS=fixture rabbitmq:3-management
-          for i in $(seq 1 60); do
-            if docker exec "$broker" rabbitmq-diagnostics -q ping >/dev/null 2>&1 && docker exec "$broker" rabbitmq-diagnostics -q check_running >/dev/null 2>&1; then break; fi
+          docker run -d --name "$broker" --hostname rabbitmq-fixture --network "$network" --network-alias rabbitmq-fixture -e RABBITMQ_DEFAULT_USER=fixture -e RABBITMQ_DEFAULT_PASS=fixture rabbitmq:3-management
+          ready=false
+          for i in $(seq 1 30); do
+            if [[ "$(docker inspect "$broker" --format '{{.State.Running}}')" != true ]]; then
+              docker inspect "$broker" --format '{{json .State}}'
+              docker logs "$broker" 2>&1 | tail -100
+              exit 1
+            fi
+            if docker exec "$broker" rabbitmq-diagnostics -q ping >/dev/null 2>&1 && docker exec "$broker" rabbitmq-diagnostics -q check_running >/dev/null 2>&1; then ready=true; break; fi
             sleep 2
           done
-          docker exec "$broker" rabbitmq-diagnostics -q check_running
+          if [[ "$ready" != true ]]; then docker logs "$broker" 2>&1 | tail -100; exit 1; fi
           docker run --rm --name "$runner" --network "$network" --workdir /evolution --entrypoint /bin/sh \
             -v "$PWD/src:/evolution/src:ro" -v "$PWD/test:/evolution/test:ro" -v "$PWD/tsconfig.json:/evolution/tsconfig.json:ro" \
             "$image" -ec 'node -p "require(process.cwd() + \"/package.json\").version"; ./node_modules/.bin/tsx --test test/rabbitmq-recovery.test.ts test/rabbitmq-real-broker.test.ts' | tee rabbitmq-real-broker.log
