@@ -5867,7 +5867,10 @@ export class BaileysStartupService extends ChannelStartupService {
   // Group
   private async updateGroupMetadataCache(groupJid: string) {
     try {
-      const meta = await this.client.groupMetadata(groupJid);
+      const socket = this.client;
+      const owner = socket?.user?.id ? jidNormalizedUser(socket.user.id) : '';
+      const meta = await socket.groupMetadata(groupJid);
+      if (socket !== this.client || this.endSession || this.nativeStopping) return null;
 
       const cacheConf = this.configService.get<CacheConf>('CACHE');
 
@@ -5875,6 +5878,7 @@ export class BaileysStartupService extends ChannelStartupService {
         this.logger.verbose(`Updating cache for group: ${groupJid}`);
         await groupMetadataCache.set(scopedGroupCacheKey(this.instanceId, groupJid), {
           timestamp: Date.now(),
+          owner,
           data: meta,
         });
       }
@@ -6161,6 +6165,8 @@ export class BaileysStartupService extends ChannelStartupService {
         throw new Error('Socket changed or stopping during group participant resolution');
     };
     current();
+    const owner = socket.user?.id ? jidNormalizedUser(socket.user.id) : '';
+    if (!owner) throw new Error('Connected account required for group participant mutation');
     if (!isJidGroup(groupJid) || !Array.isArray(participants) || !participants.length)
       throw new Error('Group JID and participant list required');
     const actions = method === 'groupParticipantsUpdate' ? ['add', 'remove', 'promote', 'demote'] : ['approve', 'reject'];
@@ -6170,6 +6176,7 @@ export class BaileysStartupService extends ChannelStartupService {
     current();
     const meta =
       cached?.data?.id === groupJid &&
+      cached.owner === owner &&
       Date.now() - cached.timestamp <= 3600000 &&
       ['lid', 'pn'].includes(cached.data.addressingMode)
         ? cached.data
@@ -6184,6 +6191,8 @@ export class BaileysStartupService extends ChannelStartupService {
       return result;
     });
     current();
+    if (!socket.user?.id || jidNormalizedUser(socket.user.id) !== owner)
+      throw new Error('Connected account changed during group participant resolution');
     const result =
       method === 'groupParticipantsUpdate'
         ? await socket.groupParticipantsUpdate(groupJid, mapped, action as ParticipantAction)
