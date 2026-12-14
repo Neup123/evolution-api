@@ -257,3 +257,38 @@ test('native parent ACK arriving before archive is replayed only after archive w
   assert.deepEqual(f.calls, ['begin','send','sent','archive','webhook','ack']);
   assert.equal(f.service.pendingLinkedParentAcks.defer(f.service.client,key,{status:2}),false);
 });
+
+test('native publication refuses replacement socket during channel authority lookup', async () => {
+  const f = fixture();
+  f.service.client.newsletterMetadata = async (_kind: string, id: string) => {
+    f.service.client = { user: { id: '999@s.whatsapp.net' } };
+    return { id, viewer_metadata: { role: 'ADMIN' } };
+  };
+  await assert.rejects(f.service.sendRawBaileysMessageWithSafety('1@newsletter', { text: 'fixture' }), /Socket changed/);
+  assert.deepEqual(f.calls, []);
+});
+
+test('native publication refuses replacement socket during safety pacing', async () => {
+  const f = fixture();
+  f.service.applyOutboundPresence = async () => { f.service.client = {}; };
+  await assert.rejects(f.service.sendRawBaileysMessageWithSafety('1@lid', {album:{expectedImageCount:2}}, {messageId:'paced'}), /Socket changed/);
+  assert.deepEqual(f.calls, ['begin', 'failed']);
+  assert.equal(f.claims.length, 0);
+});
+
+test('native publication fences a replacement during durable claim without reclaiming the slot', async () => {
+  const f = fixture();
+  const ledger = f.service.prismaRepository.linkedMediaDispatch;
+  const insert = ledger.createMany;
+  ledger.createMany = async (args: any) => {
+    const result = await insert(args);
+    f.service.client = {};
+    return result;
+  };
+  const msg = {album:{expectedImageCount:2}};
+  await assert.rejects(f.service.sendRawBaileysMessageWithSafety('1@lid', msg, {messageId:'claimed'}), DeliveryUnknownError);
+  assert.deepEqual(f.calls, ['begin', 'uncertain']);
+  assert.equal(f.claims[0].state, 'UNCERTAIN');
+  await assert.rejects(f.service.sendRawBaileysMessageWithSafety('1@lid', msg, {messageId:'claimed'}), /outcome unknown/);
+  assert.equal(f.sent.length, 0);
+});
