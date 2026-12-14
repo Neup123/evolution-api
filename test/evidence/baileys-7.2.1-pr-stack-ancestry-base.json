@@ -1,0 +1,96 @@
+{
+  "rows": [
+    {
+      "pr": 116,
+      "base": "main",
+      "head": "recovery/v5.5.2-baseline",
+      "baseSha": "a2864d2e52e8f434084dcee0c9f869382c53bc33",
+      "mergeBaseSha": "a2864d2e52e8f434084dcee0c9f869382c53bc33",
+      "ahead": 1,
+      "behind": 0,
+      "status": "ahead"
+    },
+    {
+      "pr": 117,
+      "base": "recovery/v5.5.2-baseline",
+      "head": "integration/baileys-clean-v5.5.2",
+      "baseSha": "81639435b332ca86f60b48c31f6ca8e361a1a61d",
+      "mergeBaseSha": "81639435b332ca86f60b48c31f6ca8e361a1a61d",
+      "ahead": 471,
+      "behind": 0,
+      "status": "ahead"
+    },
+    {
+      "pr": 126,
+      "base": "integration/baileys-clean-v5.5.2",
+      "head": "fix/baileys-721-catalog-deadline",
+      "baseSha": "b84b7ad31e81fadea249f9623dcc534723ff04fe",
+      "mergeBaseSha": "b84b7ad31e81fadea249f9623dcc534723ff04fe",
+      "ahead": 7,
+      "behind": 0,
+      "status": "ahead"
+    },
+    {
+      "pr": 127,
+      "base": "fix/baileys-721-catalog-deadline",
+      "head": "fix/baileys-721-group-webhook-newsletter",
+      "baseSha": "c3acb796737684c521ddb3f40f8349cf6b71b894",
+      "mergeBaseSha": "c3acb796737684c521ddb3f40f8349cf6b71b894",
+      "ahead": 1,
+      "behind": 0,
+      "status": "ahead"
+    },
+    {
+      "pr": 128,
+      "base": "fix/baileys-721-group-webhook-newsletter",
+      "head": "fix/baileys-721-durable-linked-media",
+      "baseSha": "884192c78df9c6fa00b8302de408ccaa6d2fa897",
+      "mergeBaseSha": "884192c78df9c6fa00b8302de408ccaa6d2fa897",
+      "ahead": 3,
+      "behind": 0,
+      "status": "ahead"
+    },
+    {
+      "pr": 129,
+      "base": "fix/baileys-721-durable-linked-media",
+      "head": "fix/baileys-721-poll-attribution",
+      "baseSha": "f012c7469927808e6959952a2d40de27a001313b",
+      "mergeBaseSha": "f012c7469927808e6959952a2d40de27a001313b",
+      "ahead": 1,
+      "behind": 0,
+      "status": "ahead"
+    },
+    {
+      "pr": 130,
+      "base": "fix/baileys-721-poll-attribution",
+      "head": "fix/baileys-721-delete-identity",
+      "baseSha": "775b2e29ab06e8a8e43d7027c6ae666105d8125f",
+      "mergeBaseSha": "775b2e29ab06e8a8e43d7027c6ae666105d8125f",
+      "ahead": 5,
+      "behind": 0,
+      "status": "ahead"
+    },
+    {
+      "pr": 131,
+      "base": "fix/baileys-721-delete-identity",
+      "head": "fix/baileys-721-linked-media-parent",
+      "baseSha": "625a1183a9a4c2d1bf408a3154e300ac2e06299f",
+      "mergeBaseSha": "625a1183a9a4c2d1bf408a3154e300ac2e06299f",
+      "ahead": 1,
+      "behind": 0,
+      "status": "ahead"
+    },
+    {
+      "pr": 132,
+      "base": "fix/baileys-721-linked-media-parent",
+      "head": "fix/baileys-721-status-archive",
+      "baseSha": "52004286dcada779487e790966e0d7433a1cdbe8",
+      "mergeBaseSha": "52004286dcada779487e790966e0d7433a1cdbe8",
+      "ahead": 7,
+      "behind": 0,
+      "status": "ahead"
+    }
+  ],
+  "allDirectBasesAreAncestors": true,
+  "scope": "Commit ancestry only; not merge approval, required CI, or a performed merge."
+}
