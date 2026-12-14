@@ -5,10 +5,10 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-// Native 7.2.1 parser/response regression; the IQ transport is mocked.
+// Native 7.2.2 parser/response regression; the IQ transport is mocked.
 // Adapted from upstream communities.test.ts and groupParticipantsUpdate.
 const require = createRequire(import.meta.url);
-assert.equal(require('baileys/package.json').version, '7.2.1');
+assert.equal(require('baileys/package.json').version, '7.2.2');
 const root = dirname(require.resolve('baileys/package.json'));
 const lib = name => pathToFileURL(join(root, 'lib', name)).href;
 let response;

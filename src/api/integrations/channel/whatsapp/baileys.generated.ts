@@ -3252,7 +3252,7 @@ export const BAILEYS_METHOD_METADATA = {
                 },
               ],
               description:
-                '{ sticker: WAMediaUpload; isAnimated?: boolean; } & WithDimensions & { mimetype?: string; } & Editable & AssociableMessage & { albumParentKey?: WAMessageKey; } & ViewOnce',
+                '{ sticker: WAMediaUpload; isAnimated?: boolean; sound?: WAMediaUpload; } & WithDimensions & { mimetype?: string; } & Editable & AssociableMessage & { albumParentKey?: WAMessageKey; } & ViewOnce',
             },
             {
               anyOf: [

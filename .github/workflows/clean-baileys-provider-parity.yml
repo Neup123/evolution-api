@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   provider-parity:
-    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'integration/baileys-clean-v5.5.2' || startsWith(github.head_ref, 'fix/baileys-721-') || github.head_ref == 'test/baileys-721-combined-evidence'))
+    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'integration/baileys-clean-v5.5.2' || startsWith(github.head_ref, 'fix/baileys-721-') || (github.head_ref == 'test/baileys-721-combined-evidence' || github.head_ref == 'upgrade/baileys-722')))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     container:
@@ -84,7 +84,7 @@ jobs:
 
 
   existing-database-upgrade:
-    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/baileys-721-combined-evidence')
+    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'test/baileys-721-combined-evidence' || github.head_ref == 'upgrade/baileys-722'))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -118,7 +118,7 @@ jobs:
           retention-days: 14
 
   paired-local-image-size:
-    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/baileys-721-combined-evidence')
+    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'test/baileys-721-combined-evidence' || github.head_ref == 'upgrade/baileys-722'))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
