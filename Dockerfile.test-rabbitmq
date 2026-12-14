@@ -1,7 +1,12 @@
-FROM node:24-alpine
-WORKDIR /work
-RUN npm install --no-audit --no-fund --ignore-scripts typescript@5.9.3
-COPY src/api/integrations/event/rabbitmq/rabbitmq.controller.ts src/api/integrations/event/rabbitmq/rabbitmq.controller.ts
+# Offline focused RabbitMQ gate: use the already-published dependency/Prisma layer.
+# The production entrypoint must never run in this fixture.
+FROM ghcr.io/neup123/evolution-api@sha256:e33a0063c3725a6278d5a25adb7fc70b32b0cc5fd6c5df332cb79dccdbecac1c
+WORKDIR /evolution
+COPY src ./src
+COPY tsconfig.json .prettierrc.js .eslintrc.js ./
 COPY test/helpers/production-method-fixture.ts test/helpers/production-method-fixture.ts
 COPY test/rabbitmq-recovery.test.ts test/rabbitmq-recovery.test.ts
-ENTRYPOINT ["/bin/sh","-c","node --test test/rabbitmq-recovery.test.ts; code=$?; echo RABBITMQ_FIXTURE_EXIT=$code; sleep 180; exit $code"]
+RUN ./node_modules/.bin/prettier --write src/api/integrations/event/rabbitmq/rabbitmq.controller.ts && \
+    ./node_modules/.bin/eslint src/api/integrations/event/rabbitmq/rabbitmq.controller.ts && \
+    ./node_modules/.bin/tsc --noEmit
+ENTRYPOINT ["/bin/sh","-c","node -e 'const s=require(\"fs\").readFileSync(\"src/api/integrations/event/rabbitmq/rabbitmq.controller.ts\").toString(\"base64\");for(let i=0;i<s.length;i+=1000)console.log(\"RABBITMQ_FORMATTED \"+i+\" \"+s.slice(i,i+1000))'; ./node_modules/.bin/tsx --test test/rabbitmq-recovery.test.ts; code=$?; echo RABBITMQ_FIXTURE_EXIT=$code; sleep 180; exit $code"]

@@ -19,6 +19,7 @@ type BrokerSession = {
 const INITIAL_RECONNECT_MS = 5_000;
 const MAX_BACKOFF_EXPONENT = 5;
 const UNAVAILABLE_LOG_INTERVAL_MS = 60_000;
+const DECLARATION_TIMEOUT_MS = 15_000;
 
 export class RabbitmqController extends EventController implements EventControllerInterface {
   public amqpChannel: Channel | null = null;
@@ -92,8 +93,10 @@ export class RabbitmqController extends EventController implements EventControll
         return;
       }
 
-      await channel.assertExchange(config.EXCHANGE_NAME, 'topic', { durable: true, autoDelete: false });
-      if (config.GLOBAL_ENABLED) await this.initGlobalQueues(channel, config);
+      await this.withDeclarationDeadline(async () => {
+        await channel.assertExchange(config.EXCHANGE_NAME, 'topic', { durable: true, autoDelete: false });
+        if (config.GLOBAL_ENABLED) await this.initGlobalQueues(channel, config);
+      });
       if (this.session !== session || this.stopping) {
         await this.closeSession(session);
         return;
@@ -112,7 +115,8 @@ export class RabbitmqController extends EventController implements EventControll
           error: this.safeError(error),
         });
       }
-      await this.closeSession(session);
+      // A stalled close handshake must not prevent the next recovery attempt.
+      void this.closeSession(session);
     }
   }
 
@@ -173,6 +177,20 @@ export class RabbitmqController extends EventController implements EventControll
     if (now - this.lastUnavailableLog < UNAVAILABLE_LOG_INTERVAL_MS) return;
     this.lastUnavailableLog = now;
     this.logger.warn('RabbitMQ is unavailable or backpressured; eligible events are not published or replayed');
+  }
+
+  private async withDeclarationDeadline(operation: () => Promise<void>): Promise<void> {
+    let timer: ReturnType<typeof setTimeout>;
+    try {
+      await Promise.race([
+        operation(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('RabbitMQ topology declaration timed out')), DECLARATION_TIMEOUT_MS);
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   private async declareQueue(channel: Channel, exchange: string, queue: string, routingKey: string): Promise<void> {
@@ -248,7 +266,7 @@ export class RabbitmqController extends EventController implements EventControll
           this.warnUnavailable();
           return;
         }
-        await this.declareQueue(channel, target.exchange, target.queue, target.routingKey);
+        await this.withDeclarationDeadline(() => this.declareQueue(channel, target.exchange, target.queue, target.routingKey));
         if (!this.canPublish(session, channel)) {
           this.warnUnavailable();
           return;

@@ -3,14 +3,14 @@ import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
 import { fixtureModule } from './helpers/production-method-fixture.ts';
 
-function fixture(options: { failures?: number; failDeclaration?: boolean } = {}) {
+function fixture(options: { failures?: number; failDeclaration?: boolean; stallDeclaration?: boolean } = {}) {
   const timers: { fn: () => void; delay: number; unref: () => void }[] = [];
   const connections: any[] = [];
   const calls: string[] = [];
   let attempts = 0;
   const config = { ENABLED: true, GLOBAL_ENABLED: false, URI: 'amqp://fixture:fixture@localhost/%2F', FRAME_MAX: 8192, EXCHANGE_NAME: 'evolution', EVENTS: {}, PREFIX_KEY: '' };
   class Channel extends EventEmitter {
-    async assertExchange() { calls.push('exchange'); if (options.failDeclaration) throw Error('declaration rejected'); }
+    async assertExchange() { calls.push('exchange'); if (options.failDeclaration) throw Error('declaration rejected'); if (options.stallDeclaration) await new Promise(() => {}); }
     async assertQueue() { calls.push('queue'); }
     async bindQueue() { calls.push('bind'); }
     publish() { calls.push('publish'); return true; }
@@ -87,5 +87,21 @@ test('failed setup never exposes a usable channel or throws an unhandled init re
   await f.controller.init();
   assert.equal(f.controller.channel, null);
   assert.equal(f.timers.length, 1);
+  await f.controller.cleanup();
+});
+
+test('stalled topology declaration times out and releases the recovery loop', async () => {
+  const f = fixture({ stallDeclaration: true });
+  const init = f.controller.init();
+  // Allow the synthetic connect and createChannel promises to settle.
+  for (let i = 0; i < 10 && f.timers.length === 0; i++) await Promise.resolve();
+  assert.equal(f.timers.length, 1);
+  const deadline = f.timers.shift()!;
+  assert.equal(deadline.delay, 15_000);
+  deadline.fn();
+  await init;
+  assert.equal(f.controller.channel, null);
+  assert.equal(f.timers.length, 1);
+  assert.equal(f.timers[0].delay, 5_000);
   await f.controller.cleanup();
 });
