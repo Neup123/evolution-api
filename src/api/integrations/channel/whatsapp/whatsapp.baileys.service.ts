@@ -191,6 +191,7 @@ import { OptionalVoiceSocketOwner } from '@utils/optional-voip-owner';
 import { assertNativeVoicePolicy, loadNativeVoiceOwner, nativeVoiceRequested } from '@utils/optional-voip-runtime';
 import { PendingLinkedParentAcks } from '@utils/pending-linked-parent-ack';
 import { status } from '@utils/renderStatus';
+import { observeRevokeAck, RevokeAckOutcome } from '@utils/revoke-ack';
 import { sendTelemetry } from '@utils/sendTelemetry';
 import useMultiFileAuthStatePrisma from '@utils/use-multi-file-auth-state-prisma';
 import { AuthStateProvider } from '@utils/use-multi-file-auth-state-provider-files';
@@ -208,7 +209,6 @@ import {
 import axios from 'axios';
 import makeWASocket, {
   AnyMessageContent,
-  bindWaitForEvent,
   BufferedEventData,
   BufferJSON,
   CacheStore,
@@ -5291,7 +5291,7 @@ export class BaileysStartupService extends ChannelStartupService {
       if (deletingAnotherUsersMessage && isJidGroup(deleteKey.remoteJid)) {
         try {
           const metadata = await socket.groupMetadata(deleteKey.remoteJid);
-          const ownJids = [this.instance.wuid, this.client.user?.id, this.client.user?.lid]
+          const ownJids = [this.instance.wuid, socket.user?.id, socket.user?.lid]
             .filter(Boolean)
             .map((jid) => jidNormalizedUser(jid));
           const ownParticipant = metadata.participants.find((candidate) =>
@@ -5324,60 +5324,50 @@ export class BaileysStartupService extends ChannelStartupService {
 
       assertCurrentSocket();
       const revokeMessageId = generateMessageIDV2(socket.user?.id);
-      const matchesRevoke = (key: MessageKeyLike) =>
-        key?.id === revokeMessageId && key.remoteJid === deleteKey.remoteJid && key.fromMe === true;
-      let acknowledgedStatus: number | undefined;
-      const waitForMessageUpdate = bindWaitForEvent(socket.ev, 'messages.update');
-      const waitForMessageUpsert = bindWaitForEvent(socket.ev, 'messages.upsert');
-      const waitForMessageReceipt = bindWaitForEvent(socket.ev, 'message-receipt.update');
-      const acknowledgement = Promise.race([
-        waitForMessageUpdate(async (updates) => {
-          const matchingUpdate = updates.find(({ key }) => matchesRevoke(key));
-          if (!matchingUpdate?.update.status) return false;
-          acknowledgedStatus = matchingUpdate.update.status;
-          return matchingUpdate.update.status >= WAMessageStatus.SERVER_ACK;
-        }, 10_000),
-        waitForMessageUpsert(async ({ messages }) => {
-          const matchingMessage = messages.find(({ key }) => matchesRevoke(key));
-          if (!matchingMessage?.status || matchingMessage.status < WAMessageStatus.SERVER_ACK) return false;
-          acknowledgedStatus = matchingMessage.status;
-          return true;
-        }, 10_000),
-        waitForMessageReceipt(async (receipts) => {
-          const matchingReceipt = receipts.some(({ key }) => matchesRevoke(key));
-          if (!matchingReceipt) return false;
-          acknowledgedStatus = WAMessageStatus.DELIVERY_ACK;
-          return true;
-        }, 10_000),
-      ]).then(
-        () => ({ acknowledged: true as const }),
-        (error) => ({ acknowledged: false as const, error }),
-      );
-
+      const ackChats = [deleteKey.remoteJid];
+      if (!isJidGroup(deleteKey.remoteJid) && storedMessage) {
+        for (const jid of [storedKey?.remoteJidAlt, storedMessage.remoteJid, storedMessage.remoteJidAlt]) {
+          if (jid && (isPnUser(jid) || jid.endsWith('@lid'))) ackChats.push(jid);
+        }
+      }
+      let observer: ReturnType<typeof observeRevokeAck>;
       let response;
+      let acknowledgement: RevokeAckOutcome;
       try {
-        response = await this.sendBaileysMessage(
-          deleteKey.remoteJid,
-          { delete: deleteKey },
-          { messageId: revokeMessageId },
-        );
+        response = await this.runNativeTransport(socket, () => {
+          observer = observeRevokeAck(
+            socket,
+            revokeMessageId,
+            ackChats,
+            deletingAnotherUsersMessage && isJidGroup(deleteKey.remoteJid) ? '8' : '7',
+            { serverAck: WAMessageStatus.SERVER_ACK, deliveryAck: WAMessageStatus.DELIVERY_ACK },
+          );
+          return socket.sendMessage(deleteKey.remoteJid, { delete: deleteKey }, { messageId: revokeMessageId });
+        });
+        acknowledgement = await observer.wait(10_000);
       } catch (error) {
         if (error instanceof SendBusyError)
           throw new TooManyRequestsException({ code: error.code, retryAfterSeconds: 1 });
+        observer?.cancel();
+        acknowledgement = observer ? await observer.wait(0) : { kind: 'unknown' };
+      } finally {
+        observer?.cancel();
+      }
+      if (acknowledgement.kind === 'rejected') {
         throw new BadRequestException({
-          code: DELIVERY_UNKNOWN,
-          message: 'Revoke outcome is unknown; inspect the original message before retrying.',
+          code: 'revoke_rejected',
+          message: 'WhatsApp rejected the revoke; inspect the original message before any retry.',
           retryable: false,
         });
       }
-      const acknowledgementResult = await acknowledgement;
-      if (!acknowledgementResult.acknowledged) {
+      if (acknowledgement.kind !== 'accepted') {
         throw new BadRequestException({
           code: DELIVERY_UNKNOWN,
           message: 'Revoke acknowledgement was not received; inspect the original message before retrying.',
           retryable: false,
         });
       }
+      const acknowledgedStatus = acknowledgement.status;
       const archiveWarning = await persistAcceptedDeletion('EVERYONE');
 
       return {
