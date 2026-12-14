@@ -1,0 +1,7 @@
+FROM node:24-alpine
+WORKDIR /work
+COPY package.json package-lock.json ./
+RUN cp package-lock.json original-lock.json
+COPY scripts ./scripts
+RUN npm install --package-lock-only --ignore-scripts --no-audit --no-fund && npm ci --no-audit --no-fund --ignore-scripts
+ENTRYPOINT ["/bin/sh","-c","node -e 'const fs=require(\"fs\"); const j=JSON.parse(fs.readFileSync(\"package-lock.json\"));const old=JSON.parse(fs.readFileSync(\"/work/original-lock.json\"));console.log(\"LOCK_DELTA \"+JSON.stringify({root:j.packages[\"\"],changed:Object.fromEntries(Object.entries(j.packages).filter(([k,v])=>k&&JSON.stringify(v)!==JSON.stringify(old.packages[k]))),removed:Object.keys(old.packages).filter(k=>!(k in j.packages))}));'; node scripts/patch-baileys-stable-pairing.mjs; code=$?; echo PATCH_EXIT=$code; sleep 180; exit $code"]

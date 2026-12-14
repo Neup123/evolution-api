@@ -2,7 +2,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-export const STABLE = '7.2.1';
+export const STABLE = '7.2.2';
 const anchor = "const linkCodeCompanionReg = getBinaryNodeChild(node, 'link_code_companion_reg');";
 const guard = "if (!linkCodeCompanionReg || !getBinaryNodeChildBuffer(linkCodeCompanionReg, 'primary_identity_pub') || !getBinaryNodeChildBuffer(linkCodeCompanionReg, 'link_code_pairing_ref') || !getBinaryNodeChildBuffer(linkCodeCompanionReg, 'link_code_pairing_wrapped_primary_ephemeral_pub')) { break; }";
 
@@ -20,7 +20,7 @@ export function patchStablePairing(receiveSource, socketSource) {
   const patchedAnchor = anchor + '\n                ' + guard;
   if (receiveSource.includes(patchedAnchor)) return receiveSource;
   const next = receiveSource.slice(index);
-  if (!/^\r?\n\s*const ref = toRequiredBuffer\(getBinaryNodeChildBuffer\(linkCodeCompanionReg, 'link_code_pairing_ref'\)\);/.test(next)) {
+  if (!/^\r?\n\s*(?:if \(linkCodeCompanionReg\?\.attrs\.stage !== 'primary_hello'\)\s*(?:\{\s*)?break;?\s*(?:\}\s*)?)?const ref = toRequiredBuffer\(getBinaryNodeChildBuffer\(linkCodeCompanionReg, 'link_code_pairing_ref'\)\);/.test(next)) {
     throw new Error('Unexpected stable pairing branch; manual inspection required');
   }
   return receiveSource.replace(anchor, patchedAnchor);
