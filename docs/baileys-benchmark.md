@@ -20,3 +20,17 @@ The pinned stable upload guard retains the physical upload owner after the calle
 ## Paired 7.2.0 vs 7.2.1 (2026-12-13)
 
 Same isolated runner, Node v24.24.0, 13th Gen Intel(R) Core(TM) i5-13500, sequential execution, exact source and locks recorded. 10 warmup / 250 socket cycles with 10 synthetic IQ responses each; crypto workloads 200 warmup, 5 samples x 1000 iterations, synthetic local file prekeys 812 each. Median socket construction 0.323 -> 0.257 ms (-20.6%), query 0.252 -> 0.202 ms (-20.0%), close 0.051 -> 0.038 ms (-25.9%). Both end with zero active transports and identical listener counts (12 residual socket listeners, not zero). Socket process peak RSS 111.1 -> 111.7 MiB. Key agreement median -10.9%, sign/verify -7.5%, AES roundtrip -8.7%, file prekeys -0.5%; crypto process peak RSS 127.1 -> 134.4 MiB (+5.7%). These are single-run synthetic observations, not live message throughput or guarantees of CPU improvement. Real database auth latency and registry image size remain unmeasured; historical rc14 vs 7.2.0 is not a new rc14 vs 7.2.1 paired run. [Raw paired results](../test/evidence/baileys-7.2.1-paired-benchmark.json).
+
+
+## Direct RC14 versus 7.2.1 crypto gate (2026-12-14)
+
+Coolify deployment fih5n8vd7somn6jj5gkxsd0d, harness e8c9ee63324d6310acfa8966ea5d2290e8e09479, terminal PAIRED_CRYPTO_GATE_EXIT=0. Full raw samples: [paired evidence](../test/evidence/baileys-7.2.1-rc14-crypto-paired.json). Node v24.24.0, Linux x64, Intel i5-13500, sequential runs, 200 warmup iterations and five samples of 1000 iterations. Baseline ddc6e9c65d429bf53adffff6866916cabc06925d (7.0.0-rc14), candidate d2c2a0f171e0003ee367bb7cd819db71e3d8369e (7.2.1); lock hashes recorded in evidence.
+
+| Synthetic workload | RC14 median ms | 7.2.1 median ms | Change |
+| --- | ---: | ---: | ---: |
+| Keypair agreement | 226.45 | 134.55 | -40.58% |
+| Sign/verify | 37962.85 | 251.05 | -99.34% |
+| AES roundtrip | 33.90 | 21.26 | -37.28% |
+| Synthetic file prekeys | 432.80 | 393.59 | -9.06% |
+
+Process RSS high-water mark: 172032000 to 114012160 bytes (-33.73%). Keypair sampled RSS increased from 107773952 to 114012160 bytes; do not claim every resource metric improved. Sign/verify is an isolated synthetic operation, not a 151x increase in WhatsApp throughput. Runs were sequential on shared infrastructure, not an isolated CPU benchmark. No live WhatsApp, network throughput, DB writes or production image sizing measured by this run. Earlier socket and auth-store tests retain their separately recorded revisions.
