@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 
-export async function testManagerBrowser({ base, apiKey, requestTemplates }) {
+export async function testManagerBrowser({ base, apiKey, requestTemplates, lookupFixtures }) {
   assert.equal(new URL(base).hostname, '127.0.0.1', 'Loopback fixture only');
   const root = process.env.PLAYWRIGHT_FIXTURE_ROOT;
   assert(root, 'Set PLAYWRIGHT_FIXTURE_ROOT to the disposable browser installation');
@@ -34,6 +34,56 @@ export async function testManagerBrowser({ base, apiKey, requestTemplates }) {
     check('actual-login-with-fixture-api-key');
     await page.goto(base + '/manager/settings-templates', { waitUntil: 'domcontentloaded' });
     await page.getByRole('button', { name: 'New template' }).click();
+    if (lookupFixtures) {
+      const { a, b, contact, group, other } = lookupFixtures;
+      const source = page.getByLabel('Find recipients and cache methods in an instance');
+      await source.selectOption(a);
+      const blocked = page.getByRole('group', { name: 'Blocked recipients' });
+      const allowed = page.getByRole('group', { name: 'Allowed recipients' });
+      await blocked.getByRole('searchbox', { name: 'Search saved contacts' }).fill('Fixture Alice');
+      await blocked.getByRole('combobox', { name: 'Choose contact' }).selectOption(contact);
+      await blocked.getByRole('button', { name: 'Add recipient' }).click();
+      assert.equal(await blocked.locator('span[title="' + contact + '"]').textContent(), 'Fixture Alice · +' + contact.split('@')[0]);
+      await allowed.getByLabel('Recipient type').selectOption('group');
+      await allowed.getByRole('combobox', { name: 'Choose group' }).selectOption(group);
+      await allowed.getByRole('button', { name: 'Add recipient' }).click();
+      assert.equal(await allowed.locator('span[title="' + group + '"]').textContent(), 'Fixture Community');
+      check('actual-saved-contact-and-group-name-lookup');
+      const cache = page.getByRole('group', { name: 'Custom cache times' });
+      await cache.getByLabel('Cached operation').selectOption('groupMetadata');
+      await cache.getByLabel('Cache time in seconds').fill('120');
+      await cache.getByRole('button', { name: 'Add rule' }).click();
+      await source.selectOption(b);
+      const choices = blocked.getByRole('combobox', { name: 'Choose contact' });
+      await choices.locator('option[value="' + other + '"]').waitFor({ state: 'attached' });
+      assert.equal(await choices.locator('option[value="' + contact + '"]').count(), 0);
+      check('actual-lookup-switch-isolates-instance-contacts');
+      await byName('name').fill('browser-lookup-template');
+      await page.getByRole('button', { name: 'Save template' }).click();
+      const card = page.locator('article').filter({ has: page.getByRole('heading', { name: 'browser-lookup-template', exact: true }) });
+      await card.waitFor();
+      const rows = await requestTemplates();
+      assert.equal(rows.length, 1);
+      assert.deepEqual(rows[0].settings.automationSafety.suppression.recipients, [contact]);
+      assert.deepEqual(rows[0].settings.automationSafety.suppression.allowedRecipients, [group]);
+      assert.deepEqual(rows[0].settings.localReadTtlOverrides, { groupMetadata: 120 });
+      check('actual-recipient-and-cache-rule-persistence');
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await card.getByRole('button', { name: 'Edit', exact: true }).click();
+      await source.selectOption(a);
+      await blocked.getByText('Fixture Alice · +' + contact.split('@')[0], { exact: true }).waitFor();
+      await allowed.getByText('Fixture Community', { exact: true }).waitFor();
+      await cache.getByText('group Metadata · 120 s', { exact: true }).waitFor();
+      check('actual-readable-values-after-reload');
+      await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+      page.once('dialog', dialog => dialog.accept());
+      await card.getByRole('button', { name: 'Delete', exact: true }).click();
+      await card.waitFor({ state: 'hidden' });
+      assert.deepEqual(await requestTemplates(), []);
+      assert.deepEqual(errors, []);
+      console.log('MANAGER_LOOKUP_BROWSER_GATE_OK ' + JSON.stringify({ checks, blockedExternalOrigins: [...blockedOrigins], noExternalTraffic: true }));
+      return;
+    }
     await page.getByText('The server allows one send at a time per instance.', { exact: false }).waitFor();
     assert.equal(await page.getByText('Concurrent sends', { exact: true }).count(), 0);
     await byName('name').fill('browser-staging-template');
