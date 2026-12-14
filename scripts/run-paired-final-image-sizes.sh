@@ -6,6 +6,7 @@ candidate="${2:?pass a 40-character candidate revision}"
 [[ "$baseline" =~ ^[0-9a-f]{40}$ && "$candidate" =~ ^[0-9a-f]{40}$ ]]
 command -v docker >/dev/null
 command -v git >/dev/null
+command -v node >/dev/null
 source_repo="$(git rev-parse --show-toplevel)"
 tmp="$(mktemp -d)"
 tags=()
