@@ -2906,6 +2906,9 @@ components:
           $ref: "#/components/schemas/Jid"
         authorUsername:
           type: string
+        authorPushName:
+          type: string
+          description: Optional author display name supplied by WhatsApp; not a verified identity.
         participant:
           $ref: "#/components/schemas/Jid"
         participantPn:
