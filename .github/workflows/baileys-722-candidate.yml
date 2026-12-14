@@ -1,0 +1,49 @@
+name: Baileys 7.2.2 candidate preparation
+on:
+  push:
+    branches: [upgrade/baileys-722]
+permissions:
+  contents: read
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Resolve exact package and inspect published guard anchors
+        run: |
+          set -euxo pipefail
+          npm view baileys@7.2.2 version license engines dependencies dist.integrity --json
+          npm pkg set version=5.6.1 dependencies.baileys=7.2.2
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm ci --ignore-scripts --no-audit --no-fund
+          node scripts/prepare-baileys-722-guards.mjs
+          npm run postinstall
+          npm run postinstall
+          npm run generate:baileys-api
+          npm run generate:runtime-openapi
+          npm run generate:webhook-docs
+          git diff --binary > /tmp/baileys-722.patch
+      - name: Candidate typecheck and contract audits
+        env:
+          DATABASE_PROVIDER: postgresql
+        run: |
+          set -euxo pipefail
+          npm run db:generate
+          npm run build
+          npm run lint:check
+          npm run audit:baileys-docs
+          npm run audit:runtime-openapi
+          npm run audit:webhook-docs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: baileys-722-candidate-patch
+          path: /tmp/baileys-722.patch
+          if-no-files-found: warn
+          retention-days: 7
