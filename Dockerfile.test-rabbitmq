@@ -1,0 +1,12 @@
+# Offline focused RabbitMQ gate: use the already-published dependency/Prisma layer.
+# The production entrypoint must never run in this fixture.
+FROM ghcr.io/neup123/evolution-api@sha256:e33a0063c3725a6278d5a25adb7fc70b32b0cc5fd6c5df332cb79dccdbecac1c
+WORKDIR /evolution
+COPY src ./src
+COPY tsconfig.json .prettierrc.js .eslintrc.js ./
+COPY test/helpers/production-method-fixture.ts test/helpers/production-method-fixture.ts
+COPY test/rabbitmq-recovery.test.ts test/rabbitmq-recovery.test.ts
+RUN ./node_modules/.bin/prettier --check src/api/integrations/event/rabbitmq/rabbitmq.controller.ts && \
+    ./node_modules/.bin/eslint src/api/integrations/event/rabbitmq/rabbitmq.controller.ts && \
+    ./node_modules/.bin/tsc --noEmit
+ENTRYPOINT ["/bin/sh","-c","./node_modules/.bin/tsx --test test/rabbitmq-recovery.test.ts; code=$?; echo RABBITMQ_FIXTURE_EXIT=$code; sleep 180; exit $code"]

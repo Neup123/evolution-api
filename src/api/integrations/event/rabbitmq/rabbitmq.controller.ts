@@ -2,201 +2,219 @@ import { PrismaRepository } from '@api/repository/repository.service';
 import { WAMonitoringService } from '@api/services/monitor.service';
 import { configService, Log, Rabbitmq } from '@config/env.config';
 import { Logger } from '@config/logger.config';
-import * as amqp from 'amqplib/callback_api';
+import * as amqp from 'amqplib';
 
 import { EmitData, EventController, EventControllerInterface } from '../event.controller';
 
+type Connection = Awaited<ReturnType<typeof amqp.connect>>;
+type Channel = Awaited<ReturnType<Connection['createChannel']>>;
+
+type BrokerSession = {
+  connection?: Connection;
+  channel?: Channel;
+  blocked: boolean;
+  backpressured: boolean;
+};
+
+const INITIAL_RECONNECT_MS = 5_000;
+const MAX_BACKOFF_EXPONENT = 5;
+const UNAVAILABLE_LOG_INTERVAL_MS = 60_000;
+const DECLARATION_TIMEOUT_MS = 15_000;
+
 export class RabbitmqController extends EventController implements EventControllerInterface {
-  public amqpChannel: amqp.Channel | null = null;
-  private amqpConnection: amqp.Connection | null = null;
+  public amqpChannel: Channel | null = null;
   private readonly logger = new Logger('RabbitmqController');
-  private reconnectAttempts = 0;
-  private maxReconnectAttempts = 10;
-  private reconnectDelay = 5000; // 5 seconds
-  private isReconnecting = false;
+  // One session owns the channel. Connecting -> ready -> detached on loss.
+  // One connect task and one retry timer prevent parallel reconnects. Cleanup
+  // is terminal until an explicit init; stale events cannot detach a newer session.
+  private session: BrokerSession | null = null;
+  private connectTask: Promise<void> | null = null;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private reconnectExponent = 0;
+  private stopping = false;
+  private lastUnavailableLog = -Infinity;
 
   constructor(prismaRepository: PrismaRepository, waMonitor: WAMonitoringService) {
     super(prismaRepository, waMonitor, configService.get<Rabbitmq>('RABBITMQ')?.ENABLED, 'rabbitmq');
   }
 
   public async init(): Promise<void> {
-    if (!this.status) {
-      return;
-    }
-
+    if (!this.status) return;
+    this.stopping = false;
     await this.connect();
   }
 
-  private async connect(): Promise<void> {
-    return new Promise<void>((resolve, reject) => {
-      const uri = configService.get<Rabbitmq>('RABBITMQ').URI;
-      const frameMax = configService.get<Rabbitmq>('RABBITMQ').FRAME_MAX;
-      const rabbitmqExchangeName = configService.get<Rabbitmq>('RABBITMQ').EXCHANGE_NAME;
-
-      const url = new URL(uri);
-      const connectionOptions = {
-        protocol: url.protocol.slice(0, -1),
-        hostname: url.hostname,
-        port: url.port || 5672,
-        username: url.username || 'guest',
-        password: url.password || 'guest',
-        vhost: url.pathname.slice(1) || '/',
-        frameMax: frameMax,
-        heartbeat: 30, // Add heartbeat of 30 seconds
-      };
-
-      amqp.connect(connectionOptions, (error: Error, connection: amqp.Connection) => {
-        if (error) {
-          this.logger.error({
-            local: 'RabbitmqController.connect',
-            message: 'Failed to connect to RabbitMQ',
-            error: error.message || error,
-          });
-          reject(error);
-          return;
-        }
-
-        // Connection event handlers
-        connection.on('error', (err: Error) => {
-          this.logger.error({
-            local: 'RabbitmqController.connectionError',
-            message: 'RabbitMQ connection error',
-            error: err.message || err,
-          });
-          this.handleConnectionLoss();
-        });
-
-        connection.on('close', () => {
-          this.logger.warn('RabbitMQ connection closed');
-          this.handleConnectionLoss();
-        });
-
-        connection.createChannel((channelError: Error, channel: amqp.Channel) => {
-          if (channelError) {
-            this.logger.error({
-              local: 'RabbitmqController.createChannel',
-              message: 'Failed to create RabbitMQ channel',
-              error: channelError.message || channelError,
-            });
-            reject(channelError);
-            return;
-          }
-
-          // Channel event handlers
-          channel.on('error', (err: Error) => {
-            this.logger.error({
-              local: 'RabbitmqController.channelError',
-              message: 'RabbitMQ channel error',
-              error: err.message || err,
-            });
-            this.handleConnectionLoss();
-          });
-
-          channel.on('close', () => {
-            this.logger.warn('RabbitMQ channel closed');
-            this.handleConnectionLoss();
-          });
-
-          const exchangeName = rabbitmqExchangeName;
-
-          channel.assertExchange(exchangeName, 'topic', {
-            durable: true,
-            autoDelete: false,
-          });
-
-          this.amqpConnection = connection;
-          this.amqpChannel = channel;
-          this.reconnectAttempts = 0; // Reset reconnect attempts on successful connection
-          this.isReconnecting = false;
-
-          this.logger.info('AMQP initialized successfully');
-
-          resolve();
-        });
-      });
-    })
-      .then(() => {
-        if (configService.get<Rabbitmq>('RABBITMQ')?.GLOBAL_ENABLED) {
-          this.initGlobalQueues();
-        }
-      })
-      .catch((error) => {
-        this.logger.error({
-          local: 'RabbitmqController.init',
-          message: 'Failed to initialize AMQP',
-          error: error.message || error,
-        });
-        this.scheduleReconnect();
-        throw error;
-      });
+  private connect(): Promise<void> {
+    if (!this.status || this.stopping || this.amqpChannel || this.reconnectTimer) return Promise.resolve();
+    if (this.connectTask) return this.connectTask;
+    const session: BrokerSession = { blocked: false, backpressured: false };
+    this.session = session;
+    const task = this.open(session).finally(() => {
+      this.connectTask = null;
+      if (!this.amqpChannel) this.scheduleReconnect();
+    });
+    this.connectTask = task;
+    return task;
   }
 
-  private handleConnectionLoss(): void {
-    if (this.isReconnecting) {
-      return; // Already attempting to reconnect
-    }
+  private async open(session: BrokerSession): Promise<void> {
+    try {
+      const config = configService.get<Rabbitmq>('RABBITMQ');
+      // Let amqplib decode credentials and vhost and select the protocol port.
+      const url = new URL(config.URI);
+      url.searchParams.set('frameMax', String(config.FRAME_MAX));
+      url.searchParams.set('heartbeat', '30');
+      const connection = await amqp.connect(url.toString(), { timeout: 10_000 });
+      session.connection = connection;
+      connection.on('error', () => this.handleConnectionLoss(session));
+      connection.on('close', () => this.handleConnectionLoss(session));
+      connection.on('blocked', () => {
+        if (this.session !== session) return;
+        session.blocked = true;
+        this.logger.warn('RabbitMQ broker blocked publishing');
+      });
+      connection.on('unblocked', () => {
+        if (this.session === session) session.blocked = false;
+      });
+      if (this.session !== session || this.stopping) {
+        await this.closeSession(session);
+        return;
+      }
 
-    this.cleanup();
+      const channel = await connection.createChannel();
+      session.channel = channel;
+      channel.on('error', () => this.handleConnectionLoss(session));
+      channel.on('close', () => this.handleConnectionLoss(session));
+      channel.on('drain', () => {
+        if (this.session === session) session.backpressured = false;
+      });
+      if (this.session !== session || this.stopping) {
+        await this.closeSession(session);
+        return;
+      }
+
+      await this.withDeclarationDeadline(async () => {
+        await channel.assertExchange(config.EXCHANGE_NAME, 'topic', { durable: true, autoDelete: false });
+        if (config.GLOBAL_ENABLED) await this.initGlobalQueues(channel, config);
+      });
+      if (this.session !== session || this.stopping) {
+        await this.closeSession(session);
+        return;
+      }
+      this.amqpChannel = channel;
+      this.reconnectExponent = 0;
+      this.lastUnavailableLog = -Infinity;
+      this.logger.info('AMQP initialized successfully');
+    } catch (error) {
+      if (this.session === session) {
+        this.session = null;
+        this.amqpChannel = null;
+        this.logger.error({
+          local: 'RabbitmqController.connect',
+          message: 'Failed to initialize AMQP; recovery remains scheduled',
+          error: this.safeError(error),
+        });
+      }
+      // A stalled close handshake must not prevent the next recovery attempt.
+      void this.closeSession(session);
+    }
+  }
+
+  private safeError(error: unknown): string {
+    return (error instanceof Error ? error.message : String(error)).replace(/amqps?:\/\/[^\s]+/g, '[AMQP URI]');
+  }
+
+  private handleConnectionLoss(session: BrokerSession): void {
+    if (this.session !== session) return;
+    this.session = null;
+    this.amqpChannel = null;
+    this.logger.warn('RabbitMQ connection or channel closed; scheduling recovery');
+    // Detach first, so error/close events from closing this session are stale.
+    void this.closeSession(session);
     this.scheduleReconnect();
   }
 
+  private async closeSession(session: BrokerSession): Promise<void> {
+    const connection = session.connection;
+    session.connection = undefined;
+    session.channel = undefined;
+    if (!connection) return;
+    try {
+      await connection.close();
+    } catch (error) {
+      this.logger.warn({
+        local: 'RabbitmqController.cleanup',
+        message: 'Error closing detached RabbitMQ connection',
+        error: this.safeError(error),
+      });
+    }
+  }
+
   private scheduleReconnect(): void {
-    if (this.reconnectAttempts >= this.maxReconnectAttempts) {
-      this.logger.error(
-        `Maximum reconnect attempts (${this.maxReconnectAttempts}) reached. Stopping reconnection attempts.`,
-      );
-      return;
-    }
-
-    if (this.isReconnecting) {
-      return; // Already scheduled
-    }
-
-    this.isReconnecting = true;
-    this.reconnectAttempts++;
-
-    const delay = this.reconnectDelay * Math.pow(2, Math.min(this.reconnectAttempts - 1, 5)); // Exponential backoff with max delay
-
-    this.logger.info(
-      `Scheduling RabbitMQ reconnection attempt ${this.reconnectAttempts}/${this.maxReconnectAttempts} in ${delay}ms`,
-    );
-
-    setTimeout(async () => {
-      try {
-        this.logger.info(
-          `Attempting to reconnect to RabbitMQ (attempt ${this.reconnectAttempts}/${this.maxReconnectAttempts})`,
-        );
-        await this.connect();
-        this.logger.info('Successfully reconnected to RabbitMQ');
-      } catch (error) {
-        this.logger.error({
-          local: 'RabbitmqController.scheduleReconnect',
-          message: `Reconnection attempt ${this.reconnectAttempts} failed`,
-          error: error.message || error,
-        });
-        this.isReconnecting = false;
-        this.scheduleReconnect();
-      }
+    if (!this.status || this.stopping || this.amqpChannel || this.connectTask || this.reconnectTimer) return;
+    // Saturate the delay, not the number of attempts. A long outage must not
+    // permanently disable RabbitMQ until the entire Evolution process restarts.
+    const delay = INITIAL_RECONNECT_MS * Math.pow(2, this.reconnectExponent);
+    this.reconnectExponent = Math.min(this.reconnectExponent + 1, MAX_BACKOFF_EXPONENT);
+    this.logger.info(`Scheduling RabbitMQ recovery in ${delay}ms`);
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      void this.connect();
     }, delay);
+    this.reconnectTimer.unref?.();
   }
 
-  private set channel(channel: amqp.Channel) {
-    this.amqpChannel = channel;
-  }
-
-  public get channel(): amqp.Channel {
+  public get channel(): Channel {
     return this.amqpChannel;
   }
 
-  private async ensureConnection(): Promise<boolean> {
-    if (!this.amqpChannel) {
-      this.logger.warn('AMQP channel is not available, attempting to reconnect...');
-      if (!this.isReconnecting) {
-        this.scheduleReconnect();
-      }
-      return false;
+  private canPublish(session: BrokerSession, channel: Channel): boolean {
+    return this.session === session && this.amqpChannel === channel && !session.blocked && !session.backpressured;
+  }
+
+  private warnUnavailable(): void {
+    const now = Date.now();
+    if (now - this.lastUnavailableLog < UNAVAILABLE_LOG_INTERVAL_MS) return;
+    this.lastUnavailableLog = now;
+    this.logger.warn('RabbitMQ is unavailable or backpressured; eligible events are not published or replayed');
+  }
+
+  private async withDeclarationDeadline(operation: () => Promise<void>): Promise<void> {
+    let timer: ReturnType<typeof setTimeout>;
+    try {
+      await Promise.race([
+        operation(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error('RabbitMQ topology declaration timed out')),
+            DECLARATION_TIMEOUT_MS,
+          );
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
     }
-    return true;
+  }
+
+  private async declareQueue(channel: Channel, exchange: string, queue: string, routingKey: string): Promise<void> {
+    await channel.assertExchange(exchange, 'topic', { durable: true, autoDelete: false });
+    await channel.assertQueue(queue, {
+      durable: true,
+      autoDelete: false,
+      arguments: { 'x-queue-type': 'quorum' },
+    });
+    await channel.bindQueue(queue, exchange, routingKey);
+  }
+
+  private async initGlobalQueues(channel: Channel, config: Rabbitmq): Promise<void> {
+    for (const [event, enabled] of Object.entries(config.EVENTS || {})) {
+      if (!enabled) continue;
+      const name = event.replace(/_/g, '.').toLowerCase();
+      const queue = config.PREFIX_KEY ? `${config.PREFIX_KEY}.${name}` : name;
+      // Preserve the existing startup queue binding contract. Runtime routing
+      // is declared with the original event name in emit.
+      await this.declareQueue(channel, config.EXCHANGE_NAME, queue, event);
+    }
   }
 
   public async emit({
@@ -211,27 +229,22 @@ export class RabbitmqController extends EventController implements EventControll
     integration,
     extra,
   }: EmitData): Promise<void> {
-    if (integration && !integration.includes('rabbitmq')) {
+    if (!this.status || (integration && !integration.includes('rabbitmq'))) return;
+    const config = configService.get<Rabbitmq>('RABBITMQ');
+    const key = event.replace(/[.-]/gm, '_').toUpperCase();
+    const localConfig = await this.get(instanceName);
+    const local = localConfig?.enabled && Array.isArray(localConfig.events) && localConfig.events.includes(key);
+    const global = config.GLOBAL_ENABLED && config.EVENTS?.[key];
+    // Unsubscribed events must not trigger recovery or log delivery failures.
+    if (!local && !global) return;
+
+    const session = this.session;
+    const channel = this.amqpChannel;
+    if (!session || !channel || !this.canPublish(session, channel)) {
+      this.scheduleReconnect();
+      this.warnUnavailable();
       return;
     }
-
-    if (!this.status) {
-      return;
-    }
-
-    if (!(await this.ensureConnection())) {
-      this.logger.warn(`Failed to emit event ${event} for instance ${instanceName}: No AMQP connection`);
-      return;
-    }
-
-    const instanceRabbitmq = await this.get(instanceName);
-    const rabbitmqLocal = instanceRabbitmq?.events;
-    const rabbitmqGlobal = configService.get<Rabbitmq>('RABBITMQ').GLOBAL_ENABLED;
-    const rabbitmqEvents = configService.get<Rabbitmq>('RABBITMQ').EVENTS;
-    const prefixKey = configService.get<Rabbitmq>('RABBITMQ').PREFIX_KEY;
-    const rabbitmqExchangeName = configService.get<Rabbitmq>('RABBITMQ').EXCHANGE_NAME;
-    const we = event.replace(/[.-]/gm, '_').toUpperCase();
-    const logEnabled = configService.get<Log>('LOG').LEVEL.includes('WEBHOOKS');
 
     const message = {
       ...(extra ?? {}),
@@ -243,189 +256,63 @@ export class RabbitmqController extends EventController implements EventControll
       sender,
       apikey: apiKey,
     };
-
-    if (instanceRabbitmq?.enabled && this.amqpChannel) {
-      if (Array.isArray(rabbitmqLocal) && rabbitmqLocal.includes(we)) {
-        const exchangeName = instanceName ?? rabbitmqExchangeName;
-
-        let retry = 0;
-
-        while (retry < 3) {
-          try {
-            await this.amqpChannel.assertExchange(exchangeName, 'topic', {
-              durable: true,
-              autoDelete: false,
-            });
-
-            const eventName = event.replace(/_/g, '.').toLowerCase();
-
-            const queueName = `${instanceName}.${eventName}`;
-
-            await this.amqpChannel.assertQueue(queueName, {
-              durable: true,
-              autoDelete: false,
-              arguments: {
-                'x-queue-type': 'quorum',
-              },
-            });
-
-            await this.amqpChannel.bindQueue(queueName, exchangeName, eventName);
-
-            await this.amqpChannel.publish(exchangeName, event, Buffer.from(JSON.stringify(message)));
-
-            if (logEnabled) {
-              const logData = {
-                local: `${origin}.sendData-RabbitMQ`,
-                ...message,
-              };
-
-              this.logger.log(logData);
-            }
-
-            break;
-          } catch (error) {
-            this.logger.error({
-              local: 'RabbitmqController.emit',
-              message: `Error publishing local RabbitMQ message (attempt ${retry + 1}/3)`,
-              error: error.message || error,
-            });
-            retry++;
-            if (retry >= 3) {
-              this.handleConnectionLoss();
-            }
-          }
-        }
-      }
-    }
-
-    if (rabbitmqGlobal && rabbitmqEvents[we] && this.amqpChannel) {
-      const exchangeName = rabbitmqExchangeName;
-
-      let retry = 0;
-
-      while (retry < 3) {
-        try {
-          await this.amqpChannel.assertExchange(exchangeName, 'topic', {
-            durable: true,
-            autoDelete: false,
-          });
-
-          const queueName = prefixKey
-            ? `${prefixKey}.${event.replace(/_/g, '.').toLowerCase()}`
-            : event.replace(/_/g, '.').toLowerCase();
-
-          await this.amqpChannel.assertQueue(queueName, {
-            durable: true,
-            autoDelete: false,
-            arguments: {
-              'x-queue-type': 'quorum',
+    const name = event.replace(/_/g, '.').toLowerCase();
+    const globalQueue = config.PREFIX_KEY ? `${config.PREFIX_KEY}.${name}` : name;
+    const targets = [
+      ...(local
+        ? [
+            {
+              exchange: instanceName ?? config.EXCHANGE_NAME,
+              queue: `${instanceName}.${name}`,
+              routingKey: name,
+              log: 'RabbitMQ',
             },
-          });
+          ]
+        : []),
+      ...(global
+        ? [{ exchange: config.EXCHANGE_NAME, queue: globalQueue, routingKey: event, log: 'RabbitMQ-Global' }]
+        : []),
+    ];
 
-          await this.amqpChannel.bindQueue(queueName, exchangeName, event);
-
-          await this.amqpChannel.publish(exchangeName, event, Buffer.from(JSON.stringify(message)));
-
-          if (logEnabled) {
-            const logData = {
-              local: `${origin}.sendData-RabbitMQ-Global`,
-              ...message,
-            };
-
-            this.logger.log(logData);
-          }
-
-          break;
-        } catch (error) {
-          this.logger.error({
-            local: 'RabbitmqController.emit',
-            message: `Error publishing global RabbitMQ message (attempt ${retry + 1}/3)`,
-            error: error.message || error,
-          });
-          retry++;
-          if (retry >= 3) {
-            this.handleConnectionLoss();
-          }
-        }
-      }
-    }
-  }
-
-  private async initGlobalQueues(): Promise<void> {
-    this.logger.info('Initializing global queues');
-
-    if (!(await this.ensureConnection())) {
-      this.logger.error('Cannot initialize global queues: No AMQP connection');
-      return;
-    }
-
-    const rabbitmqExchangeName = configService.get<Rabbitmq>('RABBITMQ').EXCHANGE_NAME;
-    const events = configService.get<Rabbitmq>('RABBITMQ').EVENTS;
-    const prefixKey = configService.get<Rabbitmq>('RABBITMQ').PREFIX_KEY;
-
-    if (!events) {
-      this.logger.warn('No events to initialize on AMQP');
-      return;
-    }
-
-    const eventKeys = Object.keys(events);
-
-    for (const event of eventKeys) {
-      if (events[event] === false) continue;
-
+    for (const target of targets) {
       try {
-        const queueName =
-          prefixKey !== ''
-            ? `${prefixKey}.${event.replace(/_/g, '.').toLowerCase()}`
-            : `${event.replace(/_/g, '.').toLowerCase()}`;
-        const exchangeName = rabbitmqExchangeName;
-
-        await this.amqpChannel.assertExchange(exchangeName, 'topic', {
-          durable: true,
-          autoDelete: false,
-        });
-
-        await this.amqpChannel.assertQueue(queueName, {
-          durable: true,
-          autoDelete: false,
-          arguments: {
-            'x-queue-type': 'quorum',
-          },
-        });
-
-        await this.amqpChannel.bindQueue(queueName, exchangeName, event);
-
-        this.logger.info(`Global queue initialized: ${queueName}`);
+        if (!this.canPublish(session, channel)) {
+          this.warnUnavailable();
+          return;
+        }
+        await this.withDeclarationDeadline(() =>
+          this.declareQueue(channel, target.exchange, target.queue, target.routingKey),
+        );
+        if (!this.canPublish(session, channel)) {
+          this.warnUnavailable();
+          return;
+        }
+        // publish returns buffer capacity, not a broker acknowledgement.
+        // Never repeat an ambiguous publish; a durable outbox is not provided.
+        const writable = channel.publish(target.exchange, event, Buffer.from(JSON.stringify(message)));
+        if (!writable) session.backpressured = true;
+        if (configService.get<Log>('LOG').LEVEL.includes('WEBHOOKS')) {
+          this.logger.log({ local: `${origin}.sendData-${target.log}`, ...message });
+        }
       } catch (error) {
         this.logger.error({
-          local: 'RabbitmqController.initGlobalQueues',
-          message: `Failed to initialize global queue for event ${event}`,
-          error: error.message || error,
+          local: 'RabbitmqController.emit',
+          message: 'RabbitMQ publication failed; no automatic replay',
+          error: this.safeError(error),
         });
-        this.handleConnectionLoss();
-        break;
+        this.handleConnectionLoss(session);
+        return;
       }
     }
   }
 
   public async cleanup(): Promise<void> {
-    try {
-      if (this.amqpChannel) {
-        await this.amqpChannel.close();
-        this.amqpChannel = null;
-      }
-      if (this.amqpConnection) {
-        await this.amqpConnection.close();
-        this.amqpConnection = null;
-      }
-    } catch (error) {
-      this.logger.warn({
-        local: 'RabbitmqController.cleanup',
-        message: 'Error during cleanup',
-        error: error.message || error,
-      });
-      this.amqpChannel = null;
-      this.amqpConnection = null;
-    }
+    this.stopping = true;
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+    const session = this.session;
+    this.session = null;
+    this.amqpChannel = null;
+    if (session) await this.closeSession(session);
   }
 }
