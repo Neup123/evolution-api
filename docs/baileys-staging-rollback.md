@@ -22,7 +22,7 @@ Run with the existing database configuration and one migration operator at a tim
 
 ## Manager source assets
 
-The candidate Dockerfile builds the public Manager fork at exact revision `c28b43a86952f417765fce9e24db9c4a54e54109` with its committed lockfile, validates the shared settings mapping and uses the Vite output. The historical checked-in `manager/dist` remains a local checkout fallback; it is not copied into the candidate production image. `manager/dist/source-revision.txt` identifies the source used by the image. No GitHub token is required for the public Manager checkout. To reproduce locally, clone the Manager fork, check out that exact commit, run `npm ci`, `node --test scripts/test-mistakes-settings.mjs scripts/test-template-targets.mjs`, and `npm run build`, then replace the local API checkout's `manager/dist` with the resulting `dist` directory and run `npm run test:review-surfaces` before using it. Update the pin only after reviewing and testing the Manager revision. A source build and static surface check do not prove browser behavior or connected-device compatibility.
+The candidate Dockerfile builds the public Manager fork at exact revision `c91d8ace5e471590dafdf4b60c420f9b91ef2a96` with its committed lockfile, validates the shared settings mapping and uses the Vite output. The historical checked-in `manager/dist` remains a local checkout fallback; it is not copied into the candidate production image. `manager/dist/source-revision.txt` identifies the source used by the image. No GitHub token is required for the public Manager checkout. To reproduce locally, clone the Manager fork, check out that exact commit, run `npm ci`, `node --test scripts/test-mistakes-settings.mjs scripts/test-template-targets.mjs`, and `npm run build`, then replace the local API checkout's `manager/dist` with the resulting `dist` directory and run `npm run test:review-surfaces` before using it. The single build pin is `manager/source-revision.pin`, copied separately into the image and compared to the generated asset revision by the staging gate. Update the pin only after reviewing and testing the Manager revision. A source build and static surface check do not prove browser behavior or connected-device compatibility.
 
 ## Metrics access
 
@@ -37,3 +37,13 @@ The paired isolated Redis and PostgreSQL Prisma/file-backed fixtures verify the 
 See [current acceptance ledger](baileys-7.2.1-acceptance.md) for exact evidence. MySQL 8.4 canonical and simulated historical-checksum upgrades, PostgreSQL 69-to-71 migration upgrade and independent pre-upgrade backup restore, and Alpine HTTP staging passed in disposable fixtures. The 7.2.0 checkpoint remains historical, not a rollout prerequisite. The final lock additionally passed 11 Alpine HTTP steps and five actual browser CRUD steps; these do not demonstrate live account pairing/reconnect, restoration of real authentication state, published-image provenance, or broader identity-display UX. Explicit approval and a designated disposable account are required for live acceptance; production remains untouched.
  
 The [final-lock paired auth evidence](../test/evidence/baileys-7.2.1-final-lock-paired-auth.json) records all nine successful phases including 812 Redis prekeys and ten legacy categories in both backends. Live rollback remains unverified.
+
+
+## Repeatable disposable Alpine overlay
+
+From a clean checkout with no production .env or mounted data, combine the application Dockerfile and the additive staging overlay:
+```sh
+cat Dockerfile scripts/staging-alpine-overlay.Dockerfile | docker build -f - --build-arg SOURCE_REVISION="$(git rev-parse HEAD)" -t evolution-staging-local .
+docker run --rm evolution-staging-local
+```
+The overlay installs local PostgreSQL, Redis and Chromium and runs the existing production entrypoint and browser/HTTP smoke tests against generated fixture credentials on loopback. It is not a distributable image. The test scripts assert the exact Manager revision and refuse a deployment .env. Record the terminal STAGING_EXIT and source revision; do not infer a registry digest or real WhatsApp acceptance from this test.
