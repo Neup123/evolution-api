@@ -101,8 +101,20 @@ export class OutboundMessageQueueService {
     isIntegration = false,
   ) {
     return this.enqueue(
-      instanceId, recipient, { data: payload, isIntegration }, payload.settingsTemplateId, reason, retryAfterSeconds, rawPolicy,
+      instanceId,
+      recipient,
+      { data: payload, isIntegration },
+      payload.settingsTemplateId,
+      reason,
+      retryAfterSeconds,
+      rawPolicy,
     );
+  }
+
+  public async assertLinkedNotQueued(instanceId: string, messageId: string) {
+    const id = linkedQueueId(instanceId, messageId);
+    if (await this.repository.outboundMessageQueue.findUnique({ where: { id }, select: { id: true } }))
+      throw new OutboundQueueDuplicateError(id);
   }
 
   public async enqueueLinked(
@@ -113,10 +125,16 @@ export class OutboundMessageQueueService {
     rawPolicy?: AutomationSafetySettings | null,
   ) {
     const id = linkedQueueId(instanceId, payload.messageId);
-    if (await this.repository.outboundMessageQueue.findUnique({ where: { id }, select: { id: true } }))
-      throw new OutboundQueueDuplicateError(id);
+    await this.assertLinkedNotQueued(instanceId, payload.messageId);
     return this.enqueue(
-      instanceId, payload.recipient, payload, payload.settingsTemplateId, reason, retryAfterSeconds, rawPolicy, id,
+      instanceId,
+      payload.recipient,
+      payload,
+      payload.settingsTemplateId,
+      reason,
+      retryAfterSeconds,
+      rawPolicy,
+      id,
     );
   }
 
