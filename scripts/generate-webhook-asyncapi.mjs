@@ -551,6 +551,7 @@ const schemas = {
       author: { $ref: '#/components/schemas/Jid' },
       authorPn: { $ref: '#/components/schemas/Jid' },
       authorUsername: { type: 'string' },
+      authorPushName: { type: 'string', description: 'Optional author display name supplied by WhatsApp; not a verified identity.' },
       participant: { $ref: '#/components/schemas/Jid' },
       participantPn: { $ref: '#/components/schemas/Jid' },
       action: { type: 'string', enum: ['created', 'revoked', 'rejected'] },
@@ -1347,6 +1348,7 @@ ${table}
 
 - \`MESSAGES_UPSERT\` delivers one Evolution-prepared message in \`data\`, rather than the raw Baileys \`{ messages, type }\` batch.
 - \`GROUP_PARTICIPANTS_UPDATE\` keeps \`participants: string[]\` and adds optional identity-safe \`participantsData\`. \`phoneNumber\` is a full verified PN JID or null; LID digits are exposed only as \`participantDigits\` and must not be treated as a telephone number.
+- \`GROUP_JOIN_REQUEST\` can contain \`authorPushName\` when a nonblank display name is supplied. Use \`author\`/\`authorPn\` for identity; the display name is not verified and does not replace a known contact name.
 - \`CREDS_UPDATE\` never exposes Baileys credentials; only instance metadata is sent.
 - \`CONTACTS_SET\` remains selectable for compatibility, but Baileys 7 currently does not emit it.
 - Protobuf/WhatsApp payloads evolve. Documented objects allow additional fields; workflows should read the fields they need and tolerate unknown fields.
