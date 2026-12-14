@@ -78,7 +78,7 @@ Do not put `participant`, `participantAlt`, the Evolution database row ID, or th
 }
 ```
 
-Possible fallback reasons are `INCOMING_DIRECT_MESSAGE`, `GROUP_ADMIN_REQUIRED`, `GROUP_PARTICIPANT_REQUIRED`, and `EVERYONE_NOT_CONFIRMED`.
+Possible fallback reasons are `INCOMING_DIRECT_MESSAGE`, `GROUP_ADMIN_REQUIRED` and `GROUP_PARTICIPANT_REQUIRED`. Historical responses may contain `EVERYONE_NOT_CONFIRMED`; the current implementation does not fall back after an uncertain revoke.
 
 Delete-for-me uses Baileys `chatModify({ deleteForMe })`. Unlike a revoke, this app-state operation does not create an outgoing protocol message with a message-status acknowledgement. The API therefore reports `appStatePatchAccepted` separately instead of pretending it received `SERVER_ACK`.
 
@@ -99,3 +99,7 @@ If a previous node has already unwrapped `body`, remove `.body` from those expre
 Swagger presents the request schema as individual guided fields through `application/x-www-form-urlencoded`. Select `application/json` from the request content-type menu only when you want the advanced raw JSON editor. Both modes use the same validation schema.
 
 Modern numeric group JIDs and older hyphenated group JIDs are both accepted. Ambiguous archived message identities are rejected. An accepted deletion with a failed local archive write returns `deletion.archiveWarning` rather than inviting a destructive retry.
+
+## Native revoke acknowledgement
+
+Baileys 7.2.1's [message ACK handler](https://github.com/WhiskeySockets/Baileys/blob/v7.2.1/packages/baileys/src/Socket/messages-recv.ts) does not emit a successful ordinary message server ACK as `messages.update`. The deletion route therefore observes the original socket's raw message ACK for the unique outgoing revoke ID, exact group or archived PN/LID aliases, and matching edit kind (own revoke or admin revoke). Existing positive message/receipt events remain fallback evidence. The observer starts inside the existing native send lease, preserves early ACKs, and removes all listeners on acceptance, rejection, disconnect, cancellation or timeout. An explicit error ACK returns `revoke_rejected`; a missing ACK returns `delivery_unknown`. Neither is automatically retried. Server acceptance remains distinct from visual deletion on a connected peer. No stateful retry queue is added.
