@@ -1,0 +1,91 @@
+name: Release verified Evolution 5.6.1
+on:
+  push:
+    branches: ['release/v5.6.1']
+permissions:
+  actions: read
+  contents: write
+  packages: write
+concurrency:
+  group: release-evolution-v5.6.1
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      SOURCE: 7d2b9cd5d1b9e08aec1c1208e78e7e23cb91e374
+      TAG: v5.6.1
+      IMAGE: ghcr.io/neup123/evolution-api
+      PUBLISH_RUN: '49324445782'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 7d2b9cd5d1b9e08aec1c1208e78e7e23cb91e374
+          fetch-depth: 0
+      - name: Verify exact merged source and SHA publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          git merge-base --is-ancestor "$SOURCE" origin/main
+          test "v$(node -p "require('./package.json').version")" = "$TAG"
+          test "$(node -p "require('./package.json').dependencies.baileys")" = 7.2.2
+          for i in $(seq 1 90); do
+            run="$(gh run view "$PUBLISH_RUN" --json headSha,status,conclusion)"
+            test "$(jq -r .headSha <<<"$run")" = "$SOURCE"
+            if test "$(jq -r .status <<<"$run")" = completed; then
+              test "$(jq -r .conclusion <<<"$run")" = success
+              exit 0
+            fi
+            sleep 10
+          done
+          exit 1
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Publish version tag without rebuilding or moving latest
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          inspect() { docker buildx imagetools inspect "$1" --format '{{json .Manifest.Digest}}' | tr -d '"'; }
+          digest="$(inspect "$IMAGE:sha-$SOURCE")"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          if existing="$(inspect "$IMAGE:$TAG" 2>inspect.err)"; then
+            test "$existing" = "$digest"
+          else
+            grep -Ei 'not found|manifest unknown|404' inspect.err
+            docker buildx imagetools create --prefer-index=false --tag "$IMAGE:$TAG" "$IMAGE@$digest"
+          fi
+          test "$(inspect "$IMAGE:$TAG")" = "$digest"
+          test "$(inspect "$IMAGE:sha-$SOURCE")" = "$digest"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "IMMUTABLE_IMAGE=$IMAGE@$digest"
+          echo "VERSION_IMAGE=$IMAGE:$TAG"
+      - name: Publish GitHub release for the same source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ steps.version.outputs.digest }}
+        run: |
+          set -euo pipefail
+          if git show-ref --verify --quiet "refs/tags/$TAG"; then
+            test "$(git rev-list -n1 "$TAG")" = "$SOURCE"
+          fi
+          {
+            echo "Baileys 7.2.2 security release; Evolution 5.6.1."
+            echo
+            echo "Source: $SOURCE"
+            echo "Versioned image: $IMAGE:$TAG"
+            echo "Immutable image: $IMAGE@$DIGEST"
+            echo
+            echo "Offline acceptance: 41/41 provider stages, 72/72 native tests, both database upgrade/restore fixtures, paired image builds, CodeQL and code quality."
+            echo "Evidence: https://github.com/Neup123/evolution-api/actions/runs/49323109843"
+            echo "Connected WhatsApp acceptance and production deployment are explicitly excluded; latest was not moved."
+          } > release-notes.md
+          gh release create "$TAG" --target "$SOURCE" --title "$TAG" --notes-file release-notes.md
+          gh release view "$TAG" --json tagName,url,targetCommitish
