@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { patchStablePairing, patchStableMediaTransport, patchStableRevokeTarget, installBaileysGuards } from '../scripts/patch-baileys-stable-pairing.mjs';
+import { patchStablePairing, patchStableMediaTransport, patchStableRevokeTarget, patchStableJoinRequestPushName, installBaileysGuards } from '../scripts/patch-baileys-stable-pairing.mjs';
 
 const nativeReceive = [
   "buildAckStanza(node, errorCode, authState.creds.me?.id);",
@@ -57,4 +57,21 @@ test('stable revoke target shares the existing native secret retention identity 
   assert.ok(patched.includes('update: { key: message.key }'));
   assert.equal(patchStableRevokeTarget(patched),patched);
   assert.throws(()=>patchStableRevokeTarget(source.replace('...message.key','...other.key')), /anchor/);
+});
+
+
+test('join-request display name patch is scoped, idempotent and fails closed on changed artifact', () => {
+  const source = [
+    "const emitGroupRequestJoin = (participant, action, method) => {",
+    "  ev.emit('group.join-request', {",
+    "    authorUsername: message.key.participantUsername,",
+    "    participant: participant.lid,",
+    "  });",
+    "};",
+    "const participantsIncludesMe = () => false;",
+  ].join('\n');
+  const patched = patchStableJoinRequestPushName(source);
+  assert.match(patched, /authorPushName: typeof message\.pushName/);
+  assert.equal(patchStableJoinRequestPushName(patched), patched);
+  assert.throws(() => patchStableJoinRequestPushName(source.replace('participant: participant.lid', 'participant: other')), /structure/);
 });
