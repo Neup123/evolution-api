@@ -195,7 +195,6 @@ export function projectGroupParticipantEvent(participants: readonly unknown[], m
   return { participants: participantsData.map((item) => item.jid as string), participantsData };
 }
 
-
 /** Resolve only authoritative PN/LID pairs, never interpret LID digits as a phone number.
  * Baileys getLIDForPN already consults its local store before USync; the reverse
  * mapping is local-only. Preserve the native result and refuse ambiguous inputs.
