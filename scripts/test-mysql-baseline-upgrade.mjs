@@ -51,7 +51,7 @@ try {
   const schemaResult = spawnSync('git', ['show', baseline + ':prisma/mysql-schema.prisma'], { cwd: root, env });
   assert.equal(schemaResult.status, 0);
   writeFileSync(schema, schemaResult.stdout);
-  const expectedPending = ['20261211010000_direct_receipt_played_at', '20261211020000_archive_provider_parity', '20261211030000_group_history_import_ledger', '20261212010000_outbound_audit_millisecond_precision'];
+  const expectedPending = ['20261211010000_direct_receipt_played_at', '20261211020000_archive_provider_parity', '20261211030000_group_history_import_ledger', '20261212010000_outbound_audit_millisecond_precision','20261214010000_linked_media_dispatch','20261214020000_message_status_kind'];
   for (const mode of ['canonical', 'simulated-legacy-checksums']) {
     const db = 'evolution_upgrade_' + randomBytes(8).toString('hex');
     assert(/^evolution_upgrade_[a-f0-9]{16}$/.test(db));
@@ -66,6 +66,7 @@ try {
     run(process.execPath, [resolve('node_modules/prisma/build/index.js'), 'migrate', 'deploy', '--schema', schema], e);
     assert.equal(history(db).length, files.filter(f => f.endsWith('/migration.sql')).length);
     mysql("INSERT INTO Instance (id,name) VALUES ('upgrade-sentinel','synthetic-upgrade-sentinel')", db);
+    mysql("INSERT INTO `Message` (`id`,`key`,`messageType`,`message`,`source`,`messageTimestamp`,`instanceId`,`remoteJid`,`waMessageId`) VALUES ('group-v1','{\"id\":\"group-v1\",\"remoteJid\":\"group@g.us\",\"fromMe\":false}','groupStatusMessage','{\"groupStatusMessage\":{}}','web',1,'upgrade-sentinel','group@g.us','group-v1'),('group-v2','{\"id\":\"group-v2\",\"remoteJid\":\"group@g.us\",\"fromMe\":false}','groupStatusMessageV2','{\"groupStatusMessageV2\":{}}','web',1,'upgrade-sentinel','group@g.us','group-v2'),('personal-remote','{\"id\":\"personal-remote\",\"remoteJid\":\"status@broadcast\",\"fromMe\":false}','conversation','{\"conversation\":\"fixture\"}','web',1,'upgrade-sentinel','status@broadcast','personal-remote'),('personal-key','{\"id\":\"personal-key\",\"remoteJid\":\"status@broadcast\",\"fromMe\":false}','conversation','{\"conversation\":\"fixture\"}','web',1,'upgrade-sentinel',NULL,'personal-key'),('ordinary','{\"id\":\"ordinary\",\"remoteJid\":\"group@g.us\",\"fromMe\":false}','conversation','{\"conversation\":\"fixture\"}','web',1,'upgrade-sentinel','group@g.us','ordinary')",db);
     if (mode === 'simulated-legacy-checksums') {
       // Only in this newly created synthetic fixture. Original v5.5.2 SQL cannot
       // run unmodified on strict MySQL 8.4. This tests the real deploy path
@@ -80,11 +81,12 @@ try {
     assert.deepEqual(after.filter(([name]) => before.some(([old]) => old === name)), before, 'Existing migration history changed');
     assert.deepEqual(after.filter(([name]) => !before.some(([old]) => old === name)).map(([name]) => name), expectedPending);
     assert.equal(mysql("SELECT name FROM Instance WHERE id='upgrade-sentinel'", db), 'synthetic-upgrade-sentinel');
+    assert.equal(mysql("SELECT `id`, COALESCE(`statusKind`,'<null>') FROM `Message` WHERE `instanceId`='upgrade-sentinel' ORDER BY `id`",db),"group-v1\tgroup\ngroup-v2\tgroup\nordinary\t<null>\npersonal-key\tpersonal\npersonal-remote\tpersonal",'Status migration must classify only unambiguous historical rows');
     const fixture = run('./node_modules/.bin/tsx', ['test/provider-parity.integration.test.ts'], e);
     assert.match(fixture, /durable history claim passed/);
     run('npm', ['run', 'db:deploy'], e);
     assert.deepEqual(history(db), after, 'Repeat deployment is not idempotent');
-    console.log('UPGRADE_SCENARIO_OK ' + JSON.stringify({ mode, baselineMigrations: before.length, pendingApplied: expectedPending, historyPreserved: true, sentinelPreserved: true, providerFixturePassed: true, repeatDeployUnchanged: true }));
+    console.log('UPGRADE_SCENARIO_OK ' + JSON.stringify({ mode, baselineMigrations: before.length, pendingApplied: expectedPending, historyPreserved: true, sentinelPreserved: true, statusBackfillRows: 5, providerFixturePassed: true, repeatDeployUnchanged: true }));
   }
   console.log('MYSQL_BASELINE_UPGRADE_OK ' + JSON.stringify({ baseline, candidate: git('rev-parse', 'HEAD'), limitations: ['synthetic database only', 'two known legacy SQL files executed in corrected form, historical checksums simulated in second scenario', 'no production data or live account'] }));
 } finally {
