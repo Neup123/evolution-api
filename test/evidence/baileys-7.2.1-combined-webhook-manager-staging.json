@@ -1,0 +1,44 @@
+{
+  "deployment": "rtlv2sxflfqp2shbtqff7ujh",
+  "terminal": "STAGING_EXIT=0",
+  "gate": {
+    "source": "6e87251ec02d17e0a5c2bf55ea8d02fcf58de9af",
+    "managerRevision": "c91d8ace5e471590dafdf4b60c420f9b91ef2a96",
+    "lockSha256": "3e6cf6fd2817206970799c87074e031a33ac7f5a4d2aa0922273100192c218fe",
+    "webhookHtmlSha256": "b5c276755eb4781f1f4148b9ded547df1fddd03e6a0b94a568843a35070bd464",
+    "checks": [
+      "production-entrypoint-and-migrations",
+      "actual-runtime-contracts",
+      "actual-webhook-html-and-identity-contract",
+      "actual-manager-built-assets",
+      "authorization-and-empty-instance-isolation",
+      "actual-manager-browser-to-api-crud",
+      "metrics-forwarded-header-cannot-bypass-peer-allowlist",
+      "actual-api-settings-create",
+      "actual-http-offline-wa-version-persisted-restart",
+      "metrics-valid-peer-and-basic-auth",
+      "actual-api-persistence-restart-edit-duplicate-delete",
+      "actual-http-s3-media-tenant-and-url-isolation"
+    ],
+    "limitations": [
+      "test-only Alpine overlay adds local PostgreSQL/Redis",
+      "no connected WhatsApp account",
+      "no registry digest"
+    ]
+  },
+  "browser": {
+    "checks": [
+      "actual-login-with-fixture-api-key",
+      "actual-create-and-persist-one-send-policy",
+      "actual-edit-after-reload",
+      "actual-duplicate",
+      "actual-delete-and-empty-list"
+    ],
+    "blockedExternalOrigins": [
+      "https://evolution-api.com"
+    ],
+    "noExternalTraffic": true
+  },
+  "earlierFailedDeployment": "ijfng9twjxnuq6oyajtlxcpb",
+  "failure": "test script lexical shadowing of start(), corrected before rerun"
+}
