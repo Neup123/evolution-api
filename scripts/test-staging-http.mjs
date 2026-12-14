@@ -13,6 +13,12 @@ assert(/^[a-f0-9]{40}$/.test(managerRevision), 'Exact Manager revision required'
 assert.equal(readFileSync('manager/dist/source-revision.txt', 'utf8').trim(), managerRevision);
 const apiKey = randomBytes(24).toString('hex');
 const metricsPassword = randomBytes(24).toString('hex');
+const fixtureSecrets = [apiKey, metricsPassword];
+function fixtureKey() {
+  const key = randomBytes(24).toString('hex');
+  fixtureSecrets.push(key);
+  return key;
+}
 const authHeader = { apikey: apiKey };
 const metricsHeader = { authorization: 'Basic ' + Buffer.from('fixture:' + metricsPassword).toString('base64') };
 const base = 'http://127.0.0.1:18080';
@@ -40,7 +46,7 @@ writeFileSync(versionCache, JSON.stringify({ version: fixtureVersion, fetchedAt:
 const results = [];
 let child, childExited, logs = '';
 function record(name) { results.push(name); console.log('STAGING_CHECK ' + name); }
-function redact(value) { return value.replaceAll(apiKey, '[FIXTURE_KEY]').replaceAll(metricsPassword, '[FIXTURE_PASSWORD]').replace(/(?:postgresql|mysql|redis):\/\/[^\s]+/g, '[FIXTURE_URI]'); }
+function redact(value) { return fixtureSecrets.reduce((text, key) => text.replaceAll(key, '[FIXTURE_KEY]'), value).replace(/(?:postgresql|mysql|redis):\/\/[^\s]+/g, '[FIXTURE_URI]'); }
 async function request(path, status, { method = 'GET', headers = {}, body } = {}) {
   const url = new URL(path, base);
   assert.equal(url.origin, base);
@@ -174,8 +180,8 @@ try {
   // guard -> DTO -> service -> Prisma routing with independent fixture keys.
   const { PrismaClient } = await import('@prisma/client');
   const prisma = new PrismaClient({ datasourceUrl: env.DATABASE_CONNECTION_URI });
-  const aKey = randomBytes(24).toString('hex');
-  const bKey = randomBytes(24).toString('hex');
+  const aKey = fixtureKey();
+  const bKey = fixtureKey();
   const fixtureNames = ['staging-media-a', 'staging-media-b'];
   try {
     const [a, b] = await Promise.all(fixtureNames.map((name, i) => prisma.instance.create({
@@ -222,7 +228,7 @@ try {
     const lookupPrisma = new PrismaClient({ datasourceUrl: env.DATABASE_CONNECTION_URI });
     const names = ['staging-lookup-a', 'staging-lookup-b'];
     const contact = '15550000001@s.whatsapp.net', group = '120363000000000001@g.us', other = '999@lid';
-    const aToken = randomBytes(24).toString('hex'), bToken = randomBytes(24).toString('hex');
+    const aToken = fixtureKey(), bToken = fixtureKey();
     try {
       const [a, b] = await Promise.all(names.map((name, i) => lookupPrisma.instance.create({
         data: { name, connectionStatus: 'close', integration: 'WHATSAPP-BAILEYS', clientName: env.DATABASE_CONNECTION_CLIENT_NAME, token: i ? bToken : aToken },
