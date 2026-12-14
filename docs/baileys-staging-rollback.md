@@ -47,3 +47,7 @@ cat Dockerfile scripts/staging-alpine-overlay.Dockerfile | docker build -f - --b
 docker run --rm evolution-staging-local
 ```
 The overlay installs local PostgreSQL, Redis and Chromium and runs the existing production entrypoint and browser/HTTP smoke tests against generated fixture credentials on loopback. It is not a distributable image. The test scripts assert the exact Manager revision and refuse a deployment .env. Record the terminal STAGING_EXIT and source revision; do not infer a registry digest or real WhatsApp acceptance from this test.
+
+## Current open-issue acceptance ledger
+
+See [the fifteen remaining issues, evidence and exact blockers](baileys-7.2.1-release-blockers.md). The ledger is the current readiness index, not a release approval. Official standalone HTML regenerated at blob `c119d643d33bef854d020f30b736f61d09226665`; [strict provider evidence](../test/evidence/baileys-7.2.1-standalone-webhook-postgres.json) and [actual HTTP/browser evidence](../test/evidence/baileys-7.2.1-combined-webhook-manager-staging.json) preserve exact revisions. Paired final application payload measurement is in [the benchmark ledger](baileys-benchmark.md).
