@@ -27,7 +27,7 @@ Before a connected rollout, use a separately designated disposable group and con
 
 ## Remaining connected acceptance (#151, #88)
 
-Status: **BLOCKED on designation of disposable fixtures**. No real account, consenting participant or test group has been designated for this release. Do not select any production account/group as a substitute. The minimal removal acceptance extends the [disposable-account runbook](baileys-disposable-account-acceptance.md), rather than duplicating its full matrix.
+Status: **BLOCKED on designation of disposable fixtures**. No real account, consenting participant or test group has been designated for this release. Do not select any production account/group as a substitute. The minimal removal acceptance extends the [disposable-account runbook](../../docs/baileys-disposable-account-acceptance.md), rather than duplicating its full matrix.
 
 | Step | Required evidence |
 | --- | --- |
