@@ -4,6 +4,9 @@ set -Eeuo pipefail
 # Single-use, local fixture state only. The test scripts independently verify
 # the database data directory. Never accept a deployment connection URI.
 provider="${1:-}"
+hold="${EVOLUTION_FIXTURE_EVIDENCE_HOLD:-900}"
+[[ "$hold" =~ ^[0-9]{1,3}$ ]] && (( 10#$hold <= 900 )) || { echo "Invalid fixture evidence hold" >&2; exit 2; }
+hold=$((10#$hold))
 root=""
 pg_started=0
 mysql_pid=""
@@ -28,8 +31,8 @@ finish() {
     rm -rf -- "$root" || result=1
   fi
   echo "BASELINE_UPGRADE_EXIT=$result"
-  # Bounded observation window even when a setup command failed.
-  sleep 900 &
+  # Bounded observation window for Coolify; CI retains its own terminal logs.
+  sleep "$hold" &
   wait $! || true
   exit "$result"
 }
