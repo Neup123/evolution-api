@@ -1,0 +1,12 @@
+# Disposable MySQL test image only. No application server or WhatsApp login.
+FROM node:24-bookworm AS node
+FROM mysql:8.4
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && \
+    ln -s /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx && \
+    microdnf install -y git openssl ca-certificates && microdnf clean all
+WORKDIR /evolution-test
+COPY . .
+RUN test ! -e .env && npm ci --no-audit --no-fund
+ENTRYPOINT ["/bin/bash","-c","set -euo pipefail\ntest ! -e /tmp/mysql-fixture\ninstall -d -o mysql -g mysql /tmp/mysql-fixture\nmysqld --initialize-insecure --user=mysql --datadir=/tmp/mysql-fixture\nmysqld --user=mysql --datadir=/tmp/mysql-fixture --bind-address=127.0.0.1 --port=3306 --socket=/tmp/mysql-fixture/mysql.sock --pid-file=/tmp/mysql-fixture/mysql.pid --mysqlx=OFF &\npid=$!\nfor i in $(seq 1 90); do\n  mysqladmin --socket=/tmp/mysql-fixture/mysql.sock -uroot ping >/dev/null 2>&1 && break\n  kill -0 \"$pid\"\n  sleep 1\ndone\nset +e\nnode scripts/test-mysql-baseline-upgrade.mjs --disposable-compose\nresult=$?\nmysqladmin --socket=/tmp/mysql-fixture/mysql.sock -uroot shutdown\necho BASELINE_UPGRADE_EXIT=$result\nsleep 600\nexit \"$result\""]
