@@ -38,7 +38,7 @@ const methodDescriptions = {
     'List membership approval requests reported for a community. Group and subgroup join queues use the Group operation.',
   groupMetadata: 'Get the subject, description, owner, participants, and settings of a group.',
   groupCreate: 'Create a WhatsApp group and add the supplied participants.',
-  groupParticipantsUpdate: 'Add, remove, promote, or demote participants in a group.',
+  groupParticipantsUpdate: 'Add, remove, promote, demote, or modify group participants using PN or LID JIDs.',
   groupRequestParticipantsList:
     'List pending requests with the authoritative participant JID/LID used for moderation and the username used for display when WhatsApp supplies it.',
   groupRequestParticipantsUpdate: 'Approve or reject pending group join requests.',
@@ -128,6 +128,9 @@ function describeParameter(method, parameter) {
   }
   if (method === 'groupRequestParticipantsUpdate' && name === 'participants') {
     return 'Authoritative participant JIDs from the join-request list. Both @lid and @s.whatsapp.net identifiers are accepted; a phone number is not required when WhatsApp supplies an @lid.';
+  }
+  if (method === 'groupParticipantsUpdate' && name === 'participants') {
+    return 'Participant JIDs ending in @s.whatsapp.net or @lid; mapped to the group addressing mode.';
   }
   if (/participants?/i.test(name)) return 'Participant WhatsApp JIDs, each including the @s.whatsapp.net suffix.';
   if (/inviteCode|^code$/i.test(name)) return 'Invite code only, without the chat.whatsapp.com URL prefix.';
