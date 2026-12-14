@@ -23,11 +23,14 @@ jobs:
           npm install --package-lock-only --ignore-scripts --no-audit --no-fund
           npm ci --ignore-scripts --no-audit --no-fund
           node scripts/prepare-baileys-722-guards.mjs
+          git grep -n -F '7.2.1' -- src test scripts ':!src/api/integrations/channel/whatsapp/baileys.generated.ts' || true
           npm run postinstall
           npm run postinstall
           npm run generate:baileys-api
           npm run generate:runtime-openapi
           npm run generate:webhook-docs
+          npx --yes @asyncapi/cli generate fromTemplate docs/asyncapi.yaml @asyncapi/html-template@3.5.4 --output docs/webhooks --param singleFile=true --force-write --no-interactive
+          git diff --stat
           git diff --binary > /tmp/baileys-722.patch
       - name: Candidate typecheck and contract audits
         env:
