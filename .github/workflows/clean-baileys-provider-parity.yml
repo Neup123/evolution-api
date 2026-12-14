@@ -7,6 +7,7 @@ on:
       - recovery/v5.5.2-baseline
       - integration/baileys-clean-v5.5.2
       - 'fix/baileys-721-*'
+      - fix/group-metadata-account-fence
     types: [opened, synchronize, reopened]
 
 permissions:
@@ -18,7 +19,7 @@ concurrency:
 
 jobs:
   provider-parity:
-    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'integration/baileys-clean-v5.5.2' || startsWith(github.head_ref, 'fix/baileys-721-'))
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'integration/baileys-clean-v5.5.2' || startsWith(github.head_ref, 'fix/baileys-721-') || github.head_ref == 'test/baileys-721-combined-evidence')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     container:
@@ -75,5 +76,71 @@ jobs:
         with:
           name: clean-provider-parity-${{ github.event.pull_request.head.sha }}
           path: provider-parity.log
+          if-no-files-found: warn
+          retention-days: 14
+
+
+  existing-database-upgrade:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/baileys-721-combined-evidence'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        provider: [postgres, mysql]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Run existing-database fixture on the exact candidate
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+          PROVIDER: ${{ matrix.provider }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test ! -e .env
+          tag="evolution-upgrade-fixture:$PROVIDER"
+          docker build --build-arg TEST_SOURCE_REVISION="$EXPECTED_SHA" -f "Dockerfile.test-$PROVIDER-upgrade" -t "$tag" .
+          docker run --rm -e EVOLUTION_FIXTURE_EVIDENCE_HOLD=0 "$tag" | tee "upgrade-$PROVIDER.log"
+          grep -qx 'BASELINE_UPGRADE_EXIT=0' "upgrade-$PROVIDER.log"
+      - name: Retain migration and restore evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: baseline-upgrade-${{ matrix.provider }}-${{ github.event.pull_request.head.sha }}
+          path: upgrade-${{ matrix.provider }}.log
+          if-no-files-found: warn
+          retention-days: 14
+
+  paired-local-image-size:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/baileys-721-combined-evidence'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Measure both local final Docker images without publishing
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test ! -e .env
+          bash scripts/run-paired-final-image-sizes.sh ddc6e9c65d429bf53adffff6866916cabc06925d "$EXPECTED_SHA" | tee paired-image-size.log
+          grep -qx 'PAIRED_IMAGE_SIZE_EXIT=0' paired-image-size.log
+      - name: Retain local image metadata
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paired-local-image-size-${{ github.event.pull_request.head.sha }}
+          path: paired-image-size.log
           if-no-files-found: warn
           retention-days: 14
