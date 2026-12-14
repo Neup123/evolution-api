@@ -20,7 +20,7 @@ export interface LinkedMediaLedger {
 }
 const digest = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
 
-function validMessageId(messageId: unknown): messageId is string {
+export function validMessageId(messageId: unknown): messageId is string {
   return typeof messageId === 'string' && messageId.length > 0 && messageId.length <= 100 && !/\s/.test(messageId);
 }
 
