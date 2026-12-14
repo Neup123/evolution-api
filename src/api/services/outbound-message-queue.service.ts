@@ -46,20 +46,24 @@ function processingClaimWhere(id: string, claim?: QueueClaim) {
   return {
     id,
     status: 'PROCESSING',
-    ...(claim ? {
-      instanceId: claim.instanceId,
-      requestedAt: claim.requestedAt,
-      lockedAt: claim.lockedAt,
-      attempts: claim.attempts,
-    } : {}),
+    ...(claim
+      ? {
+          instanceId: claim.instanceId,
+          requestedAt: claim.requestedAt,
+          lockedAt: claim.lockedAt,
+          attempts: claim.attempts,
+        }
+      : {}),
   };
 }
 
 function matchesClaim(row: QueueClaim, claim: QueueClaim) {
-  return row.instanceId === claim.instanceId &&
+  return (
+    row.instanceId === claim.instanceId &&
     row.requestedAt.getTime() === claim.requestedAt.getTime() &&
     row.lockedAt?.getTime() === claim.lockedAt?.getTime() &&
-    row.attempts === claim.attempts;
+    row.attempts === claim.attempts
+  );
 }
 
 export class OutboundQueueCapacityError extends Error {
@@ -451,6 +455,12 @@ export class OutboundMessageQueueService {
       orderBy: [{ scheduledAt: 'asc' }, { requestedAt: 'asc' }],
     });
     if (!candidate) return null;
+    const expectedClaim = {
+      instanceId,
+      requestedAt: candidate.requestedAt,
+      lockedAt: now,
+      attempts: candidate.attempts + 1,
+    };
     const claim = await this.repository.outboundMessageQueue.updateMany({
       where: {
         id: candidate.id,
@@ -463,12 +473,7 @@ export class OutboundMessageQueueService {
     });
     if (claim.count !== 1) return null;
     const row = await this.repository.outboundMessageQueue.findUnique({ where: { id: candidate.id } });
-    return row?.status === 'PROCESSING' && matchesClaim(row, {
-      instanceId,
-      requestedAt: candidate.requestedAt,
-      lockedAt: now,
-      attempts: candidate.attempts + 1,
-    }) ? row : null;
+    return row?.status === 'PROCESSING' && matchesClaim(row, expectedClaim) ? row : null;
   }
 
   public async complete(id: string, claim?: QueueClaim): Promise<boolean> {
