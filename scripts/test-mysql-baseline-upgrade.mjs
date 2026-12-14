@@ -9,7 +9,9 @@ import { dirname, join, resolve } from 'node:path';
 // No external URI, project env, existing database, or production metadata is accepted.
 assert(process.argv.includes('--disposable-compose'), 'Disposable test server only');
 assert(!existsSync('.env'), 'Refusing checkout containing .env');
-const socket = '/tmp/mysql-fixture/mysql.sock';
+const fixtureRoot = process.env.EVOLUTION_DISPOSABLE_MYSQL_ROOT;
+assert(/^\/tmp\/evolution-mysql-upgrade\.[A-Za-z0-9]{6}$/.test(fixtureRoot ?? ''), 'Dedicated fixture directory required');
+const socket = join(fixtureRoot, 'mysql.sock');
 assert(existsSync(socket), 'Dedicated fixture socket required');
 const root = process.cwd();
 const baseline = 'ddc6e9c65d429bf53adffff6866916cabc06925d';
@@ -24,6 +26,7 @@ function run(bin, args, extra = {}, expected = 0) {
 }
 const git = (...args) => run('git', args);
 const mysql = (sql, db) => run('mysql', ['--protocol=socket', '--socket=' + socket, '--user=root', '--batch', '--skip-column-names', ...(db ? [db] : []), '--execute', sql]);
+assert.equal(mysql('SELECT @@datadir').replace(/\/$/, ''), join(fixtureRoot, 'data'), 'Not the dedicated fixture server');
 const history = (db) => mysql('SELECT migration_name, checksum FROM _prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name', db).split('\n').filter(Boolean).map(line => line.split('\t'));
 const staged = mkdtempSync(join(tmpdir(), 'evolution-baseline-upgrade-'));
 const dbs = [];
