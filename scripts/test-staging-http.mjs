@@ -83,7 +83,10 @@ const settings = { localReadTtlSeconds: 123, automationSafety: { enabled: true, 
 try {
   await start('192.0.2.1');
   record('production-entrypoint-and-migrations');
-  assert.equal((await json('/', 200)).whatsappWebVersion, fixtureVersion.join('.'));
+  const identity = await json('/', 200);
+  assert.equal(identity.whatsappWebVersion, fixtureVersion.join('.'));
+  assert.equal(identity.sourceRevision, source);
+  assert.equal(identity.version, JSON.parse(readFileSync('package.json', 'utf8')).version);
   const runtime = await json('/docs/runtime-routes.json', 200);
   assert.equal(runtime.length, 206);
   for (const route of ['/call/native/{instanceName}', '/call/nativeReceive/{instanceName}']) assert(runtime.some(r => r.path === route && r.method === 'post'));
@@ -91,7 +94,31 @@ try {
   assert.match(api, /\/call\/native\/\{instanceName\}/);
   const webhook = await (await request('/webhooks/asyncapi.yaml', 200)).text();
   assert.match(webhook, /asyncapi:/);
+  assert.equal(webhook, readFileSync('docs/asyncapi.yaml', 'utf8'));
+  const { parse } = await import('yaml');
+  const spec = parse(webhook);
+  const apiSpec = parse(api, { maxAliasCount: -1 });
+  const participantOperation = apiSpec.paths['/baileys/groups/groupParticipantsUpdate/{instanceName}'].post;
+  const participantField = participantOperation.parameters.find(field => field.name === 'participants');
+  assert.match(participantField.description, /@s\.whatsapp\.net/);
+  assert.match(participantField.description, /@lid/);
+  assert.match(participantOperation.description, /modify/);
+  const htmlResponse = await request('/webhooks/docs', 200);
+  assert.match(htmlResponse.headers.get('content-type'), /text\/html/);
+  const html = Buffer.from(await htmlResponse.arrayBuffer());
+  assert.deepEqual(html, readFileSync('docs/webhooks/index.html'));
+  const htmlText = html.toString('utf8');
+  const prefix = 'const schema = ';
+  const start = htmlText.lastIndexOf(prefix), end = htmlText.indexOf(';\n    const config', start);
+  assert(start >= 0 && end > start, 'Embedded AsyncAPI schema required');
+  const embedded = JSON.parse(htmlText.slice(start + prefix.length, end));
+  assert.equal(embedded.info.version, spec.info.version);
+  assert.match(embedded.info.version, /baileys-7\.2\.1$/);
+  const pushName = embedded.channels['/group-join-request'].publish.message.payload.properties.data.properties.authorPushName;
+  assert.equal(pushName.type, 'string');
+  assert.equal(pushName.description, spec.components.schemas.GroupJoinRequest.properties.authorPushName.description);
   record('actual-runtime-contracts');
+  record('actual-webhook-html-and-identity-contract');
   assert.equal((await (await request('/manager/source-revision.txt', 200)).text()).trim(), managerRevision);
   const page = await (await request('/manager/', 200)).text();
   const script = page.match(/<script[^>]+src="([^"]+\.js)"[^>]*>/)?.[1];
@@ -187,7 +214,7 @@ try {
     await prisma.$disconnect();
   }
 
-  console.log('STAGING_HTTP_GATE_OK ' + JSON.stringify({source, managerRevision, lockSha256:createHash('sha256').update(readFileSync('package-lock.json')).digest('hex'), checks:results, limitations:['test-only Alpine overlay adds local PostgreSQL/Redis','no connected WhatsApp account','no registry digest',...(process.argv.includes('--manager-browser') ? [] : ['Manager assets and API tested separately, not full browser-to-API UI flow'])]}));
+  console.log('STAGING_HTTP_GATE_OK ' + JSON.stringify({source, managerRevision, lockSha256:createHash('sha256').update(readFileSync('package-lock.json')).digest('hex'), webhookHtmlSha256:createHash('sha256').update(readFileSync('docs/webhooks/index.html')).digest('hex'), checks:results, limitations:['test-only Alpine overlay adds local PostgreSQL/Redis','no connected WhatsApp account','no registry digest',...(process.argv.includes('--manager-browser') ? [] : ['Manager assets and API tested separately, not full browser-to-API UI flow'])]}));
 } catch (error) {
   console.error(redact(String(error.stack || error)));
   console.error(redact(logs));
