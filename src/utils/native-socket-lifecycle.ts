@@ -1,5 +1,5 @@
 // Experimental features require an explicitly reviewed, exact installed candidate.
-export const TARGET_NATIVE_BAILEYS_VERSION = '7.2.1';
+export const TARGET_NATIVE_BAILEYS_VERSION = '7.2.2';
 
 type NativeLifecycle = {
   connect(): Promise<void>;
