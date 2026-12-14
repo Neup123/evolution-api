@@ -1,0 +1,24 @@
+{
+  "revision": "543bdef1c4f8143155b3fcb0834d94826c7b3a2c",
+  "deployment": "wlgm100ywzgylhhr1f7exycl",
+  "dependencyImage": "ghcr.io/neup123/evolution-api@sha256:e33a0063c3725a6278d5a25adb7fc70b32b0cc5fd6c5df332cb79dccdbecac1c",
+  "build": "finished: formatter, targeted ESLint, full tsc --noEmit",
+  "terminal": "RABBITMQ_FIXTURE_EXIT=0",
+  "results": [
+    "✔ recovery continues beyond ten failures with a single capped timer (221.539589ms)",
+    "✔ duplicate loss and stale close cannot replace the active channel; cleanup cancels retries (42.341647ms)",
+    "✔ awaits declarations before a single publish; skips disabled events and broker-blocked events (31.530543ms)",
+    "✔ failed setup never exposes a usable channel or throws an unhandled init rejection (27.271031ms)",
+    "✔ stalled topology declaration times out and releases the recovery loop (24.226515ms)",
+    "ℹ tests 5",
+    "ℹ suites 0",
+    "ℹ pass 5",
+    "ℹ fail 0",
+    "ℹ cancelled 0",
+    "ℹ skipped 0",
+    "ℹ todo 0",
+    "ℹ duration_ms 1133.134311",
+    "RABBITMQ_FIXTURE_EXIT=0"
+  ],
+  "scope": "Mocked broker and clock, no real broker or WhatsApp. Controller committed exactly as formatted during build; fixture entrypoint no longer prints formatted source."
+}

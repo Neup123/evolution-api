@@ -185,7 +185,10 @@ export class RabbitmqController extends EventController implements EventControll
       await Promise.race([
         operation(),
         new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error('RabbitMQ topology declaration timed out')), DECLARATION_TIMEOUT_MS);
+          timer = setTimeout(
+            () => reject(new Error('RabbitMQ topology declaration timed out')),
+            DECLARATION_TIMEOUT_MS,
+          );
         }),
       ]);
     } finally {
@@ -256,8 +259,19 @@ export class RabbitmqController extends EventController implements EventControll
     const name = event.replace(/_/g, '.').toLowerCase();
     const globalQueue = config.PREFIX_KEY ? `${config.PREFIX_KEY}.${name}` : name;
     const targets = [
-      ...(local ? [{ exchange: instanceName ?? config.EXCHANGE_NAME, queue: `${instanceName}.${name}`, routingKey: name, log: 'RabbitMQ' }] : []),
-      ...(global ? [{ exchange: config.EXCHANGE_NAME, queue: globalQueue, routingKey: event, log: 'RabbitMQ-Global' }] : []),
+      ...(local
+        ? [
+            {
+              exchange: instanceName ?? config.EXCHANGE_NAME,
+              queue: `${instanceName}.${name}`,
+              routingKey: name,
+              log: 'RabbitMQ',
+            },
+          ]
+        : []),
+      ...(global
+        ? [{ exchange: config.EXCHANGE_NAME, queue: globalQueue, routingKey: event, log: 'RabbitMQ-Global' }]
+        : []),
     ];
 
     for (const target of targets) {
@@ -266,7 +280,9 @@ export class RabbitmqController extends EventController implements EventControll
           this.warnUnavailable();
           return;
         }
-        await this.withDeclarationDeadline(() => this.declareQueue(channel, target.exchange, target.queue, target.routingKey));
+        await this.withDeclarationDeadline(() =>
+          this.declareQueue(channel, target.exchange, target.queue, target.routingKey),
+        );
         if (!this.canPublish(session, channel)) {
           this.warnUnavailable();
           return;
