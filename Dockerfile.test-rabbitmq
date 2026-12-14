@@ -1,0 +1,7 @@
+FROM node:24-alpine
+WORKDIR /work
+RUN npm install --no-audit --no-fund --ignore-scripts typescript@5.9.3
+COPY src/api/integrations/event/rabbitmq/rabbitmq.controller.ts src/api/integrations/event/rabbitmq/rabbitmq.controller.ts
+COPY test/helpers/production-method-fixture.ts test/helpers/production-method-fixture.ts
+COPY test/rabbitmq-recovery.test.ts test/rabbitmq-recovery.test.ts
+ENTRYPOINT ["/bin/sh","-c","node --test test/rabbitmq-recovery.test.ts; code=$?; echo RABBITMQ_FIXTURE_EXIT=$code; sleep 180; exit $code"]
