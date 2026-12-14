@@ -7,8 +7,10 @@ import { dirname, join, resolve } from 'node:path';
 
 assert(process.argv.includes('--disposable-compose'), 'Disposable test server only');
 assert(!existsSync('.env'), 'Refusing checkout containing .env');
-const socket = '/var/run/postgresql';
-const fixtureData = '/tmp/pg-fixture';
+const fixtureRoot = process.env.EVOLUTION_DISPOSABLE_PG_ROOT;
+assert(/^\/tmp\/evolution-pg-upgrade\.[A-Za-z0-9]{6}$/.test(fixtureRoot ?? ''), 'Dedicated fixture directory required');
+const socket = join(fixtureRoot, 'socket');
+const fixtureData = join(fixtureRoot, 'data');
 assert(existsSync(join(fixtureData, 'PG_VERSION')), 'Dedicated fixture cluster required');
 const baseline = 'ddc6e9c65d429bf53adffff6866916cabc06925d';
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
