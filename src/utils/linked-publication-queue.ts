@@ -16,7 +16,12 @@ export type QueuedLinkedPublication = {
 };
 
 export function linkedQueueId(instanceId: string, messageId: string) {
-  return 'linked-' + createHash('sha256').update(JSON.stringify([instanceId, messageId])).digest('hex');
+  return (
+    'linked-' +
+    createHash('sha256')
+      .update(JSON.stringify([instanceId, messageId]))
+      .digest('hex')
+  );
 }
 
 export function buildLinkedQueuePayload(
