@@ -44,3 +44,17 @@ Existing final-lock [raw evidence](https://github.com/Neup123/evolution-api/blob
 | 812-key batch read | 5.379 | 10.949 | 103.55% |
 
 The read path is slower in this measured run. This is a material trade-off, not a universal performance improvement. No causal inference or live session throughput claim: paired sequential synthetic samples, not independent controlled host-load replicates. Rollback read and all ten legacy auth categories passed on the disposable Redis/Prisma-backed fixture. Actual production image sizing and connected messaging remain unmeasured.
+
+## Paired final application payload (2026-12-14)
+
+Both exact production Dockerfile `final` stages were built on the same disposable Coolify host (Node v24.24.0, linux/x64), baseline `ddc6e9c65d429bf53adffff6866916cabc06925d`, candidate `f393a99705c65f3d49fdd95cb8dc32bca961063c`. The isolated measurement stage runs `scripts/measure-final-image-payload.sh` before adding database/browser test packages. [Raw measurement](../test/evidence/baileys-7.2.1-paired-final-payload.json), deployment `vc9yr4euf1vllyhvfpzpqqd0`, `PAIRED_FINAL_PAYLOAD_EXIT=0`.
+
+| Metric | RC14 | 7.2.1 | Change |
+| --- | ---: | ---: | ---: |
+| Application tree allocated (KiB) | 1403328 | 1383612 | -1.40% |
+| node_modules allocated (KiB) | 785268 | 938720 | 19.54% |
+| Baileys package allocated (KiB) | 9644 | 3120 | -67.65% |
+| Application tar stream (bytes) | 1325287424 | 1278674432 | -3.52% |
+| Application tar + gzip stream (bytes) | 336834824 | 328666867 | -2.42% |
+
+The Baileys package shrank, but total installed dependency allocation increased. The overall application tree is slightly smaller. This measures the final stage's `/evolution` filesystem and archive streams, not total Docker layer sizes, image transfer size, registry digest, or live performance. A reproducible exact local-image-size comparison is available via `bash scripts/run-paired-final-image-sizes.sh <baseline-full-sha> <candidate-full-sha>` on a disposable Docker host with Git, Node and both commits. It builds only the existing final stages, records local image ID/Size/layer count and removes its unique temporary tags. That Docker-host command has not been executed: the connected Coolify API does not expose host image inspection and the local execution environment has neither Docker nor a Docker socket. No host socket is mounted and no image is published.
