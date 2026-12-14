@@ -194,3 +194,46 @@ export function projectGroupParticipantEvent(participants: readonly unknown[], m
   const participantsData = [...rows.values()];
   return { participants: participantsData.map((item) => item.jid as string), participantsData };
 }
+
+
+/** Resolve only authoritative PN/LID pairs, never interpret LID digits as a phone number.
+ * Baileys getLIDForPN already consults its local store before USync; the reverse
+ * mapping is local-only. Preserve the native result and refuse ambiguous inputs.
+ */
+export async function resolveGroupParticipantAddresses(
+  participants: readonly string[],
+  metadata: { addressingMode?: string; participants?: readonly unknown[] },
+  lookup: (jid: string, mode: 'lid' | 'pn') => Promise<string | null | undefined>,
+): Promise<string[]> {
+  const canonical = (value: unknown) =>
+    typeof value === 'string' && /^\d+(?::\d+)?@(?:lid|s\.whatsapp\.net)$/.test(value)
+      ? value.replace(/:\d+@/, '@')
+      : null;
+  const mode = metadata.addressingMode;
+  const targetSuffix = mode === 'lid' ? '@lid' : mode === 'pn' ? '@s.whatsapp.net' : null;
+  const pairs = (metadata.participants ?? []).filter(
+    (row): row is Record<string, unknown> => !!row && typeof row === 'object' && !Array.isArray(row),
+  ).map((row) => normalizeParticipantIdentity(row));
+  const resolved = new Map<string, string>();
+  for (const raw of participants) {
+    const jid = canonical(raw);
+    if (!jid) throw new Error('Group participant requires a full PN or LID JID');
+    if (resolved.has(jid)) continue;
+    if (!targetSuffix || jid.endsWith(targetSuffix)) {
+      resolved.set(jid, jid);
+      continue;
+    }
+    const matches = new Set(
+      pairs
+        .filter((pair) => canonical(mode === 'lid' ? pair.phoneNumber : pair.lid) === jid)
+        .map((pair) => canonical(mode === 'lid' ? pair.lid : pair.phoneNumber))
+        .filter((value): value is string => !!value && value.endsWith(targetSuffix)),
+    );
+    if (matches.size > 1) throw new Error('Conflicting group participant identity mappings');
+    const mapped = matches.size === 1 ? [...matches][0] : canonical(await lookup(jid, mode as 'lid' | 'pn'));
+    if (!mapped || !mapped.endsWith(targetSuffix))
+      throw new Error('Group participant identity could not be resolved for the group addressing mode');
+    resolved.set(jid, mapped);
+  }
+  return [...new Set(resolved.values())];
+}
