@@ -69,6 +69,23 @@ export function patchStableRevokeTarget(source) {
   return source.slice(0, start) + body.replace(old, replacement) + source.slice(end);
 }
 
+// Preserve the join-request author's optional display name separately from
+// the server-supplied PN/LID/username. Never use a display name as identity.
+export function patchStableJoinRequestPushName(source) {
+  const start = source.indexOf('const emitGroupRequestJoin = (participant, action, method) => {');
+  const end = source.indexOf('const participantsIncludesMe =', start);
+  if (start < 0 || end < 0) throw new Error('Unsupported stable join-request event source');
+  const body = source.slice(start, end);
+  const before = 'authorUsername: message.key.participantUsername,';
+  const after = before + '\n                    authorPushName: typeof message.pushName === \'string\' && message.pushName.trim() ? message.pushName : undefined,';
+  if (!body.includes("ev.emit('group.join-request'") || !body.includes('participant: participant.lid'))
+    throw new Error('Unexpected stable join-request event structure');
+  if (body.split(after).length === 2) return source;
+  if (body.split(before).length !== 2 || body.includes('authorPushName:'))
+    throw new Error('Unexpected stable join-request push-name anchor');
+  return source.slice(0, start) + body.replace(before, after) + source.slice(end);
+}
+
 // A timed-out caller must not release the physical upload owner while native
 // storage/query work is still running. A confirmed late ACK may commit, but an
 // expired operation must not start another query or retry.
@@ -153,8 +170,8 @@ export async function installBaileysGuards(root = process.cwd()) {
   if (sendPatched !== sendOriginal) await writeFile(send, sendPatched);
   const processMessage = join(root, 'node_modules/baileys/lib/Utils/process-message.js');
   const processOriginal = await readFile(processMessage, 'utf8');
-  const processPatched = patchStableRevokeTarget(processOriginal);
+  const processPatched = patchStableJoinRequestPushName(patchStableRevokeTarget(processOriginal));
   if (processPatched !== processOriginal) await writeFile(processMessage, processPatched);
-  console.log('Stable Baileys native status, pairing, media transport, prekey deadline, newsletter ACK and revoke target guards verified');
+  console.log('Stable Baileys native status, pairing, media transport, prekey deadline, newsletter ACK, revoke target and join-request push-name guards verified');
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await installBaileysGuards();
