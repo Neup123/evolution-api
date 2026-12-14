@@ -18,7 +18,7 @@ import { Curve } from 'baileys';
 const require = createRequire(import.meta.url);
 const root = dirname(require.resolve('baileys/package.json'));
 const lib = name => pathToFileURL(join(root, 'lib', name)).href;
-assert.equal(require('baileys/package.json').version, '7.2.1');
+assert.equal(require('baileys/package.json').version, '7.2.2');
 const { verifyNoiseCertificateChain } = await import(lib('Utils/noise-handler.js'));
 const { WebSocketClient } = await import(lib('Socket/Client/websocket.js'));
 

@@ -5,10 +5,10 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-// Native 7.2.1 parser/response regression; the IQ transport is mocked.
+// Native 7.2.2 parser/response regression; the IQ transport is mocked.
 // Adapted from upstream communities.test.ts and groupParticipantsUpdate.
 const require = createRequire(import.meta.url);
-assert.equal(require('baileys/package.json').version, '7.2.1');
+assert.equal(require('baileys/package.json').version, '7.2.2');
 const root = dirname(require.resolve('baileys/package.json'));
 const lib = name => pathToFileURL(join(root, 'lib', name)).href;
 let response;
@@ -128,4 +128,38 @@ test('installed group join-request list and approval preserve LID-only moderatio
   assert.deepEqual(approved, [{ jid: lid, status: '200' }, { jid: '999@lid', status: '403' }]);
   assert.equal(sent.at(-1).attrs.type, 'set');
   assert.equal(sent.at(-1).content[0].content[0].content[0].attrs.jid, lid);
+});
+
+test('Evolution PN/LID removal reaches installed Baileys wire once and preserves per-member errors', async () => {
+  const { fixtureClass } = await import('./helpers/production-method-fixture.ts');
+  const { resolveGroupParticipantAddresses } = await import('../src/utils/whatsappIdentity.ts');
+  const otherLid = '999@lid';
+  const otherPn = '15550000002@s.whatsapp.net';
+  for (const mode of ['lid', 'pn']) {
+    const expected = mode === 'lid' ? lid : pn;
+    const rejected = mode === 'lid' ? otherLid : otherPn;
+    const metadata = { id: parent, addressingMode: mode, participants: [{ id: lid, phoneNumber: pn }, { id: otherLid, phoneNumber: otherPn }] };
+    let invalidations = 0;
+    const socket = { ...groups, user: { id: '15550000003@s.whatsapp.net' },
+      signalRepository: { lidMapping: { getLIDForPN: async () => { throw Error('unexpected lookup'); }, getPNForLID: async () => { throw Error('unexpected lookup'); } } } };
+    const Service = fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts', 'BaileysStartupService',
+      ['mutateGroupParticipants', 'updateGParticipant'], {
+        resolveGroupParticipantAddresses, isJidGroup: jid => jid.endsWith('@g.us'),
+        scopedGroupCacheKey: (instance, jid) => instance + ':' + jid,
+        jidNormalizedUser: jid => jid, createJid: jid => jid, BadRequestException: Error,
+        groupMetadataCache: { get: async () => ({ data: metadata, timestamp: Date.now(), owner: socket.user.id }), delete: async () => { invalidations++; } },
+      });
+    const service = Object.assign(new Service(), { instanceId: 'fixture', client: socket, logger: { warn() {} } });
+    response = iq([{ tag: 'remove', attrs: {}, content: [{ tag: 'participant', attrs: { jid: expected, phone_number: pn } }, { tag: 'participant', attrs: { jid: rejected, error: '403' } }] }]);
+    const before = sent.length;
+    const result = await service.updateGParticipant({ groupJid: parent, participants: [pn, lid, otherLid], action: 'remove' });
+    assert.equal(sent.length, before + 1);
+    assert.equal(sent.at(-1).attrs.to, parent);
+    assert.equal(sent.at(-1).attrs.type, 'set');
+    assert.equal(sent.at(-1).content[0].tag, 'remove');
+    assert.deepEqual(sent.at(-1).content[0].content.map(p => p.attrs.jid), [expected, rejected]);
+    assert.deepEqual(result.updateParticipants.map(p => [p.jid, p.status]), [[expected, '200'], [rejected, '403']]);
+    assert.equal(result.updateParticipants[0].phoneNumber, pn);
+    assert.equal(invalidations, 1);
+  }
 });
