@@ -6169,7 +6169,8 @@ export class BaileysStartupService extends ChannelStartupService {
     if (!owner) throw new Error('Connected account required for group participant mutation');
     if (!isJidGroup(groupJid) || !Array.isArray(participants) || !participants.length)
       throw new Error('Group JID and participant list required');
-    const actions = method === 'groupParticipantsUpdate' ? ['add', 'remove', 'promote', 'demote'] : ['approve', 'reject'];
+    const actions =
+      method === 'groupParticipantsUpdate' ? ['add', 'remove', 'promote', 'demote'] : ['approve', 'reject'];
     if (!actions.includes(action)) throw new Error('Invalid group participant action');
     const cacheKey = scopedGroupCacheKey(this.instanceId, groupJid);
     const cached = await groupMetadataCache?.get(cacheKey).catch(() => undefined);
