@@ -1,0 +1,22 @@
+{
+  "deployment": "3vdyqgcyeo79pgtjfjiphrlr",
+  "source": "524a6b95c94488b99a926abbc634e9fb2bc9d71a",
+  "terminal": "BASELINE_UPGRADE_EXIT=0",
+  "result": {
+    "baseline": "ddc6e9c65d429bf53adffff6866916cabc06925d",
+    "candidate": "<REDACTED>",
+    "baselineMigrations": 69,
+    "candidateMigrations": 73,
+    "historyPreserved": true,
+    "sentinelPreserved": true,
+    "providerFixturePassed": true,
+    "repeatDeployUnchanged": true,
+    "baselineBackupRestoreVerified": true,
+    "statusBackfillRows": 5,
+    "baselineMessagesRestored": true,
+    "scope": "Synthetic fixture cluster only; no live auth or production data"
+  },
+  "sourceVerification": "Exact deployment commit and build-time checkout equality enforced by Dockerfile and runner; Coolify redacts source marker.",
+  "log": "BASELINE_UPGRADE_SOURCE=<REDACTED>\nPOSTGRESQL_BASELINE_UPGRADE_OK {\"baseline\":\"ddc6e9c65d429bf53adffff6866916cabc06925d\",\"candidate\":\"<REDACTED>\",\"baselineMigrations\":69,\"candidateMigrations\":73,\"historyPreserved\":true,\"sentinelPreserved\":true,\"providerFixturePassed\":true,\"repeatDeployUnchanged\":true,\"baselineBackupRestoreVerified\":true,\"statusBackfillRows\":5,\"baselineMessagesRestored\":true,\"scope\":\"Synthetic fixture cluster only; no live auth or production data\"}\nBASELINE_UPGRADE_EXIT=0",
+  "scope": "Synthetic 69-migration baseline, 73-migration candidate, historical messages, exact history preservation, isolated backup and restore, no live auth."
+}
