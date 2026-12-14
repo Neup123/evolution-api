@@ -51,3 +51,22 @@ The overlay installs local PostgreSQL, Redis and Chromium and runs the existing 
 ## Current open-issue acceptance ledger
 
 See [the fifteen remaining issues, evidence and exact blockers](baileys-7.2.1-release-blockers.md). The ledger is the current readiness index, not a release approval. Official standalone HTML regenerated at blob `c119d643d33bef854d020f30b736f61d09226665`; [strict provider evidence](../test/evidence/baileys-7.2.1-standalone-webhook-postgres.json) and [actual HTTP/browser evidence](../test/evidence/baileys-7.2.1-combined-webhook-manager-staging.json) preserve exact revisions. Paired final application payload measurement is in [the benchmark ledger](baileys-benchmark.md).
+
+
+## Existing-database upgrade gate (both providers)
+
+From the combined candidate checkout, use an isolated Docker host. The upgrade images clone exactly the source revision passed at build time (including baseline Git history), and create their own temporary databases. Do not mount any host data or pass deployment connection settings.
+
+```sh
+revision="$(git rev-parse HEAD)"
+docker build --build-arg TEST_SOURCE_REVISION="$revision" -f Dockerfile.test-postgres-upgrade -t evolution-pg-upgrade-fixture .
+docker run --rm -e EVOLUTION_FIXTURE_EVIDENCE_HOLD=0 evolution-pg-upgrade-fixture
+docker build --build-arg TEST_SOURCE_REVISION="$revision" -f Dockerfile.test-mysql-upgrade -t evolution-mysql-upgrade-fixture .
+docker run --rm -e EVOLUTION_FIXTURE_EVIDENCE_HOLD=0 evolution-mysql-upgrade-fixture
+```
+
+The shared fixture runner creates and removes a unique local database root; the scripts independently verify the data directory before running migrations. The exit marker `BASELINE_UPGRADE_EXIT=0` is required along with the provider-specific structured result. The default 900-second post-test evidence window is useful for Coolify log retrieval; CI sets it to zero and captures terminal evidence. The test only measures synthetic stores and does not authorize live migration.
+
+Exact source `524a6b95c94488b99a926abbc634e9fb2bc9d71a` passed [PostgreSQL 69→73 migrations and independent baseline restore](../test/evidence/baileys-7.2.1-combined-postgresql-baseline-upgrade.json) and [both MySQL 29→35 migration scenarios](../test/evidence/baileys-7.2.1-combined-mysql-baseline-upgrade.json), including historical checksums, five legacy message rows and idempotent repeat. The two historic MySQL migration variants were represented by corrected SQL and simulated old checksums. No real account or database was copied.
+
+The existing provider-parity Actions workflow now covers the combined branch, the two migration fixtures and the local final-image sizing script. No registry publishing step is present. Workflow configuration is committed; observed Actions execution remains a separate verification requirement.
