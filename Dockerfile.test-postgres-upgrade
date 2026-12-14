@@ -9,7 +9,7 @@ RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && \
     rm -rf /var/lib/apt/lists/*
 WORKDIR /evolution-test
 # Upgrade fixtures need baseline Git history; .dockerignore excludes .git.
-ARG TEST_SOURCE_REVISION=f27aae309a93d180f3d281c541ed37d14d7cc5c0
+ARG TEST_SOURCE_REVISION=604283f4d65f42dcab47958688dcfe60ddd5976c
 RUN git clone --no-checkout https://github.com/Neup123/evolution-api.git . && \
     git checkout --detach "$TEST_SOURCE_REVISION" && test "$(git rev-parse HEAD)" = "$TEST_SOURCE_REVISION"
 RUN test ! -e .env && npm ci --no-audit --no-fund
