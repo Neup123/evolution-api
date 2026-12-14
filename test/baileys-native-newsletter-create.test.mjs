@@ -65,3 +65,19 @@ test('null response and ambiguous transport failure are errors, never implicit r
     failure = undefined;
   }
 });
+
+test('accepted creation with server picture metadata retains the channel and picture identity in one request', async () => {
+  const count = requests;
+  response = reply({
+    ...created,
+    thread_metadata: {
+      ...created.thread_metadata,
+      picture: { id: 'fixture-picture', direct_path: '/fixture/picture', url: 'https://example.invalid/picture', media_key: 'fixture-key' },
+    },
+  });
+  const result = await sock.newsletterCreate('Fixture channel', 'Fixture description');
+  assert.equal(result.id, id);
+  assert.equal(result.picture?.id, 'fixture-picture');
+  assert.equal(result.picture?.directPath, '/fixture/picture');
+  assert.equal(requests - count, 1);
+});
