@@ -1042,3 +1042,33 @@ test('repeated direct sends reuse valid companion sessions, one encrypted payloa
     assert.equal(nodes.filter(node=>node.tag==='iq'&&node.attrs.xmlns==='encrypt').length,0);
   }finally{stopped=true;await responder;await f.sock.end(undefined);}
 });
+
+
+test('installed group join request emits author display name independently of verified JIDs', async () => {
+  const {default:processMessage} = await import(lib('Utils/process-message.js'));
+  const {proto}=await import('protococktail');
+  const {EventEmitter}=await import('node:events');
+  const ev=new EventEmitter();
+  const updates=[];
+  ev.on('group.join-request', update=>updates.push(update));
+  const group='12345@g.us', author='222@lid', authorPn='15550000002@s.whatsapp.net';
+  const participant='111@lid', participantPn='15550000001@s.whatsapp.net';
+  const creds={...initAuthCreds(),me:{id:'15550000009@s.whatsapp.net',lid:'999@lid',name:'Synthetic'}};
+  const context={shouldProcessHistoryMsg:false,ev,creds,keyStore:{},signalRepository:{lidMapping:{}},logger,options:{},getMessage:async()=>undefined};
+  const stub=proto.WebMessageInfo.StubType.GROUP_MEMBERSHIP_JOIN_APPROVAL_REQUEST_NON_ADMIN_ADD;
+  assert.equal(typeof stub,'number');
+  for (const [index,pushName] of ['Display only','',undefined].entries()) {
+    await processMessage({
+      key:{id:'join-request-'+index,remoteJid:group,participant:author,participantAlt:authorPn,participantUsername:'fixture-user',fromMe:false},
+      messageTimestamp:1700000000+index,
+      messageStubType:stub,
+      messageStubParameters:[JSON.stringify({lid:participant,pn:participantPn}),'created','invite_link'],
+      pushName,
+    },context);
+  }
+  assert.equal(updates.length,3);
+  assert.deepEqual(updates.map(x=>JSON.parse(JSON.stringify(x))),['Display only',undefined,undefined].map(authorPushName=>({
+    id:group,author,authorPn,authorUsername:'fixture-user',...(authorPushName?{authorPushName}:{}),
+    participant,participantPn,action:'created',method:'invite_link',
+  })));
+});
