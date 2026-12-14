@@ -172,3 +172,16 @@ No upstream package monkey-patch is added; direct third-party Baileys socket use
 Cached metadata used for mutations must carry the normalized current account owner, in addition to the instance/group key and freshness. Unstamped historical or previous-account entries force a native metadata read. The socket and connected owner are rechecked before dispatch.
 
 The existing generated native `modify` action remains accepted. Join-request LIDs are authoritative moderation identifiers: a supplied LID is preserved even in a PN-addressed group; the resolver does not demand a phone number for approving/rejecting an existing request. Tests cover both compatibility cases.
+
+
+## Combined integration checkpoint — 2026-12-14
+
+- PR #138: exact `b1863984eaf64311ae63754543d2ef633a2488cc` completed PostgreSQL 34/34, 201 pure-feature and 67 native tests; [terminal evidence](../test/evidence/baileys-7.2.1-linked-queue-postgres.json). MySQL 11/11 on immediately preceding `417b844f4a2dfa3c42e2423c23071553df3b7d56` (format-only difference).
+- PR #141: exact `768f8ca4dad5e5de8addebb2dbe83536ec82b9d6` passed 206 pure-feature tests and MySQL 11/11, but PostgreSQL lint failed on two formatter diagnostics. Do not mark the earlier gate green.
+- PR #143: exact `4339e7e35e02dd3bbab59731a9f47133b06f9f6c` passed PostgreSQL 34/34, 207 pure-feature and 67 native tests, including connected-account cache isolation. Latest follow-up (native modify and LID-only approval compatibility, actual installed group parser mode) has separate gate results; no live peer acceptance.
+- PR #142: exact `28de54ab0e5da8b01cec712ee0045dcd351944ad` packaged Manager `c91d8ace5e471590dafdf4b60c420f9b91ef2a96`; [actual Alpine staging evidence](../test/evidence/baileys-7.2.1-manager-39-packaged-staging.json), 11 HTTP and five browser checks passed. The separate Manager gate passed five unit and three browser cases. This does not certify every human-facing lookup against live data.
+- n8n PR Neup123/n8n-nodes-evolution-api#25: exact `e8e3ea9f172f4287faa328050bb8d15902c445aa`, n8n 2.10.4, 20/20 isolated CLI workflows passed; [evidence](https://github.com/Neup123/n8n-nodes-evolution-api/blob/feat/24-stable-baileys-contract-candidate/test/evidence/baileys-7.2.1-20-workflow-runtime.json). Generated metadata blob `bf7d755ed09390f09ac11be4235cd7639b73dfae` identical. Loopback HTTP only.
+- PR #135: eight watcher fixtures and actual public API/registry read-only dry-run passed, no duplicate 7.2.1 review; exact `d7abf329e00485d4d22cebd12764a5bb0dd4ae84`. Scheduled writer/actual Actions manual dispatch not verified.
+- PR #139: exact paired RC14/7.2.1 synthetic crypto benchmark succeeded; raw samples committed on its separate test branch. Median sign/verify latency -99.34%, overall process RSS -33.73%; not live WhatsApp throughput, not image size.
+
+No production modifications, published image digest or connected disposable-account acceptance. The remaining live tests are explicitly covered by the [disposable-account runbook](baileys-disposable-account-acceptance.md); do not infer release approval from isolated gates.
