@@ -7068,7 +7068,8 @@ export class BaileysStartupService extends ChannelStartupService {
           // A provider-accepted channel ID is sufficient to reconcile creation.
           // Do not turn a local projection failure into an apparent rejection.
           serialized = { id };
-          projectionWarning = 'Channel created; response projection incomplete. Fetch channel metadata before another mutation.';
+          projectionWarning =
+            'Channel created; response projection incomplete. Fetch channel metadata before another mutation.';
           this.logger.warn('Accepted newsletter creation could not be fully projected');
         }
       } else serialized = this.serializeBaileysApiValue(result);
@@ -7113,12 +7114,16 @@ export class BaileysStartupService extends ChannelStartupService {
       const queryCode = queryFailureCode(error);
       const message = error instanceof Error ? error.message : String(error);
       const isConnectionFailure = /connection closed|timed? ?out|socket|disconnected/i.test(message);
-      if (newsletterCreateStarted && (queryCode === 'baileys_query_timeout' || isConnectionFailure || error?.output?.statusCode === 428))
+      if (
+        newsletterCreateStarted &&
+        (queryCode === 'baileys_query_timeout' || isConnectionFailure || error?.output?.statusCode === 428)
+      )
         throw new BadRequestException({
           code: DELIVERY_UNKNOWN,
           method,
           retryable: false,
-          message: 'Channel creation outcome is unknown. Inspect the connected account before another creation request.',
+          message:
+            'Channel creation outcome is unknown. Inspect the connected account before another creation request.',
         });
       if (queryCode)
         throw new BadRequestException({
