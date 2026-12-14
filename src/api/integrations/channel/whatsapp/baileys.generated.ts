@@ -4646,7 +4646,7 @@ export const BAILEYS_METHOD_METADATA = {
   groupParticipantsUpdate: {
     group: 'groups',
     displayName: 'Participants Update',
-    description: 'Add, remove, promote, or demote participants in a group.',
+    description: 'Add, remove, promote, demote, or modify group participants using PN or LID JIDs.',
     parameters: [
       {
         name: 'jid',
@@ -4667,7 +4667,7 @@ export const BAILEYS_METHOD_METADATA = {
             type: 'string',
             description: 'string',
           },
-          description: 'Participant WhatsApp JIDs, each including the @s.whatsapp.net suffix.',
+          description: 'Participant JIDs ending in @s.whatsapp.net or @lid; mapped to the group addressing mode.',
         },
       },
       {
