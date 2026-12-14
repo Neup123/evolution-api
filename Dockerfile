@@ -1,9 +1,11 @@
 # Build Manager from its reviewed source rather than the historical embedded bundle.
 FROM node:24-bookworm AS manager-builder
 WORKDIR /manager
-RUN git clone --no-checkout https://github.com/Neup123/evolution-manager-v2.git . && \
-    git checkout --detach c28b43a86952f417765fce9e24db9c4a54e54109 && \
-    test "$(git rev-parse HEAD)" = "c28b43a86952f417765fce9e24db9c4a54e54109"
+COPY ./manager/source-revision.pin /tmp/manager-source-revision
+RUN revision="$(cat /tmp/manager-source-revision)" && \
+    git clone --no-checkout https://github.com/Neup123/evolution-manager-v2.git . && \
+    git checkout --detach "$revision" && \
+    test "$(git rev-parse HEAD)" = "$revision"
 RUN npm ci --no-audit --no-fund && \
     node --test scripts/test-mistakes-settings.mjs scripts/test-template-targets.mjs && \
     npm run build
@@ -31,6 +33,7 @@ COPY ./public ./public
 COPY ./docs ./docs
 COPY ./prisma ./prisma
 COPY --from=manager-builder /manager/dist ./manager/dist
+COPY ./manager/source-revision.pin ./manager/source-revision.pin
 COPY ./.env.example ./.env
 COPY ./runWithProvider.js ./
 COPY ./scripts/deploy-database.mjs ./scripts/deploy-database.mjs
