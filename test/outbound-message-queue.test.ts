@@ -92,6 +92,9 @@ async function main() {
         for (const row of rows) {
           if (where.id && row.id !== where.id) continue;
           if (where.instanceId && row.instanceId !== where.instanceId) continue;
+          if (where.requestedAt instanceof Date && row.requestedAt.getTime() !== where.requestedAt.getTime()) continue;
+          if (where.lockedAt instanceof Date && row.lockedAt?.getTime() !== where.lockedAt.getTime()) continue;
+          if (where.attempts !== undefined && row.attempts !== where.attempts) continue;
           if (where.status && typeof where.status === 'string' && row.status !== where.status) continue;
           if (where.OR && !where.OR.some((condition: any) => condition.lockedAt === null
             ? row.lockedAt === null
@@ -106,7 +109,10 @@ async function main() {
         }
         return { count };
       },
-      findUnique: async ({ where }: any) => rows.find((row) => row.id === where.id) ?? null,
+      findUnique: async ({ where }: any) => {
+        const row = rows.find((item) => item.id === where.id);
+        return row ? { ...row } : null;
+      },
       deleteMany: async ({ where }: any) => {
         const before = rows.length;
         for (let index = rows.length - 1; index >= 0; index -= 1) {
@@ -114,7 +120,10 @@ async function main() {
             (!where.id || rows[index].id === where.id) &&
             (!where.instanceId || rows[index].instanceId === where.instanceId) &&
             (!where.status || rows[index].status === where.status) &&
-            (!where.requestedAt?.lt || rows[index].requestedAt < where.requestedAt.lt)
+            (!where.requestedAt?.lt || rows[index].requestedAt < where.requestedAt.lt) &&
+            (!(where.requestedAt instanceof Date) || rows[index].requestedAt.getTime() === where.requestedAt.getTime()) &&
+            (!(where.lockedAt instanceof Date) || rows[index].lockedAt?.getTime() === where.lockedAt.getTime()) &&
+            (where.attempts === undefined || rows[index].attempts === where.attempts)
           ) {
             rows.splice(index, 1);
           }
@@ -278,7 +287,20 @@ async function main() {
   const linkedClaim = await service.claimNext('instance-1');
   assert.equal(linkedClaim?.id, linkedQueueId('instance-1', linked.messageId));
   assert.deepEqual(linkedClaim?.payload, linked);
-  assert.equal(await service.complete(linkedClaim.id), true);
+  assert.ok(linkedClaim);
+  const oldClaim = { ...linkedClaim };
+  await service.clear('instance-1');
+  await service.enqueueLinked('instance-1', linked, 'minimum_interval', 1, policy);
+  const replacement = rows.find(row => row.instanceId === 'instance-1');
+  replacement.requestedAt = new Date(oldClaim.requestedAt.getTime() + 1000);
+  replacement.scheduledAt = new Date(Date.now() - 1000);
+  const newClaim = await service.claimNext('instance-1');
+  assert.ok(newClaim);
+  assert.equal(newClaim.id, oldClaim.id);
+  assert.equal(await service.complete(oldClaim.id, oldClaim), false);
+  assert.equal(await service.fail(oldClaim.id, 'stale failure', 'delivery_failed', oldClaim), false);
+  assert.equal((await service.rescheduleOrReject(oldClaim.id, 'minimum_interval', 1, undefined, oldClaim)).claimLost, true);
+  assert.equal(await service.complete(newClaim.id, newClaim), true);
   assert.equal((await service.snapshot('instance-1')).pendingCount, 0);
   assert.equal((await service.snapshot('instance-2')).pendingCount, 1);
 
