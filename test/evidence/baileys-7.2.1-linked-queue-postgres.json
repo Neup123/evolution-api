@@ -1,0 +1,231 @@
+{
+  "commit": "b1863984eaf64311ae63754543d2ef633a2488cc",
+  "deployment": "nblywri4y1nqrjet7dra7ucy",
+  "terminal": "DISPOSABLE_POSTGRES_GATE_EXIT=0",
+  "pureFeatures": {
+    "pass": 201,
+    "fail": 0
+  },
+  "native": {
+    "pass": 67,
+    "fail": 0
+  },
+  "result": {
+    "sha": "<REDACTED>",
+    "results": [
+      {
+        "label": "postgresql-generate",
+        "exit": 0,
+        "signal": null,
+        "ms": 1402
+      },
+      {
+        "label": "postgresql-typecheck",
+        "exit": 0,
+        "signal": null,
+        "ms": 5354
+      },
+      {
+        "label": "postgresql-migration",
+        "exit": 0,
+        "signal": null,
+        "ms": 2220
+      },
+      {
+        "label": "postgresql-fixture-original-key",
+        "exit": 0,
+        "signal": null,
+        "ms": 2768
+      },
+      {
+        "label": "postgresql-fixture-archive",
+        "exit": 0,
+        "signal": null,
+        "ms": 749
+      },
+      {
+        "label": "postgresql-fixture-queue",
+        "exit": 0,
+        "signal": null,
+        "ms": 516
+      },
+      {
+        "label": "postgresql-fixture-safety",
+        "exit": 0,
+        "signal": null,
+        "ms": 519
+      },
+      {
+        "label": "postgresql-build",
+        "exit": 0,
+        "signal": null,
+        "ms": 8442
+      },
+      {
+        "label": "fixture-local-read",
+        "exit": 0,
+        "signal": null,
+        "ms": 391
+      },
+      {
+        "label": "fixture-log-redaction",
+        "exit": 0,
+        "signal": null,
+        "ms": 460
+      },
+      {
+        "label": "fixture-message-archive",
+        "exit": 0,
+        "signal": null,
+        "ms": 340
+      },
+      {
+        "label": "fixture-outbound-safety",
+        "exit": 0,
+        "signal": null,
+        "ms": 365
+      },
+      {
+        "label": "fixture-outbound-queue",
+        "exit": 0,
+        "signal": null,
+        "ms": 376
+      },
+      {
+        "label": "fixture-delete-message",
+        "exit": 0,
+        "signal": null,
+        "ms": 334
+      },
+      {
+        "label": "fixture-settings-templates",
+        "exit": 0,
+        "signal": null,
+        "ms": 320
+      },
+      {
+        "label": "fixture-review-surfaces",
+        "exit": 0,
+        "signal": null,
+        "ms": 340
+      },
+      {
+        "label": "fixture-mistakes-generator",
+        "exit": 0,
+        "signal": null,
+        "ms": 320
+      },
+      {
+        "label": "fixture-pure-features",
+        "exit": 0,
+        "signal": null,
+        "ms": 10426
+      },
+      {
+        "label": "fixture-native",
+        "exit": 0,
+        "signal": null,
+        "ms": 19466
+      },
+      {
+        "label": "fixture-critical-dependencies",
+        "exit": 0,
+        "signal": null,
+        "ms": 206
+      },
+      {
+        "label": "fixture-security-dependency-compatibility",
+        "exit": 0,
+        "signal": null,
+        "ms": 275
+      },
+      {
+        "label": "fixture-media-dependency-compatibility",
+        "exit": 0,
+        "signal": null,
+        "ms": 1347
+      },
+      {
+        "label": "fixture-watch",
+        "exit": 0,
+        "signal": null,
+        "ms": 115
+      },
+      {
+        "label": "fixture-redis-auth",
+        "exit": 0,
+        "signal": null,
+        "ms": 1233
+      },
+      {
+        "label": "audit:archive-docs",
+        "exit": 0,
+        "signal": null,
+        "ms": 266
+      },
+      {
+        "label": "audit:runtime-openapi",
+        "exit": 0,
+        "signal": null,
+        "ms": 856
+      },
+      {
+        "label": "audit:chat-docs",
+        "exit": 0,
+        "signal": null,
+        "ms": 119
+      },
+      {
+        "label": "audit:baileys-docs",
+        "exit": 0,
+        "signal": null,
+        "ms": 262
+      },
+      {
+        "label": "audit:webhook-docs",
+        "exit": 0,
+        "signal": null,
+        "ms": 197
+      },
+      {
+        "label": "lint",
+        "exit": 0,
+        "signal": null,
+        "ms": 7564
+      },
+      {
+        "label": "fixture-mysql-migration-history",
+        "exit": 0,
+        "signal": null,
+        "ms": 168
+      },
+      {
+        "label": "fixture-native-security",
+        "exit": 0,
+        "signal": null,
+        "ms": 454
+      },
+      {
+        "label": "fixture-link-preview-security",
+        "exit": 0,
+        "signal": null,
+        "ms": 249
+      },
+      {
+        "label": "fixture-thumbnail-argv",
+        "exit": 0,
+        "signal": null,
+        "ms": 208
+      }
+    ],
+    "mysqlOnly": false,
+    "postgresOnly": true,
+    "loopback": true,
+    "excluded": [
+      "live WhatsApp account",
+      "live-read API audit",
+      "production image"
+    ],
+    "releaseApproved": false
+  }
+}
