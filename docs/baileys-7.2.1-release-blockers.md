@@ -1,6 +1,6 @@
 # Baileys 7.2.1 remaining acceptance
 
-This is the integration and remaining-acceptance ledger for Evolution 5.6.0 with Baileys 7.2.1, merged in #144 at `3c1a9e5128b61fc08ea7125c455fb258f4bda3cb`. The engineering scope of 13 issues has been closed with evidence; #22 and #88 remain open. The integrated code is not a certified connected-account release. No production auth may be copied, and production promotion remains separate.
+This is the integration and remaining-acceptance ledger for Evolution 5.6.0 with Baileys 7.2.1, merged in #144 at `3c1a9e5128b61fc08ea7125c455fb258f4bda3cb`. The engineering scope of 14 issues, including the corrected revoke ACK and n8n group-ID handling in #22, has been closed with evidence. #88 remains the single consolidated connected-account and promotion acceptance issue. The integrated code is not a certified connected-account release. No production auth may be copied, and production promotion remains separate.
 
 ## Verified baseline for this ledger
 
@@ -24,7 +24,7 @@ The existing provider Actions workflow now includes the combined PR #144 branch 
 
 | Issue (implementation status) | Implemented/isolated evidence | Remaining acceptance |
 | --- | --- | --- |
-| #22 (open) delete message | #130; original message identity, authorization, pending/confirmed distinction, native admin revoke; archive and delete suites | Actual delete on consenting private and group peers, correct original message and receipt; do not infer deletion from HTTP 200 |
+| #22 (closed engineering scope) delete message | #130, #146 and n8n #28; original message identity, native raw ACK and modern group-ID validation; exact combined gate and executor fixtures | Actual delete on consenting private and group peers remains in #88; do not infer visual deletion from server ACK |
 | #39 (closed) usability | Manager #7/#8/#9, API #142, built source pin, real browser CRUD, named lookup and all three assignment scopes on closed synthetic fixtures | Broader connected-account data and review of remaining field surfaces |
 | #62 (closed) status ACK | #117 stable native receive, ignored/malformed status, ACK failure continuation, backlog and native status decrypt fixtures | Disposable inbound traffic and ACK/recovery |
 | #63 (closed) pinned stable | #117 plus stack #126–#144; exact 7.2.1 lock, builds, provider/security/native and documented contracts | Shared account/auth/restore and approved release promotion |
@@ -40,7 +40,7 @@ The existing provider Actions workflow now includes the combined PR #144 branch 
 | #125 (closed) channels | #136; installed no-picture creation, thumbnail and accepted/unknown outcome protection | Actual owned disposable channel creation and thumbnail/client result |
 | #140 (closed) PN/LID resolution | #141/#143/#144; account-owned metadata, local-first mapping, unresolved refusal, native modify and LID-only moderation; docs/consumer parity | Real PN/LID-addressed groups and approval operations, no production group use |
 
-The detailed [disposable-account runbook](baileys-disposable-account-acceptance.md) defines phases, stop conditions, and evidence boundaries. [Benchmark ledger](baileys-benchmark.md) records both improvements and regressions. [Staging and rollback](baileys-staging-rollback.md) distinguishes synthetic restore from live rollback. The fixture credentials are disposable and must never be reused. The remaining connected-client, workflow-dispatch and exact image acceptance items from closed implementation issues are consolidated under #88. The original deletion report #22 remains open until an actual authorized peer deletion is observed.
+The detailed [disposable-account runbook](baileys-disposable-account-acceptance.md) defines phases, stop conditions, and evidence boundaries. [Benchmark ledger](baileys-benchmark.md) records both improvements and regressions. [Staging and rollback](baileys-staging-rollback.md) distinguishes synthetic restore from live rollback. The fixture credentials are disposable and must never be reused. The remaining connected-client, workflow-dispatch and exact image acceptance items from closed implementation issues are consolidated under #88. The original deletion report #22 is closed for the evidenced code fixes; actual authorized peer deletion is a mandatory connected acceptance item in #88, not asserted as passed.
 
 ## Required external inputs
 
@@ -55,3 +55,7 @@ Main pushes may publish a SHA-addressed candidate image, but do not move `latest
 ## Final combined CI entry point
 
 The existing read-only provider parity workflow also supports an explicit manual dispatch on `main` after #144 was merged. The dispatch uses the actual selected commit for checkout, logs and artifacts; the same full jobs cover provider parity, two existing-store upgrade cases and local Docker image sizing. This avoids reopening the historical PRs or running the entire gate after each minor edit. No actual dispatch or new terminal evidence is asserted. See [staging and rollback](baileys-staging-rollback.md#final-combined-ci-from-main).
+
+## Final merged PostgreSQL integration and delete fix
+
+[API #146](https://github.com/Neup123/evolution-api/pull/146) corrects the missing ordinary revoke ACK projection using the original socket's raw ACK; [n8n #28](https://github.com/Neup123/n8n-nodes-evolution-api/pull/28) accepts modern group JIDs exactly as the server does. Local 5/5 observer and 6/6 transpiled executor fixtures passed, matching the committed source blobs. The combined exact main revision `216174a725e70db202f0e43547318b2512da5405` passed **34/34** PostgreSQL stages, 213/213 feature cases and 71/71 installed native cases, including build/typecheck/lint and strict contract audits. [Terminal evidence](../test/evidence/baileys-7.2.1-final-main-revoke-postgres.json), deployment `nrab9pxvrlfetvxh3zlmt3zu`, `DISPOSABLE_POSTGRES_GATE_EXIT=0`. No dependency or migration change in the revoke follow-up; prior MySQL and upgrade/restore evidence remains labeled with its exact historical source. No live peer, final OCI/registry digest, Actions dispatch or production promotion is certified.
