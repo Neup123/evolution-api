@@ -203,6 +203,7 @@ export async function resolveGroupParticipantAddresses(
   participants: readonly string[],
   metadata: { addressingMode?: string; participants?: readonly unknown[] },
   lookup: (jid: string, mode: 'lid' | 'pn') => Promise<string | null | undefined>,
+  preserveRequestLids = false,
 ): Promise<string[]> {
   const canonical = (value: unknown) =>
     typeof value === 'string' && /^\d+(?::\d+)?@(?:lid|s\.whatsapp\.net)$/.test(value)
@@ -218,7 +219,8 @@ export async function resolveGroupParticipantAddresses(
     const jid = canonical(raw);
     if (!jid) throw new Error('Group participant requires a full PN or LID JID');
     if (resolved.has(jid)) continue;
-    if (!targetSuffix || jid.endsWith(targetSuffix)) {
+    // Join-request LIDs are authoritative moderation IDs even when the group uses PN.
+    if (!targetSuffix || jid.endsWith(targetSuffix) || (preserveRequestLids && jid.endsWith('@lid'))) {
       resolved.set(jid, jid);
       continue;
     }
