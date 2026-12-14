@@ -1,6 +1,8 @@
 #!/bin/bash
 set -Eeuo pipefail
 
+hold="${EVOLUTION_FIXTURE_EVIDENCE_HOLD:-900}"
+[[ "$hold" =~ ^[0-9]+$ ]]
 root=""
 pg_started=0
 redis_started=0
@@ -18,7 +20,7 @@ finish() {
     rm -rf -- "$root" || result=1
   fi
   echo "STAGING_EXIT=$result"
-  sleep 900 &
+  sleep "$hold" &
   wait $! || true
   exit "$result"
 }

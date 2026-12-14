@@ -1,0 +1,61 @@
+name: Published Evolution isolated staging
+
+on:
+  push:
+    branches: ['test/baileys-722-published-staging']
+  workflow_dispatch:
+    inputs:
+      source:
+        description: Exact published source revision
+        required: true
+      digest:
+        description: Exact published registry manifest digest
+        required: true
+permissions:
+  contents: read
+  packages: read
+jobs:
+  staging:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SOURCE: ${{ inputs.source || '7d2b9cd5d1b9e08aec1c1208e78e7e23cb91e374' }}
+      DIGEST: ${{ inputs.digest || 'sha256:50470714cc7cd41958b9127a54f51a9943d6df5b8c7b3397be491c346bf1b4a1' }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Run existing Alpine HTTP and Chromium gates from published image
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          test ! -e .env
+          git diff --exit-code "$SOURCE" -- Dockerfile src package.json package-lock.json prisma docs manager/source-revision.pin
+          image="ghcr.io/neup123/evolution-api@$DIGEST"
+          docker pull "$image"
+          test "$(docker image inspect "$image" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$SOURCE"
+          tag="evolution-published-staging:${GITHUB_RUN_ID}"
+          cleanup() {
+            docker image rm "$tag" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          { printf 'FROM %s AS final\n' "$image"; cat scripts/staging-alpine-overlay.Dockerfile; } | docker build -f - -t "$tag" .
+          echo "PUBLISHED_STAGING_SOURCE=$SOURCE"
+          echo "PUBLISHED_STAGING_DIGEST=$DIGEST"
+          docker run --rm --network none -e EVOLUTION_FIXTURE_EVIDENCE_HOLD=0 "$tag" | tee published-staging.log
+          grep -qx 'STAGING_EXIT=0' published-staging.log
+          grep -F 'STAGING_HTTP_GATE_OK ' published-staging.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: published-staging-evidence
+          path: published-staging.log
+          if-no-files-found: warn
