@@ -250,8 +250,15 @@ try {
       assert.ok(methods.localReadMethods.includes('groupMetadata'));
       record('actual-local-contact-and-method-lookup-isolation');
       const { testManagerBrowser } = await import('./test-manager-staging-browser.mjs');
-      await testManagerBrowser({ base, apiKey, requestTemplates: () => json('/settings-template/list', 200, { headers: authHeader }), lookupFixtures: { a: a.id, b: b.id, contact, group, other } });
+      await testManagerBrowser({ base, apiKey, requestTemplates: () => json('/settings-template/list', 200, { headers: authHeader }), lookupFixtures: {
+        a: a.id, b: b.id, contact, group, other,
+        requestBindings: (id) => {
+          assert(id === a.id || id === b.id);
+          return json('/settings-template/bindings/' + (id === a.id ? a.name : b.name), 200, { headers: authHeader });
+        },
+      } });
       record('actual-manager-named-targets-and-cache-rule-lookup');
+      record('actual-manager-instance-template-assignments');
       assert(!logs.includes('Auto-connecting instance "staging-lookup-'), 'Closed fixtures must never auto-connect');
     } finally {
       await stop();
