@@ -1,0 +1,15 @@
+{
+  "commit": "d7abf329e00485d4d22cebd12764a5bb0dd4ae84",
+  "deployment": "cyasesiz8opyde7ymcnrchw6",
+  "terminal": "WATCH_DRY_RUN_EXIT=0",
+  "fixtureTests": {
+    "pass": 8,
+    "fail": 0
+  },
+  "publicDryRun": "Upstream release review complete",
+  "limitations": [
+    "No writer permissions or scheduled/manual GitHub Actions execution",
+    "No issue creation or adoption"
+  ],
+  "log": "✔ stable selection excludes RCs even when GitHub marks them stable, old releases and drafts (2.780047ms)\n✔ deduplication is exact, upstream-specific, and includes closed reviews (0.579635ms)\n✔ registry metadata must match exact version, integrity and upstream repository (0.733878ms)\n✔ review reports license and activation signals and never asserts a clean scan from absent evidence (0.960144ms)\n✔ public dry-run API paginates without auth and fails closed on upstream errors (28.16799ms)\n✔ dry-run handles simultaneous release candidates, no change, and closed duplicate (10.816928ms)\n✔ dry-run rejects registry failure and incomplete issue or release scans (9.901169ms)\n✔ reporting mode writes only new reviews, retries safely, and ignores injected upstream markers (14.438435ms)\nℹ tests 8\nℹ suites 0\nℹ pass 8\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 134.620396\nUpstream release review complete\nWATCH_DRY_RUN_EXIT=0"
+}
