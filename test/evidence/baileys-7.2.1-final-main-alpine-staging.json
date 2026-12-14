@@ -1,0 +1,76 @@
+{
+  "revision": "8bbd49cff44b0e73285b3d00b7c9d6038575152c",
+  "fixtureRevision": "70a41d17a932f91ce1f2b847a80e5dad045445cf",
+  "fixtureDelta": "One added Dockerfile, using exact main production stages with APP_VERSION/SOURCE_REVISION defaults and existing disposable Alpine overlay",
+  "deployment": "2fzuy9n1wp8woqumvduo0weq",
+  "previousAttempt": {
+    "deployment": "i6dzlpimwnoormzuxvknwijp",
+    "status": "failed",
+    "observedError": "Coolify exit 255 during build; reported possible SSH connection closure; cause unverified, retry succeeded"
+  },
+  "terminal": "STAGING_EXIT=0",
+  "setup": [
+    "STAGING_SETUP=postgres-init",
+    "STAGING_SETUP=redis-start",
+    "STAGING_SETUP=http-browser"
+  ],
+  "http": {
+    "source": "8bbd49cff44b0e73285b3d00b7c9d6038575152c",
+    "managerRevision": "c91d8ace5e471590dafdf4b60c420f9b91ef2a96",
+    "lockSha256": "17fd8e558982818710b125fa3d046ceb8e86cea93e34c4c91de2788b68d203a4",
+    "webhookHtmlSha256": "b5c276755eb4781f1f4148b9ded547df1fddd03e6a0b94a568843a35070bd464",
+    "checks": [
+      "production-entrypoint-and-migrations",
+      "actual-runtime-contracts",
+      "actual-webhook-html-and-identity-contract",
+      "actual-manager-built-assets",
+      "authorization-and-empty-instance-isolation",
+      "actual-manager-browser-to-api-crud",
+      "metrics-forwarded-header-cannot-bypass-peer-allowlist",
+      "actual-api-settings-create",
+      "actual-http-offline-wa-version-persisted-restart",
+      "metrics-valid-peer-and-basic-auth",
+      "actual-api-persistence-restart-edit-duplicate-delete",
+      "actual-http-s3-media-tenant-and-url-isolation",
+      "actual-local-contact-and-method-lookup-isolation",
+      "actual-manager-named-targets-and-cache-rule-lookup",
+      "actual-manager-instance-template-assignments"
+    ],
+    "limitations": [
+      "test-only Alpine overlay adds local PostgreSQL/Redis",
+      "no connected WhatsApp account",
+      "no registry digest"
+    ]
+  },
+  "browser": {
+    "checks": [
+      "actual-login-with-fixture-api-key",
+      "actual-create-and-persist-one-send-policy",
+      "actual-edit-after-reload",
+      "actual-duplicate",
+      "actual-delete-and-empty-list"
+    ],
+    "blockedExternalOrigins": [
+      "https://evolution-api.com"
+    ],
+    "noExternalTraffic": true
+  },
+  "lookup": {
+    "checks": [
+      "actual-login-with-fixture-api-key",
+      "actual-saved-contact-and-group-name-lookup",
+      "actual-lookup-switch-isolates-instance-contacts",
+      "actual-recipient-and-cache-rule-persistence",
+      "actual-readable-values-after-reload",
+      "actual-instance-template-assignments-persist-exact-targets",
+      "actual-assigned-friendly-labels-survive-reload",
+      "actual-assignment-and-recipient-isolation-across-instances",
+      "actual-unassign-removes-only-the-target-binding"
+    ],
+    "blockedExternalOrigins": [
+      "https://evolution-api.com"
+    ],
+    "noExternalTraffic": true
+  },
+  "scope": "Exact main runtime and lock, compiled Manager, real isolated PostgreSQL/Redis and browser. Not a registry image digest or connected-account acceptance."
+}
