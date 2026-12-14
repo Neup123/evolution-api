@@ -1273,7 +1273,18 @@ const document = {
 };
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
-fs.writeFileSync(path.join(repoRoot, 'docs', 'asyncapi.yaml'), YAML.stringify(document, { lineWidth: 120 }));
+const checkOnly = process.argv.includes('--check');
+function writeGenerated(target, value) {
+  if (!checkOnly) {
+    fs.writeFileSync(target, value);
+    return;
+  }
+  const normalized = (text) => text.replace(/\r\n/g, '\n');
+  if (!fs.existsSync(target) || normalized(fs.readFileSync(target, 'utf8')) !== normalized(value)) {
+    throw new Error(path.relative(repoRoot, target) + ' is stale. Run npm run generate:webhook-docs.');
+  }
+}
+writeGenerated(path.join(repoRoot, 'docs', 'asyncapi.yaml'), YAML.stringify(document, { lineWidth: 120 }));
 
 const table = events
   .map(
@@ -1387,6 +1398,6 @@ The former flat compatibility route was removed in v3. Baileys normalizes the JI
 
 Blocking is account-wide and should not be used merely to reject a group join request unless the same person should also be blocked from direct contact with the connected WhatsApp account.
 `;
-fs.writeFileSync(path.join(repoRoot, 'docs', 'webhooks.md'), markdown);
+writeGenerated(path.join(repoRoot, 'docs', 'webhooks.md'), markdown);
 
-console.log(`Generated AsyncAPI documentation for ${events.length} webhook events.`);
+console.log(`${checkOnly ? 'Verified' : 'Generated'} AsyncAPI documentation for ${events.length} webhook events.`);
