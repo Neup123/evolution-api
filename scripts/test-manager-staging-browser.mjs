@@ -71,8 +71,8 @@ export async function testManagerBrowser({ base, apiKey, requestTemplates, looku
       await page.reload({ waitUntil: 'domcontentloaded' });
       await card.getByRole('button', { name: 'Edit', exact: true }).click();
       await source.selectOption(a);
-      await blocked.getByText('Fixture Alice · +' + contact.split('@')[0], { exact: true }).waitFor();
-      await allowed.getByText('Fixture Community', { exact: true }).waitFor();
+      await blocked.locator('span[title="' + contact + '"]').filter({ hasText: 'Fixture Alice · +' + contact.split('@')[0] }).waitFor();
+      await allowed.locator('span[title="' + group + '"]').filter({ hasText: 'Fixture Community' }).waitFor();
       await cache.getByText('group Metadata · 120 s', { exact: true }).waitFor();
       check('actual-readable-values-after-reload');
       await page.getByRole('button', { name: 'Cancel', exact: true }).click();
