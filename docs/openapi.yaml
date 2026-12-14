@@ -6462,7 +6462,7 @@ paths:
       tags:
         - Groups
       summary: Participants Update
-      description: Add, remove, promote, or demote participants in a group. Complete the named fields below. Structured fields accept JSON. JSON request bodies remain supported for API clients.
+      description: Add, remove, promote, demote, or modify group participants using PN or LID JIDs. Complete the named fields below. Structured fields accept JSON. JSON request bodies remain supported for API clients.
       operationId: baileys_groupParticipantsUpdate
       parameters:
         - *a1
@@ -6476,13 +6476,13 @@ paths:
         - name: participants
           in: query
           required: true
-          description: Participant WhatsApp JIDs, each including the @s.whatsapp.net suffix.
+          description: Participant JIDs ending in @s.whatsapp.net or @lid; mapped to the group addressing mode.
           schema:
             type: array
             items:
               type: string
               description: string
-            description: Participant WhatsApp JIDs, each including the @s.whatsapp.net suffix.
+            description: Participant JIDs ending in @s.whatsapp.net or @lid; mapped to the group addressing mode.
           style: form
           explode: true
         - name: action
