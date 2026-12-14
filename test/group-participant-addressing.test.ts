@@ -31,8 +31,9 @@ test('conflicting evidence and non-user JIDs stop before mutation', async () => 
 function fixture() {
   const calls: unknown[] = [];
   const nativeResult = [{ jid: lid, phoneNumber: pn, status: '200' }];
-  const cache = { get: async (_key: string) => ({ data: metadata, timestamp: Date.now() }), delete: async (key: string) => { calls.push(['invalidate', key]); } };
+  const cache = { get: async (_key: string) => ({ data: metadata, timestamp: Date.now(), owner: '123@s.whatsapp.net' }), delete: async (key: string) => { calls.push(['invalidate', key]); } };
   const socket = {
+    user: { id: '123@s.whatsapp.net' },
     groupMetadata: async () => { calls.push(['metadata']); return metadata; },
     groupParticipantsUpdate: async (...args: unknown[]) => { calls.push(['mutation', ...args]); return nativeResult; },
     groupRequestParticipantsUpdate: async (...args: unknown[]) => { calls.push(['request', ...args]); return nativeResult; },
@@ -42,6 +43,7 @@ function fixture() {
     ['mutateGroupParticipants', 'updateGParticipant'], {
       resolveGroupParticipantAddresses, isJidGroup: (jid: string) => jid.endsWith('@g.us'),
       scopedGroupCacheKey: (instance: string, jid: string) => instance + ':' + jid,
+      jidNormalizedUser: (jid: string) => jid,
       groupMetadataCache: cache, createJid: (jid: string) => jid, BadRequestException: Error,
     });
   const service = Object.assign(new Service(), { instanceId: 'fixture', client: socket, logger: { warn() {} } });
@@ -66,4 +68,12 @@ test('socket replacement during mapping cannot mutate the replacement account', 
   f.socket.signalRepository.lidMapping.getLIDForPN = async () => { f.service.client = {}; return '222@lid'; };
   await assert.rejects(f.service.mutateGroupParticipants(f.socket, 'groupParticipantsUpdate', groupJid, ['15550002@s.whatsapp.net'], 'remove'), /Socket changed/);
   assert.deepEqual(f.calls, []);
+});
+
+test('metadata cached by a previous account is not trusted for participant mutations', async () => {
+  const f = fixture();
+  f.cache.get = async () => ({ data: { ...metadata, participants: [{ id: '999@lid', phoneNumber: pn }] }, timestamp: Date.now(), owner: '456@s.whatsapp.net' });
+  await f.service.updateGParticipant({ groupJid, participants: [pn], action: 'remove' });
+  assert.deepEqual(f.calls[0], ['metadata']);
+  assert.deepEqual(f.calls[1], ['mutation', groupJid, [lid], 'remove']);
 });
