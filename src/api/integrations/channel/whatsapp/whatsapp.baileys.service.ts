@@ -6170,7 +6170,9 @@ export class BaileysStartupService extends ChannelStartupService {
     if (!isJidGroup(groupJid) || !Array.isArray(participants) || !participants.length)
       throw new Error('Group JID and participant list required');
     const actions =
-      method === 'groupParticipantsUpdate' ? ['add', 'remove', 'promote', 'demote'] : ['approve', 'reject'];
+      method === 'groupParticipantsUpdate'
+        ? ['add', 'remove', 'promote', 'demote', 'modify']
+        : ['approve', 'reject'];
     if (!actions.includes(action)) throw new Error('Invalid group participant action');
     const cacheKey = scopedGroupCacheKey(this.instanceId, groupJid);
     const cached = await groupMetadataCache?.get(cacheKey).catch(() => undefined);
@@ -6184,13 +6186,18 @@ export class BaileysStartupService extends ChannelStartupService {
         : await socket.groupMetadata(groupJid);
     current();
     if (meta?.id !== groupJid) throw new Error('Group metadata identity mismatch');
-    const mapped = await resolveGroupParticipantAddresses(participants, meta, async (jid, mode) => {
-      current();
-      const store = socket.signalRepository.lidMapping;
-      const result = mode === 'lid' ? await store.getLIDForPN(jid) : await store.getPNForLID(jid);
-      current();
-      return result;
-    });
+    const mapped = await resolveGroupParticipantAddresses(
+      participants,
+      meta,
+      async (jid, mode) => {
+        current();
+        const store = socket.signalRepository.lidMapping;
+        const result = mode === 'lid' ? await store.getLIDForPN(jid) : await store.getPNForLID(jid);
+        current();
+        return result;
+      },
+      method === 'groupRequestParticipantsUpdate',
+    );
     current();
     if (!socket.user?.id || jidNormalizedUser(socket.user.id) !== owner)
       throw new Error('Connected account changed during group participant resolution');
