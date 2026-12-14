@@ -15,7 +15,7 @@ import { ProxyAgent } from 'undici';
 
 const require=createRequire(import.meta.url);
 const root=dirname(require.resolve('baileys/package.json'));
-assert.equal(require('baileys/package.json').version,'7.2.1');
+assert.equal(require('baileys/package.json').version,'7.2.2');
 const {getWAUploadToServer}=await import(pathToFileURL(join(root,'lib/Utils/messages-media.js')).href);
 const logger={level:'silent',trace(){},debug(){},info(){},warn(detail,message){console.error('FIXTURE_UPLOAD_WARN',message,detail?.trace);},error(){},fatal(){},child(){return this;}};
 async function listen(server){

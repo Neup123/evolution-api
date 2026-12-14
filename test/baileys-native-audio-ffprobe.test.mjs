@@ -9,7 +9,7 @@ import { after, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
 const require = createRequire(import.meta.url);
-assert.equal(require('baileys/package.json').version, '7.2.1');
+assert.equal(require('baileys/package.json').version, '7.2.2');
 const root = dirname(require.resolve('baileys/package.json'));
 const { getAudioDuration, getAudioWaveform } = await import(
   pathToFileURL(join(root, 'lib/Utils/messages-media.js')).href

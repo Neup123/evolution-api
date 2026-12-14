@@ -15,7 +15,7 @@ import { ftyp, mp4Box, mvhd, mdhd, soundTrak, mehd, trex, moof, trak, tkhd, ROTA
 // Fixture generators are from the upstream 7.2.1 tests (MIT); production
 // functions below are loaded exclusively from the installed npm release.
 const require = createRequire(import.meta.url);
-assert.equal(require('baileys/package.json').version,'7.2.1');
+assert.equal(require('baileys/package.json').version,'7.2.2');
 const root=dirname(require.resolve('baileys/package.json'));
 const lib=name=>pathToFileURL(join(root,'lib',name)).href;
 const {getAudioDuration,getVideoMetadata}=await import(lib('Utils/messages-media.js'));

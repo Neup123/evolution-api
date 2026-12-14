@@ -74,7 +74,7 @@ function serviceFixture() {
   };
   const Service = fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts', 'BaileysStartupService',
     ['baileysInvoke', 'serializeBaileysApiValue', 'deserializeBaileysApiValue', 'clarifyGroupParticipantIdentifiers'], {
-      BAILEYS_VERSION: '7.2.1', TARGET_NATIVE_BAILEYS_VERSION: '7.2.1', isBaileysApiMethod: (method: string) => Object.hasOwn(socket, method),
+      BAILEYS_VERSION: '7.2.2', TARGET_NATIVE_BAILEYS_VERSION: '7.2.2', isBaileysApiMethod: (method: string) => Object.hasOwn(socket, method),
       normalizeParticipantIdentity, isJidNewsletter, isGatedApiTransport, queryFailureCode, DeliveryUnknownError, DELIVERY_UNKNOWN, SendBusyError,
       BadRequestException: ApiError, TooManyRequestsException: ApiError,
       BAILEYS_METHOD_METADATA: Object.fromEntries(Object.keys(socket).map(name => [name, { parameters: [] }])),
@@ -83,7 +83,7 @@ function serviceFixture() {
   return { service, socket, calls, groupJid, channelId, metadata };
 }
 
-test('7.2.1 uses native community metadata, preserves PN/LID and distinguishes regular groups', async () => {
+test('7.2.2 uses native community metadata, preserves PN/LID and distinguishes regular groups', async () => {
   const f = serviceFixture();
   const response = await f.service.baileysInvoke('communityMetadata', [f.groupJid]);
   assert.deepEqual(f.calls, ['communityMetadata']);

@@ -12,6 +12,8 @@ Regenerate the webhook contract after event changes with `npm run generate:webho
 npx @asyncapi/cli generate fromTemplate docs/asyncapi.yaml @asyncapi/html-template@3.5.4 --output docs/webhooks --param singleFile=true --force-write --no-interactive
 ```
 
+- [Baileys 7.2.2 upgrade and acceptance](./baileys-7.2.2-upgrade.md)
+
 ## Start here
 
 1. Create and connect an Evolution API instance.

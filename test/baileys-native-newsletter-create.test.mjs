@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 
 // Upstream 7.2.1 newsletter-create regression against installed package.
 const require = createRequire(import.meta.url);
-assert.equal(require('baileys/package.json').version, '7.2.1');
+assert.equal(require('baileys/package.json').version, '7.2.2');
 const root = dirname(require.resolve('baileys/package.json'));
 const lib = name => pathToFileURL(join(root, 'lib', name)).href;
 let response;

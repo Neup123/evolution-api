@@ -5,10 +5,17 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-// Native 7.2.1 parser/response regression; the IQ transport is mocked.
+// Native 7.2.2 parser/response regression; the IQ transport is mocked.
 // Adapted from upstream communities.test.ts and groupParticipantsUpdate.
 const require = createRequire(import.meta.url);
-assert.equal(require('baileys/package.json').version, '7.2.1');
+// Load production TypeScript before installing native ESM mocks; scoped tsx
+// requires append a namespace query that conflicts with Node's mock loader.
+const unregister = require('tsx/cjs/api').register();
+const { fixtureClass } = require('./helpers/production-method-fixture.ts');
+const { resolveGroupParticipantAddresses } = require('../src/utils/whatsappIdentity.ts');
+const { BadRequestException } = require('../src/exceptions/400.exception.ts');
+unregister();
+assert.equal(require('baileys/package.json').version, '7.2.2');
 const root = dirname(require.resolve('baileys/package.json'));
 const lib = name => pathToFileURL(join(root, 'lib', name)).href;
 let response;
@@ -128,4 +135,52 @@ test('installed group join-request list and approval preserve LID-only moderatio
   assert.deepEqual(approved, [{ jid: lid, status: '200' }, { jid: '999@lid', status: '403' }]);
   assert.equal(sent.at(-1).attrs.type, 'set');
   assert.equal(sent.at(-1).content[0].content[0].content[0].attrs.jid, lid);
+});
+
+test('Evolution removal resolves PN/LID through the installed native socket, with one remove IQ per call', async () => {
+  const own = '123@s.whatsapp.net';
+  const other = '999@lid';
+  const lookup = async () => { throw Error('unexpected mapping lookup'); };
+  for (const mode of ['lid', 'pn']) {
+    const node = group(parent, false);
+    node.attrs.addressing_mode = mode;
+    const second = mode === 'lid' ? other : '15550000002@s.whatsapp.net';
+    if (mode === 'pn') node.content[0].attrs = { jid: pn, lid, type: 'superadmin' };
+    response = iq([node]);
+    const metadata = await groups.groupMetadata(parent);
+    const target = mode === 'lid' ? lid : pn;
+    // The parser exposes the authoritative pair; no network mapping is needed.
+    const expected = mode === 'lid' ? [lid, second] : [pn, second];
+    const cache = { get: async () => ({ data: metadata, timestamp: Date.now(), owner: own }), delete: async () => {} };
+    const socket = { ...groups, user: { id: own }, signalRepository: { lidMapping: { getLIDForPN: lookup, getPNForLID: lookup } } };
+    const Service = fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts', 'BaileysStartupService',
+      ['mutateGroupParticipants', 'updateGParticipant'], {
+        resolveGroupParticipantAddresses, isJidGroup: jid => jid.endsWith('@g.us'),
+        scopedGroupCacheKey: (instance, jid) => instance + ':' + jid,
+        jidNormalizedUser: jid => jid, groupMetadataCache: cache, createJid: jid => jid, BadRequestException,
+      });
+    const service = Object.assign(new Service(), { instanceId: 'fixture', client: socket, logger: { warn() {} } });
+    response = iq([{ tag: 'remove', attrs: {}, content: [
+      { tag: 'participant', attrs: { jid: target, ...(mode === 'lid' ? { phone_number: pn } : {}) } },
+      { tag: 'participant', attrs: { jid: second, error: '403' } },
+    ] }]);
+    const before = sent.length;
+    const result = await service.updateGParticipant({ groupJid: parent, participants: [pn, lid, second], action: 'remove' });
+    assert.equal(sent.length, before + 1);
+    const request = sent.at(-1);
+    assert.equal(request.attrs.to, parent);
+    assert.equal(request.attrs.type, 'set');
+    assert.equal(request.attrs.xmlns, 'w:g2');
+    assert.equal(request.content[0].tag, 'remove');
+    assert.deepEqual(request.content[0].content.map(p => p.attrs.jid), expected);
+    assert.deepEqual(result.updateParticipants.map(p => [p.jid, p.status]), [[target, '200'], [second, '403']]);
+
+    // Conflicting opposite-mode evidence must fail before emitting any IQ.
+    const conflict = mode === 'lid' ? { id: '888@lid', phoneNumber: pn } : { id: '15550000003@s.whatsapp.net', lid };
+    cache.get = async () => ({ data: { ...metadata, participants: [...metadata.participants, conflict] }, timestamp: Date.now(), owner: own });
+    const beforeConflict = sent.length;
+    await assert.rejects(service.updateGParticipant({ groupJid: parent, participants: [mode === 'lid' ? pn : lid], action: 'remove' }), error =>
+      error?.status === 400 && error.message?.[0] === 'Error updating participants' && /Conflicting/.test(error.message?.[1]));
+    assert.equal(sent.length, beforeConflict);
+  }
 });

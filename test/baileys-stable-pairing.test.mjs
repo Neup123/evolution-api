@@ -7,6 +7,8 @@ const nativeReceive = [
   "['status', handleStatus]",
   "ws.on('CB:status', handler);",
   "const linkCodeCompanionReg = getBinaryNodeChild(node, 'link_code_companion_reg');",
+  "if (linkCodeCompanionReg?.attrs.stage !== 'primary_hello')",
+  "                    break;",
   "const ref = toRequiredBuffer(getBinaryNodeChildBuffer(linkCodeCompanionReg, 'link_code_pairing_ref'));",
 ].join('\n');
 const nativeSocket = "ws.on('CB:notification,type:companion_reg_refresh', node => getBinaryNodeChild(node, 'pair-device-rotate-qr'));";
@@ -25,7 +27,7 @@ test('missing native fixes or unexpected artifact fail closed', () => {
 });
 
 
-test('installed 7.2.1 artifact is compatible and install guard is idempotent', async () => { await installBaileysGuards(); await installBaileysGuards(); });
+test('installed 7.2.2 artifact is compatible and install guard is idempotent', async () => { await installBaileysGuards(); await installBaileysGuards(); });
 
 test('stable media transport selects the matching Node agent and remains idempotent', () => {
   const source = [
