@@ -1,0 +1,37 @@
+# Baileys 7.2.1 remaining acceptance
+
+This is the open-issue acceptance ledger for the combined candidate (PR #144 on #143). Implementation in a draft branch is not a closed issue or a released feature. All 15 open issues listed below remain open until their acceptance and integration criteria are met. Do not copy production auth, publish, or merge based on isolated tests.
+
+## Verified baseline for this ledger
+
+- PostgreSQL exact `d61563611e1e7c24dedb8134abd410be1faeab93`: [34/34 stages, 208 feature and 71 native cases](../test/evidence/baileys-7.2.1-standalone-webhook-postgres.json), including generated Baileys contract and standalone AsyncAPI version/schema checks.
+- Same application behavior MySQL exact `3ea62f0e412109c3532f1042ef179c378ebab6e8`: [11/11 stages](../test/evidence/baileys-7.2.1-combined-generated-contract-mysql.json). Later changes include additional native test, HTML documentation, audit/test code and evidence; no database/runtime implementation delta.
+- [Actual Alpine staging](../test/evidence/baileys-7.2.1-combined-webhook-manager-staging.json): exact `6e87251ec02d17e0a5c2bf55ea8d02fcf58de9af`, 12 HTTP and five browser checks. Real local PostgreSQL/Redis, real compiled Manager, served HTML and group contract. No connected WhatsApp.
+- [n8n consumer evidence](https://github.com/Neup123/n8n-nodes-evolution-api/blob/feat/24-stable-baileys-contract-candidate/test/evidence/baileys-7.2.1-group-contract-runtime.json): exact `958b261108225a7e63670fea228d4aa12eee1c99`, 20 actual CLI workflows, synthetic HTTP loopback. Server metadata and node metadata blob `f8842e9a83138ab8ded30ea4f6521b63ecfe85a2` identical.
+- The combined branch is descended from #143 (compare: ahead, behind 0); #143 is descended from #142 (ahead, behind 0). No main merge or production rollout.
+
+## Open issue map
+
+| Issue | Implemented/isolated evidence | Remaining acceptance |
+| --- | --- | --- |
+| #22 delete message | #130; original message identity, authorization, pending/confirmed distinction, native admin revoke; archive and delete suites | Actual delete on consenting private and group peers, correct original message and receipt; do not infer deletion from HTTP 200 |
+| #39 usability | Manager #7/#8/#9, API #142, built source pin, real browser CRUD | Named lookup/browser gate on closed synthetic fixtures, then broader connected-account data and review of remaining field surfaces |
+| #62 status ACK | #117 stable native receive, ignored/malformed status, ACK failure continuation, backlog and native status decrypt fixtures | Disposable inbound traffic and ACK/recovery |
+| #63 pinned stable | #117 plus stack #126–#144; exact 7.2.1 lock, builds, provider/security/native and documented contracts | Shared account/auth/restore and approved integration/release |
+| #73 message identity | #129/#130/#132; archived author, PN/LID retry, canonical key and deletion regression | Connected retry/recovered edit, revoke, reaction, receipt and replay |
+| #77 status | #117/#132; installed status receive/scoped decrypt, archive classification and bounded mention fixtures | Real personal/group/channel status delivery and client rendering, experimental opt-in only |
+| #81 linked media | #128/#131/#133/#134/#138; canonical parent ACK/queue, binary envelope bounds, restart, duplicate and uncertainty fences; n8n request fixtures | Actual album/HD/image-poll rendering, parent acceptance and partial failures on consenting peers |
+| #86 release watch | #135 reconciled into #144; eight fixture tests and actual public read-only dry-run | Real GitHub Actions dispatch of reviewed workflow, verify scheduled writer permission without creating unintended review issues. No dispatch action exposed by current connector |
+| #87 benchmarks | #139 reconciled into #144; paired socket/crypto, Redis auth, actual final-stage application payload (see benchmark ledger) | Exact full Docker image size via disposable Docker host; registry digest only on approved publication; connected resource/throughput measurements |
+| #88 staging/rollback | #142/#144; both providers, isolated migration/backup restore, legacy auth round-trip, actual HTTP/browser staging | Approved disposable account and peers, live read/reconnect/restore, exact image provenance and release review |
+| #120 retries | #137; installed per-ID retry budget 1/4, partial companion failure, own PN/LID device, one ciphertext per target, repeated sessions and new/changed LID refresh | Real recipient delivery and reconnect/partial fan-out in shared matrix, compare live behavior |
+| #123 groups | #127/#136/#141/#143/#144; native PN/LID, community group-node parsing, empty/error, account cache fence, join-request display name and LID moderation tests | Connected community/approval UX and data mapping. Bot public-profile not in current direct allowlist; no permission expansion |
+| #124 poll/presence/offline | #137; native V6, hidden-voter projection, presence and offline preview/count tests, media and n8n regressions | Real mobile notifications and poll rendering with opted-in fixture |
+| #125 channels | #136; installed no-picture creation, thumbnail and accepted/unknown outcome protection | Actual owned disposable channel creation and thumbnail/client result |
+| #140 PN/LID resolution | #141/#143/#144; account-owned metadata, local-first mapping, unresolved refusal, native modify and LID-only moderation; docs/consumer parity | Real PN/LID-addressed groups and approval operations, no production group use |
+
+The detailed [disposable-account runbook](baileys-disposable-account-acceptance.md) defines phases, stop conditions, and evidence boundaries. [Benchmark ledger](baileys-benchmark.md) records both improvements and regressions. [Staging and rollback](baileys-staging-rollback.md) distinguishes synthetic restore from live rollback. The fixture credentials are disposable and must never be reused. No issue is marked closed by this ledger.
+
+## Required external inputs
+
+A designated disposable WhatsApp account, a consenting peer/device and disposable group/channel ownership are required to run the connected matrix. Neither production credentials nor account activation are inferred from access to the repository or Coolify. A Docker host with a supported local image-inspection command is required for exact local OCI image sizing. Current connector has no Actions dispatch operation; the old default-branch watcher is not a substitute for the reviewed dry-run workflow. A release approval is separate from tests.
