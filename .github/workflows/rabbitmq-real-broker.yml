@@ -50,12 +50,16 @@ jobs:
           broker="$network-broker"
           runner="$network-runner"
           cleanup() {
-            docker rm -f "$runner" "$broker" >/dev/null 2>&1 || true
+            docker rm -fv "$runner" "$broker" >/dev/null 2>&1 || true
             docker network rm "$network" >/dev/null 2>&1 || true
           }
           trap cleanup EXIT
           docker network create --internal "$network"
-          docker run -d --name "$broker" --hostname rabbitmq-fixture --network "$network" --network-alias rabbitmq-fixture -e RABBITMQ_DEFAULT_USER=fixture -e RABBITMQ_DEFAULT_PASS=fixture rabbitmq:3-management
+          broker_uid="$(docker run --rm --network none --entrypoint /bin/sh rabbitmq:3-management -c 'id -u rabbitmq')"
+          broker_gid="$(docker run --rm --network none --entrypoint /bin/sh rabbitmq:3-management -c 'id -g rabbitmq')"
+          [[ "$broker_uid" =~ ^[0-9]+$ && "$broker_gid" =~ ^[0-9]+$ ]]
+          # Use a fresh, writable data directory owned by the image-defined user.
+          docker run -d --name "$broker" --hostname rabbitmq-fixture --network "$network" --network-alias rabbitmq-fixture --user "$broker_uid:$broker_gid" --tmpfs "/var/lib/rabbitmq:rw,mode=0700,uid=$broker_uid,gid=$broker_gid" -e HOME=/var/lib/rabbitmq -e RABBITMQ_DEFAULT_USER=fixture -e RABBITMQ_DEFAULT_PASS=fixture rabbitmq:3-management
           ready=false
           for i in $(seq 1 30); do
             if [[ "$(docker inspect "$broker" --format '{{.State.Running}}')" != true ]]; then
