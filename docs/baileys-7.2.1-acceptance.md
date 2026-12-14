@@ -203,3 +203,12 @@ The installed 7.2.1 source probe gyqm8wzuj4uxjwbhm56prmkq showed that the native
 ## Current open-issue acceptance ledger
 
 See [the fifteen remaining issues, evidence and exact blockers](baileys-7.2.1-release-blockers.md). The ledger is the current readiness index, not a release approval. Official standalone HTML regenerated at blob `c119d643d33bef854d020f30b736f61d09226665`; [strict provider evidence](../test/evidence/baileys-7.2.1-standalone-webhook-postgres.json) and [actual HTTP/browser evidence](../test/evidence/baileys-7.2.1-combined-webhook-manager-staging.json) preserve exact revisions. Paired final application payload measurement is in [the benchmark ledger](baileys-benchmark.md).
+
+
+### Existing-store and full template assignment checkpoint
+
+The combined candidate now has successful existing-database migration evidence for both providers at exact source `524a6b95c94488b99a926abbc634e9fb2bc9d71a`: [PostgreSQL 69→73 and independent restore](../test/evidence/baileys-7.2.1-combined-postgresql-baseline-upgrade.json) and [MySQL 29→35, canonical and simulated historical checksums](../test/evidence/baileys-7.2.1-combined-mysql-baseline-upgrade.json). Both preserve legacy status rows, prior migration checksums and repeat-deploy behavior. The fixtures create and clean only their own temporary databases.
+
+Actual packaged Manager source `c91d8ace5e471590dafdf4b60c420f9b91ef2a96`, API source `c1ea4c44dc668fb2cf3298932dd46248a854b145`, passed [15 HTTP and 14 browser checks](../test/evidence/baileys-7.2.1-combined-template-assignment-staging.json), including exact named contact/group/default assignments, reload, second-instance isolation and unassign. No live WhatsApp or external browser traffic. The initial not_running log response did not establish failure; later terminal evidence showed success. No application source, migration SQL, lockfile, production Dockerfile or Manager source pin changes have been made since the verified standalone webhook provider gate. Subsequent commits alter tests, CI and documentation.
+
+The [release-blocker ledger](baileys-7.2.1-release-blockers.md) is authoritative for what remains. GitHub Actions triggers were expanded to cover the combined branch, existing-database upgrades and paired local Docker image measurements; no observed Actions run has established the latter. No merge or release authorization.
