@@ -87,6 +87,7 @@ import { applyMistakesToMessage } from '@api/services/mistakes-generator.service
 import {
   OutboundMessageQueueService,
   OutboundQueueCapacityError,
+  OutboundQueueDuplicateError,
   OutboundQueueWaitTooLongError,
   QUEUEABLE_OUTBOUND_SAFETY_CODES,
 } from '@api/services/outbound-message-queue.service';
@@ -157,6 +158,7 @@ import {
   linkedMediaParentPart,
   linkedMediaPart,
 } from '@utils/linked-media-ledger';
+import { buildLinkedQueuePayload, readLinkedQueuePayload } from '@utils/linked-publication-queue';
 import { makeProxyAgent, makeProxyAgentUndici } from '@utils/makeProxyAgent';
 import { normalizeVideoGifOptions } from '@utils/media-gif-options';
 import { nativeButtons, nativeList } from '@utils/native-interactive';
@@ -3349,14 +3351,19 @@ export class BaileysStartupService extends ChannelStartupService {
     sender: string,
     message: AnyMessageContent,
     options?: any,
-    legacyRequest?: { settingsTemplateId?: string; delay?: number },
+    legacyRequest?: { settingsTemplateId?: string; delay?: number; queueLinked?: boolean; expectedOwner?: string },
   ) {
     if (typeof sender !== 'string' || sender.length === 0) throw new BadRequestException('A recipient JID is required');
     const recipient = sender.toLowerCase();
     const socket = this.client;
+    const owner = socket?.user?.id ? jidNormalizedUser(socket.user.id) : '';
     const assertCurrentSocket = () => {
       if (!socket || socket !== this.client || this.endSession || this.nativeStopping)
         throw new BadRequestException('Socket changed or stopping before native publication');
+      if (legacyRequest?.expectedOwner && (
+        !socket.user?.id || jidNormalizedUser(socket.user.id) !== legacyRequest.expectedOwner
+      ))
+        throw new BadRequestException('Queued linked publication belongs to a different account');
     };
     assertCurrentSocket();
     validateStatusOptions(
@@ -3441,14 +3448,51 @@ export class BaileysStartupService extends ChannelStartupService {
       recipient,
       legacyRequest?.settingsTemplateId,
     );
+    const effectiveSafety = templateSettings?.automationSafety ?? this.localSettings.automationSafety;
     assertCurrentSocket();
-    const safety = await this.outboundSafety.begin(
-      this.instanceId,
-      recipient,
-      message,
-      templateSettings?.automationSafety ?? this.localSettings.automationSafety,
-    );
+    const safety = await this.outboundSafety.begin(this.instanceId, recipient, message, effectiveSafety);
     if (safety.allowed === false) {
+      if (linked && legacyRequest?.queueLinked && QUEUEABLE_OUTBOUND_SAFETY_CODES.has(safety.code)) {
+        assertCurrentSocket();
+        if (!owner || !socket.user?.id || jidNormalizedUser(socket.user.id) !== owner)
+          throw new BadRequestException('Connected account changed before queue admission');
+        let payload;
+        try {
+          payload = buildLinkedQueuePayload(
+            recipient,
+            owner,
+            { messageId: options?.messageId, settingsTemplateId: legacyRequest.settingsTemplateId, delay: legacyRequest.delay },
+            message,
+            (value) => this.serializeBaileysApiValue(value),
+          );
+        } catch (error) {
+          throw new TooManyRequestsException({
+            code: 'linked_queue_unsupported',
+            retryAfterSeconds: safety.retryAfterSeconds,
+            message: error.message,
+          });
+        }
+        try {
+          const queued = await this.outboundMessageQueue.enqueueLinked(
+            this.instanceId, payload, safety.code, safety.retryAfterSeconds, effectiveSafety,
+          );
+          this.startOutboundQueueWorker();
+          return queued;
+        } catch (queueError) {
+          if (queueError instanceof OutboundQueueDuplicateError)
+            throw new BadRequestException({
+              code: 'linked_publication_already_queued', queueId: queueError.queueId, message: queueError.message,
+            });
+          if (queueError instanceof OutboundQueueCapacityError || queueError instanceof OutboundQueueWaitTooLongError)
+            throw new TooManyRequestsException({
+              code: queueError.code,
+              retryAfterSeconds: queueError.retryAfterSeconds,
+              message: queueError.message,
+              ...queueError.details,
+            });
+          throw queueError;
+        }
+      }
       throw new TooManyRequestsException({
         code: safety.code,
         retryAfterSeconds: safety.retryAfterSeconds,
@@ -3738,8 +3782,23 @@ export class BaileysStartupService extends ChannelStartupService {
       if (!queued) return;
       this.logger.info(`Processing outbound queue item ${queued.id} (attempt ${queued.attempts})`);
       try {
-        const payload = queued.payload as unknown as { data?: SendTextDto; isIntegration?: boolean } & SendTextDto;
-        await this.textMessage(payload.data ?? payload, payload.isIntegration ?? false, true);
+        const payload = queued.payload as unknown as { kind?: string; data?: SendTextDto; isIntegration?: boolean } & SendTextDto;
+        if (payload?.kind === 'linked-publication') {
+          const owner = this.client?.user?.id ? jidNormalizedUser(this.client.user.id) : '';
+          const linked = readLinkedQueuePayload(payload, {
+            recipient: queued.recipient, owner, settingsTemplateId: queued.settingsTemplateId,
+          });
+          const content = this.deserializeBaileysApiValue(linked.content) as AnyMessageContent;
+          if (!isLinkedMedia(content)) throw new Error('Queued linked publication is missing its association');
+          await this.sendRawBaileysMessageWithSafety(
+            linked.recipient,
+            content,
+            { messageId: linked.messageId },
+            { settingsTemplateId: linked.settingsTemplateId, delay: linked.delay, expectedOwner: linked.owner },
+          );
+        } else {
+          await this.textMessage(payload.data ?? payload, payload.isIntegration ?? false, true);
+        }
         const completed = await this.outboundMessageQueue.complete(queued.id);
         if (completed) this.logger.info(`Delivered outbound queue item ${queued.id}`);
         else this.logger.warn(`Outbound queue item ${queued.id} lost its claim before completion; no automatic replay`);
@@ -3766,8 +3825,8 @@ export class BaileysStartupService extends ChannelStartupService {
         } else {
           await this.outboundMessageQueue.fail(
             queued.id,
-            error?.message ?? error?.toString() ?? 'Queue send failed',
-            Array.isArray(error?.message) && error.message[0]?.code === DELIVERY_UNKNOWN
+            typeof error?.message === 'string' ? error.message : JSON.stringify(error?.message ?? String(error)),
+            error instanceof DeliveryUnknownError || (Array.isArray(error?.message) && error.message[0]?.code === DELIVERY_UNKNOWN)
               ? DELIVERY_UNKNOWN
               : (safetyError?.code ?? 'delivery_failed'),
           );
@@ -4177,7 +4236,7 @@ export class BaileysStartupService extends ChannelStartupService {
       data.number,
       content,
       { ...(data.messageId !== undefined ? { messageId: data.messageId } : {}) },
-      { settingsTemplateId: data.settingsTemplateId, delay: data.delay },
+      { settingsTemplateId: data.settingsTemplateId, delay: data.delay, queueLinked: true },
     );
   }
 
