@@ -3833,8 +3833,8 @@ export class BaileysStartupService extends ChannelStartupService {
         } else {
           await this.textMessage(payload.data ?? payload, payload.isIntegration ?? false, true);
         }
-        const completed = await this.outboundMessageQueue.complete(queued.id);
-        if (completed) this.logger.info(`Delivered outbound queue item ${queued.id}`);
+        const completed = await this.outboundMessageQueue.complete(queued.id, queued);
+        if (completed) this.logger.info(`Accepted outbound queue item ${queued.id}`);
         else this.logger.warn(`Outbound queue item ${queued.id} lost its claim before completion; no automatic replay`);
       } catch (error) {
         const safetyError = this.parseOutboundSafetyError(error);
@@ -3844,6 +3844,7 @@ export class BaileysStartupService extends ChannelStartupService {
             safetyError.code,
             safetyError.retryAfterSeconds,
             JSON.stringify(error),
+            queued,
           );
           if (retry.rescheduled) {
             this.logger.info(
@@ -3864,6 +3865,7 @@ export class BaileysStartupService extends ChannelStartupService {
               (Array.isArray(error?.message) && error.message[0]?.code === DELIVERY_UNKNOWN)
               ? DELIVERY_UNKNOWN
               : (safetyError?.code ?? 'delivery_failed'),
+            queued,
           );
           this.logger.error([`Outbound queue item ${queued.id} failed`, error?.message ?? error]);
         }
