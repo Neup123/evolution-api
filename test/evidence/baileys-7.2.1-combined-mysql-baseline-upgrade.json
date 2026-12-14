@@ -1,0 +1,53 @@
+{
+  "deployment": "udvr5htq0e05730w8hejdimw",
+  "source": "524a6b95c94488b99a926abbc634e9fb2bc9d71a",
+  "terminal": "BASELINE_UPGRADE_EXIT=0",
+  "result": {
+    "baseline": "ddc6e9c65d429bf53adffff6866916cabc06925d",
+    "candidate": "<REDACTED>",
+    "limitations": [
+      "synthetic database only",
+      "two known legacy SQL files executed in corrected form, historical checksums simulated in second scenario",
+      "no production data or live account"
+    ]
+  },
+  "cases": [
+    {
+      "mode": "canonical",
+      "baselineMigrations": 29,
+      "pendingApplied": [
+        "20261211010000_direct_receipt_played_at",
+        "20261211020000_archive_provider_parity",
+        "20261211030000_group_history_import_ledger",
+        "20261212010000_outbound_audit_millisecond_precision",
+        "20261214010000_linked_media_dispatch",
+        "20261214020000_message_status_kind"
+      ],
+      "historyPreserved": true,
+      "sentinelPreserved": true,
+      "statusBackfillRows": 5,
+      "providerFixturePassed": true,
+      "repeatDeployUnchanged": true
+    },
+    {
+      "mode": "simulated-legacy-checksums",
+      "baselineMigrations": 29,
+      "pendingApplied": [
+        "20261211010000_direct_receipt_played_at",
+        "20261211020000_archive_provider_parity",
+        "20261211030000_group_history_import_ledger",
+        "20261212010000_outbound_audit_millisecond_precision",
+        "20261214010000_linked_media_dispatch",
+        "20261214020000_message_status_kind"
+      ],
+      "historyPreserved": true,
+      "sentinelPreserved": true,
+      "statusBackfillRows": 5,
+      "providerFixturePassed": true,
+      "repeatDeployUnchanged": true
+    }
+  ],
+  "sourceVerification": "Exact deployment commit and build-time checkout equality enforced by Dockerfile and runner; Coolify redacts source marker.",
+  "log": "BASELINE_UPGRADE_SOURCE=<REDACTED>\n2026-12-14T05:44:11.801484Z 0 [System] [MY-015017] [Server] MySQL Server Initialization - start.\n2026-12-14T05:44:11.802856Z 0 [System] [MY-013169] [Server] /usr/sbin/mysqld (mysqld 8.4.13) initializing of server in progress as process 11\n2026-12-14T05:44:11.802858Z 0 [System] [MY-015150] [Server] Server version with update: '8.4.13.1'\n2026-12-14T05:44:11.816808Z 1 [System] [MY-013576] [InnoDB] InnoDB initialization has started.\n2026-12-14T05:44:11.991631Z 1 [System] [MY-013577] [InnoDB] InnoDB initialization has ended.\n2026-12-14T05:44:12.751806Z 6 [Warning] [MY-010453] [Server] root@localhost is created with an empty password ! Please consider switching off the --initialize-insecure option.\n2026-12-14T05:44:14.684549Z 0 [System] [MY-015018] [Server] MySQL Server Initialization - end.\n2026-12-14T05:44:14.749456Z 0 [System] [MY-015015] [Server] MySQL Server - start.\n2026-12-14T05:44:14.966557Z 0 [System] [MY-010116] [Server] /usr/sbin/mysqld (mysqld 8.4.13) starting as process 59\n2026-12-14T05:44:14.966561Z 0 [System] [MY-015150] [Server] Server version with update: '8.4.13.1'\n2026-12-14T05:44:14.972943Z 1 [System] [MY-013576] [InnoDB] InnoDB initialization has started.\n2026-12-14T05:44:15.136139Z 1 [System] [MY-013577] [InnoDB] InnoDB initialization has ended.\n2026-12-14T05:44:15.293894Z 0 [Warning] [MY-010068] [Server] CA certificate ca.pem is self signed.\n2026-12-14T05:44:15.293938Z 0 [System] [MY-013602] [Server] Channel mysql_main configured to support TLS. Encrypted connections are now supported for this channel.\n2026-12-14T05:44:15.295799Z 0 [Warning] [MY-011810] [Server] Insecure configuration for --pid-file: Location '/tmp' in the path is accessible to all OS users. Consider choosing a different directory.\n2026-12-14T05:44:15.312805Z 0 [System] [MY-010931] [Server] /usr/sbin/mysqld: ready for connections. Version: '8.4.13'  socket: '/tmp/evolution-mysql-upgrade.Su3sPo/mysql.sock'  port: 3306  MySQL Community Server - GPL.\nUPGRADE_SCENARIO_OK {\"mode\":\"canonical\",\"baselineMigrations\":29,\"pendingApplied\":[\"20261211010000_direct_receipt_played_at\",\"20261211020000_archive_provider_parity\",\"20261211030000_group_history_import_ledger\",\"20261212010000_outbound_audit_millisecond_precision\",\"20261214010000_linked_media_dispatch\",\"20261214020000_message_status_kind\"],\"historyPreserved\":true,\"sentinelPreserved\":true,\"statusBackfillRows\":5,\"providerFixturePassed\":true,\"repeatDeployUnchanged\":true}\n2026-12-14T05:44:30.441292Z 48 [Warning] [MY-013360] [Server] Plugin sha256_password reported: ''sha256_password' is deprecated and will be removed in a future release. Please use caching_sha2_password instead'\n2026-12-14T05:44:30.471103Z 50 [Warning] [MY-013360] [Server] Plugin sha256_password reported: ''sha256_password' is deprecated and will be removed in a future release. Please use caching_sha2_password instead'\n2026-12-14T05:44:37.451934Z 58 [Warning] [MY-013360] [Server] Plugin sha256_password reported: ''sha256_password' is deprecated and will be removed in a future release. Please use caching_sha2_password instead'\n2026-12-14T05:44:38.023066Z 60 [Warning] [MY-013360] [Server] Plugin sha256_password reported: ''sha256_password' is deprecated and will be removed in a future release. Please use caching_sha2_password instead'\n2026-12-14T05:44:38.055875Z 62 [Warning] [MY-013360] [Server] Plugin sha256_password reported: ''sha256_password' is deprecated and will be removed in a future release. Please use caching_sha2_password instead'\n2026-12-14T05:44:40.073372Z 67 [Warning] [MY-013360] [Server] Plugin sha256_password reported: ''sha256_password' is deprecated and will be removed in a future release. Please use caching_sha2_password instead'\n2026-12-14T05:44:40.212493Z 69 [Warning] [MY-013360] [Server] Plugin sha256_password reported: ''sha256_password' is deprecated and will be removed in a future release. Please use caching_sha2_password instead'\n2026-12-14T05:44:40.295905Z 71 [Warning] [MY-013360] [Server] Plugin sha256_password reported: ''sha256_password' is deprecated and will be removed in a future release. Please use caching_sha2_password instead'\n2026-12-14T05:44:42.292569Z 73 [Warning] [MY-013360] [Server] Plugin sha256_password reported: ''sha256_password' is deprecated and will be removed in a future release. Please use caching_sha2_password instead'\n2026-12-14T05:44:42.877757Z 75 [Warning] [MY-013360] [Server] Plugin sha256_password reported: ''sha256_password' is deprecated and will be removed in a future release. Please use caching_sha2_password instead'\n2026-12-14T05:44:42.911102Z 77 [Warning] [MY-013360] [Server] Plugin sha256_password reported: ''sha256_password' is deprecated and will be removed in a future release. Please use caching_sha2_password instead'\nUPGRADE_SCENARIO_OK {\"mode\":\"simulated-legacy-checksums\",\"baselineMigrations\":29,\"pendingApplied\":[\"20261211010000_direct_receipt_played_at\",\"20261211020000_archive_provider_parity\",\"20261211030000_group_history_import_ledger\",\"20261212010000_outbound_audit_millisecond_precision\",\"20261214010000_linked_media_dispatch\",\"20261214020000_message_status_kind\"],\"historyPreserved\":true,\"sentinelPreserved\":true,\"statusBackfillRows\":5,\"providerFixturePassed\":true,\"repeatDeployUnchanged\":true}\nMYSQL_BASELINE_UPGRADE_OK {\"baseline\":\"ddc6e9c65d429bf53adffff6866916cabc06925d\",\"candidate\":\"<REDACTED>\",\"limitations\":[\"synthetic database only\",\"two known legacy SQL files executed in corrected form, historical checksums simulated in second scenario\",\"no production data or live account\"]}\n2026-12-14T05:44:43.766751Z 83 [System] [MY-013172] [Server] Received SHUTDOWN from user root. Shutting down mysqld (Version: 8.4.13).\n2026-12-14T05:44:44.945505Z 0 [System] [MY-010910] [Server] /usr/sbin/mysqld: Shutdown complete (mysqld 8.4.13)  MySQL Community Server - GPL.\n2026-12-14T05:44:44.945538Z 0 [System] [MY-015016] [Server] MySQL Server - end.\nBASELINE_UPGRADE_EXIT=0",
+  "scope": "Two synthetic 29-to-35 migration upgrades, canonical and simulated historical checksums, historical messages, exact history preservation; no live auth."
+}
