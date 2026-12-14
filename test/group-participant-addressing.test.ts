@@ -52,7 +52,7 @@ function fixture() {
 
 test('legacy group mutation and join request use shared cached resolution and native return shape', async () => {
   const f = fixture();
-  for (const action of ['add', 'remove', 'promote', 'demote']) {
+  for (const action of ['add', 'remove', 'promote', 'demote', 'modify']) {
     assert.deepEqual(await f.service.updateGParticipant({ groupJid, participants: [pn], action }), { updateParticipants: f.nativeResult });
     assert.deepEqual(f.calls.at(-2), ['mutation', groupJid, [lid], action]);
   }
@@ -76,4 +76,12 @@ test('metadata cached by a previous account is not trusted for participant mutat
   await f.service.updateGParticipant({ groupJid, participants: [pn], action: 'remove' });
   assert.deepEqual(f.calls[0], ['metadata']);
   assert.deepEqual(f.calls[1], ['mutation', groupJid, [lid], 'remove']);
+});
+
+
+test('join approval preserves an authoritative LID even in a PN-addressed group', async () => {
+  const f = fixture();
+  f.cache.get = async () => ({ data: { ...metadata, addressingMode: 'pn', participants: [] }, timestamp: Date.now(), owner: '123@s.whatsapp.net' });
+  assert.equal(await f.service.mutateGroupParticipants(f.socket, 'groupRequestParticipantsUpdate', groupJid, ['333@lid'], 'approve'), f.nativeResult);
+  assert.deepEqual(f.calls[0], ['request', groupJid, ['333@lid'], 'approve']);
 });
