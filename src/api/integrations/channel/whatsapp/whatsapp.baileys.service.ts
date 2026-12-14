@@ -3353,6 +3353,12 @@ export class BaileysStartupService extends ChannelStartupService {
   ) {
     if (typeof sender !== 'string' || sender.length === 0) throw new BadRequestException('A recipient JID is required');
     const recipient = sender.toLowerCase();
+    const socket = this.client;
+    const assertCurrentSocket = () => {
+      if (!socket || socket !== this.client || this.endSession || this.nativeStopping)
+        throw new BadRequestException('Socket changed or stopping before native publication');
+    };
+    assertCurrentSocket();
     validateStatusOptions(
       recipient,
       message,
@@ -3411,9 +3417,10 @@ export class BaileysStartupService extends ChannelStartupService {
       if (process.env.EVOLUTION_NATIVE_NEWSLETTER !== 'true' || BAILEYS_VERSION !== TARGET_NATIVE_BAILEYS_VERSION)
         throw new BadRequestException('Experimental native channel sending disabled');
       validateNewsletterPublication(message, options);
-      const metadata: any = await this.client.newsletterMetadata('jid', recipient);
+      const metadata: any = await socket.newsletterMetadata('jid', recipient);
+      assertCurrentSocket();
       const role = metadata?.viewer_metadata?.role;
-      const self = [this.client.user?.id, (this.client.user as any)?.lid].filter(Boolean).map(jidNormalizedUser);
+      const self = [socket.user?.id, (socket.user as any)?.lid].filter(Boolean).map(jidNormalizedUser);
       if (
         metadata?.id !== recipient ||
         (!['OWNER', 'ADMIN'].includes(role) && !(metadata.owner && self.includes(jidNormalizedUser(metadata.owner))))
@@ -3434,6 +3441,7 @@ export class BaileysStartupService extends ChannelStartupService {
       recipient,
       legacyRequest?.settingsTemplateId,
     );
+    assertCurrentSocket();
     const safety = await this.outboundSafety.begin(
       this.instanceId,
       recipient,
@@ -3453,13 +3461,18 @@ export class BaileysStartupService extends ChannelStartupService {
     let pendingParent: ReturnType<PendingLinkedParentAcks['begin']> | undefined;
     const ledger = part ? linkedMediaLedger(this.prismaRepository) : undefined;
     try {
+      assertCurrentSocket();
       const pacingDelay = Math.max(safety.delayMs, legacyRequest?.delay ?? 0);
       if (newsletter || groupStatus || recipient === 'status@broadcast') {
         if (pacingDelay > 0) await delay(pacingDelay);
       } else await this.applyOutboundPresence(recipient, pacingDelay, safety.presence);
+      assertCurrentSocket();
       if (part && ledger) claim = await claimLinkedMediaPart(ledger, part);
+      // A claim is durable; if ownership changed while inserting it, do not
+      // dispatch on the replacement socket or reclaim the slot automatically.
+      assertCurrentSocket();
       if (linked && !(message as any).association && options?.messageId) {
-        pendingParent = this.pendingLinkedParentAcks.begin(this.client, recipient, options.messageId);
+        pendingParent = this.pendingLinkedParentAcks.begin(socket, recipient, options.messageId);
       }
       const result = await this.sendBaileysMessage(
         recipient,
