@@ -211,9 +211,9 @@ export async function resolveGroupParticipantAddresses(
       : null;
   const mode = metadata.addressingMode;
   const targetSuffix = mode === 'lid' ? '@lid' : mode === 'pn' ? '@s.whatsapp.net' : null;
-  const pairs = (metadata.participants ?? []).filter(
-    (row): row is Record<string, unknown> => !!row && typeof row === 'object' && !Array.isArray(row),
-  ).map((row) => normalizeParticipantIdentity(row));
+  const pairs = (metadata.participants ?? [])
+    .filter((row): row is Record<string, unknown> => !!row && typeof row === 'object' && !Array.isArray(row))
+    .map((row) => normalizeParticipantIdentity(row));
   const resolved = new Map<string, string>();
   for (const raw of participants) {
     const jid = canonical(raw);
