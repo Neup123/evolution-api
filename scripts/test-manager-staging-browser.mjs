@@ -76,6 +76,77 @@ export async function testManagerBrowser({ base, apiKey, requestTemplates, looku
       await cache.getByText('group Metadata · 120 s', { exact: true }).waitFor();
       check('actual-readable-values-after-reload');
       await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+
+      // Exercise the real instance settings assignment screen, not a component
+      // fixture. Both instances are closed and contain only synthetic contacts.
+      const { requestBindings } = lookupFixtures;
+      assert.equal(typeof requestBindings, 'function');
+      const templateId = rows[0].id;
+      const visitInstance = async (id) => {
+        await page.goto(base + '/manager/instance/' + encodeURIComponent(id) + '/settings', { waitUntil: 'domcontentloaded' });
+        await page.getByRole('heading', { name: 'Settings template assignments' }).waitFor();
+      };
+      const templateSelect = page.getByRole('combobox', { name: 'Settings template', exact: true });
+      const scopeSelect = page.getByRole('combobox', { name: 'Assignment scope', exact: true });
+      const assignButton = page.getByRole('button', { name: 'Assign template', exact: true });
+      const row = target => page.locator('span[title="' + target + '"]').locator('xpath=../..');
+      const bindingShape = list => list.map(item => ({ scope: item.scope, target: item.target, templateId: item.templateId }))
+        .sort((left, right) => left.scope.localeCompare(right.scope));
+
+      await visitInstance(a);
+      await templateSelect.selectOption(templateId);
+      await scopeSelect.selectOption('contact');
+      await page.getByRole('searchbox', { name: 'Search saved contacts' }).fill('Fixture Alice');
+      await page.getByRole('combobox', { name: 'Choose contact' }).selectOption(contact);
+      await assignButton.click();
+      await row(contact).getByRole('button', { name: 'Unassign', exact: true }).waitFor();
+      assert.equal(await row(contact).locator('span[title="' + contact + '"]').textContent(), 'Fixture Alice · +' + contact.split('@')[0]);
+      await scopeSelect.selectOption('group');
+      await page.getByRole('searchbox', { name: 'Search saved groups' }).fill('Fixture Community');
+      await page.getByRole('combobox', { name: 'Choose group' }).selectOption(group);
+      await assignButton.click();
+      await row(group).getByRole('button', { name: 'Unassign', exact: true }).waitFor();
+      assert.equal(await row(group).locator('span[title="' + group + '"]').textContent(), 'Fixture Community');
+      await scopeSelect.selectOption('instance');
+      await assignButton.click();
+      const defaultRow = page.locator('strong').filter({ hasText: 'browser-lookup-template' }).locator('xpath=..')
+        .filter({ hasText: '· instance' }).locator('xpath=..');
+      await defaultRow.getByRole('button', { name: 'Unassign', exact: true }).waitFor();
+      assert.deepEqual(bindingShape(await requestBindings(a)), [
+        { scope: 'contact', target: contact, templateId },
+        { scope: 'group', target: group, templateId },
+        { scope: 'instance', target: '', templateId },
+      ]);
+      check('actual-instance-template-assignments-persist-exact-targets');
+
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await row(contact).getByRole('button', { name: 'Unassign', exact: true }).waitFor();
+      assert.equal(await row(contact).locator('span[title="' + contact + '"]').textContent(), 'Fixture Alice · +' + contact.split('@')[0]);
+      assert.equal(await row(group).locator('span[title="' + group + '"]').textContent(), 'Fixture Community');
+      check('actual-assigned-friendly-labels-survive-reload');
+
+      await visitInstance(b);
+      await templateSelect.selectOption(templateId);
+      await scopeSelect.selectOption('contact');
+      const bChoices = page.getByRole('combobox', { name: 'Choose contact' });
+      await bChoices.locator('option[value="' + other + '"]').waitFor({ state: 'attached' });
+      assert.equal(await bChoices.locator('option[value="' + contact + '"]').count(), 0);
+      assert.equal(await page.getByRole('button', { name: 'Unassign', exact: true }).count(), 0);
+      assert.deepEqual(await requestBindings(b), []);
+      assert.equal((await requestBindings(a)).length, 3);
+      check('actual-assignment-and-recipient-isolation-across-instances');
+
+      await visitInstance(a);
+      for (const binding of [row(contact), row(group), defaultRow]) {
+        await binding.getByRole('button', { name: 'Unassign', exact: true }).click();
+        await binding.waitFor({ state: 'hidden' });
+      }
+      assert.deepEqual(await requestBindings(a), []);
+      assert.deepEqual(await requestBindings(b), []);
+      check('actual-unassign-removes-only-the-target-binding');
+
+      await page.goto(base + '/manager/settings-templates', { waitUntil: 'domcontentloaded' });
+      await card.waitFor();
       page.once('dialog', dialog => dialog.accept());
       await card.getByRole('button', { name: 'Delete', exact: true }).click();
       await card.waitFor({ state: 'hidden' });
