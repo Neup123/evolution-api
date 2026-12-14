@@ -170,3 +170,5 @@ The legacy group participant update and generated native groupParticipantsUpdate
 No upstream package monkey-patch is added; direct third-party Baileys socket users outside these Evolution routes are unaffected. Group add/remove/promote/demote and join request approve/reject are included. Unknown reverse mappings cannot be recovered through a general WhatsApp network lookup. Tests cover exact pairs, native mapping fallback, conflicts, wrong identifiers, all six actions, and socket replacement. Real group acceptance is not yet verified.
 
 Cached metadata used for mutations must carry the normalized current account owner, in addition to the instance/group key and freshness. Unstamped historical or previous-account entries force a native metadata read. The socket and connected owner are rechecked before dispatch.
+
+The existing generated native `modify` action remains accepted. Join-request LIDs are authoritative moderation identifiers: a supplied LID is preserved even in a PN-addressed group; the resolver does not demand a phone number for approving/rejecting an existing request. Tests cover both compatibility cases.
