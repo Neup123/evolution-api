@@ -11,6 +11,10 @@ This is the open-issue acceptance ledger for the combined candidate (PR #144 on 
 - All 18 ordered integration PR edges from #116 through #144 have their direct bases as ancestors (`behind=0`, `ahead>0`): [lower stack](../test/evidence/baileys-7.2.1-pr-stack-ancestry-base.json), [upper stack](../test/evidence/baileys-7.2.1-pr-stack-ancestry-tip.json). Commit ancestry is not merge approval or required CI. No main merge or production rollout.
 - [Strict generator parity](../test/evidence/baileys-7.2.1-strict-contract-drift.json): exact `47c3c8d97d8d6a35c47d7c47defaab21f3ce480a`, 135 typed methods and 49 webhook events. Three intentionally changed generated artifacts were rejected; clean files were restored and compared. Standalone HTML version/join-request schema checks do not claim full semantic equality of every embedded schema.
 
+## Current existing-database upgrade gate
+
+The upgrade fixtures now explicitly expect the linked-media dispatch and status-kind migrations in addition to the older pending migrations. Both providers seed five legacy message rows and assert correct classification of old group wrappers, personal status addressed through the column or key, and ordinary unclassified group text. PostgreSQL also checks restoration of all five rows and absence of the new column in an independent baseline restore. PostgreSQL and MySQL run in isolated containers with Git history of the exact source. The earlier stale Coolify SHA failed before building; corrected image pins and fixture code are committed. These updated upgrade gates are **not yet verified**; earlier successful upgrade evidence does not establish this latest migration set.
+
 ## Open issue map
 
 | Issue | Implemented/isolated evidence | Remaining acceptance |
