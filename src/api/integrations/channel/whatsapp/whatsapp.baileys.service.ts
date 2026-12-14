@@ -200,6 +200,7 @@ import {
   normalizeGroupJoinRequestIdentity,
   normalizeParticipantIdentity,
   projectGroupParticipantEvent,
+  resolveGroupParticipantAddresses,
   responseContainsAuthoritativeLid,
   validateMessageKeyRemoteJid,
   validateOutboundIdentifier,
@@ -6148,10 +6149,59 @@ export class BaileysStartupService extends ChannelStartupService {
     }
   }
 
+  private async mutateGroupParticipants(
+    socket: WASocket,
+    method: 'groupParticipantsUpdate' | 'groupRequestParticipantsUpdate',
+    groupJid: string,
+    participants: string[],
+    action: string,
+  ) {
+    const current = () => {
+      if (!socket || socket !== this.client || this.endSession || this.nativeStopping)
+        throw new Error('Socket changed or stopping during group participant resolution');
+    };
+    current();
+    if (!isJidGroup(groupJid) || !Array.isArray(participants) || !participants.length)
+      throw new Error('Group JID and participant list required');
+    const actions = method === 'groupParticipantsUpdate' ? ['add', 'remove', 'promote', 'demote'] : ['approve', 'reject'];
+    if (!actions.includes(action)) throw new Error('Invalid group participant action');
+    const cacheKey = scopedGroupCacheKey(this.instanceId, groupJid);
+    const cached = await groupMetadataCache?.get(cacheKey).catch(() => undefined);
+    current();
+    const meta =
+      cached?.data?.id === groupJid &&
+      Date.now() - cached.timestamp <= 3600000 &&
+      ['lid', 'pn'].includes(cached.data.addressingMode)
+        ? cached.data
+        : await socket.groupMetadata(groupJid);
+    current();
+    if (meta?.id !== groupJid) throw new Error('Group metadata identity mismatch');
+    const mapped = await resolveGroupParticipantAddresses(participants, meta, async (jid, mode) => {
+      current();
+      const store = socket.signalRepository.lidMapping;
+      const result = mode === 'lid' ? await store.getLIDForPN(jid) : await store.getPNForLID(jid);
+      current();
+      return result;
+    });
+    current();
+    const result =
+      method === 'groupParticipantsUpdate'
+        ? await socket.groupParticipantsUpdate(groupJid, mapped, action as ParticipantAction)
+        : await socket.groupRequestParticipantsUpdate(groupJid, mapped, action as 'approve' | 'reject');
+    try {
+      await groupMetadataCache?.delete(cacheKey);
+    } catch {
+      this.logger.warn('Accepted group participant mutation; local metadata cache invalidation failed');
+    }
+    return result;
+  }
+
   public async updateGParticipant(update: GroupUpdateParticipantDto) {
     try {
       const participants = update.participants.map((p) => createJid(p));
-      const updateParticipants = await this.client.groupParticipantsUpdate(
+      const updateParticipants = await this.mutateGroupParticipants(
+        this.client,
+        'groupParticipantsUpdate',
         update.groupJid,
         participants,
         update.action,
@@ -6958,7 +7008,12 @@ export class BaileysStartupService extends ChannelStartupService {
     try {
       assertCurrentSocket();
       let result: unknown;
-      if (method === 'communityMetadata') {
+      if (method === 'groupParticipantsUpdate' || method === 'groupRequestParticipantsUpdate') {
+        const [jid, participants, action] = normalizedArgs;
+        if (typeof jid !== 'string' || !Array.isArray(participants) || typeof action !== 'string')
+          throw new Error('Group JID, participant list and action required');
+        result = await this.mutateGroupParticipants(socket, method, jid, participants, action);
+      } else if (method === 'communityMetadata') {
         const jid = normalizedArgs[0];
         if (typeof jid !== 'string' || !jid.endsWith('@g.us')) {
           throw new Error('Community JID must end with @g.us');
