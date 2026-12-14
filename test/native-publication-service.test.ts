@@ -5,20 +5,31 @@ import { isJidNewsletter, jidNormalizedUser } from 'baileys';
 import { canonicalGroupStatusTarget, validateStatusOptions } from '../src/utils/baileys-status';
 import { canonicalMediaParent, hasLegacyImagePoll, hasLegacyLinkedMedia, isLinkedMedia, legacyImagePollContent, legacyLinkedMediaContent, normalizeLinkedMedia, validateLinkedMedia } from '../src/utils/linked-media';
 import { canonicalNewsletterKey, newsletterMutationKey, validateNewsletterPublication } from '../src/utils/newsletter-send';
-import { DeliveryUnknownError } from '../src/utils/native-send-gate';
+import { DELIVERY_UNKNOWN, DeliveryUnknownError } from '../src/utils/native-send-gate';
+import { buildLinkedQueuePayload, readLinkedQueuePayload } from '../src/utils/linked-publication-queue';
+import { OutboundQueueCapacityError, OutboundQueueDuplicateError, OutboundQueueWaitTooLongError, QUEUEABLE_OUTBOUND_SAFETY_CODES } from '../src/api/services/outbound-message-queue.service';
 import { claimLinkedMediaPart, linkedMediaParentPart, linkedMediaPart } from '../src/utils/linked-media-ledger';
 import { linkedMediaLedger } from '../src/api/services/linked-media-ledger';
 import { fixtureClass } from './helpers/production-method-fixture';
 import { PendingLinkedParentAcks } from '../src/utils/pending-linked-parent-ack';
 
+class QueueRefusal extends Error {
+  status = 429;
+  constructor(details: any) {
+    super(details.message);
+    Object.defineProperty(this, 'message', { value: [details] });
+  }
+}
+
 function fixture() {
   const env = { EVOLUTION_NATIVE_STATUS: 'true', EVOLUTION_NATIVE_LINKED_MEDIA: 'true', EVOLUTION_NATIVE_NEWSLETTER: 'true' };
-  const Fixture = fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts', 'BaileysStartupService', ['sendRawBaileysMessageWithSafety','sendLegacyLinkedPublication','mediaMessage','pollMessage'], {
-    process: { env }, BAILEYS_VERSION: '7.2.1', TARGET_NATIVE_BAILEYS_VERSION: '7.2.1', BadRequestException: Error, TooManyRequestsException: Error,
+  const Fixture = fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts', 'BaileysStartupService', ['sendRawBaileysMessageWithSafety','sendLegacyLinkedPublication','mediaMessage','pollMessage','processOutboundQueue','parseOutboundSafetyError','serializeBaileysApiValue','deserializeBaileysApiValue'], {
+    process: { env }, BAILEYS_VERSION: '7.2.1', TARGET_NATIVE_BAILEYS_VERSION: '7.2.1', BadRequestException: Error, TooManyRequestsException: QueueRefusal,
     canonicalGroupStatusTarget, validateStatusOptions, canonicalMediaParent, hasLegacyImagePoll, hasLegacyLinkedMedia, isLinkedMedia, legacyImagePollContent, legacyLinkedMediaContent, normalizeLinkedMedia, validateLinkedMedia, canonicalNewsletterKey,
     newsletterMutationKey, validateNewsletterPublication, isJidNewsletter, jidNormalizedUser,
     claimLinkedMediaPart, linkedMediaParentPart, linkedMediaPart, linkedMediaLedger,
-    DeliveryUnknownError, delay: async () => {}, Events: { SEND_MESSAGE: 'SEND_MESSAGE' },
+    DELIVERY_UNKNOWN, DeliveryUnknownError, buildLinkedQueuePayload, readLinkedQueuePayload,
+    OutboundQueueCapacityError, OutboundQueueDuplicateError, OutboundQueueWaitTooLongError, QUEUEABLE_OUTBOUND_SAFETY_CODES, delay: async () => {}, Events: { SEND_MESSAGE: 'SEND_MESSAGE' },
   });
   const calls: string[] = [];
   const claims: any[] = [];
@@ -26,6 +37,10 @@ function fixture() {
   const result = { key: { id: 'accepted', remoteJid: '1@newsletter', fromMe: true } };
   const state = { archive: true, role: 'ADMIN', row: null as any, sendError: null as Error | null, webhookFailure: false, projectionFailure: false };
   const service = Object.assign(new Fixture(), {
+    stateConnection: { state: 'open' },
+    outboundMessageQueue: { assertLinkedNotQueued: async () => {} },
+    startOutboundQueueWorker: () => {},
+    scheduleNextOutboundQueueRun: () => {},
     instanceId: 'fixture', localSettings: {}, settingsTemplates: { resolve: async () => undefined },
     pendingLinkedParentAcks: new PendingLinkedParentAcks(), findSettings: async () => ({}),
     messageHandle: { 'messages.update': async () => { calls.push('ack'); } },
@@ -59,7 +74,7 @@ function fixture() {
     prepareMessage: (value: unknown) => { if (state.projectionFailure) throw Error('fixture projection failure'); return value; },
     persistArchivedMessage: async () => { calls.push('archive'); },
     sendDataWebhook: async () => { calls.push('webhook'); if (state.webhookFailure) throw Error('fixture webhook failure'); },
-    logger: { warn: () => {} },
+    logger: { warn: () => {}, info: () => {}, error: () => {} },
   });
   return { service, env, state, calls, sent, result, claims };
 }
@@ -291,4 +306,72 @@ test('native publication fences a replacement during durable claim without recla
   assert.equal(f.claims[0].state, 'UNCERTAIN');
   await assert.rejects(f.service.sendRawBaileysMessageWithSafety('1@lid', msg, {messageId:'claimed'}), /outcome unknown/);
   assert.equal(f.sent.length, 0);
+});
+
+
+test('legacy linked queue stores only pre-dispatch refusals and replays through the native ledger', async () => {
+  const f = fixture();
+  const key = { id: 'parent', fromMe: true, remoteJid: '1@lid' };
+  f.state.row = { instanceId: 'fixture', key, message: { imageMessage: {} }, serverAcceptedAt: new Date() };
+  const bytes = Buffer.from('immutable fixture');
+  const data = { number: '1@lid', mediatype: 'image', association: { type: 'HD_IMAGE_DUAL_UPLOAD', parent: key }, messageId: 'child-stable' };
+  let queued: any;
+  let completed = 0;
+  let starts = 0;
+  const failures: any[] = [];
+  f.service.startOutboundQueueWorker = () => { starts++; };
+  f.service.outboundMessageQueue = {
+    assertLinkedNotQueued: async () => { if (queued) throw new OutboundQueueDuplicateError('linked-fixture'); },
+    enqueueLinked: async (instance: string, payload: any, reason: string) => {
+      assert.equal(instance, 'fixture');
+      assert.equal(reason, 'minimum_interval');
+      queued = { id: 'linked-fixture', recipient: data.number, payload, settingsTemplateId: null, attempts: 1 };
+      return { queued: true, messageWasSent: false };
+    },
+    claimNext: async () => queued,
+    complete: async () => { completed++; return true; },
+    fail: async (...args: any[]) => { failures.push(args); return true; },
+    rescheduleOrReject: async () => { throw new Error('unexpected retry'); },
+    snapshot: async () => ({ nextSendAt: null }),
+  };
+  f.service.outboundSafety.begin = async () => ({ allowed: false, code: 'minimum_interval', retryAfterSeconds: 1 });
+  assert.deepEqual(await f.service.mediaMessage(data, { buffer: bytes }), { queued: true, messageWasSent: false });
+  assert.equal(starts, 1);
+  assert.equal(f.claims.length, 0);
+  assert.equal(f.sent.length, 0);
+  assert.equal(queued.payload.owner, '123@s.whatsapp.net');
+  assert.deepEqual(queued.payload.content.image, { $base64: bytes.toString('base64') });
+  await assert.rejects(f.service.mediaMessage(data, { buffer: bytes }));
+  f.service.outboundSafety.begin = async () => ({ allowed: true, auditId: 'audit', delayMs: 0 });
+  f.service.client.user.id = '999@s.whatsapp.net';
+  await f.service.processOutboundQueue();
+  assert.equal(f.sent.length, 0);
+  assert.equal(failures.length, 1);
+  f.service.client.user.id = '123@s.whatsapp.net';
+  // Recreate the pending fixture to exercise a matching owner.
+  await f.service.processOutboundQueue();
+  assert.equal(completed, 1);
+  assert.equal(f.sent.length, 1);
+  assert.deepEqual((f.sent[0] as any).msg.image, bytes);
+  assert.equal(f.claims[0].state, 'DISPATCHED');
+});
+
+test('queued linked send with unknown outcome is terminal and never requeued', async () => {
+  const f = fixture();
+  const payload = buildLinkedQueuePayload('1@lid', '123@s.whatsapp.net', { messageId: 'album-stable' }, { album: { expectedImageCount: 2 } }, value => f.service.serializeBaileysApiValue(value));
+  let failure: any[];
+  let retries = 0;
+  f.state.sendError = new DeliveryUnknownError();
+  f.service.outboundMessageQueue = {
+    claimNext: async () => ({ id: 'linked-unknown', recipient: '1@lid', payload, settingsTemplateId: null, attempts: 1 }),
+    complete: async () => { assert.fail('unknown delivery cannot complete'); },
+    fail: async (...args: any[]) => { failure = args; return true; },
+    rescheduleOrReject: async () => { retries++; return { rescheduled: true }; },
+    snapshot: async () => ({ nextSendAt: null }),
+  };
+  await f.service.processOutboundQueue();
+  assert.equal(failure[2], DELIVERY_UNKNOWN);
+  assert.equal(retries, 0);
+  assert.equal(f.claims[0].state, 'UNCERTAIN');
+  assert.equal(f.sent.length, 1);
 });
