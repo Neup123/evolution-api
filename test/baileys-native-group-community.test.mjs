@@ -8,6 +8,12 @@ import { pathToFileURL } from 'node:url';
 // Native 7.2.2 parser/response regression; the IQ transport is mocked.
 // Adapted from upstream communities.test.ts and groupParticipantsUpdate.
 const require = createRequire(import.meta.url);
+// Load production TypeScript before installing native ESM mocks; scoped tsx
+// requires append a namespace query that conflicts with Node's mock loader.
+const unregister = require('tsx/cjs/api').register();
+const { fixtureClass } = require('./helpers/production-method-fixture.ts');
+const { resolveGroupParticipantAddresses } = require('../src/utils/whatsappIdentity.ts');
+unregister();
 assert.equal(require('baileys/package.json').version, '7.2.2');
 const root = dirname(require.resolve('baileys/package.json'));
 const lib = name => pathToFileURL(join(root, 'lib', name)).href;
@@ -131,9 +137,6 @@ test('installed group join-request list and approval preserve LID-only moderatio
 });
 
 test('Evolution removal resolves PN/LID through the installed native socket, with one remove IQ per call', async () => {
-  const { require: tsxRequire } = require('tsx/cjs/api');
-  const { fixtureClass } = tsxRequire('./helpers/production-method-fixture.ts', import.meta.url);
-  const { resolveGroupParticipantAddresses } = tsxRequire('../src/utils/whatsappIdentity.ts', import.meta.url);
   const own = '123@s.whatsapp.net';
   const other = '999@lid';
   const lookup = async () => { throw Error('unexpected mapping lookup'); };
