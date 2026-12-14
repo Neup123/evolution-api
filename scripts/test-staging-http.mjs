@@ -109,9 +109,9 @@ try {
   assert.deepEqual(html, readFileSync('docs/webhooks/index.html'));
   const htmlText = html.toString('utf8');
   const prefix = 'const schema = ';
-  const start = htmlText.lastIndexOf(prefix), end = htmlText.indexOf(';\n    const config', start);
-  assert(start >= 0 && end > start, 'Embedded AsyncAPI schema required');
-  const embedded = JSON.parse(htmlText.slice(start + prefix.length, end));
+  const schemaStart = htmlText.lastIndexOf(prefix), schemaEnd = htmlText.indexOf(';\n    const config', schemaStart);
+  assert(schemaStart >= 0 && schemaEnd > schemaStart, 'Embedded AsyncAPI schema required');
+  const embedded = JSON.parse(htmlText.slice(schemaStart + prefix.length, schemaEnd));
   assert.equal(embedded.info.version, spec.info.version);
   assert.match(embedded.info.version, /baileys-7\.2\.1$/);
   const pushName = embedded.channels['/group-join-request'].publish.message.payload.properties.data.properties.authorPushName;
