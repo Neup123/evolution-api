@@ -214,6 +214,46 @@ try {
     await prisma.$disconnect();
   }
 
+  if (process.argv.includes('--manager-browser')) {
+    // Closed, account-free fixtures: startup loads them without creating a socket.
+    // The local contact and method endpoints can therefore be tested through the
+    // real packaged UI and HTTP/Prisma path without connecting WhatsApp.
+    await stop();
+    const lookupPrisma = new PrismaClient({ datasourceUrl: env.DATABASE_CONNECTION_URI });
+    const names = ['staging-lookup-a', 'staging-lookup-b'];
+    const contact = '15550000001@s.whatsapp.net', group = '120363000000000001@g.us', other = '999@lid';
+    const aToken = randomBytes(24).toString('hex'), bToken = randomBytes(24).toString('hex');
+    try {
+      const [a, b] = await Promise.all(names.map((name, i) => lookupPrisma.instance.create({
+        data: { name, connectionStatus: 'close', integration: 'WHATSAPP-BAILEYS', clientName: env.DATABASE_CONNECTION_CLIENT_NAME, token: i ? bToken : aToken },
+      })));
+      await lookupPrisma.contact.createMany({ data: [
+        { instanceId: a.id, remoteJid: contact, pushName: 'Fixture Alice' },
+        { instanceId: a.id, remoteJid: group, pushName: 'Fixture Community' },
+        { instanceId: b.id, remoteJid: other, pushName: 'Fixture Bob' },
+      ] });
+      await start('127.0.0.1');
+      const instances = await json('/instance/fetchInstances', 200, { headers: authHeader });
+      assert.deepEqual(instances.map(row => row.name).sort(), names);
+      const localA = await call('/chat/findContacts/' + a.name, 200, 'POST', { where: {} }, { apikey: aToken });
+      const localB = await call('/chat/findContacts/' + b.name, 200, 'POST', { where: {} }, { apikey: bToken });
+      assert.deepEqual(localA.map(row => row.remoteJid).sort(), [group, contact].sort());
+      assert.deepEqual(localB.map(row => row.remoteJid), [other]);
+      await request('/chat/findContacts/' + b.name, 401, { method: 'POST', body: { where: {} }, headers: { apikey: aToken } });
+      const methods = await json('/baileys/methods/' + a.name, 200, { headers: authHeader });
+      assert.ok(methods.localReadMethods.includes('groupMetadata'));
+      record('actual-local-contact-and-method-lookup-isolation');
+      const { testManagerBrowser } = await import('./test-manager-staging-browser.mjs');
+      await testManagerBrowser({ base, apiKey, requestTemplates: () => json('/settings-template/list', 200, { headers: authHeader }), lookupFixtures: { a: a.id, b: b.id, contact, group, other } });
+      record('actual-manager-named-targets-and-cache-rule-lookup');
+      assert(!logs.includes('Auto-connecting instance "staging-lookup-'), 'Closed fixtures must never auto-connect');
+    } finally {
+      await stop();
+      await lookupPrisma.instance.deleteMany({ where: { name: { in: names } } });
+      await lookupPrisma.$disconnect();
+    }
+  }
+
   console.log('STAGING_HTTP_GATE_OK ' + JSON.stringify({source, managerRevision, lockSha256:createHash('sha256').update(readFileSync('package-lock.json')).digest('hex'), webhookHtmlSha256:createHash('sha256').update(readFileSync('docs/webhooks/index.html')).digest('hex'), checks:results, limitations:['test-only Alpine overlay adds local PostgreSQL/Redis','no connected WhatsApp account','no registry digest',...(process.argv.includes('--manager-browser') ? [] : ['Manager assets and API tested separately, not full browser-to-API UI flow'])]}));
 } catch (error) {
   console.error(redact(String(error.stack || error)));
