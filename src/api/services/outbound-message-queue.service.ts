@@ -1,6 +1,7 @@
 import { SendTextDto } from '@api/dto/sendMessage.dto';
 import { AutomationSafetySettings } from '@api/dto/settings.dto';
 import { PrismaRepository } from '@api/repository/repository.service';
+import { linkedQueueId, QueuedLinkedPublication } from '@utils/linked-publication-queue';
 import { DELIVERY_UNKNOWN } from '@utils/native-send-gate';
 
 import { normalizeAutomationSafety } from './outbound-safety.service';
@@ -78,6 +79,12 @@ export class OutboundQueueWaitTooLongError extends Error {
   }
 }
 
+export class OutboundQueueDuplicateError extends Error {
+  constructor(public readonly queueId: string) {
+    super('Linked publication already has a queue record; inspect its outcome before retrying.');
+  }
+}
+
 export class OutboundMessageQueueService {
   constructor(
     private readonly repository: PrismaRepository,
@@ -92,6 +99,36 @@ export class OutboundMessageQueueService {
     retryAfterSeconds: number,
     rawPolicy?: AutomationSafetySettings | null,
     isIntegration = false,
+  ) {
+    return this.enqueue(
+      instanceId, recipient, { data: payload, isIntegration }, payload.settingsTemplateId, reason, retryAfterSeconds, rawPolicy,
+    );
+  }
+
+  public async enqueueLinked(
+    instanceId: string,
+    payload: QueuedLinkedPublication,
+    reason: string,
+    retryAfterSeconds: number,
+    rawPolicy?: AutomationSafetySettings | null,
+  ) {
+    const id = linkedQueueId(instanceId, payload.messageId);
+    if (await this.repository.outboundMessageQueue.findUnique({ where: { id }, select: { id: true } }))
+      throw new OutboundQueueDuplicateError(id);
+    return this.enqueue(
+      instanceId, payload.recipient, payload, payload.settingsTemplateId, reason, retryAfterSeconds, rawPolicy, id,
+    );
+  }
+
+  private async enqueue(
+    instanceId: string,
+    recipient: string,
+    payload: unknown,
+    settingsTemplateId: string | undefined,
+    reason: string,
+    retryAfterSeconds: number,
+    rawPolicy?: AutomationSafetySettings | null,
+    id?: string,
   ) {
     const policy = normalizeAutomationSafety(rawPolicy);
     const now = new Date();
@@ -248,15 +285,19 @@ export class OutboundMessageQueueService {
       }
     }
 
-    const item = await this.repository.outboundMessageQueue.create({
-      data: {
-        instanceId,
-        recipient,
-        payload: JSON.parse(JSON.stringify({ data: payload, isIntegration })),
-        settingsTemplateId: payload.settingsTemplateId || null,
-        reason,
-        scheduledAt,
-      },
+    const data = {
+      ...(id ? { id } : {}),
+      instanceId,
+      recipient,
+      payload: JSON.parse(JSON.stringify(payload)),
+      settingsTemplateId: settingsTemplateId || null,
+      reason,
+      scheduledAt,
+    };
+    const item = await this.repository.outboundMessageQueue.create({ data }).catch((error: unknown) => {
+      // The primary key is the final guard against concurrent queue inserts.
+      if (id && (error as { code?: string })?.code === 'P2002') throw new OutboundQueueDuplicateError(id);
+      throw error;
     });
     const position =
       (await this.repository.outboundMessageQueue.count({
