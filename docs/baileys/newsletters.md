@@ -109,6 +109,20 @@ Response `result` structure:
       ],
       "description": "\"ON\" | \"OFF\""
     },
+    "state": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "description": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false,
+      "description": "{ type: string; }"
+    },
     "thread_metadata": {
       "type": "object",
       "properties": {
@@ -123,10 +137,124 @@ Response `result` structure:
         "description": {
           "type": "string",
           "description": "string"
+        },
+        "handle": {
+          "type": "string",
+          "description": "string"
+        },
+        "invite": {
+          "type": "string",
+          "description": "string"
+        },
+        "picture": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Stable identifier in the namespace implied by its surrounding object."
+            },
+            "direct_path": {
+              "type": "string",
+              "description": "string"
+            },
+            "type": {
+              "type": "string",
+              "description": "string"
+            }
+          },
+          "required": [
+            "id",
+            "direct_path",
+            "type"
+          ],
+          "additionalProperties": false,
+          "description": "{ id: string; direct_path: string; type: string; }"
+        },
+        "preview": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Stable identifier in the namespace implied by its surrounding object."
+            },
+            "direct_path": {
+              "type": "string",
+              "description": "string"
+            },
+            "type": {
+              "type": "string",
+              "description": "string"
+            }
+          },
+          "required": [
+            "id",
+            "direct_path",
+            "type"
+          ],
+          "additionalProperties": false,
+          "description": "{ id: string; direct_path: string; type: string; }"
+        },
+        "subscribers_count": {
+          "type": "string",
+          "description": "string"
+        },
+        "verification": {
+          "type": "string",
+          "enum": [
+            "VERIFIED",
+            "UNVERIFIED"
+          ],
+          "description": "\"VERIFIED\" | \"UNVERIFIED\""
+        },
+        "settings": {
+          "type": "object",
+          "properties": {
+            "reaction_codes": {
+              "type": "object",
+              "additionalProperties": true,
+              "description": "{ value: string; }"
+            }
+          },
+          "additionalProperties": false,
+          "description": "{ reaction_codes?: { value: string; }; }"
         }
       },
       "additionalProperties": false,
-      "description": "{ creation_time?: number; name?: string; description?: string; }"
+      "description": "{ creation_time?: number; name?: string; description?: string; handle?: string; invite?: string; picture?: { id: string; direct_path: string; type: string; }; preview?: { id: string; direct_path: string; type: string; }; subscribers_count?: string; verification?: \"VERIFIED\" | \"UNVERIFIED\"; settings?: { reaction_codes?: { value: string; }; }; }"
+    },
+    "viewer_metadata": {
+      "type": "object",
+      "properties": {
+        "mute": {
+          "type": "string",
+          "enum": [
+            "ON",
+            "OFF"
+          ],
+          "description": "\"ON\" | \"OFF\""
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "ADMIN",
+            "GUEST",
+            "OWNER",
+            "SUBSCRIBER"
+          ],
+          "description": "NewsletterViewRole"
+        },
+        "settings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "{ type: string; value: string; }"
+          },
+          "description": "{ type: string; value: string; }[]"
+        }
+      },
+      "additionalProperties": false,
+      "description": "{ mute?: \"ON\" | \"OFF\"; role?: NewsletterViewRole; settings?: { type: string; value: string; }[]; }"
     }
   },
   "required": [
@@ -293,6 +421,20 @@ Response `result` structure:
       ],
       "description": "\"ON\" | \"OFF\""
     },
+    "state": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "description": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false,
+      "description": "{ type: string; }"
+    },
     "thread_metadata": {
       "type": "object",
       "properties": {
@@ -307,10 +449,124 @@ Response `result` structure:
         "description": {
           "type": "string",
           "description": "string"
+        },
+        "handle": {
+          "type": "string",
+          "description": "string"
+        },
+        "invite": {
+          "type": "string",
+          "description": "string"
+        },
+        "picture": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Stable identifier in the namespace implied by its surrounding object."
+            },
+            "direct_path": {
+              "type": "string",
+              "description": "string"
+            },
+            "type": {
+              "type": "string",
+              "description": "string"
+            }
+          },
+          "required": [
+            "id",
+            "direct_path",
+            "type"
+          ],
+          "additionalProperties": false,
+          "description": "{ id: string; direct_path: string; type: string; }"
+        },
+        "preview": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Stable identifier in the namespace implied by its surrounding object."
+            },
+            "direct_path": {
+              "type": "string",
+              "description": "string"
+            },
+            "type": {
+              "type": "string",
+              "description": "string"
+            }
+          },
+          "required": [
+            "id",
+            "direct_path",
+            "type"
+          ],
+          "additionalProperties": false,
+          "description": "{ id: string; direct_path: string; type: string; }"
+        },
+        "subscribers_count": {
+          "type": "string",
+          "description": "string"
+        },
+        "verification": {
+          "type": "string",
+          "enum": [
+            "VERIFIED",
+            "UNVERIFIED"
+          ],
+          "description": "\"VERIFIED\" | \"UNVERIFIED\""
+        },
+        "settings": {
+          "type": "object",
+          "properties": {
+            "reaction_codes": {
+              "type": "object",
+              "additionalProperties": true,
+              "description": "{ value: string; }"
+            }
+          },
+          "additionalProperties": false,
+          "description": "{ reaction_codes?: { value: string; }; }"
         }
       },
       "additionalProperties": false,
-      "description": "{ creation_time?: number; name?: string; description?: string; }"
+      "description": "{ creation_time?: number; name?: string; description?: string; handle?: string; invite?: string; picture?: { id: string; direct_path: string; type: string; }; preview?: { id: string; direct_path: string; type: string; }; subscribers_count?: string; verification?: \"VERIFIED\" | \"UNVERIFIED\"; settings?: { reaction_codes?: { value: string; }; }; }"
+    },
+    "viewer_metadata": {
+      "type": "object",
+      "properties": {
+        "mute": {
+          "type": "string",
+          "enum": [
+            "ON",
+            "OFF"
+          ],
+          "description": "\"ON\" | \"OFF\""
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "ADMIN",
+            "GUEST",
+            "OWNER",
+            "SUBSCRIBER"
+          ],
+          "description": "NewsletterViewRole"
+        },
+        "settings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "{ type: string; value: string; }"
+          },
+          "description": "{ type: string; value: string; }[]"
+        }
+      },
+      "additionalProperties": false,
+      "description": "{ mute?: \"ON\" | \"OFF\"; role?: NewsletterViewRole; settings?: { type: string; value: string; }[]; }"
     }
   },
   "required": [

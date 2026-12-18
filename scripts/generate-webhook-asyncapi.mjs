@@ -192,6 +192,7 @@ const schemas = {
     properties: {
       remoteJid: { $ref: '#/components/schemas/Jid' },
       pushName: { type: ['string', 'null'] },
+      username: { type: ['string', 'null'], description: 'Observed WhatsApp username; null means explicitly removed. Not a canonical JID.' },
       profilePicUrl: { type: ['string', 'null'], format: 'uri' },
       instanceId: { type: 'string' },
     },

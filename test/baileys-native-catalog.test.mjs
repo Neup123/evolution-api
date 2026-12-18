@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url';
 // installed release's MEX implementation, not a local reimplementation.
 // Only the transport and business identities are synthetic.
 const require = createRequire(import.meta.url);
-assert.equal(require('baileys/package.json').version, '7.2.2');
+assert.equal(require('baileys/package.json').version, '7.2.4');
 const root = dirname(require.resolve('baileys/package.json'));
 const lib = name => pathToFileURL(join(root, 'lib', name)).href;
 const me = '147261644390421@lid';

@@ -96,6 +96,17 @@ jobs:
           manifest_digest="$(docker buildx imagetools inspect "$image:sha-$GITHUB_SHA" --format '{{json .Manifest.Digest}}' | tr -d '"')"
           test "$manifest_digest" = "$DIGEST"
           docker buildx imagetools inspect "$reference"
+          docker pull "$reference"
+          test "$(docker image inspect "$reference" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')" = "$GITHUB_SHA"
+          test "$(docker image inspect "$reference" --format '{{ index .Config.Labels "org.opencontainers.image.version" }}')" = "$VERSION"
+          docker run --rm --network none --entrypoint node "$reference" -e '
+            const assert = require("node:assert/strict");
+            const app = require("./package.json");
+            const baileys = require("baileys/package.json");
+            assert.equal(app.version, process.env.APP_VERSION);
+            assert.equal(baileys.version, app.dependencies.baileys);
+            console.log(JSON.stringify({ evolution: app.version, baileys: baileys.version, revision: process.env.SOURCE_REVISION }));
+          '
           {
             echo "## Published Evolution image"
             echo "- Version: $VERSION"

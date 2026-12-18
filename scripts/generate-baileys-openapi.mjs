@@ -61,7 +61,7 @@ const methodDescriptions = {
   newsletterFetchMessages: 'Load messages published by a newsletter.',
   newsletterReactMessage: 'Add or remove an emoji reaction on a newsletter message.',
   sendMessage:
-    'Send a Baileys message payload directly to a chat or group. An @lid returned by this instance in a join-request record is authoritative and can be used without a phone-number mapping.',
+    'Send a Baileys message payload directly to a chat or group. Use replyButtons or interactive instead of raw buttonsMessage. Native scheduledTimestamp is not supported by Evolution. An @lid returned by this instance in a join-request record is authoritative and can be used without a phone-number mapping.',
   readMessages: 'Mark one or more WhatsApp messages as read.',
   sendReceipt: 'Send a delivery, read, played, or other receipt for a message.',
   sendReceipts: 'Send the same receipt for multiple messages.',

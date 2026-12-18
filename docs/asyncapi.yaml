@@ -2,7 +2,7 @@ asyncapi: 2.6.0
 id: https://github.com/Neup123/evolution-api/docs/asyncapi.yaml
 info:
   title: Evolution API Webhook Events
-  version: 3.0.0-baileys-7.2.2
+  version: 3.0.0-baileys-7.2.4
   description: >-
     Consumer-facing contract for webhook HTTP POST requests emitted by this Evolution API fork.
 
@@ -2351,6 +2351,11 @@ components:
           type:
             - string
             - "null"
+        username:
+          type:
+            - string
+            - "null"
+          description: Observed WhatsApp username; null means explicitly removed. Not a canonical JID.
         profilePicUrl:
           type:
             - string
