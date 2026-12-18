@@ -1,0 +1,28 @@
+name: Apply reviewed 7.2.4 candidate patch
+on:
+  push:
+    branches: [upgrade/baileys-724]
+permissions:
+  contents: write
+jobs:
+  apply:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+      - name: Apply exact locally reviewed patch
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "8eb8f12bf29bb2759f08126b913c762c22e59f22"
+          base64 -d .github/baileys-724-candidate.patch.b64 > /tmp/candidate.patch.gz
+          echo "9cfd05460d6ccfc3015e409a28e72ee03fd3f00adc0a3f6d066b86c104952cce  /tmp/candidate.patch.gz" | sha256sum -c -
+          gzip -dc /tmp/candidate.patch.gz > /tmp/candidate.patch
+          git apply --index /tmp/candidate.patch
+          git diff --cached --check
+          git rm .github/baileys-724-candidate.patch.b64
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "feat: adopt guarded Baileys 7.2.4 and Evolution 5.6.2"
+          git push origin HEAD:refs/heads/upgrade/baileys-724
