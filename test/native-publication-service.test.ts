@@ -24,7 +24,7 @@ class QueueRefusal extends Error {
 function fixture() {
   const env = { EVOLUTION_NATIVE_STATUS: 'true', EVOLUTION_NATIVE_LINKED_MEDIA: 'true', EVOLUTION_NATIVE_NEWSLETTER: 'true' };
   const Fixture = fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts', 'BaileysStartupService', ['sendRawBaileysMessageWithSafety','sendLegacyLinkedPublication','mediaMessage','pollMessage','processOutboundQueue','parseOutboundSafetyError','serializeBaileysApiValue','deserializeBaileysApiValue'], {
-    process: { env }, BAILEYS_VERSION: '7.2.2', TARGET_NATIVE_BAILEYS_VERSION: '7.2.2', BadRequestException: Error, TooManyRequestsException: QueueRefusal,
+    process: { env }, BAILEYS_VERSION: '7.2.4', TARGET_NATIVE_BAILEYS_VERSION: '7.2.4', BadRequestException: Error, TooManyRequestsException: QueueRefusal,
     canonicalGroupStatusTarget, validateStatusOptions, canonicalMediaParent, hasLegacyImagePoll, hasLegacyLinkedMedia, isLinkedMedia, legacyImagePollContent, legacyLinkedMediaContent, normalizeLinkedMedia, validateLinkedMedia, canonicalNewsletterKey,
     newsletterMutationKey, validateNewsletterPublication, isJidNewsletter, jidNormalizedUser,
     claimLinkedMediaPart, linkedMediaParentPart, linkedMediaPart, linkedMediaLedger,

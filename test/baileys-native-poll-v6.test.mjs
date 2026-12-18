@@ -9,7 +9,7 @@ import { proto } from 'protococktail';
 // Installed native capability only. The fork must independently verify
 // hidden-participant projection/authorization before exposing voter lists.
 const require = createRequire(import.meta.url);
-assert.equal(require('baileys/package.json').version, '7.2.2');
+assert.equal(require('baileys/package.json').version, '7.2.4');
 const root = dirname(require.resolve('baileys/package.json'));
 const lib = name => pathToFileURL(join(root, 'lib', name)).href;
 const { getAggregateVotesInPollMessage, getContentType, normalizeMessageContent } = await import(lib('Utils/messages.js'));

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
-import { getInteractiveResponse } from 'baileys';
+import { generateWAMessageContent, getBizNodeForMessage, getInteractiveResponse } from 'baileys';
 import assert from 'node:assert/strict';
-import { nativeButtons,nativeList } from '../src/utils/native-interactive.ts';
+import { hasRemovedButtonsMessage,nativeButtons,nativeList } from '../src/utils/native-interactive.ts';
 test('legacy reply maps to native flow',()=>assert.deepEqual(nativeButtons({title:'Choose',buttons:[{type:'reply',id:'a',displayText:'A'}]}).interactive.nativeFlow.buttons,[{type:'quick_reply',id:'a',text:'A'}]));
 test('reject duplicates and incompatible mixtures',()=>{const a={type:'reply',id:'a',displayText:'A'};assert.throws(()=>nativeButtons({title:'X',buttons:[a,a]}));assert.throws(()=>nativeButtons({title:'X',buttons:[a,{type:'copy',displayText:'B',copyCode:'1'}]}));});
 test('list maps legacy rowId',()=>assert.equal(nativeList({title:'Choose',buttonText:'Open',sections:[{title:'Options',rows:[{rowId:'a',title:'A'}]}]}).list.sections[0].rows[0].id,'a'));
@@ -47,4 +47,17 @@ test('installed reply normalizer retains IDs and original raw event',()=>{
     assert.equal(JSON.stringify(raw),original);
   }
   assert.equal(getInteractiveResponse({key,message:{conversation:'ordinary'}} as any),undefined);
+});
+
+
+test('installed 7.2.4 encoder rejects raw buttons and emits WA Web native flow with mixed biz stanza', async () => {
+  const logger = { trace(){}, debug(){}, info(){}, warn(){}, error(){}, child(){ return this; } };
+  const options = { logger } as any;
+  await assert.rejects(generateWAMessageContent({ buttonsMessage: {} } as any, options), (e: any) => e.output?.statusCode === 400);
+  const message = await generateWAMessageContent(nativeButtons({ title: 'Choose', buttons: [{ type: 'reply', id: 'a', displayText: 'A' }] }) as any, options);
+  assert.equal(message.interactiveMessage?.nativeFlowMessage?.messageVersion, 1);
+  assert.ok(message.buttonsMessage == null);
+  assert.deepEqual(getBizNodeForMessage(message), { tag: 'biz', attrs: {}, content: [{ tag: 'interactive', attrs: { type: 'native_flow', v: '1' }, content: [{ tag: 'native_flow', attrs: { name: 'mixed' } }] }] });
+  assert.ok(hasRemovedButtonsMessage({ forward: { message: { buttonsMessage: {} } } }));
+  assert.equal(hasRemovedButtonsMessage({ text: 'fixture', contextInfo: { quotedMessage: { buttonsMessage: {} } } }), false);
 });

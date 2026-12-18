@@ -1,3 +1,10 @@
+# 5.6.2 (2026-12-18)
+
+* Pin Baileys 7.2.4 including cumulative 7.2.3 fixes, retain existing fail-closed native guards and regenerate API contracts.
+* Send ordinary buttons and lists through native WA Web interactive encoding; reject removed raw buttonsMessage sends.
+* Persist observed contact usernames separately from canonical identity (additive provider migrations).
+* Keep native scheduling mutations and username-key operations outside the existing generic API until their lifecycle and secret boundaries are implemented.
+
 # 5.3.0 (2026-09-21)
 
 ### Features

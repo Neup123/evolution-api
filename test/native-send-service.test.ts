@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { NativeSendGate, DeliveryUnknownError, MediaPreparationTimeoutError, SendBusyError, DELIVERY_UNKNOWN, isGatedApiTransport, queryFailureCode } from '../src/utils/native-send-gate';
 import { normalizeAutomationSafety } from '../src/api/services/outbound-safety.service';
-import { generateWAMessageContent, generateWAMessageFromContent, isJidGroup } from 'baileys';
+import { generateWAMessageContent, generateWAMessageFromContent, getBizNodeForMessage, isJidGroup } from 'baileys';
 import Long from 'long';
 import mimeTypes from 'mime-types';
 import { isURL } from 'class-validator';
@@ -12,7 +12,7 @@ import { validateOutboundIdentifier } from '../src/utils/whatsappIdentity';
 import { applyMistakesToMessage } from '../src/api/services/mistakes-generator.service';
 import { normalizeVideoGifOptions } from '../src/utils/media-gif-options';
 import { nativeMediaIdleTimeout } from '../src/utils/native-send-gate';
-import { nativeButtons, nativeList } from '../src/utils/native-interactive';
+import { hasRemovedButtonsMessage, nativeButtons, nativeList } from '../src/utils/native-interactive';
 import { fixtureClass } from './helpers/production-method-fixture';
 
 class ApiError extends Error {
@@ -34,7 +34,7 @@ function fixture() {
   };
   const Fixture=fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts','BaileysStartupService',[
     'nativeSendGate','sendDeadlineMs','instanceMinimumGapMs','runNativeTransport','sendBaileysMessage','relayBaileysMessage','baileysSendNode','baileysInvoke'
-  ],{process:{env},NativeSendGate,DeliveryUnknownError,SendBusyError,DELIVERY_UNKNOWN,isGatedApiTransport,queryFailureCode,
+  ],{process:{env},NativeSendGate,DeliveryUnknownError,SendBusyError,DELIVERY_UNKNOWN,isGatedApiTransport,queryFailureCode, hasRemovedButtonsMessage,
     BadRequestException:ApiError,TooManyRequestsException:ApiError,isBaileysApiMethod:(m:string)=>Object.hasOwn(socket,m),BAILEYS_METHOD_METADATA:{}});
   const service=Object.assign(new Fixture(),{client:socket,endSession:false,nativeStopping:false,localSettings:{automationSafety:{enabled:false}},
     nativeVoiceRequested:()=>false,deserializeBaileysApiValue:(x:unknown)=>x,serializeBaileysApiValue:(x:unknown)=>x});
@@ -110,14 +110,14 @@ function outgoingFixture() {
   const sent: any[] = [];
   const templates: any[] = [];
   const flags = { archiveFails: false, block: false };
-  const env = { EVOLUTION_NATIVE_INTERACTIVE: 'true' };
+  const env: Record<string, string> = {};
   const Fixture = fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts','BaileysStartupService',[
     'nativeSendGate','mediaPreparationGate','sendDeadlineMs','instanceMinimumGapMs','runNativeTransport','sendBaileysMessage',
     'prepareMediaMessage','prepareMediaMessageInternal','mediaMessage','mediaSticker','sendMessageWithTyping','sendMessage','buttonMessage','listMessage',
   ], { hasLegacyLinkedMedia,
-    process:{env}, BAILEYS_VERSION:'7.2.2', TARGET_NATIVE_BAILEYS_VERSION:'7.2.2', NativeSendGate, MediaPreparationTimeoutError, DeliveryUnknownError, SendBusyError, DELIVERY_UNKNOWN,
+    process:{env}, BAILEYS_VERSION:'7.2.4', TARGET_NATIVE_BAILEYS_VERSION:'7.2.4', NativeSendGate, MediaPreparationTimeoutError, DeliveryUnknownError, SendBusyError, DELIVERY_UNKNOWN,
     BadRequestException:ApiError, TooManyRequestsException:ApiError, InternalServerErrorException:ApiError,
-    normalizeVideoGifOptions, nativeMediaIdleTimeout, isURL, mimeTypes, generateWAMessageFromContent, isJidGroup,
+    normalizeVideoGifOptions, nativeMediaIdleTimeout, isURL, mimeTypes, generateWAMessageFromContent, getBizNodeForMessage, isJidGroup,
     createJid, validateOutboundIdentifier, applyMistakesToMessage, Long, nativeButtons, nativeList,
     Events:{SEND_MESSAGE:'send.message'},
     prepareWAMessageMedia: async (content:any) => {
@@ -194,4 +194,16 @@ test('accepted send followed by archive failure is never reported as retryable o
   await assert.rejects(f.service.buttonMessage({number:'15550000002@s.whatsapp.net',title:'Choose',buttons:[{type:'reply',id:'a',displayText:'A'}]}),
     e=>e instanceof ApiError&&e.detail.code==='post_acceptance_failed'&&e.detail.retryable===false);
   assert.deepEqual(f.calls,['begin','send','accepted','archive']);
+});
+
+
+test('obsolete generic messages and untracked scheduling fail before a transport attempt', async () => {
+  const f = fixture();
+  const jid = '123@lid';
+  for (const method of ['sendMessage', 'relayMessage']) {
+    await assert.rejects(f.service.baileysInvoke(method, [jid, { buttonsMessage: {} }]), /buttonsMessage is no longer sent/);
+    await assert.rejects(f.service.baileysInvoke(method, [jid, { viewOnceMessage: { message: { buttonsMessage: {} } } }]), /buttonsMessage is no longer sent/);
+  }
+  await assert.rejects(f.service.baileysInvoke('sendMessage', [jid, { text: 'fixture' }, { scheduledTimestamp: 123 }]), /scheduling lifecycle/);
+  assert.deepEqual(f.calls, []);
 });

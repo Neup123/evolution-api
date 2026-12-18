@@ -161,7 +161,7 @@ import {
 import { buildLinkedQueuePayload, readLinkedQueuePayload } from '@utils/linked-publication-queue';
 import { makeProxyAgent, makeProxyAgentUndici } from '@utils/makeProxyAgent';
 import { normalizeVideoGifOptions } from '@utils/media-gif-options';
-import { nativeButtons, nativeList } from '@utils/native-interactive';
+import { hasRemovedButtonsMessage, nativeButtons, nativeList } from '@utils/native-interactive';
 import {
   DELIVERY_UNKNOWN,
   DeliveryUnknownError,
@@ -223,6 +223,7 @@ import makeWASocket, {
   generateMessageIDV2,
   generateWAMessageFromContent,
   getAggregateVotesInPollMessage,
+  getBizNodeForMessage,
   GetCatalogOptions,
   getContentType,
   getDevice,
@@ -1188,11 +1189,13 @@ export class BaileysStartupService extends ChannelStartupService {
         let contactsRaw: {
           remoteJid: string;
           pushName: string | null;
+          username?: string | null;
           profilePicUrl: string | null;
           instanceId: string;
         }[] = deltas.map(({ data }) => ({
           remoteJid: data.remoteJid,
           pushName: data.pushName ?? data.remoteJid.split('@')[0],
+          ...(Object.prototype.hasOwnProperty.call(data, 'username') ? { username: data.username } : {}),
           profilePicUrl: data.profilePicUrl ?? null,
           instanceId: data.instanceId,
         }));
@@ -1207,7 +1210,7 @@ export class BaileysStartupService extends ChannelStartupService {
                   where: { remoteJid_instanceId: { remoteJid: data.remoteJid, instanceId: this.instanceId } },
                   create: contactsRaw[index],
                   update: data,
-                  select: { remoteJid: true, pushName: true, profilePicUrl: true, instanceId: true },
+                  select: { remoteJid: true, pushName: true, username: true, profilePicUrl: true, instanceId: true },
                 }),
               ),
             );
@@ -2883,18 +2886,26 @@ export class BaileysStartupService extends ChannelStartupService {
     if (messageId) option.messageId = messageId;
 
     if (message.interactive || message.list) {
-      if (process.env.EVOLUTION_NATIVE_INTERACTIVE !== 'true' || BAILEYS_VERSION !== TARGET_NATIVE_BAILEYS_VERSION)
-        throw new BadRequestException('Native interactive is disabled');
-      return this.sendBaileysMessage(sender, message, { ...option, linkPreview });
+      if (BAILEYS_VERSION !== TARGET_NATIVE_BAILEYS_VERSION)
+        throw new BadRequestException('Native interactive requires the reviewed Baileys version');
+      return this.sendBaileysMessage(
+        sender,
+        { ...message, ...(mentions?.length ? { mentions } : {}) },
+        { ...option, linkPreview },
+      );
     }
-    if (message['viewOnceMessage']) {
+    if (message['viewOnceMessage'] || message.interactiveMessage) {
       const m = generateWAMessageFromContent(sender, message, {
         timestamp: new Date(),
         userJid: this.instance.wuid,
         messageId,
         quoted,
       });
-      const id = await this.relayBaileysMessage(sender, message, { messageId });
+      const bizNode = getBizNodeForMessage(m.message);
+      const id = await this.relayBaileysMessage(sender, m.message, {
+        messageId: m.key.id,
+        ...(bizNode ? { additionalNodes: [bizNode] } : {}),
+      });
       m.key = { id: id, remoteJid: sender, participant: isPnUser(sender) ? sender : undefined, fromMe: true };
       for (const [key, value] of Object.entries(m)) {
         if (!value || (isArray(value) && value.length) === 0) {
@@ -4626,7 +4637,10 @@ export class BaileysStartupService extends ChannelStartupService {
   ]);
 
   public async buttonMessage(data: SendButtonsDto) {
-    if (process.env.EVOLUTION_NATIVE_INTERACTIVE === 'true') {
+    if (
+      process.env.EVOLUTION_NATIVE_INTERACTIVE === 'true' ||
+      (!data.thumbnailUrl && !data.buttons?.some((button) => button.type === 'pix'))
+    ) {
       return this.sendMessageWithTyping(data.number, nativeButtons(data) as any, {
         delay: data.delay,
         presence: 'composing',
@@ -4664,14 +4678,11 @@ export class BaileysStartupService extends ChannelStartupService {
       }
 
       const message: proto.IMessage = {
-        viewOnceMessage: {
-          message: {
-            interactiveMessage: {
-              nativeFlowMessage: {
-                buttons: [{ name: this.mapType.get('pix'), buttonParamsJson: this.toJSONString(data.buttons[0]) }],
-                messageParamsJson: JSON.stringify({ from: 'api', templateId: v4() }),
-              },
-            },
+        interactiveMessage: {
+          nativeFlowMessage: {
+            buttons: [{ name: this.mapType.get('pix'), buttonParamsJson: this.toJSONString(data.buttons[0]) }],
+            messageParamsJson: JSON.stringify({ from: 'api', templateId: v4() }),
+            messageVersion: 1,
           },
         },
       };
@@ -4697,34 +4708,31 @@ export class BaileysStartupService extends ChannelStartupService {
     });
 
     const message: proto.IMessage = {
-      viewOnceMessage: {
-        message: {
-          interactiveMessage: {
-            body: {
-              text: (() => {
-                let t = '*' + data.title + '*';
-                if (data?.description) {
-                  t += '\n\n';
-                  t += data.description;
-                  t += '\n';
-                }
-                return t;
-              })(),
-            },
-            footer: { text: data?.footer },
-            header: (() => {
-              if (generate?.message?.imageMessage) {
-                return {
-                  hasMediaAttachment: !!generate.message.imageMessage,
-                  imageMessage: generate.message.imageMessage,
-                };
-              }
-            })(),
-            nativeFlowMessage: {
-              buttons: buttons,
-              messageParamsJson: JSON.stringify({ from: 'api', templateId: v4() }),
-            },
-          },
+      interactiveMessage: {
+        body: {
+          text: (() => {
+            let t = '*' + data.title + '*';
+            if (data?.description) {
+              t += '\n\n';
+              t += data.description;
+              t += '\n';
+            }
+            return t;
+          })(),
+        },
+        footer: { text: data?.footer },
+        header: (() => {
+          if (generate?.message?.imageMessage) {
+            return {
+              hasMediaAttachment: !!generate.message.imageMessage,
+              imageMessage: generate.message.imageMessage,
+            };
+          }
+        })(),
+        nativeFlowMessage: {
+          buttons: buttons,
+          messageParamsJson: JSON.stringify({ from: 'api', templateId: v4() }),
+          messageVersion: 1,
         },
       },
     };
@@ -4762,37 +4770,14 @@ export class BaileysStartupService extends ChannelStartupService {
   }
 
   public async listMessage(data: SendListDto) {
-    if (process.env.EVOLUTION_NATIVE_INTERACTIVE === 'true') {
-      return this.sendMessageWithTyping(data.number, nativeList(data) as any, {
-        delay: data.delay,
-        presence: 'composing',
-        quoted: data.quoted,
-        mentioned: data.mentioned,
-        mentionsEveryOne: data.mentionsEveryOne,
-        settingsTemplateId: data.settingsTemplateId,
-      });
-    }
-    return await this.sendMessageWithTyping(
-      data.number,
-      {
-        listMessage: {
-          title: data.title,
-          description: data.description,
-          buttonText: data?.buttonText,
-          footerText: data?.footerText,
-          sections: data.sections,
-          listType: 2,
-        },
-      },
-      {
-        delay: data?.delay,
-        presence: 'composing',
-        quoted: data?.quoted,
-        mentionsEveryOne: data?.mentionsEveryOne,
-        mentioned: data?.mentioned,
-        settingsTemplateId: data?.settingsTemplateId,
-      },
-    );
+    return this.sendMessageWithTyping(data.number, nativeList(data) as any, {
+      delay: data.delay,
+      presence: 'composing',
+      quoted: data.quoted,
+      mentioned: data.mentioned,
+      mentionsEveryOne: data.mentionsEveryOne,
+      settingsTemplateId: data.settingsTemplateId,
+    });
   }
 
   public async contactMessage(data: SendContactDto) {
@@ -7004,6 +6989,19 @@ export class BaileysStartupService extends ChannelStartupService {
     }
 
     const normalizedArgs = args.map((argument) => this.deserializeBaileysApiValue(argument));
+    if (
+      (method === 'sendMessage' || method === 'relayMessage') &&
+      normalizedArgs[1] &&
+      hasRemovedButtonsMessage(normalizedArgs[1])
+    )
+      throw new BadRequestException('buttonsMessage is no longer sent; use replyButtons or interactive');
+    if (
+      method === 'sendMessage' &&
+      normalizedArgs[2] &&
+      typeof normalizedArgs[2] === 'object' &&
+      'scheduledTimestamp' in normalizedArgs[2]
+    )
+      throw new BadRequestException('WhatsApp scheduled messages require a separate Evolution scheduling lifecycle');
     const assertCurrentSocket = () => {
       if (socket !== this.client || this.endSession || this.nativeStopping)
         throw new Error('Socket changed or stopping during Baileys operation');

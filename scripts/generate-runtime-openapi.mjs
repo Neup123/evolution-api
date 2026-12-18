@@ -2,12 +2,10 @@ import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { runtimeOperation } from './runtime-openapi-conventions.mjs';
 import { applyOverride } from './runtime-openapi-overrides.mjs';
 
-const tsxCli = fileURLToPath(import.meta.resolve('tsx/cli'));
-execFileSync(process.execPath, [tsxCli, 'scripts/export-validation-schemas.ts'], { stdio: 'inherit' });
+execFileSync(process.execPath, ['--import', 'tsx', 'scripts/export-validation-schemas.ts'], { stdio: 'inherit' });
 const validationSchemas = JSON.parse(
   fs.readFileSync(path.join(os.tmpdir(), 'evolution-validation-schemas.json'), 'utf8'),
 );

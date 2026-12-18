@@ -20,7 +20,7 @@ test('installed native voice owner loads actual WASM engine and detaches without
     onUnexpectedError: () => { throw Error('Unexpected native error'); },
   };
   const owner = await loadNativeVoiceOwner(() => { errors++; });
-  owner.attach(socket, { enabled: true, nativeLifecycle: true, legacyCallOwner: false, installedBaileysVersion: '7.2.2' });
+  owner.attach(socket, { enabled: true, nativeLifecycle: true, legacyCallOwner: false, installedBaileysVersion: '7.2.4' });
   const adapter = owner.get(socket);
   try {
     // Test-only introspection of the pinned native package; no account or relay is used.

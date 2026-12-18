@@ -14,3 +14,10 @@ test('group cache cannot share across instances', () => {
   assert.notEqual(scopedGroupCacheKey('A', '123@g.us'), scopedGroupCacheKey('B', '123@g.us'));
   assert.throws(() => scopedGroupCacheKey('A', '123@lid'));
 });
+
+test('username learning and removal are distinct from an absent update and do not alter identity', () => {
+  const id = '123@lid';
+  assert.deepEqual(contactDelta({ id, username: 'example_user' }, 'A')?.data, { remoteJid: id, instanceId: 'A', username: 'example_user' });
+  assert.deepEqual(contactDelta({ id, username: undefined }, 'A')?.data, { remoteJid: id, instanceId: 'A', username: null });
+  assert.ok(!Object.hasOwn(contactDelta({ id, name: 'Example' }, 'A')!.data, 'username'));
+});

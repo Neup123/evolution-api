@@ -1,6 +1,6 @@
 {
   "name": "evolution-api",
-  "version": "5.6.1",
+  "version": "5.6.2",
   "description": "Rest api for communication with WhatsApp",
   "main": "./dist/main.js",
   "type": "commonjs",
@@ -99,7 +99,7 @@
     "amqplib": "^0.10.5",
     "audio-decode": "^2.2.3",
     "axios": "^1.7.9",
-    "baileys": "7.2.2",
+    "baileys": "7.2.4",
     "class-validator": "^0.14.1",
     "compression": "^1.7.5",
     "cors": "^2.8.5",
