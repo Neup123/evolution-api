@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Evolution API – Baileys 7
-  version: 5.6.2-baileys-7.2.4
+  version: 5.6.3-baileys-7.2.4
   description: Typed, grouped HTTP routes for the Baileys WASocket API. Named request fields are generated from the installed Baileys TypeScript declarations. Before using Try it out, click Authorize and enter the Evolution API global API key; Swagger sends it in the apikey header.
 servers:
   - url: /
@@ -2681,7 +2681,7 @@ paths:
       tags:
         - Business & catalog
       summary: Get Catalog
-      description: Get products from a WhatsApp Business catalog owner. Omit the owner JID for the connected account; group JIDs are invalid. Complete the named fields below. Structured fields accept JSON. JSON request bodies remain supported for API clients.
+      description: Get products from a WhatsApp Business catalog owner. Omit jid or supply the connected account PN/LID for owner management; other business owners use the public catalog query. Each product includes all images. Complete the named fields below. Structured fields accept JSON. JSON request bodies remain supported for API clients.
       operationId: baileys_getCatalog
       parameters:
         - *a1
@@ -2695,10 +2695,10 @@ paths:
         - name: options
           in: query
           required: true
-          description: "Catalog query: optional business owner PN JID, page size limit, and opaque next-page cursor. Omit jid for the connected account."
+          description: "Catalog query: optional business owner PN or LID JID, positive page size, and opaque cursor. Omit jid for the connected account."
           schema:
             type: string
-            description: "Catalog query: optional business owner PN JID, page size limit, and opaque next-page cursor. Omit jid for the connected account.. Enter valid JSON."
+            description: "Catalog query: optional business owner PN or LID JID, positive page size, and opaque cursor. Omit jid for the connected account.. Enter valid JSON."
             example: "{}"
       responses:
         "200":
@@ -2732,7 +2732,57 @@ paths:
                     properties:
                       products:
                         type: array
-                        items:
+                        items: &a3
+                          type: object
+                          properties:
+                            name:
+                              type: string
+                              minLength: 1
+                            description:
+                              type: string
+                            price:
+                              type: number
+                            currency:
+                              type: string
+                              minLength: 1
+                            retailerId:
+                              type: string
+                            url:
+                              type: string
+                            isHidden:
+                              type: boolean
+                            id:
+                              type: string
+                            imageUrls:
+                              type: object
+                              additionalProperties:
+                                type: string
+                              description: Legacy first-image URLs.
+                            images:
+                              type: array
+                              items:
+                                type: object
+                                properties:
+                                  id:
+                                    type:
+                                      - string
+                                      - "null"
+                                  original:
+                                    type: string
+                                  requested:
+                                    type: string
+                                required:
+                                  - original
+                                  - requested
+                                additionalProperties: false
+                              description: All product images, in server order.
+                            reviewStatus:
+                              type: object
+                              additionalProperties:
+                                type: string
+                            availability:
+                              type: string
+                          additionalProperties: true
                           description: Product
                         description: Catalog product records returned for this page.
                       nextPageCursor:
@@ -2772,6 +2822,7 @@ paths:
           description: Optional WhatsApp Business catalog owner PN JID ending in @s.whatsapp.net. Omit it for the connected account.
           schema:
             type: string
+            pattern: ^$|^\d+(?::\d+)?@(s\.whatsapp\.net|lid)$|^\d+$
             description: Optional WhatsApp Business catalog owner PN JID ending in @s.whatsapp.net. Omit it for the connected account.
         - name: limit
           in: query
@@ -2823,8 +2874,7 @@ paths:
                               description: Human-visible name returned by WhatsApp.
                             products:
                               type: array
-                              items:
-                                description: Product
+                              items: *a3
                               description: Catalog product records returned for this page.
                             status:
                               type: object
@@ -2854,7 +2904,7 @@ paths:
       tags:
         - Business & catalog
       summary: Product Create
-      description: Execute the product create WhatsApp capability and return its typed result. Complete the named fields below. Structured fields accept JSON. JSON request bodies remain supported for API clients.
+      description: Create a product in the connected business catalog. Send image bytes as $base64 or image URL objects. Complete the named fields below. Structured fields accept JSON. JSON request bodies remain supported for API clients.
       operationId: baileys_productCreate
       parameters:
         - *a1
@@ -2893,8 +2943,7 @@ paths:
                     type: string
                     const: productCreate
                     description: Baileys socket method that ran.
-                  result:
-                    description: Product
+                  result: *a3
                   diagnostics:
                     type: object
                     description: Non-fatal explanation attached when an otherwise successful result is ambiguous.
@@ -2907,20 +2956,22 @@ paths:
       tags:
         - Business & catalog
       summary: Product Delete
-      description: Execute the product delete WhatsApp capability and return its typed result. Complete the named fields below. Structured fields accept JSON. JSON request bodies remain supported for API clients.
+      description: Delete the specified product IDs from the connected business catalog. Verify the deleted count. Complete the named fields below. Structured fields accept JSON. JSON request bodies remain supported for API clients.
       operationId: baileys_productDelete
       parameters:
         - *a1
         - name: productIds
           in: query
           required: true
-          description: string[]
+          description: Product Ids for Product Delete.
           schema:
             type: array
+            minItems: 1
+            uniqueItems: true
             items:
               type: string
-              description: string
-            description: string[]
+              minLength: 1
+            description: Product Ids for Product Delete.
           style: form
           explode: true
       responses:
@@ -2972,7 +3023,7 @@ paths:
       tags:
         - Business & catalog
       summary: Product Update
-      description: Execute the product update WhatsApp capability and return its typed result. Complete the named fields below. Structured fields accept JSON. JSON request bodies remain supported for API clients.
+      description: Replace the product fields and ordered image list. Include all retained images and new images; omitted images are removed. Complete the named fields below. Structured fields accept JSON. JSON request bodies remain supported for API clients.
       operationId: baileys_productUpdate
       parameters:
         - *a1
@@ -3018,8 +3069,7 @@ paths:
                     type: string
                     const: productUpdate
                     description: Baileys socket method that ran.
-                  result:
-                    description: Product
+                  result: *a3
                   diagnostics:
                     type: object
                     description: Non-fatal explanation attached when an otherwise successful result is ambiguous.

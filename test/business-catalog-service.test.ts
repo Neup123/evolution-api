@@ -151,3 +151,23 @@ test('actual business profile method does not fall back to number lookup after i
   await new Promise((done) => setImmediate(done));
   assert.equal(fallbacks, 0);
 });
+
+test('native catalog named HTTP contract accepts ordered image arrays and rejects invalid raw media', async () => {
+  const { validate } = await import('jsonschema');
+  const { getBaileysNamedBodySchema, mapBaileysNamedBodyToArgs } = await import('../src/api/integrations/channel/whatsapp/baileys.metadata');
+  const product = { name: 'Fixture', description: 'fixture', price: 2500, currency: 'EUR', images: [{ url: 'https://mmg.whatsapp.net/retained' }, { $base64: 'aW1hZ2U=' }] };
+  for (const [method, body] of [['productCreate', { create: product }], ['productUpdate', { productId: 'fixture', update: product }]] as const) {
+    const schema = getBaileysNamedBodySchema(method);
+    assert.equal(validate(body, schema).valid, true);
+    assert.deepEqual(mapBaileysNamedBodyToArgs(method, body).at(-1), product);
+    for (const images of [[], '/etc/passwd', {url:'https://example.test/x'}, [{url:'file:///etc/passwd'}]]) {
+      const invalid = method === 'productCreate' ? { create: {...product, images} } : {productId: 'fixture', update: {...product, images}};
+      assert.equal(validate(invalid, schema).valid, false);
+    }
+  }
+  const get = getBaileysNamedBodySchema('getCatalog');
+  for (const options of [{}, {jid:''}, {jid:'123@s.whatsapp.net',limit:5}, {jid:'123:2@lid'}, {jid:'123'}]) assert(validate({options},get).valid);
+  for (const options of [{jid:'123@g.us'}, {limit:0}, {limit:1.5}]) assert(!validate({options},get).valid);
+  assert(validate({productIds:['fixture']},getBaileysNamedBodySchema('productDelete')).valid);
+  assert(!validate({productIds:[]},getBaileysNamedBodySchema('productDelete')).valid);
+});

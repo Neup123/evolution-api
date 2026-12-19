@@ -1,3 +1,9 @@
+# 5.6.3 (2026-12-19)
+
+* Repair own-business catalog and collection reads via the authenticated WA Web management queries; preserve remote MEX reads.
+* Correct catalog product image array validation and expose all image URLs; await upload bytes before mutation.
+* Keep local-first snapshots, redact provider errors and require reconciliation before mutation retry.
+
 # 5.6.2 (2026-12-18)
 
 * Pin Baileys 7.2.4 including cumulative 7.2.3 fixes, retain existing fail-closed native guards and regenerate API contracts.

@@ -70,6 +70,7 @@ function serviceFixture() {
     communityUpdateDescription: async () => { throw Error('wrong mutation path'); },
     groupUpdateDescription: async () => { calls.push('groupUpdateDescription'); },
     communityFetchAllParticipating: async () => ({ [groupJid]: metadata }),
+    productUpdate: async (_id: string, update: any) => { calls.push('productUpdate'); assert(Buffer.isBuffer(update.images[1])); return {id: 'fixture', images: [{id:'retained'}, {id:'new'}]}; },
     newsletterCreate: async () => { calls.push('newsletterCreate'); return { id: channelId, name: 'Fixture', picture: { directPath: '/fixture', thumbnail: Buffer.from('image') } }; },
   };
   const Service = fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts', 'BaileysStartupService',
@@ -131,4 +132,14 @@ test('channel creation distinguishes uncertain timeout from rejection, with one 
       (e: any) => e.detail.code === expected && e.detail.retryable === false);
     assert.deepEqual(f.calls, ['newsletterCreate']);
   }
+});
+
+
+test('catalog image bytes reach native method and provider details never escape error response', async () => {
+  const f = serviceFixture();
+  const response = await f.service.baileysInvoke('productUpdate',['fixture',{images:[{url:'https://mmg.whatsapp.net/retained'},{$base64:'aW1hZ2U='}]}]);
+  assert.deepEqual(response.result.images.map((image: any)=>image.id),['retained','new']);
+  assert.deepEqual(f.calls,['productUpdate']);
+  f.socket.productUpdate = async () => { throw Object.assign(new Error('GraphQL server error: synthetic-provider-sensitive-detail'),{output:{statusCode:400}}); };
+  await assert.rejects(f.service.baileysInvoke('productUpdate',['fixture',{}]),(error: ApiError)=>error.detail.retryable === false && error.detail.providerStatus === 400 && !JSON.stringify(error.detail).includes('synthetic-provider-sensitive-detail'));
 });

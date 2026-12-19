@@ -23,6 +23,7 @@ COPY ./tsconfig.json ./
 COPY ./tsup.config.ts ./
 COPY ./scripts/patch-libsignal-logging.mjs ./scripts/patch-libsignal-logging.mjs
 COPY ./scripts/patch-baileys-stable-pairing.mjs ./scripts/patch-baileys-stable-pairing.mjs
+COPY ./scripts/patch-baileys-business-catalog.mjs ./scripts/patch-baileys-business-catalog.mjs
 COPY ./scripts/patch-minio-query-decoder.mjs ./scripts/patch-minio-query-decoder.mjs
 COPY ./scripts/patch-minio-notification-parser.mjs ./scripts/patch-minio-notification-parser.mjs
 

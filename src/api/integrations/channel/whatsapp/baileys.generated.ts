@@ -1492,7 +1492,7 @@ export const BAILEYS_METHOD_METADATA = {
     group: 'business',
     displayName: 'Get Catalog',
     description:
-      'Get products from a WhatsApp Business catalog owner. Omit the owner JID for the connected account; group JIDs are invalid.',
+      'Get products from a WhatsApp Business catalog owner. Omit jid or supply the connected account PN/LID for owner management; other business owners use the public catalog query. Each product includes all images.',
     parameters: [
       {
         name: 'options',
@@ -1506,17 +1506,19 @@ export const BAILEYS_METHOD_METADATA = {
               description: 'string',
             },
             limit: {
-              type: 'number',
-              description: 'number',
+              type: 'integer',
+              minimum: 1,
+              description: 'Positive page size.',
             },
             jid: {
               type: 'string',
-              description: 'Full WhatsApp address including its @s.whatsapp.net, @lid, @g.us, or @newsletter suffix.',
+              pattern: '^$|^\\d+(?::\\d+)?@(s\\.whatsapp\\.net|lid)$|^\\d+$',
+              description: 'Full PN/LID JID or digits-only phone number; omit or leave empty for self.',
             },
           },
           additionalProperties: false,
           description:
-            'Catalog query: optional business owner PN JID, page size limit, and opaque next-page cursor. Omit jid for the connected account.',
+            'Catalog query: optional business owner PN or LID JID, positive page size, and opaque cursor. Omit jid for the connected account.',
         },
       },
     ],
@@ -1526,6 +1528,72 @@ export const BAILEYS_METHOD_METADATA = {
         products: {
           type: 'array',
           items: {
+            type: 'object',
+            properties: {
+              name: {
+                type: 'string',
+                minLength: 1,
+              },
+              description: {
+                type: 'string',
+              },
+              price: {
+                type: 'number',
+              },
+              currency: {
+                type: 'string',
+                minLength: 1,
+              },
+              retailerId: {
+                type: 'string',
+              },
+              url: {
+                type: 'string',
+              },
+              isHidden: {
+                type: 'boolean',
+              },
+              id: {
+                type: 'string',
+              },
+              imageUrls: {
+                type: 'object',
+                additionalProperties: {
+                  type: 'string',
+                },
+                description: 'Legacy first-image URLs.',
+              },
+              images: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    id: {
+                      type: ['string', 'null'],
+                    },
+                    original: {
+                      type: 'string',
+                    },
+                    requested: {
+                      type: 'string',
+                    },
+                  },
+                  required: ['original', 'requested'],
+                  additionalProperties: false,
+                },
+                description: 'All product images, in server order.',
+              },
+              reviewStatus: {
+                type: 'object',
+                additionalProperties: {
+                  type: 'string',
+                },
+              },
+              availability: {
+                type: 'string',
+              },
+            },
+            additionalProperties: true,
             description: 'Product',
           },
           description: 'Catalog product records returned for this page.',
@@ -1552,6 +1620,7 @@ export const BAILEYS_METHOD_METADATA = {
         rest: false,
         schema: {
           type: 'string',
+          pattern: '^$|^\\d+(?::\\d+)?@(s\\.whatsapp\\.net|lid)$|^\\d+$',
           description:
             'Optional WhatsApp Business catalog owner PN JID ending in @s.whatsapp.net. Omit it for the connected account.',
         },
@@ -1585,6 +1654,72 @@ export const BAILEYS_METHOD_METADATA = {
               products: {
                 type: 'array',
                 items: {
+                  type: 'object',
+                  properties: {
+                    name: {
+                      type: 'string',
+                      minLength: 1,
+                    },
+                    description: {
+                      type: 'string',
+                    },
+                    price: {
+                      type: 'number',
+                    },
+                    currency: {
+                      type: 'string',
+                      minLength: 1,
+                    },
+                    retailerId: {
+                      type: 'string',
+                    },
+                    url: {
+                      type: 'string',
+                    },
+                    isHidden: {
+                      type: 'boolean',
+                    },
+                    id: {
+                      type: 'string',
+                    },
+                    imageUrls: {
+                      type: 'object',
+                      additionalProperties: {
+                        type: 'string',
+                      },
+                      description: 'Legacy first-image URLs.',
+                    },
+                    images: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        properties: {
+                          id: {
+                            type: ['string', 'null'],
+                          },
+                          original: {
+                            type: 'string',
+                          },
+                          requested: {
+                            type: 'string',
+                          },
+                        },
+                        required: ['original', 'requested'],
+                        additionalProperties: false,
+                      },
+                      description: 'All product images, in server order.',
+                    },
+                    reviewStatus: {
+                      type: 'object',
+                      additionalProperties: {
+                        type: 'string',
+                      },
+                    },
+                    availability: {
+                      type: 'string',
+                    },
+                  },
+                  additionalProperties: true,
                   description: 'Product',
                 },
                 description: 'Catalog product records returned for this page.',
@@ -1610,25 +1745,158 @@ export const BAILEYS_METHOD_METADATA = {
   productCreate: {
     group: 'business',
     displayName: 'Product Create',
-    description: 'Execute the product create WhatsApp capability and return its typed result.',
+    description:
+      'Create a product in the connected business catalog. Send image bytes as $base64 or image URL objects.',
     parameters: [
       {
         name: 'create',
         required: true,
         rest: false,
         schema: {
+          type: 'object',
+          properties: {
+            name: {
+              type: 'string',
+              minLength: 1,
+            },
+            description: {
+              type: 'string',
+            },
+            price: {
+              type: 'number',
+            },
+            currency: {
+              type: 'string',
+              minLength: 1,
+            },
+            retailerId: {
+              type: 'string',
+            },
+            url: {
+              type: 'string',
+            },
+            isHidden: {
+              type: 'boolean',
+            },
+            originCountryCode: {
+              type: 'string',
+              pattern: '^[A-Z]{2}$',
+            },
+            images: {
+              type: 'array',
+              minItems: 1,
+              items: {
+                oneOf: [
+                  {
+                    type: 'object',
+                    properties: {
+                      $base64: {
+                        type: 'string',
+                        minLength: 4,
+                        format: 'byte',
+                      },
+                    },
+                    required: ['$base64'],
+                    additionalProperties: false,
+                  },
+                  {
+                    type: 'object',
+                    properties: {
+                      url: {
+                        type: 'string',
+                        pattern: '^https?://',
+                      },
+                    },
+                    required: ['url'],
+                    additionalProperties: false,
+                  },
+                ],
+                description:
+                  'New image bytes encoded as $base64, or an HTTP(S) image URL. Retain existing images with their original WhatsApp CDN URLs.',
+              },
+              description: 'Complete ordered image list, including any retained image URLs. Not a partial patch.',
+            },
+          },
+          required: ['name', 'description', 'price', 'currency', 'images'],
+          additionalProperties: false,
           description: 'ProductCreate',
         },
       },
     ],
     response: {
+      type: 'object',
+      properties: {
+        name: {
+          type: 'string',
+          minLength: 1,
+        },
+        description: {
+          type: 'string',
+        },
+        price: {
+          type: 'number',
+        },
+        currency: {
+          type: 'string',
+          minLength: 1,
+        },
+        retailerId: {
+          type: 'string',
+        },
+        url: {
+          type: 'string',
+        },
+        isHidden: {
+          type: 'boolean',
+        },
+        id: {
+          type: 'string',
+        },
+        imageUrls: {
+          type: 'object',
+          additionalProperties: {
+            type: 'string',
+          },
+          description: 'Legacy first-image URLs.',
+        },
+        images: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              id: {
+                type: ['string', 'null'],
+              },
+              original: {
+                type: 'string',
+              },
+              requested: {
+                type: 'string',
+              },
+            },
+            required: ['original', 'requested'],
+            additionalProperties: false,
+          },
+          description: 'All product images, in server order.',
+        },
+        reviewStatus: {
+          type: 'object',
+          additionalProperties: {
+            type: 'string',
+          },
+        },
+        availability: {
+          type: 'string',
+        },
+      },
+      additionalProperties: true,
       description: 'Product',
     },
   },
   productDelete: {
     group: 'business',
     displayName: 'Product Delete',
-    description: 'Execute the product delete WhatsApp capability and return its typed result.',
+    description: 'Delete the specified product IDs from the connected business catalog. Verify the deleted count.',
     parameters: [
       {
         name: 'productIds',
@@ -1636,11 +1904,13 @@ export const BAILEYS_METHOD_METADATA = {
         rest: false,
         schema: {
           type: 'array',
+          minItems: 1,
+          uniqueItems: true,
           items: {
             type: 'string',
-            description: 'string',
+            minLength: 1,
           },
-          description: 'string[]',
+          description: 'Product Ids for Product Delete.',
         },
       },
     ],
@@ -1660,7 +1930,8 @@ export const BAILEYS_METHOD_METADATA = {
   productUpdate: {
     group: 'business',
     displayName: 'Product Update',
-    description: 'Execute the product update WhatsApp capability and return its typed result.',
+    description:
+      'Replace the product fields and ordered image list. Include all retained images and new images; omitted images are removed.',
     parameters: [
       {
         name: 'productId',
@@ -1680,54 +1951,60 @@ export const BAILEYS_METHOD_METADATA = {
           properties: {
             name: {
               type: 'string',
-              description: 'Human-visible name returned by WhatsApp.',
-            },
-            retailerId: {
-              type: 'string',
-              description: 'string',
-            },
-            url: {
-              type: 'string',
-              description: 'string',
+              minLength: 1,
             },
             description: {
               type: 'string',
-              description: 'string',
             },
             price: {
               type: 'number',
-              description: 'Product or order price in the smallest unit defined by the currency contract.',
             },
             currency: {
               type: 'string',
-              description: 'Currency code supplied by the catalog.',
+              minLength: 1,
+            },
+            retailerId: {
+              type: 'string',
+            },
+            url: {
+              type: 'string',
             },
             isHidden: {
               type: 'boolean',
-              description: 'boolean',
             },
             images: {
-              anyOf: [
-                {
-                  type: 'string',
-                },
-                {
-                  type: 'object',
-                  additionalProperties: true,
-                },
-                {
-                  type: 'object',
-                  properties: {
-                    $base64: {
-                      type: 'string',
-                      format: 'byte',
+              type: 'array',
+              minItems: 1,
+              items: {
+                oneOf: [
+                  {
+                    type: 'object',
+                    properties: {
+                      $base64: {
+                        type: 'string',
+                        minLength: 4,
+                        format: 'byte',
+                      },
                     },
+                    required: ['$base64'],
+                    additionalProperties: false,
                   },
-                  required: ['$base64'],
-                  additionalProperties: false,
-                },
-              ],
-              description: 'WAMediaUpload[]',
+                  {
+                    type: 'object',
+                    properties: {
+                      url: {
+                        type: 'string',
+                        pattern: '^https?://',
+                      },
+                    },
+                    required: ['url'],
+                    additionalProperties: false,
+                  },
+                ],
+                description:
+                  'New image bytes encoded as $base64, or an HTTP(S) image URL. Retain existing images with their original WhatsApp CDN URLs.',
+              },
+              description: 'Complete ordered image list, including any retained image URLs. Not a partial patch.',
             },
           },
           required: ['name', 'description', 'price', 'currency', 'images'],
@@ -1737,6 +2014,72 @@ export const BAILEYS_METHOD_METADATA = {
       },
     ],
     response: {
+      type: 'object',
+      properties: {
+        name: {
+          type: 'string',
+          minLength: 1,
+        },
+        description: {
+          type: 'string',
+        },
+        price: {
+          type: 'number',
+        },
+        currency: {
+          type: 'string',
+          minLength: 1,
+        },
+        retailerId: {
+          type: 'string',
+        },
+        url: {
+          type: 'string',
+        },
+        isHidden: {
+          type: 'boolean',
+        },
+        id: {
+          type: 'string',
+        },
+        imageUrls: {
+          type: 'object',
+          additionalProperties: {
+            type: 'string',
+          },
+          description: 'Legacy first-image URLs.',
+        },
+        images: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              id: {
+                type: ['string', 'null'],
+              },
+              original: {
+                type: 'string',
+              },
+              requested: {
+                type: 'string',
+              },
+            },
+            required: ['original', 'requested'],
+            additionalProperties: false,
+          },
+          description: 'All product images, in server order.',
+        },
+        reviewStatus: {
+          type: 'object',
+          additionalProperties: {
+            type: 'string',
+          },
+        },
+        availability: {
+          type: 'string',
+        },
+      },
+      additionalProperties: true,
       description: 'Product',
     },
   },

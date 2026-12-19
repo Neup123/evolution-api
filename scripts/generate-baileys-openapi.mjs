@@ -72,9 +72,12 @@ const methodDescriptions = {
   updateBlockStatus: 'Block or unblock a WhatsApp contact.',
   fetchPrivacySettings: 'Get the connected account privacy settings.',
   getCatalog:
-    'Get products from a WhatsApp Business catalog owner. Omit the owner JID for the connected account; group JIDs are invalid.',
+    'Get products from a WhatsApp Business catalog owner. Omit jid or supply the connected account PN/LID for owner management; other business owners use the public catalog query. Each product includes all images.',
   getCollections:
     'Get the named product collections of a WhatsApp Business catalog owner. These are catalog collections, not chat groups.',
+  productCreate: 'Create a product in the connected business catalog. Send image bytes as $base64 or image URL objects.',
+  productUpdate: 'Replace the product fields and ordered image list. Include all retained images and new images; omitted images are removed.',
+  productDelete: 'Delete the specified product IDs from the connected business catalog. Verify the deleted count.',
   chatModify: 'Archive, unarchive, mute, pin, clear, or delete a chat.',
   sendPresenceUpdate: 'Set account presence, such as available, unavailable, composing, or recording.',
   presenceSubscribe: 'Subscribe to live presence updates for a contact.',
@@ -119,7 +122,7 @@ function describeParameter(method, parameter) {
     return 'Include each group participant array. Set false for a compact response and fewer transferred fields.';
   }
   if (method === 'getCatalog' && name === 'options') {
-    return 'Catalog query: optional business owner PN JID, page size limit, and opaque next-page cursor. Omit jid for the connected account.';
+    return 'Catalog query: optional business owner PN or LID JID, positive page size, and opaque cursor. Omit jid for the connected account.';
   }
   if (method === 'fetchPrivacySettings' && name === 'force') {
     return 'Bypass Baileys in-memory privacy state when true. Omit or false for its normal cached query behavior.';
@@ -394,6 +397,46 @@ for (const method of methods) {
   registerSignature(method, checker.getTypeOfSymbolAtLocation(member, declaration), declaration);
 }
 
+
+// The generic declaration walker sees Buffer in WAMediaUpload[] and loses the
+// array wrapper. Define the actual JSON wire contract for catalog products.
+const catalogImageInput = {
+  oneOf: [
+    { type: 'object', properties: { $base64: { type: 'string', minLength: 4, format: 'byte' } }, required: ['$base64'], additionalProperties: false },
+    { type: 'object', properties: { url: { type: 'string', pattern: '^https?://' } }, required: ['url'], additionalProperties: false },
+  ],
+  description: 'New image bytes encoded as $base64, or an HTTP(S) image URL. Retain existing images with their original WhatsApp CDN URLs.',
+};
+const catalogProductFields = {
+  name: { type: 'string', minLength: 1 }, description: { type: 'string' },
+  price: { type: 'number' }, currency: { type: 'string', minLength: 1 },
+  retailerId: { type: 'string' }, url: { type: 'string' }, isHidden: { type: 'boolean' },
+};
+const catalogProductInput = (create) => ({
+  type: 'object',
+  properties: { ...catalogProductFields, ...(create ? {originCountryCode: {type: 'string', pattern: '^[A-Z]{2}$'}} : {}),
+    images: {type: 'array', minItems: 1, items: catalogImageInput, description: 'Complete ordered image list, including any retained image URLs. Not a partial patch.'} },
+  required: ['name', 'description', 'price', 'currency', 'images'], additionalProperties: false,
+  description: create ? 'ProductCreate' : 'ProductUpdate',
+});
+signatures.productCreate.parameters[0].schema = catalogProductInput(true);
+signatures.productUpdate.parameters[1].schema = catalogProductInput(false);
+signatures.productDelete.parameters[0].schema = { type: 'array', minItems: 1, uniqueItems: true, items: {type: 'string', minLength: 1} };
+const catalogProduct = {
+  type: 'object',
+  properties: { ...catalogProductFields, id: {type: 'string'},
+    imageUrls: {type: 'object', additionalProperties: {type: 'string'}, description: 'Legacy first-image URLs.'},
+    images: {type: 'array', items: {type: 'object', properties: {id: {type: ['string','null']}, original: {type: 'string'}, requested: {type: 'string'}}, required: ['original','requested'], additionalProperties: false}, description: 'All product images, in server order.'},
+    reviewStatus: {type: 'object', additionalProperties: {type: 'string'}}, availability: {type: 'string'} },
+  additionalProperties: true, description: 'Product',
+};
+signatures.getCatalog.response.properties.products.items = catalogProduct;
+signatures.getCollections.response.properties.collections.items.properties.products.items = catalogProduct;
+signatures.productCreate.response = catalogProduct;
+signatures.productUpdate.response = catalogProduct;
+signatures.getCatalog.parameters[0].schema.properties.limit = { type: 'integer', minimum: 1, description: 'Positive page size.' };
+signatures.getCatalog.parameters[0].schema.properties.jid = { type: 'string', pattern: '^$|^\\d+(?::\\d+)?@(s\\.whatsapp\\.net|lid)$|^\\d+$', description: 'Full PN/LID JID or digits-only phone number; omit or leave empty for self.' };
+signatures.getCollections.parameters[0].schema = {...signatures.getCatalog.parameters[0].schema.properties.jid};
 
 // API-only presentation option handled before invoking the upstream socket.
 signatures.groupFetchAllParticipating.parameters.push({
