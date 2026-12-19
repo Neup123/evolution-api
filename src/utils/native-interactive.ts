@@ -71,3 +71,27 @@ export function nativeList(data: any) {
     },
   };
 }
+
+/** Inspect outbound protocol content, not quoted historical messages. */
+export function hasRemovedButtonsMessage(value: unknown): boolean {
+  const pending = [value];
+  const seen = new Set<object>();
+  while (pending.length) {
+    const item = pending.pop();
+    if (!item || typeof item !== 'object' || seen.has(item)) continue;
+    seen.add(item);
+    const content = item as Record<string, any>;
+    if (content.buttonsMessage != null) return true;
+    for (const wrapper of [
+      'viewOnceMessage',
+      'viewOnceMessageV2',
+      'viewOnceMessageV2Extension',
+      'ephemeralMessage',
+      'documentWithCaptionMessage',
+      'forward',
+    ]) {
+      pending.push(content[wrapper]?.message);
+    }
+  }
+  return false;
+}

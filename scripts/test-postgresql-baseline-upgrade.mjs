@@ -51,27 +51,33 @@ try {
   run(process.execPath,[resolve('node_modules/prisma/build/index.js'),'migrate','deploy','--schema',schema],e);
   const before=history(db);assert.equal(before.length,69);
   psql(db,"INSERT INTO \"Instance\" (id,name) VALUES ('upgrade-sentinel','synthetic-upgrade-sentinel')");
+  psql(db,"INSERT INTO \"Contact\" (id,\"remoteJid\",\"pushName\",\"instanceId\") VALUES ('contact-fixture','15550000001@s.whatsapp.net','Old contact','upgrade-sentinel')");
   psql(db,"INSERT INTO \"Message\" (\"id\",\"key\",\"messageType\",\"message\",\"source\",\"messageTimestamp\",\"instanceId\",\"remoteJid\",\"waMessageId\") VALUES ('group-v1','{\"id\":\"group-v1\",\"remoteJid\":\"group@g.us\",\"fromMe\":false}','groupStatusMessage','{\"groupStatusMessage\":{}}','web',1,'upgrade-sentinel','group@g.us','group-v1'),('group-v2','{\"id\":\"group-v2\",\"remoteJid\":\"group@g.us\",\"fromMe\":false}','groupStatusMessageV2','{\"groupStatusMessageV2\":{}}','web',1,'upgrade-sentinel','group@g.us','group-v2'),('personal-remote','{\"id\":\"personal-remote\",\"remoteJid\":\"status@broadcast\",\"fromMe\":false}','conversation','{\"conversation\":\"fixture\"}','web',1,'upgrade-sentinel','status@broadcast','personal-remote'),('personal-key','{\"id\":\"personal-key\",\"remoteJid\":\"status@broadcast\",\"fromMe\":false}','conversation','{\"conversation\":\"fixture\"}','web',1,'upgrade-sentinel',NULL,'personal-key'),('ordinary','{\"id\":\"ordinary\",\"remoteJid\":\"group@g.us\",\"fromMe\":false}','conversation','{\"conversation\":\"fixture\"}','web',1,'upgrade-sentinel','group@g.us','ordinary')");
   const backup=join(staged,'baseline.dump');
   run('pg_dump',['-h',socket,'-U','postgres','-d',db,'-Fc','-f',backup]);
   run('npm',['run','db:deploy'],e);
   const after=history(db);
   assert.deepEqual(after.filter(([name])=>before.some(([old])=>old===name)),before);
-  assert.deepEqual(after.filter(([name])=>!before.some(([old])=>old===name)).map(([name])=>name),['20261211010000_direct_receipt_played_at','20261211030000_group_history_import_ledger','20261214010000_linked_media_dispatch','20261214020000_message_status_kind']);
+  assert.deepEqual(after.filter(([name])=>!before.some(([old])=>old===name)).map(([name])=>name),['20261211010000_direct_receipt_played_at','20261211030000_group_history_import_ledger','20261214010000_linked_media_dispatch','20261214020000_message_status_kind','20261218010000_contact_username']);
   assert.equal(psql(db,"SELECT name FROM \"Instance\" WHERE id='upgrade-sentinel'"),'synthetic-upgrade-sentinel');
   assert.equal(psql(db,"SELECT \"id\", COALESCE(\"statusKind\",'<null>') FROM \"Message\" WHERE \"instanceId\"='upgrade-sentinel' ORDER BY \"id\""),"group-v1\tgroup\ngroup-v2\tgroup\nordinary\t<null>\npersonal-key\tpersonal\npersonal-remote\tpersonal",'Status migration must classify only unambiguous historical rows');
+  assert.equal(psql(db,"SELECT \"remoteJid\",\"pushName\",COALESCE(username,'<null>') FROM \"Contact\" WHERE id='contact-fixture'"),"15550000001@s.whatsapp.net\tOld contact\t<null>");
+  psql(db,"UPDATE \"Contact\" SET username='fixture_username' WHERE id='contact-fixture'");
   run('npm',['run','db:generate'],e);
   const fixture=run('./node_modules/.bin/tsx',['test/provider-parity.integration.test.ts'],e);
   assert.match(fixture,/durable history claim passed/);
   assert.match(fixture,/POLL_V6_PROVIDER_OK/);
   run('npm',['run','db:deploy'],e);assert.deepEqual(history(db),after);
+  assert.equal(psql(db,"SELECT username FROM \"Contact\" WHERE id='contact-fixture'"),'fixture_username');
   // Restore the pre-upgrade backup into a NEW database, not in place.
   run('pg_restore',['-h',socket,'-U','postgres','-d',restored,'--exit-on-error',backup]);
   assert.deepEqual(history(restored),before);
   assert.equal(psql(restored,"SELECT name FROM \"Instance\" WHERE id='upgrade-sentinel'"),'synthetic-upgrade-sentinel');
   assert.equal(psql(restored,"SELECT count(*) FROM \"Message\" WHERE \"instanceId\"='upgrade-sentinel'"),'5');
   assert.equal(psql(restored,"SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='Message' AND column_name='statusKind'"),'0');
-  console.log('POSTGRESQL_BASELINE_UPGRADE_OK '+JSON.stringify({baseline,candidate:git('rev-parse','HEAD'),baselineMigrations:before.length,candidateMigrations:after.length,historyPreserved:true,sentinelPreserved:true,providerFixturePassed:true,repeatDeployUnchanged:true,baselineBackupRestoreVerified:true,statusBackfillRows:5,baselineMessagesRestored:true,scope:'Synthetic fixture cluster only; no live auth or production data'}));
+  assert.equal(psql(restored,"SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='Contact' AND column_name='username'"),'0');
+  assert.equal(psql(restored,"SELECT \"remoteJid\",\"pushName\" FROM \"Contact\" WHERE id='contact-fixture'"),"15550000001@s.whatsapp.net\tOld contact");
+  console.log('POSTGRESQL_BASELINE_UPGRADE_OK '+JSON.stringify({baseline,candidate:git('rev-parse','HEAD'),baselineMigrations:before.length,candidateMigrations:after.length,historyPreserved:true,sentinelPreserved:true,providerFixturePassed:true,repeatDeployUnchanged:true,baselineBackupRestoreVerified:true,statusBackfillRows:5,baselineMessagesRestored:true,contactUsernameNullable:true,contactUsernamePersisted:true,baselineContactRestored:true,scope:'Synthetic fixture cluster only; no live auth or production data'}));
 } finally {
   for(const name of created)psql('postgres','DROP DATABASE IF EXISTS "'+name+'"');
   rmSync(staged,{recursive:true,force:true});

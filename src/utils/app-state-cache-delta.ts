@@ -1,4 +1,10 @@
-type ContactDelta = { id?: string; name?: string; verifiedName?: string; imgUrl?: string | null };
+type ContactDelta = {
+  id?: string;
+  name?: string;
+  verifiedName?: string;
+  username?: string | null;
+  imgUrl?: string | null;
+};
 export function contactDelta(contact: ContactDelta, instanceId: string) {
   if (!contact.id || !instanceId) return undefined;
   const name = contact.name ?? contact.verifiedName;
@@ -6,6 +12,7 @@ export function contactDelta(contact: ContactDelta, instanceId: string) {
     remoteJid: contact.id,
     instanceId,
     ...(name !== undefined ? { pushName: name } : {}),
+    ...(Object.prototype.hasOwnProperty.call(contact, 'username') ? { username: contact.username ?? null } : {}),
     ...(contact.imgUrl === null || (typeof contact.imgUrl === 'string' && contact.imgUrl !== 'changed')
       ? { profilePicUrl: contact.imgUrl === 'removed' ? null : contact.imgUrl }
       : {}),

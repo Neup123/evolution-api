@@ -54,7 +54,7 @@ try {
   const schemaResult = spawnSync('git', ['show', baseline + ':prisma/mysql-schema.prisma'], { cwd: root, env });
   assert.equal(schemaResult.status, 0);
   writeFileSync(schema, schemaResult.stdout);
-  const expectedPending = ['20261211010000_direct_receipt_played_at', '20261211020000_archive_provider_parity', '20261211030000_group_history_import_ledger', '20261212010000_outbound_audit_millisecond_precision','20261214010000_linked_media_dispatch','20261214020000_message_status_kind'];
+  const expectedPending = ['20261211010000_direct_receipt_played_at', '20261211020000_archive_provider_parity', '20261211030000_group_history_import_ledger', '20261212010000_outbound_audit_millisecond_precision','20261214010000_linked_media_dispatch','20261214020000_message_status_kind','20261218010000_contact_username'];
   for (const mode of ['canonical', 'simulated-legacy-checksums']) {
     const db = 'evolution_upgrade_' + randomBytes(8).toString('hex');
     assert(/^evolution_upgrade_[a-f0-9]{16}$/.test(db));
@@ -69,6 +69,7 @@ try {
     run(process.execPath, [resolve('node_modules/prisma/build/index.js'), 'migrate', 'deploy', '--schema', schema], e);
     assert.equal(history(db).length, files.filter(f => f.endsWith('/migration.sql')).length);
     mysql("INSERT INTO Instance (id,name) VALUES ('upgrade-sentinel','synthetic-upgrade-sentinel')", db);
+    mysql("INSERT INTO Contact (id,remoteJid,pushName,instanceId) VALUES ('contact-fixture','15550000001@s.whatsapp.net','Old contact','upgrade-sentinel')", db);
     mysql("INSERT INTO `Message` (`id`,`key`,`messageType`,`message`,`source`,`messageTimestamp`,`instanceId`,`remoteJid`,`waMessageId`) VALUES ('group-v1','{\"id\":\"group-v1\",\"remoteJid\":\"group@g.us\",\"fromMe\":false}','groupStatusMessage','{\"groupStatusMessage\":{}}','web',1,'upgrade-sentinel','group@g.us','group-v1'),('group-v2','{\"id\":\"group-v2\",\"remoteJid\":\"group@g.us\",\"fromMe\":false}','groupStatusMessageV2','{\"groupStatusMessageV2\":{}}','web',1,'upgrade-sentinel','group@g.us','group-v2'),('personal-remote','{\"id\":\"personal-remote\",\"remoteJid\":\"status@broadcast\",\"fromMe\":false}','conversation','{\"conversation\":\"fixture\"}','web',1,'upgrade-sentinel','status@broadcast','personal-remote'),('personal-key','{\"id\":\"personal-key\",\"remoteJid\":\"status@broadcast\",\"fromMe\":false}','conversation','{\"conversation\":\"fixture\"}','web',1,'upgrade-sentinel',NULL,'personal-key'),('ordinary','{\"id\":\"ordinary\",\"remoteJid\":\"group@g.us\",\"fromMe\":false}','conversation','{\"conversation\":\"fixture\"}','web',1,'upgrade-sentinel','group@g.us','ordinary')",db);
     if (mode === 'simulated-legacy-checksums') {
       // Only in this newly created synthetic fixture. Original v5.5.2 SQL cannot
@@ -79,17 +80,31 @@ try {
       }
     }
     const before = history(db);
+    const backup = run('mysqldump', ['--protocol=socket','--socket='+socket,'--user=root','--single-transaction','--no-tablespaces','--set-gtid-purged=OFF',db]);
     run('npm', ['run', 'db:deploy'], e);
     const after = history(db);
     assert.deepEqual(after.filter(([name]) => before.some(([old]) => old === name)), before, 'Existing migration history changed');
     assert.deepEqual(after.filter(([name]) => !before.some(([old]) => old === name)).map(([name]) => name), expectedPending);
     assert.equal(mysql("SELECT name FROM Instance WHERE id='upgrade-sentinel'", db), 'synthetic-upgrade-sentinel');
     assert.equal(mysql("SELECT `id`, COALESCE(`statusKind`,'<null>') FROM `Message` WHERE `instanceId`='upgrade-sentinel' ORDER BY `id`",db),"group-v1\tgroup\ngroup-v2\tgroup\nordinary\t<null>\npersonal-key\tpersonal\npersonal-remote\tpersonal",'Status migration must classify only unambiguous historical rows');
+    assert.equal(mysql("SELECT remoteJid,pushName,COALESCE(username,'<null>') FROM Contact WHERE id='contact-fixture'",db),"15550000001@s.whatsapp.net\tOld contact\t<null>");
+    mysql("UPDATE Contact SET username='fixture_username' WHERE id='contact-fixture'",db);
     const fixture = run('./node_modules/.bin/tsx', ['test/provider-parity.integration.test.ts'], e);
     assert.match(fixture, /durable history claim passed/);
     run('npm', ['run', 'db:deploy'], e);
     assert.deepEqual(history(db), after, 'Repeat deployment is not idempotent');
-    console.log('UPGRADE_SCENARIO_OK ' + JSON.stringify({ mode, baselineMigrations: before.length, pendingApplied: expectedPending, historyPreserved: true, sentinelPreserved: true, statusBackfillRows: 5, providerFixturePassed: true, repeatDeployUnchanged: true }));
+    assert.equal(mysql("SELECT username FROM Contact WHERE id='contact-fixture'",db),'fixture_username');
+    // Restore the pre-upgrade dump into another synthetic database.
+    const restored = 'evolution_restore_' + randomBytes(8).toString('hex');
+    mysql('CREATE DATABASE `' + restored + '` CHARACTER SET utf8mb4');
+    dbs.push(restored);
+    const restore = spawnSync('mysql',['--protocol=socket','--socket='+socket,'--user=root',restored],{cwd:root,env,input:backup,encoding:'utf8',timeout:300000,maxBuffer:8*1024*1024});
+    assert.equal(restore.status,0,'Baseline restore failed');
+    assert.deepEqual(history(restored),before);
+    assert.equal(mysql("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='Contact' AND column_name='username'",restored),'0');
+    assert.equal(mysql("SELECT remoteJid,pushName FROM Contact WHERE id='contact-fixture'",restored),"15550000001@s.whatsapp.net\tOld contact");
+    assert.equal(mysql("SELECT COUNT(*) FROM Message WHERE instanceId='upgrade-sentinel'",restored),'5');
+    console.log('UPGRADE_SCENARIO_OK ' + JSON.stringify({ mode, baselineMigrations: before.length, pendingApplied: expectedPending, historyPreserved: true, sentinelPreserved: true, statusBackfillRows: 5, providerFixturePassed: true, repeatDeployUnchanged: true, contactUsernameNullable: true, contactUsernamePersisted: true, baselineBackupRestoreVerified: true }));
   }
   console.log('MYSQL_BASELINE_UPGRADE_OK ' + JSON.stringify({ baseline, candidate: git('rev-parse', 'HEAD'), limitations: ['synthetic database only', 'two known legacy SQL files executed in corrected form, historical checksums simulated in second scenario', 'no production data or live account'] }));
 } finally {

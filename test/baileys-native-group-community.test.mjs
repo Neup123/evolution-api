@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-// Native 7.2.2 parser/response regression; the IQ transport is mocked.
+// Native 7.2.4 parser/response regression; the IQ transport is mocked.
 // Adapted from upstream communities.test.ts and groupParticipantsUpdate.
 const require = createRequire(import.meta.url);
 // Load production TypeScript before installing native ESM mocks; scoped tsx
@@ -15,7 +15,7 @@ const { fixtureClass } = require('./helpers/production-method-fixture.ts');
 const { resolveGroupParticipantAddresses } = require('../src/utils/whatsappIdentity.ts');
 const { BadRequestException } = require('../src/exceptions/400.exception.ts');
 unregister();
-assert.equal(require('baileys/package.json').version, '7.2.2');
+assert.equal(require('baileys/package.json').version, '7.2.4');
 const root = dirname(require.resolve('baileys/package.json'));
 const lib = name => pathToFileURL(join(root, 'lib', name)).href;
 let response;
@@ -24,7 +24,8 @@ let sent = [];
 const ev = new EventEmitter();
 // Only query/response behavior is exercised here; no buffered callback is invoked.
 ev.createBufferedFunction = fn => fn;
-const base = { authState: { creds: {} }, ev, ws: new EventEmitter(), query: async node => {
+const learnedUsernames = [];
+const base = { learnUsernames: updates => learnedUsernames.push(...updates), authState: { creds: {} }, ev, ws: new EventEmitter(), query: async node => {
   sent.push(node);
   if (failure) throw failure;
   return response;
@@ -107,7 +108,9 @@ test('installed group parser exposes the addressing mode used by Evolution parti
     const node = group(parent, false);
     node.attrs.addressing_mode = mode;
     response = iq([node]);
+    node.content[0].attrs.username = 'fixture_user';
     const metadata = await groups.groupMetadata(parent);
+    assert.ok(learnedUsernames.some(update => update.username === 'fixture_user'));
     assert.equal(metadata.id, parent);
     assert.equal(metadata.addressingMode, mode);
     assert.equal(metadata.participants[0].id, lid);

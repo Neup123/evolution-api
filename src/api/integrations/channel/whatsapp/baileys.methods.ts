@@ -201,6 +201,17 @@ export const BAILEYS_UNSUPPORTED_API_METHODS = [
   'groupHistoryToggle',
   'groupMemberShareHistoryMode',
   'setCallStanzaHandler',
+  'unscheduleMessage',
+  'getUsername',
+  'setUsername',
+  'removeUsername',
+  'checkUsernameAvailability',
+  'setUsernameKey',
+  'removeUsernameKey',
+  'resolveUsername',
+  'fetchUsernames',
+  'learnUsernames',
+  'applySyncedOwnUsername',
 ] as const;
 
 export function isBaileysApiMethod(value: string): value is BaileysApiMethod {
