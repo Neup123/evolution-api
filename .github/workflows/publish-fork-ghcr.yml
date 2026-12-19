@@ -61,6 +61,10 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository_owner }}/evolution-api
           flavor: latest=false
+          # SHA tags are immutable identifiers, not the application version.
+          labels: |
+            org.opencontainers.image.version=${{ steps.app.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
           tags: |
             type=raw,value=latest,enable=${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.promote_latest == true }}
             type=ref,event=tag
@@ -99,11 +103,12 @@ jobs:
           docker pull "$reference"
           test "$(docker image inspect "$reference" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')" = "$GITHUB_SHA"
           test "$(docker image inspect "$reference" --format '{{ index .Config.Labels "org.opencontainers.image.version" }}')" = "$VERSION"
-          docker run --rm --network none --entrypoint node "$reference" -e '
+          docker run --rm --network none -e EXPECTED_SOURCE_REVISION="$GITHUB_SHA" --entrypoint node "$reference" -e '
             const assert = require("node:assert/strict");
             const app = require("./package.json");
             const baileys = require("baileys/package.json");
             assert.equal(app.version, process.env.APP_VERSION);
+            assert.equal(process.env.SOURCE_REVISION, process.env.EXPECTED_SOURCE_REVISION);
             assert.equal(baileys.version, app.dependencies.baileys);
             console.log(JSON.stringify({ evolution: app.version, baileys: baileys.version, revision: process.env.SOURCE_REVISION }));
           '
