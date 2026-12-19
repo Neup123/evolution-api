@@ -93,13 +93,13 @@ Response `result` structure:
 
 ## Get Catalog (`getCatalog`)
 
-Get products from a WhatsApp Business catalog owner. Omit the owner JID for the connected account; group JIDs are invalid.
+Get products from a WhatsApp Business catalog owner. Omit jid or supply the connected account PN/LID for owner management; other business owners use the public catalog query. Each product includes all images.
 
 `POST /baileys/business/getCatalog/{instanceName}`
 
 | Field | Required | Meaning |
 |---|---:|---|
-| `options` | yes | Catalog query: optional business owner PN JID, page size limit, and opaque next-page cursor. Omit jid for the connected account. |
+| `options` | yes | Catalog query: optional business owner PN or LID JID, positive page size, and opaque cursor. Omit jid for the connected account. |
 
 Response `result` structure:
 
@@ -110,6 +110,78 @@ Response `result` structure:
     "products": {
       "type": "array",
       "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": {
+            "type": "string"
+          },
+          "price": {
+            "type": "number"
+          },
+          "currency": {
+            "type": "string",
+            "minLength": 1
+          },
+          "retailerId": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "isHidden": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "imageUrls": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Legacy first-image URLs."
+          },
+          "images": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "original": {
+                  "type": "string"
+                },
+                "requested": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "original",
+                "requested"
+              ],
+              "additionalProperties": false
+            },
+            "description": "All product images, in server order."
+          },
+          "reviewStatus": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "availability": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true,
         "description": "Product"
       },
       "description": "Catalog product records returned for this page."
@@ -161,6 +233,78 @@ Response `result` structure:
           "products": {
             "type": "array",
             "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": {
+                  "type": "string"
+                },
+                "price": {
+                  "type": "number"
+                },
+                "currency": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "retailerId": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string"
+                },
+                "isHidden": {
+                  "type": "boolean"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "imageUrls": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Legacy first-image URLs."
+                },
+                "images": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "original": {
+                        "type": "string"
+                      },
+                      "requested": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "original",
+                      "requested"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "description": "All product images, in server order."
+                },
+                "reviewStatus": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                },
+                "availability": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": true,
               "description": "Product"
             },
             "description": "Catalog product records returned for this page."
@@ -193,7 +337,7 @@ Response `result` structure:
 
 ## Product Create (`productCreate`)
 
-Execute the product create WhatsApp capability and return its typed result.
+Create a product in the connected business catalog. Send image bytes as $base64 or image URL objects.
 
 `POST /baileys/business/productCreate/{instanceName}`
 
@@ -205,19 +349,91 @@ Response `result` structure:
 
 ```json
 {
+  "type": "object",
+  "properties": {
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "description": {
+      "type": "string"
+    },
+    "price": {
+      "type": "number"
+    },
+    "currency": {
+      "type": "string",
+      "minLength": 1
+    },
+    "retailerId": {
+      "type": "string"
+    },
+    "url": {
+      "type": "string"
+    },
+    "isHidden": {
+      "type": "boolean"
+    },
+    "id": {
+      "type": "string"
+    },
+    "imageUrls": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "Legacy first-image URLs."
+    },
+    "images": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "original": {
+            "type": "string"
+          },
+          "requested": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "original",
+          "requested"
+        ],
+        "additionalProperties": false
+      },
+      "description": "All product images, in server order."
+    },
+    "reviewStatus": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "availability": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": true,
   "description": "Product"
 }
 ```
 
 ## Product Delete (`productDelete`)
 
-Execute the product delete WhatsApp capability and return its typed result.
+Delete the specified product IDs from the connected business catalog. Verify the deleted count.
 
 `POST /baileys/business/productDelete/{instanceName}`
 
 | Field | Required | Meaning |
 |---|---:|---|
-| `productIds` | yes | string[] |
+| `productIds` | yes | Product Ids for Product Delete. |
 
 Response `result` structure:
 
@@ -240,7 +456,7 @@ Response `result` structure:
 
 ## Product Update (`productUpdate`)
 
-Execute the product update WhatsApp capability and return its typed result.
+Replace the product fields and ordered image list. Include all retained images and new images; omitted images are removed.
 
 `POST /baileys/business/productUpdate/{instanceName}`
 
@@ -253,6 +469,78 @@ Response `result` structure:
 
 ```json
 {
+  "type": "object",
+  "properties": {
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "description": {
+      "type": "string"
+    },
+    "price": {
+      "type": "number"
+    },
+    "currency": {
+      "type": "string",
+      "minLength": 1
+    },
+    "retailerId": {
+      "type": "string"
+    },
+    "url": {
+      "type": "string"
+    },
+    "isHidden": {
+      "type": "boolean"
+    },
+    "id": {
+      "type": "string"
+    },
+    "imageUrls": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "Legacy first-image URLs."
+    },
+    "images": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "original": {
+            "type": "string"
+          },
+          "requested": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "original",
+          "requested"
+        ],
+        "additionalProperties": false
+      },
+      "description": "All product images, in server order."
+    },
+    "reviewStatus": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "availability": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": true,
   "description": "Product"
 }
 ```

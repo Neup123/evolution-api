@@ -28,7 +28,7 @@ npx @asyncapi/cli generate fromTemplate docs/asyncapi.yaml @asyncapi/html-templa
 | Group | Purpose |
 | --- | --- |
 | `communities` | Community membership, groups, invites, and settings. |
-| `business` | Business profile, catalogs, products, and collections. |
+| `business` | Business profile, catalogs, products, and collections. [Catalog repair and image replacement](baileys-catalog-repair.md). |
 | `messages` | Messages, media, receipts, calls, and history. |
 | `newsletters` | Channels/newsletters, subscribers, reactions, and metadata. |
 | `groups` | Group creation, participants, invitations, and settings. |

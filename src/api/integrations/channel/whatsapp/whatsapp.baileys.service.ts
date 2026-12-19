@@ -7190,6 +7190,22 @@ export class BaileysStartupService extends ChannelStartupService {
           retryable: false,
           message: 'WhatsApp query did not complete successfully; verify before retrying.',
         });
+      // Business GraphQL failures can include account details or signed image URLs.
+      // Do not surface raw provider messages or invite automatic mutation replay.
+      if (['getCatalog', 'getCollections', 'productCreate', 'productUpdate', 'productDelete'].includes(method)) {
+        const providerStatus = error?.output?.statusCode;
+        const recoveryRequired = message === 'Business access token recovery is required on the primary device';
+        throw new BadRequestException({
+          code: recoveryRequired ? 'baileys_catalog_recovery_required' : 'baileys_operation_failed',
+          method,
+          retryable: false,
+          ...(Number.isInteger(providerStatus) ? { providerStatus } : {}),
+          message: recoveryRequired
+            ? 'Business access token recovery is required on the primary device.'
+            : 'WhatsApp Business catalog operation failed; verify account permissions and operation outcome.',
+          remediation: 'Use a live catalog read before retrying a mutation; do not automatically replay it.',
+        });
+      }
       const methodMetadata = BAILEYS_METHOD_METADATA[method] as unknown as { parameters?: { name: string }[] };
       const hasJidParameter = ['jid', 'to', 'toJid', 'participants'].some((name) =>
         methodMetadata.parameters?.some((parameter) => parameter.name === name),

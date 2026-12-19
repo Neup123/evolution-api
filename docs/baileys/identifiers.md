@@ -169,4 +169,4 @@ Join approval requests belong to each group, including a community subgroup. Use
 
 ## Catalog limitations
 
-`getCatalog` and `getCollections` require the catalog owner's business PN JID, or no JID to query the connected account. Collections are catalog collections, not WhatsApp groups or communities. Baileys 7.0.0-rc13/rc14 has a confirmed upstream problem where WhatsApp waits about one minute and returns an empty successful response. Evolution preserves the empty result and adds a `diagnostics` object linking the upstream issue instead of pretending that emptiness proves no catalog exists.
+`getCatalog` and `getCollections` accept the business owner PN or LID, or omit JID for the connected account. Evolution 5.6.3 routes the connected owner through the authenticated management query and other owners through MEX. Returned product `images` lists all images; the legacy first-image URLs remain. Collections are not WhatsApp groups or communities. A rejected query is not an empty catalog. See the [catalog repair and image replacement guide](https://github.com/Neup123/evolution-api/blob/main/docs/baileys-catalog-repair.md).
