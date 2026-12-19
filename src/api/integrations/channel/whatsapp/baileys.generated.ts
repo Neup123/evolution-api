@@ -1512,8 +1512,8 @@ export const BAILEYS_METHOD_METADATA = {
             },
             jid: {
               type: 'string',
-              pattern: '^\\d+(?::\\d+)?@(s\\.whatsapp\\.net|lid)$|^\\d+$',
-              description: 'Full PN/LID JID or digits-only phone number; omit for self.',
+              pattern: '^$|^\\d+(?::\\d+)?@(s\\.whatsapp\\.net|lid)$|^\\d+$',
+              description: 'Full PN/LID JID or digits-only phone number; omit or leave empty for self.',
             },
           },
           additionalProperties: false,
@@ -1620,7 +1620,7 @@ export const BAILEYS_METHOD_METADATA = {
         rest: false,
         schema: {
           type: 'string',
-          pattern: '^\\d+(?::\\d+)?@(s\\.whatsapp\\.net|lid)$|^\\d+$',
+          pattern: '^$|^\\d+(?::\\d+)?@(s\\.whatsapp\\.net|lid)$|^\\d+$',
           description:
             'Optional WhatsApp Business catalog owner PN JID ending in @s.whatsapp.net. Omit it for the connected account.',
         },

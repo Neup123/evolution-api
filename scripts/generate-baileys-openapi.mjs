@@ -435,7 +435,7 @@ signatures.getCollections.response.properties.collections.items.properties.produ
 signatures.productCreate.response = catalogProduct;
 signatures.productUpdate.response = catalogProduct;
 signatures.getCatalog.parameters[0].schema.properties.limit = { type: 'integer', minimum: 1, description: 'Positive page size.' };
-signatures.getCatalog.parameters[0].schema.properties.jid = { type: 'string', pattern: '^\\d+(?::\\d+)?@(s\\.whatsapp\\.net|lid)$|^\\d+$', description: 'Full PN/LID JID or digits-only phone number; omit for self.' };
+signatures.getCatalog.parameters[0].schema.properties.jid = { type: 'string', pattern: '^$|^\\d+(?::\\d+)?@(s\\.whatsapp\\.net|lid)$|^\\d+$', description: 'Full PN/LID JID or digits-only phone number; omit or leave empty for self.' };
 signatures.getCollections.parameters[0].schema = {...signatures.getCatalog.parameters[0].schema.properties.jid};
 
 // API-only presentation option handled before invoking the upstream socket.

@@ -2822,7 +2822,7 @@ paths:
           description: Optional WhatsApp Business catalog owner PN JID ending in @s.whatsapp.net. Omit it for the connected account.
           schema:
             type: string
-            pattern: ^\d+(?::\d+)?@(s\.whatsapp\.net|lid)$|^\d+$
+            pattern: ^$|^\d+(?::\d+)?@(s\.whatsapp\.net|lid)$|^\d+$
             description: Optional WhatsApp Business catalog owner PN JID ending in @s.whatsapp.net. Omit it for the connected account.
         - name: limit
           in: query

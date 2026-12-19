@@ -103,7 +103,7 @@ test('native catalog MEX passes opaque cursor and maps product fields', async ()
 test('own default, PN and LID use management query; exact Web request, cached token and opaque cursor', async () => {
   facebookResponse = {data:{xfb_whatsapp_catalog:{product_catalog:{products:[product],paging:{after:'next'}}}}};
   const before = sent.length;
-  for (const jid of [undefined, '5511888888888:3@s.whatsapp.net', '147261644390421@lid', '5511888888888']) {
+  for (const jid of [undefined, '', '5511888888888:3@s.whatsapp.net', '147261644390421@lid', '5511888888888']) {
     const result = await socket.getCatalog({jid,limit:10,cursor:'opaque-first'});
     assert.equal(result.nextPageCursor,'next');
     assert.deepEqual(facebook.at(-1), {

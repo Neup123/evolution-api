@@ -166,7 +166,7 @@ test('native catalog named HTTP contract accepts ordered image arrays and reject
     }
   }
   const get = getBaileysNamedBodySchema('getCatalog');
-  for (const options of [{}, {jid:'123@s.whatsapp.net',limit:5}, {jid:'123:2@lid'}, {jid:'123'}]) assert(validate({options},get).valid);
+  for (const options of [{}, {jid:''}, {jid:'123@s.whatsapp.net',limit:5}, {jid:'123:2@lid'}, {jid:'123'}]) assert(validate({options},get).valid);
   for (const options of [{jid:'123@g.us'}, {limit:0}, {limit:1.5}]) assert(!validate({options},get).valid);
   assert(validate({productIds:['fixture']},getBaileysNamedBodySchema('productDelete')).valid);
   assert(!validate({productIds:[]},getBaileysNamedBodySchema('productDelete')).valid);
