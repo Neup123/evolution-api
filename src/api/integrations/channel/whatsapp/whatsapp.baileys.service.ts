@@ -130,6 +130,7 @@ import {
 } from '@utils/baileys-status';
 import { boundedRead } from '@utils/bounded-read';
 import { CallOfferDeduplicator, callReplyRecipient } from '@utils/call-event-context';
+import { safeCatalogGraphQLError } from '@utils/catalog-graphql-error';
 import { createJid } from '@utils/createJid';
 import { fetchConfiguredWaWebVersion } from '@utils/fetchLatestWaWebVersion';
 import {
@@ -7183,7 +7184,15 @@ export class BaileysStartupService extends ChannelStartupService {
           message:
             'Channel creation outcome is unknown. Inspect the connected account before another creation request.',
         });
-      if (queryCode)
+      const catalogMethod = [
+        'getCatalog',
+        'getCollections',
+        'productCreate',
+        'productUpdate',
+        'productDelete',
+      ].includes(method);
+      const graphqlError = catalogMethod ? safeCatalogGraphQLError(error) : undefined;
+      if (queryCode && !graphqlError)
         throw new BadRequestException({
           code: queryCode,
           method,
@@ -7192,7 +7201,7 @@ export class BaileysStartupService extends ChannelStartupService {
         });
       // Business GraphQL failures can include account details or signed image URLs.
       // Do not surface raw provider messages or invite automatic mutation replay.
-      if (['getCatalog', 'getCollections', 'productCreate', 'productUpdate', 'productDelete'].includes(method)) {
+      if (catalogMethod) {
         const providerStatus = error?.output?.statusCode;
         const recoveryRequired = message === 'Business access token recovery is required on the primary device';
         throw new BadRequestException({
@@ -7200,9 +7209,12 @@ export class BaileysStartupService extends ChannelStartupService {
           method,
           retryable: false,
           ...(Number.isInteger(providerStatus) ? { providerStatus } : {}),
+          ...(graphqlError ? { graphqlError } : {}),
           message: recoveryRequired
             ? 'Business access token recovery is required on the primary device.'
-            : 'WhatsApp Business catalog operation failed; verify account permissions and operation outcome.',
+            : graphqlError
+              ? 'WhatsApp Business catalog GraphQL error: ' + graphqlError.message + '.'
+              : 'WhatsApp Business catalog operation failed; verify account permissions and operation outcome.',
           remediation: 'Use a live catalog read before retrying a mutation; do not automatically replay it.',
         });
       }

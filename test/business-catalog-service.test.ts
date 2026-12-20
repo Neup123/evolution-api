@@ -160,6 +160,14 @@ test('native catalog named HTTP contract accepts ordered image arrays and reject
     const schema = getBaileysNamedBodySchema(method);
     assert.equal(validate(body, schema).valid, true);
     assert.deepEqual(mapBaileysNamedBodyToArgs(method, body).at(-1), product);
+    const {price, currency, ...noPrice} = product;
+    const named = (value: any) => method === 'productCreate' ? {create: value} : {productId: 'fixture', update: value};
+    assert(validate(named(noPrice), schema).valid);
+    assert.deepEqual(mapBaileysNamedBodyToArgs(method, named(noPrice)).at(-1), noPrice);
+    assert(validate(named({...noPrice, price: 0, currency: 'EUR'}), schema).valid);
+    assert(!validate(named({...noPrice, price}), schema).valid);
+    assert(!validate(named({...noPrice, currency}), schema).valid);
+
     for (const images of [[], '/etc/passwd', {url:'https://example.test/x'}, [{url:'file:///etc/passwd'}]]) {
       const invalid = method === 'productCreate' ? { create: {...product, images} } : {productId: 'fixture', update: {...product, images}};
       assert.equal(validate(invalid, schema).valid, false);

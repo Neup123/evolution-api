@@ -1,3 +1,7 @@
+## 5.6.4
+
+- Catalog no-price create/update, explicit default visibility and safe GraphQL diagnostics (Refs #163).
+
 # 5.6.3 (2026-12-19)
 
 * Repair own-business catalog and collection reads via the authenticated WA Web management queries; preserve remote MEX reads.

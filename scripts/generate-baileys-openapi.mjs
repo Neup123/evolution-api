@@ -75,8 +75,8 @@ const methodDescriptions = {
     'Get products from a WhatsApp Business catalog owner. Omit jid or supply the connected account PN/LID for owner management; other business owners use the public catalog query. Each product includes all images.',
   getCollections:
     'Get the named product collections of a WhatsApp Business catalog owner. These are catalog collections, not chat groups.',
-  productCreate: 'Create a product in the connected business catalog. Send image bytes as $base64 or image URL objects.',
-  productUpdate: 'Replace the product fields and ordered image list. Include all retained images and new images; omitted images are removed.',
+  productCreate: 'Create a product in the connected business catalog. Price and currency are optional as a pair; send image bytes as $base64 or image URL objects.',
+  productUpdate: 'Replace the product fields and ordered image list. Omit price and currency together for no-price products. Include all retained and new images; omitted images are removed. isHidden defaults to false.',
   productDelete: 'Delete the specified product IDs from the connected business catalog. Verify the deleted count.',
   chatModify: 'Archive, unarchive, mute, pin, clear, or delete a chat.',
   sendPresenceUpdate: 'Set account presence, such as available, unavailable, composing, or recording.',
@@ -409,14 +409,16 @@ const catalogImageInput = {
 };
 const catalogProductFields = {
   name: { type: 'string', minLength: 1 }, description: { type: 'string' },
-  price: { type: 'number' }, currency: { type: 'string', minLength: 1 },
-  retailerId: { type: 'string' }, url: { type: 'string' }, isHidden: { type: 'boolean' },
+  price: { type: 'number', description: 'Optional raw price. Omit together with currency for a no-price product.' }, currency: { type: 'string', minLength: 1, description: 'Optional currency, required only when price is supplied.' },
+  retailerId: { type: 'string' }, url: { type: 'string' }, isHidden: { type: 'boolean', description: 'Defaults to false on both create and update; supply true to request hidden visibility.' },
 };
 const catalogProductInput = (create) => ({
   type: 'object',
   properties: { ...catalogProductFields, ...(create ? {originCountryCode: {type: 'string', pattern: '^[A-Z]{2}$'}} : {}),
     images: {type: 'array', minItems: 1, items: catalogImageInput, description: 'Complete ordered image list, including any retained image URLs. Not a partial patch.'} },
-  required: ['name', 'description', 'price', 'currency', 'images'], additionalProperties: false,
+  required: ['name', 'description', 'images'], additionalProperties: false,
+  // Price and currency are a pair. A no-price product omits both.
+  dependencies: { price: ['currency'], currency: ['price'] },
   description: create ? 'ProductCreate' : 'ProductUpdate',
 });
 signatures.productCreate.parameters[0].schema = catalogProductInput(true);
@@ -425,6 +427,8 @@ signatures.productDelete.parameters[0].schema = { type: 'array', minItems: 1, un
 const catalogProduct = {
   type: 'object',
   properties: { ...catalogProductFields, id: {type: 'string'},
+    hasPrice: {type: 'boolean', description: 'Whether the provider returned a price and currency. If false, omit both when updating.'},
+    isHidden: {type: ['boolean','null'], description: 'Visibility returned by the provider; null if not reported.'},
     imageUrls: {type: 'object', additionalProperties: {type: 'string'}, description: 'Legacy first-image URLs.'},
     images: {type: 'array', items: {type: 'object', properties: {id: {type: ['string','null']}, original: {type: 'string'}, requested: {type: 'string'}}, required: ['original','requested'], additionalProperties: false}, description: 'All product images, in server order.'},
     reviewStatus: {type: 'object', additionalProperties: {type: 'string'}}, availability: {type: 'string'} },

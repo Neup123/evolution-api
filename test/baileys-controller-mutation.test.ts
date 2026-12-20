@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { isJidNewsletter } from 'baileys';
 import { DeliveryUnknownError, DELIVERY_UNKNOWN, SendBusyError, isGatedApiTransport, queryFailureCode } from '../src/utils/native-send-gate';
 import { normalizeParticipantIdentity } from '../src/utils/whatsappIdentity';
+import { safeCatalogGraphQLError } from '../src/utils/catalog-graphql-error';
 import { fixtureClass } from './helpers/production-method-fixture';
 
 const path = 'src/api/integrations/channel/whatsapp/baileys.controller.ts';
@@ -76,7 +77,7 @@ function serviceFixture() {
   const Service = fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts', 'BaileysStartupService',
     ['baileysInvoke', 'serializeBaileysApiValue', 'deserializeBaileysApiValue', 'clarifyGroupParticipantIdentifiers'], {
       BAILEYS_VERSION: '7.2.4', TARGET_NATIVE_BAILEYS_VERSION: '7.2.4', isBaileysApiMethod: (method: string) => Object.hasOwn(socket, method),
-      normalizeParticipantIdentity, isJidNewsletter, isGatedApiTransport, queryFailureCode, DeliveryUnknownError, DELIVERY_UNKNOWN, SendBusyError,
+      normalizeParticipantIdentity, isJidNewsletter, isGatedApiTransport, queryFailureCode, safeCatalogGraphQLError, DeliveryUnknownError, DELIVERY_UNKNOWN, SendBusyError,
       BadRequestException: ApiError, TooManyRequestsException: ApiError,
       BAILEYS_METHOD_METADATA: Object.fromEntries(Object.keys(socket).map(name => [name, { parameters: [] }])),
     });
@@ -142,4 +143,21 @@ test('catalog image bytes reach native method and provider details never escape 
   assert.deepEqual(f.calls,['productUpdate']);
   f.socket.productUpdate = async () => { throw Object.assign(new Error('GraphQL server error: synthetic-provider-sensitive-detail'),{output:{statusCode:400}}); };
   await assert.rejects(f.service.baileysInvoke('productUpdate',['fixture',{}]),(error: ApiError)=>error.detail.retryable === false && error.detail.providerStatus === 400 && !JSON.stringify(error.detail).includes('synthetic-provider-sensitive-detail'));
+});
+
+test('catalog GraphQL safe code and classified message are exposed without provider text or identifiers', async () => {
+  const f = serviceFixture();
+  const sensitive = 'synthetic-sensitive https://example.invalid/signed?token=fixture-only';
+  f.socket.productUpdate = async () => { throw Object.assign(new Error('GraphQL server error: ' + sensitive), {
+    output: {statusCode:400}, data: {httpStatus:400, errors:[{code:100,error_subcode:123,message:sensitive}]},
+  }); };
+  await assert.rejects(f.service.baileysInvoke('productUpdate',['fixture',{}]),(error: ApiError)=>{
+    assert.deepEqual(error.detail.graphqlError,{code:100,subcode:123,httpStatus:400,message:'Invalid parameter'});
+    assert.equal(error.detail.retryable,false);
+    assert(!JSON.stringify(error.detail).includes(sensitive));
+    return true;
+  });
+  const malicious = Object.assign(new Error('GraphQL server error: '+sensitive), {data:{errors:[{code:sensitive,error_subcode:sensitive}]}});
+  assert.deepEqual(safeCatalogGraphQLError(malicious),{message:'Provider rejected the GraphQL operation'});
+  assert.deepEqual(safeCatalogGraphQLError(Object.assign(new Error('GraphQL server error: '+sensitive), {data:{extensions:{error_code:404}}})),{code:404,message:'Not found'});
 });

@@ -1539,10 +1539,12 @@ export const BAILEYS_METHOD_METADATA = {
               },
               price: {
                 type: 'number',
+                description: 'Optional raw price. Omit together with currency for a no-price product.',
               },
               currency: {
                 type: 'string',
                 minLength: 1,
+                description: 'Optional currency, required only when price is supplied.',
               },
               retailerId: {
                 type: 'string',
@@ -1551,10 +1553,15 @@ export const BAILEYS_METHOD_METADATA = {
                 type: 'string',
               },
               isHidden: {
-                type: 'boolean',
+                type: ['boolean', 'null'],
+                description: 'Visibility returned by the provider; null if not reported.',
               },
               id: {
                 type: 'string',
+              },
+              hasPrice: {
+                type: 'boolean',
+                description: 'Whether the provider returned a price and currency. If false, omit both when updating.',
               },
               imageUrls: {
                 type: 'object',
@@ -1665,10 +1672,12 @@ export const BAILEYS_METHOD_METADATA = {
                     },
                     price: {
                       type: 'number',
+                      description: 'Optional raw price. Omit together with currency for a no-price product.',
                     },
                     currency: {
                       type: 'string',
                       minLength: 1,
+                      description: 'Optional currency, required only when price is supplied.',
                     },
                     retailerId: {
                       type: 'string',
@@ -1677,10 +1686,16 @@ export const BAILEYS_METHOD_METADATA = {
                       type: 'string',
                     },
                     isHidden: {
-                      type: 'boolean',
+                      type: ['boolean', 'null'],
+                      description: 'Visibility returned by the provider; null if not reported.',
                     },
                     id: {
                       type: 'string',
+                    },
+                    hasPrice: {
+                      type: 'boolean',
+                      description:
+                        'Whether the provider returned a price and currency. If false, omit both when updating.',
                     },
                     imageUrls: {
                       type: 'object',
@@ -1746,7 +1761,7 @@ export const BAILEYS_METHOD_METADATA = {
     group: 'business',
     displayName: 'Product Create',
     description:
-      'Create a product in the connected business catalog. Send image bytes as $base64 or image URL objects.',
+      'Create a product in the connected business catalog. Price and currency are optional as a pair; send image bytes as $base64 or image URL objects.',
     parameters: [
       {
         name: 'create',
@@ -1764,10 +1779,12 @@ export const BAILEYS_METHOD_METADATA = {
             },
             price: {
               type: 'number',
+              description: 'Optional raw price. Omit together with currency for a no-price product.',
             },
             currency: {
               type: 'string',
               minLength: 1,
+              description: 'Optional currency, required only when price is supplied.',
             },
             retailerId: {
               type: 'string',
@@ -1777,6 +1794,7 @@ export const BAILEYS_METHOD_METADATA = {
             },
             isHidden: {
               type: 'boolean',
+              description: 'Defaults to false on both create and update; supply true to request hidden visibility.',
             },
             originCountryCode: {
               type: 'string',
@@ -1817,8 +1835,12 @@ export const BAILEYS_METHOD_METADATA = {
               description: 'Complete ordered image list, including any retained image URLs. Not a partial patch.',
             },
           },
-          required: ['name', 'description', 'price', 'currency', 'images'],
+          required: ['name', 'description', 'images'],
           additionalProperties: false,
+          dependencies: {
+            price: ['currency'],
+            currency: ['price'],
+          },
           description: 'ProductCreate',
         },
       },
@@ -1835,10 +1857,12 @@ export const BAILEYS_METHOD_METADATA = {
         },
         price: {
           type: 'number',
+          description: 'Optional raw price. Omit together with currency for a no-price product.',
         },
         currency: {
           type: 'string',
           minLength: 1,
+          description: 'Optional currency, required only when price is supplied.',
         },
         retailerId: {
           type: 'string',
@@ -1847,10 +1871,15 @@ export const BAILEYS_METHOD_METADATA = {
           type: 'string',
         },
         isHidden: {
-          type: 'boolean',
+          type: ['boolean', 'null'],
+          description: 'Visibility returned by the provider; null if not reported.',
         },
         id: {
           type: 'string',
+        },
+        hasPrice: {
+          type: 'boolean',
+          description: 'Whether the provider returned a price and currency. If false, omit both when updating.',
         },
         imageUrls: {
           type: 'object',
@@ -1931,7 +1960,7 @@ export const BAILEYS_METHOD_METADATA = {
     group: 'business',
     displayName: 'Product Update',
     description:
-      'Replace the product fields and ordered image list. Include all retained images and new images; omitted images are removed.',
+      'Replace the product fields and ordered image list. Omit price and currency together for no-price products. Include all retained and new images; omitted images are removed. isHidden defaults to false.',
     parameters: [
       {
         name: 'productId',
@@ -1958,10 +1987,12 @@ export const BAILEYS_METHOD_METADATA = {
             },
             price: {
               type: 'number',
+              description: 'Optional raw price. Omit together with currency for a no-price product.',
             },
             currency: {
               type: 'string',
               minLength: 1,
+              description: 'Optional currency, required only when price is supplied.',
             },
             retailerId: {
               type: 'string',
@@ -1971,6 +2002,7 @@ export const BAILEYS_METHOD_METADATA = {
             },
             isHidden: {
               type: 'boolean',
+              description: 'Defaults to false on both create and update; supply true to request hidden visibility.',
             },
             images: {
               type: 'array',
@@ -2007,8 +2039,12 @@ export const BAILEYS_METHOD_METADATA = {
               description: 'Complete ordered image list, including any retained image URLs. Not a partial patch.',
             },
           },
-          required: ['name', 'description', 'price', 'currency', 'images'],
+          required: ['name', 'description', 'images'],
           additionalProperties: false,
+          dependencies: {
+            price: ['currency'],
+            currency: ['price'],
+          },
           description: 'ProductUpdate',
         },
       },
@@ -2025,10 +2061,12 @@ export const BAILEYS_METHOD_METADATA = {
         },
         price: {
           type: 'number',
+          description: 'Optional raw price. Omit together with currency for a no-price product.',
         },
         currency: {
           type: 'string',
           minLength: 1,
+          description: 'Optional currency, required only when price is supplied.',
         },
         retailerId: {
           type: 'string',
@@ -2037,10 +2075,15 @@ export const BAILEYS_METHOD_METADATA = {
           type: 'string',
         },
         isHidden: {
-          type: 'boolean',
+          type: ['boolean', 'null'],
+          description: 'Visibility returned by the provider; null if not reported.',
         },
         id: {
           type: 'string',
+        },
+        hasPrice: {
+          type: 'boolean',
+          description: 'Whether the provider returned a price and currency. If false, omit both when updating.',
         },
         imageUrls: {
           type: 'object',
