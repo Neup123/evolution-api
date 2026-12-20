@@ -85,6 +85,9 @@ export function patchBusinessSocket(source) {
             return parseCollectionsGraphQL(response);
         }
         return parseCollectionsGraphQL(await executeWMexQuery({ request }, QueryIds.CATALOG_COLLECTIONS, XWAPaths.xwa_product_catalog_get_collections, query, generateMessageTag));`);
+  source = replaceOnce(source,
+    '    const productUpdate = async (productId, update) => {\n        update = await uploadingNecessaryImagesOfProduct(update, waUploadToServer);',
+    '    const productUpdate = async (productId, update) => {\n        update = await uploadingNecessaryImagesOfProduct({ ...update, isHidden: !!update.isHidden }, waUploadToServer);');
   return replaceOnce(source, '        create.isHidden = !!create.isHidden;', '        create = { ...create, isHidden: !!create.isHidden, originCountryCode: create.originCountryCode };');
 }
 
@@ -93,6 +96,9 @@ export function patchCatalogMedia(source) {
   source = replaceOnce(source, `        reviewStatus: { whatsapp: product.status_info?.status ?? '' },`,
     `        images: (product.media?.images ?? []).map(image => ({ id: image.id, original: image.original_image_url ?? '', requested: image.request_image_url ?? '' })),
         reviewStatus: { whatsapp: product.status_info?.status ?? '' },`);
+  source = replaceOnce(source,
+    "        price: Number(product.price ?? 0),\n        currency: product.currency ?? '',\n        isHidden: isTrue(product.is_hidden)",
+    "        price: Number(product.price ?? 0),\n        currency: product.currency ?? '',\n        hasPrice: product.price != null && product.price !== '' && typeof product.currency === 'string' && product.currency.length > 0,\n        isHidden: product.is_hidden === true || product.is_hidden === 'true' ? true : product.is_hidden === false || product.is_hidden === 'false' ? false : null");
   source = replaceOnce(source, "            if (url.includes('.whatsapp.net')) {", `            let parsed;
             try { parsed = new URL(url); } catch { throw new Boom('Invalid catalog image URL', {statusCode: 400}); }
             if (!['https:', 'http:'].includes(parsed.protocol) || parsed.username || parsed.password) throw new Boom('Invalid catalog image URL', {statusCode: 400});

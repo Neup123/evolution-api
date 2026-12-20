@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Evolution API – Baileys 7
-  version: 5.6.3-baileys-7.2.4
+  version: 5.6.4-baileys-7.2.4
   description: Typed, grouped HTTP routes for the Baileys WASocket API. Named request fields are generated from the installed Baileys TypeScript declarations. Before using Try it out, click Authorize and enter the Evolution API global API key; Swagger sends it in the apikey header.
 servers:
   - url: /
@@ -2742,17 +2742,25 @@ paths:
                               type: string
                             price:
                               type: number
+                              description: Optional raw price. Omit together with currency for a no-price product.
                             currency:
                               type: string
                               minLength: 1
+                              description: Optional currency, required only when price is supplied.
                             retailerId:
                               type: string
                             url:
                               type: string
                             isHidden:
-                              type: boolean
+                              type:
+                                - boolean
+                                - "null"
+                              description: Visibility returned by the provider; null if not reported.
                             id:
                               type: string
+                            hasPrice:
+                              type: boolean
+                              description: Whether the provider returned a price and currency. If false, omit both when updating.
                             imageUrls:
                               type: object
                               additionalProperties:
@@ -2904,7 +2912,7 @@ paths:
       tags:
         - Business & catalog
       summary: Product Create
-      description: Create a product in the connected business catalog. Send image bytes as $base64 or image URL objects. Complete the named fields below. Structured fields accept JSON. JSON request bodies remain supported for API clients.
+      description: Create a product in the connected business catalog. Price and currency are optional as a pair; send image bytes as $base64 or image URL objects. Complete the named fields below. Structured fields accept JSON. JSON request bodies remain supported for API clients.
       operationId: baileys_productCreate
       parameters:
         - *a1
@@ -3023,7 +3031,7 @@ paths:
       tags:
         - Business & catalog
       summary: Product Update
-      description: Replace the product fields and ordered image list. Include all retained images and new images; omitted images are removed. Complete the named fields below. Structured fields accept JSON. JSON request bodies remain supported for API clients.
+      description: Replace the product fields and ordered image list. Omit price and currency together for no-price products. Include all retained and new images; omitted images are removed. isHidden defaults to false. Complete the named fields below. Structured fields accept JSON. JSON request bodies remain supported for API clients.
       operationId: baileys_productUpdate
       parameters:
         - *a1

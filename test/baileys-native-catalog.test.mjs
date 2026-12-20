@@ -192,3 +192,24 @@ test('invalid group owner and non-auth GraphQL rejection do not retry or fall ba
   assert.equal(sent.length,before);
   assert.equal(facebook.length,graphs+1);
 });
+
+test('no-price create/update omit price and currency, always send visibility and distinguish missing flags', async () => {
+  const base={name:'Synthetic no price',description:'fixture',images:[{url:'https://mmg.whatsapp.net/retained'}]};
+  const noPrice={...product,price:null,currency:null,is_hidden:undefined};
+  facebookResponse={data:{xfb_whatsapp_catalog_add_product:{product:noPrice}}};
+  const created=await socket.productCreate(base);
+  let info=facebook.at(-1).variables.input.product.product_info;
+  assert.equal(info.is_hidden,false);
+  assert(!Object.hasOwn(info,'price')); assert(!Object.hasOwn(info,'currency'));
+  assert.equal(created.hasPrice,false); assert.equal(created.isHidden,null);
+  facebookResponse={data:{xfb_whatsapp_catalog_edit_product:{product:{...noPrice,is_hidden:true}}}};
+  const updated=await socket.productUpdate(created.id,{...base,isHidden:true});
+  info=facebook.at(-1).variables.input.product.product_info;
+  assert.equal(info.is_hidden,true); assert.equal(updated.isHidden,true);
+  assert(!Object.hasOwn(info,'price')); assert(!Object.hasOwn(info,'currency'));
+  facebookResponse={data:{xfb_whatsapp_catalog_edit_product:{product:{...noPrice,is_hidden:false,price:'0',currency:'EUR'}}}};
+  const shown=await socket.productUpdate(created.id,{...base,price:0,currency:'EUR'});
+  info=facebook.at(-1).variables.input.product.product_info;
+  assert.equal(info.is_hidden,false); assert.equal(info.price,'0'); assert.equal(info.currency,'EUR');
+  assert.equal(shown.hasPrice,true); assert.equal(shown.isHidden,false);
+});
