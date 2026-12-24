@@ -474,3 +474,56 @@ test('preview reports deduplicated AND and OR counts and stickiness without writ
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
 });
+
+test('optional webhook configuration persists privately and never returns its signing secret', async () => {
+  const storage = new MemoryCampaignStorage();
+  const definition: Omit<CampaignDefinition, 'id'> = {
+    name: 'Webhook fixture', audience: { sources: ['imported'], combine: 'OR' },
+    templates: { en: { text: 'Test' } }, variableDefaults: {}, fallbackLanguage: 'en',
+    participatingInstances: 'all', defaultDailyCap: 10, routingRules: [], cooldownDays: 2, optOutKeywords: {},
+  };
+  const webhook = { targetUrl: 'https://example.invalid/events', signingSecret: 'synthetic-signing-secret' };
+  const app = express();
+  app.use(express.json());
+  app.use('/campaigns', createCampaignRouter(storage, {
+    snapshot: async () => ({ recipients: [], contexts: new Map(), senders: [] }),
+  }, (req, res, next) => {
+    if (req.get('apikey') !== 'synthetic-test-key') {
+      res.sendStatus(401);
+      return;
+    }
+    next();
+  }));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const base = 'http://127.0.0.1:' + address.port + '/campaigns';
+    const headers = { apikey: 'synthetic-test-key', 'Content-Type': 'application/json' };
+    const create = (body: unknown) => fetch(base + '/create', {
+      method: 'POST', headers, body: JSON.stringify(body),
+    });
+    for (const invalid of [
+      { ...webhook, targetUrl: 'http://example.invalid/events' },
+      { ...webhook, targetUrl: 'https://user:pass@example.invalid/events' },
+      { ...webhook, signingSecret: '' },
+    ]) {
+      assert.equal((await create({ ...definition, webhook: invalid })).status, 400);
+    }
+    const response = await create({ ...definition, webhook });
+    assert.equal(response.status, 201);
+    const created = await response.json();
+    assert.deepEqual(created.webhook, { targetUrl: webhook.targetUrl, configured: true });
+    assert.ok(!JSON.stringify(created).includes(webhook.signingSecret));
+    assert.deepEqual((await storage.getCampaign(created.id))?.webhook, webhook);
+    const retrieved = await fetch(base + '/' + created.id, { headers });
+    assert.equal(retrieved.status, 200);
+    assert.deepEqual(await retrieved.json(), created);
+    const without = await create(definition);
+    assert.equal(without.status, 201);
+    assert.equal((await without.json()).webhook, undefined);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
