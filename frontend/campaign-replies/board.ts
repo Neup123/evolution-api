@@ -2,10 +2,23 @@ import type { BoardApi, Conversation } from './api';
 
 export type Filters = { campaign: string; sender: string; language: string; waiting: boolean; unread: boolean };
 export const emptyFilters = (): Filters => ({campaign:'',sender:'',language:'',waiting:false,unread:false});
+// The waiting interval starts with the first inbound message after the last outbound reply.
+function waitingSince(row: Conversation): number {
+  let since = Infinity;
+  for (const message of row.messages) {
+    if (message.direction === 'outbound') since = Infinity;
+    else {
+      const time = Date.parse(message.createdAt);
+      if (Number.isFinite(time)) since = Math.min(since, time);
+    }
+  }
+  return since;
+}
 export function filterRows(rows: Conversation[], f: Filters): Conversation[] {
-  return rows.filter(r => (!f.campaign || r.campaignId === f.campaign) &&
+  const visible = rows.filter(r => (!f.campaign || r.campaignId === f.campaign) &&
     (!f.sender || r.instanceId === f.sender) && (!f.language || r.language === f.language) &&
     (!f.waiting || r.waiting) && (!f.unread || r.unread > 0));
+  return f.waiting ? visible.sort((a,b) => waitingSince(a) - waitingSince(b) || threadKey(a).localeCompare(threadKey(b))) : visible;
 }
 export function threadKey(r: Conversation): string {
   return JSON.stringify([r.campaignId,r.phone,r.instanceId]);
