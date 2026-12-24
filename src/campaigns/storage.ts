@@ -300,7 +300,24 @@ export class MemoryCampaignStorage implements CampaignStorage {
   }
 
   async optOut(value: CampaignOptOut) {
-    if (!this.suppressions.has(value.phone)) this.suppressions.set(value.phone, copy(value));
+    if (this.suppressions.has(value.phone)) return;
+    this.suppressions.set(value.phone, copy(value));
+    for (const campaign of this.campaigns.values()) {
+      if (!campaign.webhook) continue;
+      const recipient = this.recipients.get(key(campaign.id, value.phone));
+      const send = [...this.sends.values()]
+        .filter((row) => row.campaignId === campaign.id && row.phone === value.phone && row.state !== 'released')
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+      if (!recipient && !send && campaign.id !== value.sourceCampaignId) continue;
+      const event: CampaignWebhookEvent = {
+        id: 'opt-out:' + value.phone,
+        campaignId: campaign.id,
+        event: 'recipient.opt_out',
+        occurredAt: value.optedOutAt,
+        data: { ...value, instanceId: send?.instanceId ?? null, language: send?.language ?? null },
+      };
+      this.webhookEvents.set(key(campaign.id, event.id), copy(event));
+    }
   }
 
   async getOptOut(phone: string) {
