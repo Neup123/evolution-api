@@ -50,12 +50,14 @@ async function harness() {
   return { store, calls, dispatcher };
 }
 
-test('168.5 private cap wins below and above campaign default at exact boundary', async () => {
+test('168.5 campaign may tighten but cannot exceed private cap at exact boundary', async () => {
   const { dispatcher, calls } = await harness();
   assert.equal(await dispatcher.dispatch(campaign, person('23'), context,
     [{ ...a, privateDailyCap: 1, usedToday: 1 }]), 'no_eligible_sender');
   assert.equal(await dispatcher.dispatch(campaign, person('24'), context,
-    [{ ...a, privateDailyCap: 3, usedToday: 2 }]), 'sent');
+    [{ ...a, privateDailyCap: 3, usedToday: 1 }]), 'sent');
+  assert.equal(await dispatcher.dispatch(campaign, person('27'), context,
+    [{ ...a, privateDailyCap: 3, usedToday: 2 }]), 'no_eligible_sender');
   assert.equal(await dispatcher.dispatch(campaign, person('25'), context,
     [{ ...a, privateDailyCap: 3, usedToday: 3 }]), 'no_eligible_sender');
   assert.equal(await dispatcher.dispatch(campaign, person('26'), context,
@@ -90,11 +92,11 @@ test('168.7 variable defaults and language resolution follow explicit, previous,
 
 test('168.8 HTTP preview leaves no reservations and recomputes after new sender and recipients', async () => {
   const { store, dispatcher, calls } = await harness();
-  const definition = { ...campaign, defaultDailyCap: 1 };
+  const definition = { ...campaign, defaultDailyCap: 2 };
   await store.saveCampaign(definition);
   await store.upsertRecipient(person('23'));
   await store.upsertRecipient(person('24'));
-  const senders = [a];
+  const senders = [{ ...a, privateDailyCap: 1 }];
   const app = express();
   app.use('/campaigns', createCampaignRouter(store, {
     snapshot: async () => ({ recipients: [], contexts: new Map(), senders }),
