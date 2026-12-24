@@ -6,6 +6,11 @@ import { ChatbotRouter } from '@api/integrations/chatbot/chatbot.router';
 import { EventRouter } from '@api/integrations/event/event.router';
 import { StorageRouter } from '@api/integrations/storage/storage.router';
 import { ArchiveRouter } from '@api/routes/archive.router';
+import {
+  createSimilarityFingerprint,
+  extractOutboundText,
+  fingerprintSimilarityPercent,
+} from '@api/services/outbound-safety.service';
 import { archiveService, prismaRepository, waMonitor } from '@api/server.module';
 import { configService, Database, Facebook } from '@config/env.config';
 import { fetchConfiguredWaWebVersion } from '@utils/fetchLatestWaWebVersion';
@@ -19,7 +24,7 @@ import YAML from 'yaml';
 
 import { CoreCampaignPlanningSource } from '../../campaigns/planning-source';
 import { PostgresCampaignStorage } from '../../campaigns/postgres-storage';
-import { createCampaignRouter } from '../../campaigns/router';
+import { createCampaignRouter, RetroMatchCandidate } from '../../campaigns/router';
 import { BusinessRouter } from './business.router';
 import { CallRouter } from './call.router';
 import { ChatRouter } from './chat.router';
@@ -361,6 +366,46 @@ if ((process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql') {
         });
         if (!instance) return undefined;
         return archiveService.campaignMessageTimestamp(instance.name, messageId, jid, fromMe);
+      },
+      async (campaign, since, threshold) => {
+        const templates = Object.entries(campaign.templates).map(([language, template]) => ({
+          language,
+          fingerprint: createSimilarityFingerprint(template.text),
+        }));
+        const messages = await prismaRepository.message.findMany({
+          where: {
+            messageTimestamp: { gte: Math.floor(since.getTime() / 1000) },
+            key: { path: ['fromMe'], equals: true },
+            ...(campaign.participatingInstances === 'all'
+              ? {}
+              : { instanceId: { in: [...campaign.participatingInstances] } }),
+          },
+          select: { instanceId: true, waMessageId: true, remoteJid: true, remoteJidAlt: true,
+            messageTimestamp: true, message: true },
+          orderBy: { messageTimestamp: 'desc' },
+        });
+        const candidates: RetroMatchCandidate[] = [];
+        for (const message of messages) {
+          const jid = [message.remoteJid, message.remoteJidAlt].find((value) =>
+            value && /^[1-9][0-9]{1,14}@s\.whatsapp\.net$/.test(value),
+          );
+          if (!jid || !message.waMessageId) continue;
+          const fingerprint = createSimilarityFingerprint(extractOutboundText(message.message));
+          if (!fingerprint) continue;
+          for (const template of templates) {
+            if (!template.fingerprint) continue;
+            const similarity = fingerprintSimilarityPercent(fingerprint, template.fingerprint);
+            if (similarity >= threshold) candidates.push({
+              phone: '+' + jid.split('@')[0],
+              instanceId: message.instanceId,
+              messageId: message.waMessageId,
+              language: template.language,
+              sentAt: new Date(message.messageTimestamp * 1000).toISOString(),
+              similarity,
+            });
+          }
+        }
+        return candidates;
       },
     ),
   );

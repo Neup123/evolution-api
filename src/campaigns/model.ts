@@ -114,6 +114,7 @@ export interface CampaignSendRecord {
   language: string;
   state: SendState;
   messageId?: string;
+  source?: 'retro-matched';
   createdAt: string;
   updatedAt: string;
 }

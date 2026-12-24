@@ -14,6 +14,21 @@ import {
 import { resolveRecipientHints } from './planning-source';
 import { CampaignStorage } from './storage';
 
+export interface RetroMatchCandidate {
+  phone: string;
+  instanceId: string;
+  messageId: string;
+  language: string;
+  sentAt: string;
+  similarity: number;
+}
+
+export type RetroMatchSource = (
+  campaign: CampaignDefinition,
+  since: Date,
+  threshold: number,
+) => Promise<RetroMatchCandidate[]>;
+
 export interface CampaignReplyTransport {
   send(instanceId: string, phone: string, text: string): Promise<{ messageId: string }>;
 }
@@ -122,6 +137,7 @@ export function createCampaignRouter(
     messageId: string,
     fromMe: boolean,
   ) => Promise<string | undefined>,
+  retroMatchSource?: RetroMatchSource,
 ) {
   const router = Router();
   router.use(auth);
@@ -242,6 +258,7 @@ export function createCampaignRouter(
           language: send?.language ?? recipient?.explicitLanguage ?? null,
           instanceId: send?.instanceId ?? null,
           sendStatus: send?.state ?? 'pending',
+          source: send?.source ?? null,
           assignedAt: send?.createdAt ?? null,
           sentAt,
           replied: Boolean(firstReply || send?.state === 'replied'),
@@ -273,6 +290,7 @@ export function createCampaignRouter(
         'language',
         'instanceId',
         'sendStatus',
+        'source',
         'assignedAt',
         'sentAt',
         'replied',
@@ -370,6 +388,58 @@ export function createCampaignRouter(
       next(error);
     }
   });
+
+  for (const action of ['preview', 'approve'] as const) {
+    router.post(`/:id/retro-match/${action}`, async (req, res, next) => {
+      try {
+        const campaign = await storage.getCampaign(req.params.id);
+        if (!campaign) return res.sendStatus(404);
+        if (!retroMatchSource || !storage.recordRetroMatch) return res.sendStatus(503);
+        const { days, threshold, approved } = req.body ?? {};
+        if (
+          !Number.isInteger(days) ||
+          days < 1 ||
+          days > 30 ||
+          typeof threshold !== 'number' ||
+          !Number.isFinite(threshold) ||
+          threshold < 0 ||
+          threshold > 100 ||
+          (action === 'approve' && !Array.isArray(approved))
+        )
+          return res.sendStatus(400);
+        const since = new Date(Date.now() - days * 86400000);
+        const existing = new Set(
+          (await storage.listSends(campaign.id)).filter((row) => row.state !== 'released').map((row) => row.phone),
+        );
+        const candidates = (await retroMatchSource(campaign, since, threshold))
+          .filter((row) => !existing.has(row.phone) && row.similarity >= threshold)
+          .sort((a, b) => b.similarity - a.similarity || b.sentAt.localeCompare(a.sentAt));
+        const unique = [...new Map(candidates.reverse().map((row) => [row.phone, row])).values()];
+        if (action === 'preview') return res.json({ candidates: unique });
+        let added = 0;
+        for (const row of unique) {
+          if (!approved.some((item: unknown) =>
+            object(item) && item.phone === row.phone && item.instanceId === row.instanceId && item.messageId === row.messageId,
+          )) continue;
+          if (await storage.recordRetroMatch({
+            id: randomUUID(),
+            campaignId: campaign.id,
+            phone: row.phone,
+            instanceId: row.instanceId,
+            language: row.language,
+            state: 'sent',
+            source: 'retro-matched',
+            messageId: row.messageId,
+            createdAt: row.sentAt,
+            updatedAt: row.sentAt,
+          })) added++;
+        }
+        return res.json({ added });
+      } catch (error) {
+        next(error);
+      }
+    });
+  }
 
   router.get('/:id/outcome-statuses', async (req, res, next) => {
     try {
