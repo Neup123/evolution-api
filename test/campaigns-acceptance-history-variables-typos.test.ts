@@ -200,6 +200,48 @@ test('168 historical archive timestamp resolves original account and time-valid 
 });
 test.todo('168 retro-match mounted findMessages discovery and similarity calculation: router approval and historical archive timestamp tested, isolated production mounting fixture still pending');
 
+test('168 stored custom variable overrides default in preview and actual dispatch without preview mutation', async()=>{
+  const {MemoryCampaignStorage}=await import('../src/campaigns/storage');
+  const {CampaignDispatcher}=await import('../src/campaigns/dispatch');
+  const {createCampaignRouter}=await import('../src/campaigns/router');
+  const {default:express}=await import('express');
+  const {once}=await import('node:events');
+  const store=new MemoryCampaignStorage();
+  const campaign={id:'variable-preview',name:'Synthetic',audience:{sources:['imported'] as const,combine:'OR' as const},
+    templates:{en:{text:'Hello {{name}}, {{customGreeting}}'}},variableDefaults:{name:'Default name',customGreeting:'Default greeting'},
+    fallbackLanguage:'en',participatingInstances:'all' as const,defaultDailyCap:10,routingRules:[],cooldownDays:14,optOutKeywords:{}};
+  await store.saveCampaign(campaign);
+  const recipients=[{phone,variables:{name:'API name',customGreeting:'API greeting'}},
+    {phone:'+12025550124',variables:{name:'Stored name'}},{phone:'+12025550125',variables:{}}]
+    .map(row=>({...row,campaignId:campaign.id,sources:['imported'] as const,timezone:'UTC'}));
+  for(const row of recipients)await store.upsertRecipient(row);
+  const before=await store.listRecipients(campaign.id);
+  const sender={id:'A',connected:true,campaignsAllowed:true,region:'+1',languages:['en'],usedToday:0};
+  const router=createCampaignRouter(store,{snapshot:async()=>({recipients:[],contexts:new Map(),senders:[sender]})},(_req,_res,next)=>next());
+  const app=express();app.use('/campaigns',router);
+  const server=app.listen(0,'127.0.0.1');await once(server,'listening');
+  try{
+    const address=server.address();assert.ok(address&&typeof address!=='string');
+    const url='http://127.0.0.1:'+address.port+'/campaigns/'+campaign.id+'/preview';
+    const response=await fetch(url);assert.equal(response.status,200);
+    const assignments=(await response.json()).assignments;
+    const expected=['Hello API name, API greeting','Hello Stored name, Default greeting','Hello Default name, Default greeting'];
+    assert.equal(assignments.length,3);
+    for(const [n,row] of recipients.entries())assert.equal(assignments.find((a:any)=>a.phone===row.phone)?.template?.text,expected[n]);
+    assert.deepEqual(await store.listRecipients(campaign.id),before);
+    assert.deepEqual(await store.listSends(campaign.id),[]);
+    assert.equal(await store.transitionLifecycle(campaign.id,'draft','start'),true);
+    const calls:{phone:string;text:string}[]=[];
+    const dispatcher=new CampaignDispatcher(store,{send:async(_sender,phone,template)=>{
+      calls.push({phone,text:template.text});return {messageId:'synthetic-'+calls.length};
+    }},{startHour:9,endHour:17,minimumIntervalMs:0,jitterMs:0,failureThreshold:2,breakerPauseMs:60000,isShabbat:()=>false},
+      ()=>new Date('2026-01-05T12:00:00Z'),()=>0);
+    for(const row of recipients)assert.equal(await dispatcher.dispatch(campaign,row,{region:'+1'},[sender]),'sent');
+    assert.deepEqual(calls,recipients.map((row,n)=>({phone:row.phone,text:expected[n]})));
+    assert.equal((await store.listSends(campaign.id)).length,3);
+  }finally{await new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()));}
+});
+
 test('168 variable discovery, API override, database value, persisted default and non-locking preview', {todo:pending},async()=>{
   const h=await fixture();
   // Fixture seeds existing contact name for second recipient, none for third.
