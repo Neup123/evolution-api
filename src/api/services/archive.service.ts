@@ -343,7 +343,35 @@ export class ArchiveService {
       where: { accountId: account.id, waMessageId: messageId, chatJid, fromMe },
       select: { sentAt: true },
     });
-    return message?.sentAt.toISOString();
+    if (message) return message.sentAt.toISOString();
+    if (!/^[1-9][0-9]{1,14}@s\.whatsapp\.net$/.test(chatJid)) return undefined;
+
+    const mappings = await this.prisma.archiveIdentityMapping.findMany({
+      where: { accountId: account.id, pnJid: chatJid, lidJid: { not: null } },
+      select: { lidJid: true, validFrom: true, validTo: true },
+    });
+    const aliases = [...new Set(mappings.map((mapping) => mapping.lidJid).filter((jid): jid is string => !!jid))];
+    if (!aliases.length) return undefined;
+    const candidates = await this.prisma.archiveMessage.findMany({
+      where: { accountId: account.id, waMessageId: messageId, chatJid: { in: aliases }, fromMe },
+      select: { chatJid: true, sentAt: true },
+    });
+    const matches = [];
+    for (const candidate of candidates) {
+      // Evaluate ownership at the message timestamp, not at lookup time.
+      const owners = await this.prisma.archiveIdentityMapping.findMany({
+        where: {
+          accountId: account.id,
+          lidJid: candidate.chatJid,
+          validFrom: { lte: candidate.sentAt },
+          OR: [{ validTo: null }, { validTo: { gt: candidate.sentAt } }],
+        },
+        select: { pnJid: true },
+      });
+      if (owners.length && owners.every((owner) => owner.pnJid === chatJid)) matches.push(candidate);
+    }
+    // Never guess if the message ID identifies multiple eligible historical records.
+    return matches.length === 1 ? matches[0].sentAt.toISOString() : undefined;
   }
 
   public async messageHistory(instanceName: string, messageId: string, chatJid?: string) {
