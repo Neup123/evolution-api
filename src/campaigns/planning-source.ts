@@ -1,4 +1,5 @@
 import type { PrismaRepository } from '@api/repository/repository.service';
+import { parsePhoneNumberFromString } from 'libphonenumber-js';
 
 import { RecipientContext, SenderSnapshot } from './distribution';
 import { CampaignDefinition, CampaignRecipient } from './model';
@@ -16,6 +17,19 @@ export interface CampaignSenderPolicy {
 export function phoneFromJid(jid: string): string | undefined {
   const match = /^([1-9][0-9]{6,14})@s\.whatsapp\.net$/.exec(jid);
   return match ? '+' + match[1] : undefined;
+}
+
+/** Calling code is a routing hint, not proof of residence or spoken language. */
+export function resolveRecipientHints(phone: string, context: RecipientContext): RecipientContext {
+  const number = parsePhoneNumberFromString(phone);
+  if (!number?.isValid()) return context;
+  const country = number.country;
+  const languages: Readonly<Record<string, string>> = { GR: 'el', CY: 'el', IL: 'he', GB: 'en', US: 'en' };
+  return {
+    ...context,
+    region: context.region || '+' + number.countryCallingCode,
+    countryLanguage: context.countryLanguage ?? (country ? languages[country] : undefined),
+  };
 }
 
 /** Core read boundary: no campaign tables are joined to core tables. */
@@ -53,7 +67,7 @@ export class CoreCampaignPlanningSource implements CampaignPlanningSource {
       for (const row of [...contacts, ...chats]) {
         const phone = phoneFromJid(row.remoteJid);
         if (!phone || contexts.has(phone)) continue;
-        contexts.set(phone, await this.recipientContext(phone));
+        contexts.set(phone, resolveRecipientHints(phone, await this.recipientContext(phone)));
         recipients.push({ campaignId: campaign.id, phone, sources: ['contacts'], variables: {} });
       }
     }
