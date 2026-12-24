@@ -5,9 +5,9 @@ export default defineConfig({
   testMatch: 'board.spec.ts',
   use: { baseURL: 'http://127.0.0.1:4173', browserName: 'chromium' },
   webServer: {
-    command: 'npx vite --host 127.0.0.1 --port 4173 --strictPort',
+    command: 'node frontend/campaign-replies/node_modules/vite/bin/vite.js --host 127.0.0.1 --port 4173 --strictPort',
     cwd: '../..',
-    url: 'http://127.0.0.1:4173',
+    url: 'http://127.0.0.1:4173/frontend/campaign-replies/',
     reuseExistingServer: false,
   },
 });
