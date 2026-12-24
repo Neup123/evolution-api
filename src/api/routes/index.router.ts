@@ -17,6 +17,7 @@ import path from 'path';
 import swaggerUi from 'swagger-ui-express';
 import YAML from 'yaml';
 
+import { CoreCampaignPlanningSource } from '../../campaigns/planning-source';
 import { PostgresCampaignStorage } from '../../campaigns/postgres-storage';
 import { createCampaignRouter } from '../../campaigns/router';
 import { BusinessRouter } from './business.router';
@@ -278,12 +279,51 @@ if ((process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql') {
     '/campaigns',
     createCampaignRouter(
       new PostgresCampaignStorage(prismaRepository),
-      {
-        // Fail closed until the live planning-source adapter is wired.
-        snapshot: async () => {
-          throw new Error('Campaign planning source is not configured');
+      new CoreCampaignPlanningSource(
+        prismaRepository,
+        (name) => waMonitor.waInstances[name]?.connectionStatus?.state === 'open',
+        async (instanceId) => {
+          const binding = await prismaRepository.settingsTemplateBinding.findUnique({
+            where: { instanceId_scope_target: { instanceId, scope: 'instance', target: '' } },
+            include: { Template: true },
+          });
+          const settings = binding?.Template.settings as {
+            campaigns?: { allowed?: boolean; region?: string; languages?: string[]; dailyCap?: number };
+          } | null;
+          const policy = settings?.campaigns;
+          // Until campaign-specific settings are provisioned, do not assume sending permission.
+          if (
+            !policy ||
+            typeof policy.allowed !== 'boolean' ||
+            typeof policy.region !== 'string' ||
+            !Array.isArray(policy.languages) ||
+            !policy.languages.every((language) => typeof language === 'string') ||
+            (policy.dailyCap !== undefined && (!Number.isSafeInteger(policy.dailyCap) || policy.dailyCap < 0))
+          )
+            return undefined;
+          const start = new Date();
+          start.setUTCHours(0, 0, 0, 0);
+          const usedToday = await prismaRepository.outboundMessageAudit.count({
+            where: { instanceId, sentAt: { gte: start } },
+          });
+          return {
+            campaignsAllowed: policy.allowed,
+            region: policy.region,
+            languages: policy.languages,
+            privateDailyCap: policy.dailyCap,
+            usedToday,
+          };
         },
-      },
+        async (phone) => {
+          const jid = phone.slice(1) + '@s.whatsapp.net';
+          const previous = await prismaRepository.message.findFirst({
+            where: { OR: [{ remoteJid: jid }, { remoteJidAlt: jid }] },
+            orderBy: [{ messageTimestamp: 'desc' }, { id: 'asc' }],
+            select: { instanceId: true },
+          });
+          return { region: '', previousInstanceId: previous?.instanceId };
+        },
+      ),
       authGuard['apikey'],
     ),
   );
