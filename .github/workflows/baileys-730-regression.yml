@@ -54,7 +54,7 @@ jobs:
     - name: Install packages
       run: npm ci
     - name: Baileys 7.3 mocked regression tests
-      run: npx --no-install tsx --test test/baileys-730-message-regression.test.ts test/baileys-730-session-regression.test.ts test/baileys-730-media-catalog-regression.test.ts test/baileys-730-group-mapping-regression.test.ts test/baileys-730-connection-regression.test.ts
+      run: npx --no-install tsx --test test/baileys-730-message-regression.test.ts test/baileys-730-session-regression.test.ts test/baileys-730-media-catalog-regression.test.ts test/baileys-730-group-mapping-regression.test.ts test/baileys-730-connection-regression.test.ts test/baileys-730-auth-update-regression.test.ts
     
     - name: Check linting
       run: npm run lint:check
