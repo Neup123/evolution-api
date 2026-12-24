@@ -14,10 +14,22 @@ export interface WebhookWorkerOptions {
   batchSize: number;
 }
 
+export function webhookWorkerOptions(env: NodeJS.ProcessEnv): WebhookWorkerOptions | undefined {
+  if ((env.DATABASE_PROVIDER ?? 'postgresql') !== 'postgresql' || env.CAMPAIGN_WEBHOOK_WORKER_ENABLED === 'false') {
+    return undefined;
+  }
+  return {
+    leaseMs: Number(env.CAMPAIGN_WEBHOOK_LEASE_MS ?? 60000),
+    pollMs: Number(env.CAMPAIGN_WEBHOOK_POLL_MS ?? 1000),
+    batchSize: Number(env.CAMPAIGN_WEBHOOK_BATCH_SIZE ?? 10),
+  };
+}
+
 export class CampaignWebhookWorker {
   private running = false;
   private timer?: ReturnType<typeof setTimeout>;
   private active = false;
+  private stopped = false;
 
   constructor(
     private readonly storage: WebhookWorkerStorage,
@@ -36,7 +48,7 @@ export class CampaignWebhookWorker {
     this.active = true;
     try {
       let count = 0;
-      while (count < this.options.batchSize) {
+      while (!this.stopped && count < this.options.batchSize) {
         const claim = await this.storage.claimWebhook(this.options.leaseMs);
         if (!claim) break;
         let lost = false;
@@ -82,6 +94,7 @@ export class CampaignWebhookWorker {
   start() {
     if (this.running) return;
     this.running = true;
+    this.stopped = false;
     const poll = async () => {
       try {
         await this.drain();
@@ -99,6 +112,7 @@ export class CampaignWebhookWorker {
 
   stop() {
     this.running = false;
+    this.stopped = true;
     if (this.timer) clearTimeout(this.timer);
   }
 }
