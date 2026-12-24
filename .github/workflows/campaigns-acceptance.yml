@@ -1,0 +1,22 @@
+name: Campaign acceptance tests
+on:
+  push:
+    branches:
+      - campaigns-acceptance-168
+  pull_request:
+    paths:
+      - 'test/campaigns-acceptance*.test.ts'
+      - 'src/campaigns/**'
+      - '.github/workflows/campaigns-acceptance.yml'
+permissions:
+  contents: read
+jobs:
+  acceptance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npx tsx --test test/campaigns-acceptance*.test.ts
