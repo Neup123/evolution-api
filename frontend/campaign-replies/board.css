@@ -1,0 +1,24 @@
+*{box-sizing:border-box}
+body{margin:0;background:#f2f5f4;color:#20332e;font:15px system-ui,sans-serif}
+.campaign-board{max-width:1120px;margin:24px auto;display:grid;grid-template-columns:minmax(260px,340px) minmax(0,1fr);height:min(780px,calc(100dvh - 48px));background:white;border:1px solid #d5dfda;border-radius:12px;overflow:hidden}
+.campaign-list,.campaign-chat{min-width:0;min-height:0;overflow:auto;padding:16px}
+.campaign-list{border-right:1px solid #d5dfda}
+.campaign-board h2{font-size:20px;margin:0 0 12px}
+.campaign-filters{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;align-items:center}
+.campaign-board button,.campaign-board select,.campaign-board textarea{font:inherit;color:inherit;border:1px solid #b8c8c0;background:white;border-radius:6px;padding:8px}
+.campaign-board button{cursor:pointer;min-height:44px}
+.campaign-board button:disabled{opacity:.5;cursor:default}
+.campaign-board :focus-visible{outline:2px solid #176a4b;outline-offset:2px}
+.campaign-thread{display:grid;gap:5px;text-align:left;width:100%;margin-bottom:6px;overflow-wrap:anywhere}
+.campaign-thread[aria-pressed=true]{background:#e2f2e8;border-color:#51936f}
+.campaign-board small{font-size:12px;color:#4e6258}
+.campaign-chat{display:flex;flex-direction:column;gap:12px}
+.campaign-chat header{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border-bottom:1px solid #d5dfda;padding-bottom:10px}
+.campaign-messages{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:10px;padding:12px;background:#edf3ef;border-radius:8px}
+.campaign-message{display:grid;gap:5px;align-self:flex-start;max-width:85%;background:white;padding:10px;border-radius:8px;overflow-wrap:anywhere;white-space:pre-wrap}
+.campaign-message.outbound{align-self:flex-end;background:#d7f0dc}
+.campaign-quick,.campaign-composer{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.campaign-composer textarea{flex:1;min-width:0;resize:vertical;min-height:48px}
+.campaign-composer button{background:#176a4b;color:white;min-width:44px}
+@media(min-width:701px){.campaign-chat header button{display:none}}
+@media(max-width:700px){.campaign-board{margin:0;border:0;border-radius:0;height:100dvh;grid-template-columns:minmax(0,1fr)}.campaign-list{border:0}.campaign-board[data-open=true] .campaign-list,.campaign-board[data-open=false] .campaign-chat{display:none}}
