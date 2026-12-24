@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import type { AxiosInstance } from 'axios';
 
 import { WebhookController } from '../src/api/integrations/event/webhook/webhook.controller';
+import { deliverConfiguredWebhook } from '../src/campaigns/webhook-delivery';
 import { createCampaignWebhookClient } from '../src/campaigns/webhook-destination';
 
 test('campaign webhook signs exact body and uses stable event ID through existing retry boundary', async () => {
@@ -77,4 +78,42 @@ test('campaign destination rejects unsafe and mixed DNS answers and pins public 
   });
   assert.deepEqual(pinned, [{ address: '8.8.8.8', family: 4 }]);
   client.defaults.httpsAgent.destroy();
+});
+
+test('configured delivery validates destination before transport and closes its client', async () => {
+  const calls: string[] = [];
+  const storage = {
+    getCampaign: async (id: string) => id === 'enabled' ? {
+      webhook: { targetUrl: 'https://example.com/hooks', signingSecret: 'synthetic-only' },
+    } : undefined,
+  } as any;
+  const client = { defaults: { httpsAgent: { destroy: () => calls.push('closed') } } } as unknown as AxiosInstance;
+  const transport = {
+    deliverStoredCampaignEvent: async (actual: AxiosInstance, secret: string, actualStorage: unknown,
+      campaignId: string, eventId: string) => {
+      assert.equal(actual, client);
+      assert.equal(secret, 'synthetic-only');
+      assert.equal(actualStorage, storage);
+      assert.equal(campaignId, 'enabled');
+      assert.equal(eventId, 'event-1');
+      calls.push('delivered');
+    },
+  };
+  const factory = async (target: string) => {
+    assert.equal(target, 'https://example.com/hooks');
+    calls.push('validated');
+    return client;
+  };
+  assert.equal(await deliverConfiguredWebhook(storage, transport, 'disabled', 'event-1', factory), false);
+  assert.deepEqual(calls, []);
+  await assert.rejects(deliverConfiguredWebhook(storage, transport, 'enabled', 'event-1', async () => {
+    throw new Error('unsafe destination');
+  }), /unsafe destination/);
+  assert.deepEqual(calls, []);
+  assert.equal(await deliverConfiguredWebhook(storage, transport, 'enabled', 'event-1', factory), true);
+  assert.deepEqual(calls, ['validated', 'delivered', 'closed']);
+  await assert.rejects(deliverConfiguredWebhook(storage, {
+    deliverStoredCampaignEvent: async () => { throw new Error('delivery failure'); },
+  }, 'enabled', 'event-1', factory), /delivery failure/);
+  assert.deepEqual(calls.slice(-2), ['validated', 'closed']);
 });
