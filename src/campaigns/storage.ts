@@ -84,6 +84,16 @@ export class MemoryCampaignStorage implements CampaignStorage {
     const history = this.outcomes.get(id) ?? [];
     const change = { ...value, previousStatusId: history[history.length - 1]?.statusId ?? null };
     this.outcomes.set(id, [...history, copy(change)]);
+    if (this.campaigns.get(value.campaignId)?.webhook) {
+      const event: CampaignWebhookEvent = {
+        id: 'outcome:' + change.id,
+        campaignId: change.campaignId,
+        event: 'recipient.outcome_changed',
+        occurredAt: change.markedAt,
+        data: change,
+      };
+      this.webhookEvents.set(key(event.campaignId, event.id), copy(event));
+    }
     return copy(change);
   }
 

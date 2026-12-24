@@ -47,7 +47,7 @@ export class PostgresCampaignStorage implements CampaignStorage {
 
   async appendOutcome(value: Omit<CampaignOutcomeChange, 'previousStatusId'>): Promise<CampaignOutcomeChange> {
     const rows = await this.db.$queryRawUnsafe<{ change: CampaignOutcomeChange }[]>(
-      `UPDATE campaigns.definitions
+      `WITH changed AS (UPDATE campaigns.definitions
        SET payload = jsonb_set(payload, '{outcomeHistory}',
          COALESCE(payload->'outcomeHistory', '[]'::jsonb) || jsonb_build_array(
            $2::jsonb || jsonb_build_object('previousStatusId', (
@@ -55,7 +55,19 @@ export class PostgresCampaignStorage implements CampaignStorage {
                WITH ORDINALITY AS h(entry, position)
              WHERE entry->>'phone'=$3 ORDER BY position DESC LIMIT 1
            ))))
-       WHERE id=$1 RETURNING payload->'outcomeHistory'->-1 AS change`,
+       WHERE id=$1 RETURNING id, payload->'outcomeHistory'->-1 AS change, payload->'webhook' AS webhook
+       ), queued AS (
+         INSERT INTO campaigns.webhook_events(campaign_id,id,payload)
+         SELECT id, 'outcome:' || (change->>'id'), jsonb_build_object(
+           'id', 'outcome:' || (change->>'id'),
+           'campaignId', id,
+           'event', 'recipient.outcome_changed',
+           'occurredAt', change->>'markedAt',
+           'data', change)
+         FROM changed WHERE jsonb_typeof(webhook)='object'
+         ON CONFLICT DO NOTHING
+       )
+       SELECT change FROM changed`,
       value.campaignId,
       JSON.stringify(value),
       value.phone,

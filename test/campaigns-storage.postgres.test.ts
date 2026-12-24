@@ -64,13 +64,25 @@ test('campaign PostgreSQL repository persists records and prevents duplicate res
     const again = await store.resolveRecipientDefaults({ ...recipients[0], variables: { city: 'Changed' } });
     assert.equal(again.variables.city, 'Athens');
     assert.equal(again.variables.name, 'Batch');
+    const mark = { id: 'mark-1', campaignId: id, phone, statusId: 'pending', markedBy: 'operator', markedAt: at };
+    await store.appendOutcome(mark);
+    assert.deepEqual(await restarted.listWebhookEvents(id), []);
+    await store.saveCampaign({ ...definition, webhook: {
+      targetUrl: 'https://example.invalid/hooks', signingSecret: 'synthetic-only',
+    } });
+    const change = await restarted.appendOutcome({ ...mark, id: 'mark-2', statusId: 'custom', note: 'Follow up' });
+    assert.equal(change.previousStatusId, 'pending');
+    const outcomeEvent = { id: 'outcome:mark-2', campaignId: id, event: 'recipient.outcome_changed',
+      occurredAt: at, data: change };
+    assert.deepEqual(await store.listWebhookEvents(id), [outcomeEvent]);
+    assert.ok(!JSON.stringify(outcomeEvent).includes('synthetic-only'));
     const event = { id: 'event-1', campaignId: id, event: 'recipient.outcome_changed',
       occurredAt: at, data: { phone, statusId: 'custom' } };
     const enqueued = await Promise.all([store.enqueueWebhook(event), restarted.enqueueWebhook(event)]);
     assert.equal(enqueued.filter(Boolean).length, 1);
-    assert.deepEqual(await restarted.listWebhookEvents(id), [event]);
+    assert.deepEqual(await restarted.listWebhookEvents(id), [event, outcomeEvent]);
     assert.equal(await restarted.enqueueWebhook({ ...event, data: { statusId: 'changed' } }), false);
-    assert.deepEqual(await store.listWebhookEvents(id), [event]);
+    assert.deepEqual(await store.listWebhookEvents(id), [event, outcomeEvent]);
     assert.deepEqual(await store.listWebhookEvents('missing'), []);
     const attempts = await Promise.all([
       store.reserve(send),
