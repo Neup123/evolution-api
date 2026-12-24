@@ -64,11 +64,43 @@ test('168.9 POST /campaigns/:id/replies routes each reply to its persisted origi
   assert.deepEqual(h.calls, [{ instanceId: 'A', phone: first, text }]);
 });
 
-test('168.9 board rejects non-campaign recipient and unauthorized requests without transport', { todo: 'Missing GET and POST /campaigns/:id/replies (proposed paths)' }, async () => {
-  const h = await board();
-  assert.equal(await h.unauthorizedList(), 401);
-  assert.equal(await h.unauthorizedReply({ phone: first, text }), 401);
-  const result = await h.reply({ phone: unrelated, text });
-  assert.ok(result.status >= 400 && result.status < 500);
-  assert.deepEqual(h.calls, []);
+test('168.9 board rejects non-campaign recipient and unauthorized requests without transport', async t => {
+  const {default:express}=await import('express');
+  const {once}=await import('node:events');
+  const {createCampaignRouter}=await import('../src/campaigns/router');
+  const {MemoryCampaignStorage}=await import('../src/campaigns/storage');
+  const store=new MemoryCampaignStorage();
+  const calls:ReplyCall[]=[];
+  const router=createCampaignRouter(store,{snapshot:async()=>({recipients:[],contexts:new Map(),senders:[]})},
+    (req,res,next)=>{if(req.get('apikey')!=='synthetic-key'){res.sendStatus(401);return;}next();},
+    {send:async(instanceId,phone,text)=>{calls.push({instanceId,phone,text});return {messageId:'synthetic-ack'};}});
+  if(!router.stack.some(layer=>layer.route?.path==='/:id/replies')){
+    t.skip('Older branch-only tree lacks reply routes');return;
+  }
+  const campaign={id:'board-auth',name:'Synthetic',audience:{sources:['imported'] as const,combine:'OR' as const},
+    templates:{en:{text:'Synthetic'}},variableDefaults:{},fallbackLanguage:'en',participatingInstances:'all' as const,
+    defaultDailyCap:10,routingRules:[],cooldownDays:14,optOutKeywords:{}};
+  const at='2026-01-05T12:00:00Z';
+  for(const [id,phone] of [[campaign.id,first],['other-campaign',unrelated]]){
+    await store.saveCampaign({...campaign,id});
+    await store.upsertRecipient({campaignId:id,phone,sources:['imported'],variables:{}});
+    assert.equal(await store.reserve({id:'send-'+id,campaignId:id,phone,instanceId:'A',language:'en',state:'reserved',createdAt:at,updatedAt:at}),true);
+    assert.equal(await store.transition('send-'+id,'reserved','dispatching',at),true);
+    assert.equal(await store.transition('send-'+id,'dispatching','sent',at,'message-'+id),true);
+  }
+  const app=express();app.use(express.json());app.use('/campaigns',router);
+  const server=app.listen(0,'127.0.0.1');await once(server,'listening');
+  try{
+    const address=server.address();assert.ok(address&&typeof address!=='string');
+    const url='http://127.0.0.1:'+address.port+'/campaigns/'+campaign.id+'/replies';
+    const headers={'Content-Type':'application/json',apikey:'synthetic-key'};
+    assert.equal((await fetch(url)).status,401);
+    assert.equal((await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone:first,text})})).status,401);
+    const list=await fetch(url,{headers});assert.equal(list.status,200);
+    assert.deepEqual((await list.json()).conversations.map((row:Conversation)=>row.phone),[first]);
+    const result=await fetch(url,{method:'POST',headers,body:JSON.stringify({phone:unrelated,text})});
+    assert.equal(result.status,404);
+    assert.deepEqual(calls,[]);
+    assert.deepEqual(await store.listReplies(campaign.id),[]);
+  }finally{await new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()));}
 });
