@@ -38,15 +38,51 @@ async function board(): Promise<BoardHarness> {
   throw new Error('Pending production router GET /campaigns/:id/replies and POST /campaigns/:id/replies, with injectable reply transport');
 }
 
-test('168.9 GET /campaigns/:id/replies lists campaign recipients across original senders only', { todo: 'Missing reply-board list endpoint (proposed path)' }, async () => {
-  const h = await board();
-  const result = await h.list();
-  assert.equal(result.status, 200);
-  assert.deepEqual(result.conversations.map(c => [c.phone, c.instanceId]).sort(), [[first, 'A'], [second, 'B']]);
-  assert.equal(result.conversations.some(c => c.phone === unrelated), false);
-  assert.equal(result.conversations.find(c => c.phone === first)?.unread, true);
-  assert.equal(result.conversations.find(c => c.phone === second)?.optedOut, true);
+test('168.9 GET /campaigns/:id/replies lists campaign recipients across original senders only', async t => {
+  const {default:express}=await import('express');
+  const {once}=await import('node:events');
+  const {createCampaignRouter}=await import('../src/campaigns/router');
+  const {MemoryCampaignStorage}=await import('../src/campaigns/storage');
+  const store=new MemoryCampaignStorage();
+  const router=createCampaignRouter(store,{snapshot:async()=>({recipients:[],contexts:new Map(),senders:[]})},
+    (_req,_res,next)=>next());
+  if(!router.stack.some(layer=>layer.route?.path==='/:id/replies')){
+    t.skip('Older branch-only tree lacks reply routes');return;
+  }
+  const campaign={id:'board-list',name:'Synthetic',audience:{sources:['imported'] as const,combine:'OR' as const},
+    templates:{en:{text:'Synthetic'},el:{text:'Synthetic'}},variableDefaults:{},fallbackLanguage:'en',
+    participatingInstances:'all' as const,defaultDailyCap:10,routingRules:[],cooldownDays:14,optOutKeywords:{}};
+  const at='2026-01-05T12:00:00Z',later='2026-01-05T13:00:00Z';
+  await store.saveCampaign(campaign);
+  await store.saveCampaign({...campaign,id:'other-board'});
+  for(const [id,phone,instanceId,language] of [[campaign.id,first,'A','en'],[campaign.id,second,'B','el'],['other-board',unrelated,'A','en']]){
+    const sendId='send-'+phone;
+    await store.upsertRecipient({campaignId:id,phone,sources:['imported'],variables:{}});
+    assert.equal(await store.reserve({id:sendId,campaignId:id,phone,instanceId,language,state:'reserved',createdAt:at,updatedAt:at}),true);
+    assert.equal(await store.transition(sendId,'reserved','dispatching',at),true);
+    assert.equal(await store.transition(sendId,'dispatching','sent',at,'message-'+phone),true);
+  }
+  await store.optOut({phone:second,sourceCampaignId:campaign.id,optedOutAt:later});
+  for(const [id,phone,instanceId,messageId,createdAt] of [[campaign.id,first,'A','later',later],[campaign.id,first,'A','earlier',at],[campaign.id,first,'B','wrong-sender',at],['other-board',first,'A','wrong-campaign',at]]){
+    assert.equal(await store.saveReply({id:messageId,campaignId:id,phone,instanceId,messageId,direction:'inbound',text:'Synthetic',createdAt}),true);
+  }
+  const app=express();app.use('/campaigns',router);
+  const server=app.listen(0,'127.0.0.1');await once(server,'listening');
+  try{
+    const address=server.address();assert.ok(address&&typeof address!=='string');
+    const response=await fetch('http://127.0.0.1:'+address.port+'/campaigns/'+campaign.id+'/replies');
+    assert.equal(response.status,200);
+    const conversations=(await response.json()).conversations as (Conversation & {replies:{messageId:string}[]})[];
+    assert.deepEqual(conversations.map(c=>[c.phone,c.instanceId]).sort(),[[first,'A'],[second,'B']]);
+    assert.equal(conversations.some(c=>c.phone===unrelated),false);
+    const a=conversations.find(c=>c.phone===first),b=conversations.find(c=>c.phone===second);
+    assert.ok(a&&b);assert.equal(a.language,'en');assert.equal(b.language,'el');
+    assert.equal(a.optedOut,false);assert.equal(b.optedOut,true);
+    assert.deepEqual(a.replies.map(r=>r.messageId),['earlier','later']);
+    assert.deepEqual(b.replies,[]);
+  }finally{await new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()));}
 });
+test.todo('168.9 reply-board unread flag: first inbound conversation must be unread; production list does not yet expose unread state');
 
 test('168.9 GET /campaigns/:id/replies filters by sender, language and unread', { todo: 'Missing reply-board list endpoint and filter contract (proposed path)' }, async () => {
   const h = await board();
