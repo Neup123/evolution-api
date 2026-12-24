@@ -344,9 +344,13 @@ if ((process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql') {
         },
       },
       async (instanceId, phone, labelId, action) => {
-        const instance = await prismaRepository.instance.findUnique({ where: { id: instanceId }, select: { name: true } });
+        const instance = await prismaRepository.instance.findUnique({
+          where: { id: instanceId },
+          select: { name: true },
+        });
         const service = instance && waMonitor.waInstances[instance.name];
-        if (!service || typeof service.handleLabel !== 'function') throw new Error('Campaign label service unavailable');
+        if (!service || typeof service.handleLabel !== 'function')
+          throw new Error('Campaign label service unavailable');
         await service.handleLabel({ number: phone.slice(1), labelId, action });
       },
     ),
