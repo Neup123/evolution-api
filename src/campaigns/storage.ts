@@ -11,6 +11,7 @@ import {
   CampaignSendRecord,
   CampaignWebhookAttempt,
   CampaignWebhookEvent,
+  defaultOutcomeStatuses,
   SendState,
   sendTransitions,
   sendWebhookEvents,
@@ -102,7 +103,11 @@ export class MemoryCampaignStorage implements CampaignStorage {
     const history = this.outcomes.get(id) ?? [];
     const change = { ...value, previousStatusId: history[history.length - 1]?.statusId ?? null };
     this.outcomes.set(id, [...history, copy(change)]);
-    if (this.campaigns.get(value.campaignId)?.webhook) {
+    const campaign = this.campaigns.get(value.campaignId);
+    if (campaign?.webhook) {
+      const statuses = campaign.outcomeStatuses ?? defaultOutcomeStatuses;
+      const success = statuses.some((status) => status.id === change.statusId && status.countsAsSuccess);
+      const previousSuccess = statuses.some((status) => status.id === change.previousStatusId && status.countsAsSuccess);
       const event: CampaignWebhookEvent = {
         id: 'outcome:' + change.id,
         campaignId: change.campaignId,
@@ -111,6 +116,15 @@ export class MemoryCampaignStorage implements CampaignStorage {
         data: change,
       };
       this.webhookEvents.set(key(event.campaignId, event.id), copy(event));
+      if (success !== previousSuccess) {
+        const successEvent = {
+          ...event,
+          id: 'outcome-success:' + change.id,
+          event: 'recipient.case_marked_success',
+          data: { ...change, success, previousSuccess },
+        };
+        this.webhookEvents.set(key(successEvent.campaignId, successEvent.id), copy(successEvent));
+      }
     }
     return copy(change);
   }

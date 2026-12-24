@@ -327,3 +327,39 @@ test('webhook claim is exclusive, recoverable and fenced against stale workers',
     }
   }
 });
+
+test('configured outcome success transitions emit the specified webhook atomically', async () => {
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL;
+  assert.ok(url);
+  const db = new PrismaClient({ datasourceUrl: url });
+  const store = new PostgresCampaignStorage(db);
+  const id = randomUUID();
+  const at = new Date().toISOString();
+  try {
+    await store.saveCampaign({
+      id, name: 'Outcome test', audience: { sources: ['imported'], combine: 'OR' },
+      templates: { en: { text: 'Test' } }, variableDefaults: {}, fallbackLanguage: 'en',
+      participatingInstances: 'all', defaultDailyCap: 1, routingRules: [], cooldownDays: 2,
+      optOutKeywords: {}, webhook: { targetUrl: 'https://example.invalid/hooks', signingSecret: 'synthetic-only' },
+      outcomeStatuses: [
+        { id: 'won', name: 'Won', color: '#000000', countsAsSuccess: true },
+        { id: 'open', name: 'Open', color: '#ffffff', countsAsSuccess: false },
+      ],
+    });
+    const mark = { campaignId: id, phone: '+12025550123', markedBy: 'operator', markedAt: at };
+    for (const [id, statusId] of [['1', 'won'], ['2', 'won'], ['3', 'open']]) {
+      await store.appendOutcome({ ...mark, id, statusId });
+    }
+    const events = (await store.listWebhookEvents(id)).filter(e => e.event === 'recipient.case_marked_success');
+    assert.deepEqual(events.map(e => e.data), [
+      { ...mark, id: '1', statusId: 'won', previousStatusId: null, success: true, previousSuccess: false },
+      { ...mark, id: '3', statusId: 'open', previousStatusId: 'won', success: false, previousSuccess: true },
+    ]);
+  } finally {
+    try {
+      await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${id}`;
+    } finally {
+      await db.$disconnect();
+    }
+  }
+});
