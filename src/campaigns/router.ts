@@ -30,9 +30,23 @@ const strings = (value: unknown): value is string[] => Array.isArray(value) && v
 const dictionary = (value: unknown) => object(value) && Object.values(value).every((item) => typeof item === 'string');
 const nonnegative = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 
+function publicCampaign(campaign: CampaignDefinition) {
+  const { webhook, ...definition } = campaign;
+  return webhook ? { ...definition, webhook: { targetUrl: webhook.targetUrl, configured: true } } : definition;
+}
+
 export function validDefinition(value: unknown): value is Omit<CampaignDefinition, 'id'> {
   if (!object(value) || !string(value.name) || !string(value.fallbackLanguage)) return false;
   const { audience, templates, variableDefaults, participatingInstances, routingRules, optOutKeywords } = value;
+  if (value.webhook !== undefined) {
+    if (!object(value.webhook) || !string(value.webhook.targetUrl) || !string(value.webhook.signingSecret)) return false;
+    try {
+      const url = new URL(value.webhook.targetUrl);
+      if (url.protocol !== 'https:' || url.username || url.password) return false;
+    } catch {
+      return false;
+    }
+  }
   if (!object(audience) || !strings(audience.sources) || !audience.sources.length) return false;
   if (!audience.sources.every((source) => source === 'imported' || source === 'contacts')) return false;
   if (audience.combine !== 'AND' && audience.combine !== 'OR') return false;
@@ -84,7 +98,7 @@ export function createCampaignRouter(
       if (!validDefinition(req.body)) return res.status(400).json({ message: 'Invalid campaign definition' });
       const definition: CampaignDefinition = { ...req.body, id: randomUUID() };
       await storage.saveCampaign(definition);
-      return res.status(201).json(definition);
+      return res.status(201).json(publicCampaign(definition));
     } catch (error) {
       next(error);
     }
@@ -93,7 +107,7 @@ export function createCampaignRouter(
     try {
       const campaign = await storage.getCampaign(req.params.id);
       if (!campaign) return res.status(404).json({ message: 'Campaign not found' });
-      return res.json(campaign);
+      return res.json(publicCampaign(campaign));
     } catch (error) {
       next(error);
     }
