@@ -56,7 +56,7 @@ export function assignRecipient(
     context.previousLanguage,
     context.countryLanguage,
     campaign.fallbackLanguage,
-  ].find((candidate) => candidate && Object.hasOwn(campaign.templates, candidate));
+  ].find((candidate) => candidate && Object.prototype.hasOwnProperty.call(campaign.templates, candidate));
   if (!language) return { excluded: 'missing_template' };
   const cap = (sender: SenderSnapshot) => sender.privateDailyCap ?? campaign.defaultDailyCap;
   const rules = campaign.routingRules.filter(
@@ -88,10 +88,10 @@ export function assignRecipient(
   const template = campaign.templates[language];
   const render = (text: string) =>
     text.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (_, name: string) => {
-      const value = Object.hasOwn(recipient.variables, name) ? recipient.variables[name] : '';
+      const value = Object.prototype.hasOwnProperty.call(recipient.variables, name) ? recipient.variables[name] : '';
       return value?.trim()
         ? value
-        : Object.hasOwn(campaign.variableDefaults, name)
+        : Object.prototype.hasOwnProperty.call(campaign.variableDefaults, name)
           ? campaign.variableDefaults[name]
           : '';
     });
