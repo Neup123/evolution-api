@@ -335,6 +335,17 @@ export class ArchiveService {
     return rows.map((row) => ({ ...row, sizeBytes: row.sizeBytes?.toString() || null }));
   }
 
+  /** Timestamp-only lookup for a known campaign message; never reads message content. */
+  public async campaignMessageTimestamp(instanceName: string, messageId: string, chatJid: string, fromMe: boolean) {
+    const account = await this.prisma.archiveAccount.findUnique({ where: { instanceName } });
+    if (!account) return undefined;
+    const message = await this.prisma.archiveMessage.findFirst({
+      where: { accountId: account.id, waMessageId: messageId, chatJid, fromMe },
+      select: { sentAt: true },
+    });
+    return message?.sentAt.toISOString();
+  }
+
   public async messageHistory(instanceName: string, messageId: string, chatJid?: string) {
     const account = await this.account(instanceName);
     const message = await this.prisma.archiveMessage.findFirst({

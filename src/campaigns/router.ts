@@ -116,6 +116,7 @@ export function createCampaignRouter(
   auth: RequestHandler,
   replyTransport?: CampaignReplyTransport,
   outcomeLabel?: (instanceId: string, phone: string, labelId: string, action: 'add' | 'remove') => Promise<void>,
+  messageTimestamp?: (instanceId: string, phone: string, messageId: string, fromMe: boolean) => Promise<string | undefined>,
 ) {
   const router = Router();
   router.use(auth);
@@ -214,10 +215,17 @@ export function createCampaignRouter(
       phones.map(async (phone) => {
         const send = sends.find((row) => row.phone === phone && row.state !== 'released');
         const recipient = recipients.find((row) => row.phone === phone);
-        const firstReply = replies
-          .filter((row) => row.phone === phone && row.direction === 'inbound' && row.instanceId === send?.instanceId)
-          .map((row) => row.createdAt)
-          .sort()[0];
+        const sentAt =
+          send && confirmedSend(send)
+            ? ((await messageTimestamp?.(send.instanceId, phone, send.messageId!, true)) ??
+              (send.state === 'sent' ? send.updatedAt : null))
+            : null;
+        const replyTimes = await Promise.all(
+          replies
+            .filter((row) => row.phone === phone && row.direction === 'inbound' && row.instanceId === send?.instanceId)
+            .map(async (row) => (await messageTimestamp?.(row.instanceId, phone, row.messageId, false)) ?? row.createdAt),
+        );
+        const firstReply = replyTimes.filter((at) => !sentAt || Date.parse(at) >= Date.parse(sentAt)).sort()[0];
         const optOut = await storage.getOptOut(phone);
         const history = await storage.listOutcomes!(campaign.id, phone);
         const outcome = history[history.length - 1];
@@ -228,7 +236,7 @@ export function createCampaignRouter(
           instanceId: send?.instanceId ?? null,
           sendStatus: send?.state ?? 'pending',
           assignedAt: send?.createdAt ?? null,
-          sentAt: send?.state === 'sent' ? send.updatedAt : null,
+          sentAt,
           replied: Boolean(firstReply || send?.state === 'replied'),
           firstReplyAt: firstReply ?? null,
           optedOut: Boolean(optOut),

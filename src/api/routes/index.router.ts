@@ -6,7 +6,7 @@ import { ChatbotRouter } from '@api/integrations/chatbot/chatbot.router';
 import { EventRouter } from '@api/integrations/event/event.router';
 import { StorageRouter } from '@api/integrations/storage/storage.router';
 import { ArchiveRouter } from '@api/routes/archive.router';
-import { prismaRepository, waMonitor } from '@api/server.module';
+import { archiveService, prismaRepository, waMonitor } from '@api/server.module';
 import { configService, Database, Facebook } from '@config/env.config';
 import { fetchConfiguredWaWebVersion } from '@utils/fetchLatestWaWebVersion';
 import { metricsPeerAllowed } from '@utils/metrics-peer-allowed';
@@ -352,6 +352,15 @@ if ((process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql') {
         if (!service || typeof service.handleLabel !== 'function')
           throw new Error('Campaign label service unavailable');
         await service.handleLabel({ number: phone.slice(1), labelId, action });
+      },
+      async (instanceId, phone, messageId, fromMe) => {
+        const jid = phone.slice(1) + '@s.whatsapp.net';
+        const instance = await prismaRepository.instance.findUnique({
+          where: { id: instanceId },
+          select: { name: true },
+        });
+        if (!instance) return undefined;
+        return archiveService.campaignMessageTimestamp(instance.name, messageId, jid, fromMe);
       },
     ),
   );
