@@ -6,6 +6,7 @@ import type { AxiosInstance } from 'axios';
 
 import { WebhookController } from '../src/api/integrations/event/webhook/webhook.controller';
 import { deliverConfiguredWebhook } from '../src/campaigns/webhook-delivery';
+import { CampaignWebhookWorker } from '../src/campaigns/webhook-worker';
 import { createCampaignWebhookClient } from '../src/campaigns/webhook-destination';
 
 test('campaign webhook signs exact body and uses stable event ID through existing retry boundary', async () => {
@@ -116,4 +117,29 @@ test('configured delivery validates destination before transport and closes its 
     deliverStoredCampaignEvent: async () => { throw new Error('delivery failure'); },
   }, 'enabled', 'event-1', factory), /delivery failure/);
   assert.deepEqual(calls.slice(-2), ['validated', 'closed']);
+});
+
+test('webhook worker consumes bounded claims through the delivery boundary and isolates failures', async () => {
+  const claims = ['ok', 'bad', 'disabled'].map(id => ({
+    event: { id, campaignId: 'campaign', event: 'campaign.started', occurredAt: '2026-01-01T00:00:00Z', data: {} },
+    token: id + '-token',
+  }));
+  const completed: unknown[] = [];
+  const storage = {
+    claimWebhook: async (lease: number) => { assert.equal(lease, 3600000); return claims.shift(); },
+    finishWebhook: async (claim: any, result: string) => { completed.push([claim.token, result]); return true; },
+  } as any;
+  const transport = {} as any;
+  const worker = new CampaignWebhookWorker(storage, transport, { leaseMs: 3600000, pollMs: 1000, batchSize: 2 },
+    () => assert.fail('unexpected worker error'), async (actual, sender, campaignId, eventId) => {
+      assert.equal(actual, storage);
+      assert.equal(sender, transport);
+      assert.equal(campaignId, 'campaign');
+      if (eventId === 'bad') throw new Error('delivery failed');
+      return eventId !== 'disabled';
+    });
+  assert.equal(await worker.drain(), 2);
+  assert.equal(await worker.drain(), 1);
+  assert.equal(await worker.drain(), 0);
+  assert.deepEqual(completed, [['ok-token', 'delivered'], ['bad-token', 'failed'], ['disabled-token', 'disabled']]);
 });
