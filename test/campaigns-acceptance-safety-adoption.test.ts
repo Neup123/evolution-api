@@ -49,7 +49,33 @@ test('168 defaults and hard private cap share cold openings with private traffic
   assert.equal((await h.preview()).remaining,0);
   assert.ok((await h.preview()).blockTier);
 });
-test('168 campaign can tighten but never override hard limits and locked settings', { todo: pending }, async () => {
+test('168 campaign cannot override sender prohibition, mandatory region or global suppression', async () => {
+  const {CampaignDispatcher}=await import('../src/campaigns/dispatch');
+  const {MemoryCampaignStorage}=await import('../src/campaigns/storage');
+  const store=new MemoryCampaignStorage();
+  const campaign={id:'hard-restrictions',name:'Synthetic',audience:{sources:['imported'] as const,combine:'OR' as const},
+    templates:{en:{text:'Synthetic'}},variableDefaults:{},fallbackLanguage:'en',participatingInstances:'all' as const,
+    defaultDailyCap:10,routingRules:[{dimension:'region' as const,recipientValue:'+1',senderValue:'+1',enforcement:'mandatory' as const}],
+    cooldownDays:14,optOutKeywords:{}};
+  await store.saveCampaign(campaign);
+  const recipient={campaignId:campaign.id,phone:p(1),sources:['imported'] as const,variables:{},timezone:'UTC'};
+  await store.upsertRecipient(recipient);
+  assert.equal(await store.transitionLifecycle(campaign.id,'draft','start'),true);
+  const sender={id:'A',connected:true,campaignsAllowed:true,region:'+1',languages:['en'],usedToday:0,privateDailyCap:10};
+  const calls:string[]=[];
+  const dispatcher=new CampaignDispatcher(store,{send:async(instance,phone)=>{calls.push(instance+':'+phone);return {messageId:'synthetic-ack'};}},
+    {startHour:9,endHour:17,minimumIntervalMs:0,jitterMs:0,failureThreshold:2,breakerPauseMs:60000,isShabbat:()=>false},
+    ()=>new Date('2026-01-05T12:00:00Z'),()=>0);
+  for(const restricted of [{...sender,campaignsAllowed:false},{...sender,region:'+30'},{...sender,connected:false}]){
+    assert.equal(await dispatcher.dispatch(campaign,recipient,{region:'+1'},[restricted]),'no_eligible_sender');
+  }
+  await store.optOut({phone:recipient.phone,sourceCampaignId:'other-campaign',optedOutAt:'2026-01-04T12:00:00Z'});
+  assert.equal(await dispatcher.dispatch(campaign,recipient,{region:'+1'},[sender]),'opted_out');
+  assert.deepEqual(calls,[]);
+  assert.deepEqual(await store.listSends(campaign.id),[]);
+  assert.equal(await store.getLifecycle(campaign.id),'running');
+});
+test('168 campaign hard-limit integration and locked settings reporting', { todo: pending }, async () => {
   const h = await fixture();
   await h.configure({ privateCap:10, campaignCap:2 });
   assert.equal((await h.preview()).effectiveCap,2);
