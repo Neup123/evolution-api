@@ -3,6 +3,7 @@ import {
   CampaignDefinition,
   CampaignIdempotencyRecord,
   CampaignOptOut,
+  CampaignOutcomeChange,
   CampaignRecipient,
   CampaignReply,
   CampaignSendRecord,
@@ -12,6 +13,8 @@ import {
 
 /** Implementations must make reservation, transition and idempotency writes atomic. */
 export interface CampaignStorage {
+  appendOutcome?(value: Omit<CampaignOutcomeChange, 'previousStatusId'>): Promise<CampaignOutcomeChange>;
+  listOutcomes?(campaignId: string, phone: string): Promise<CampaignOutcomeChange[]>;
   saveCampaign(value: CampaignDefinition): Promise<void>;
   getCampaign(id: string): Promise<CampaignDefinition | undefined>;
   getLifecycle(id: string): Promise<CampaignState | undefined>;
@@ -34,6 +37,7 @@ const copy = <T>(value: T): T => structuredClone(value);
 
 /** Reference adapter for isolated unit tests only; not durable across restarts. */
 export class MemoryCampaignStorage implements CampaignStorage {
+  private outcomes = new Map<string, CampaignOutcomeChange[]>();
   private campaigns = new Map<string, CampaignDefinition>();
   private lifecycle = new Map<string, CampaignState>();
   private startKeys = new Map<string, string>();
@@ -42,6 +46,18 @@ export class MemoryCampaignStorage implements CampaignStorage {
   private replies = new Map<string, CampaignReply>();
   private suppressions = new Map<string, CampaignOptOut>();
   private requests = new Map<string, CampaignIdempotencyRecord>();
+
+  async appendOutcome(value: Omit<CampaignOutcomeChange, 'previousStatusId'>) {
+    const id = key(value.campaignId, value.phone);
+    const history = this.outcomes.get(id) ?? [];
+    const change = { ...value, previousStatusId: history[history.length - 1]?.statusId ?? null };
+    this.outcomes.set(id, [...history, copy(change)]);
+    return copy(change);
+  }
+
+  async listOutcomes(campaignId: string, phone: string) {
+    return copy(this.outcomes.get(key(campaignId, phone)) ?? []);
+  }
 
   async saveCampaign(value: CampaignDefinition) {
     this.campaigns.set(value.id, copy(value));

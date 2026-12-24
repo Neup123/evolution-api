@@ -32,6 +32,7 @@ export interface CampaignOutcomeStatus {
   name: string;
   color: string;
   countsAsSuccess: boolean;
+  labelId?: string;
 }
 
 export const defaultOutcomeStatuses: readonly CampaignOutcomeStatus[] = [
