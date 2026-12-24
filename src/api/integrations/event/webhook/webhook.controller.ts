@@ -11,7 +11,6 @@ import axios, { AxiosInstance } from 'axios';
 import * as jwt from 'jsonwebtoken';
 
 import type { CampaignWebhookAttempt, CampaignWebhookEvent } from '../../../../campaigns/model';
-
 import { EmitData, EventController, EventControllerInterface } from '../event.controller';
 
 export class WebhookController extends EventController implements EventControllerInterface {
