@@ -48,6 +48,8 @@ const object = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 const string = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0;
 const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every(string);
+const sentenceDictionary = (value: unknown): value is Record<string, string[]> =>
+  object(value) && Object.values(value).every(strings);
 const dictionary = (value: unknown) => object(value) && Object.values(value).every((item) => typeof item === 'string');
 const nonnegative = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 
@@ -181,7 +183,7 @@ export function createCampaignRouter(
   router.put('/opt-out-sentences', async (req, res, next) => {
     try {
       if (!storage.saveOptOutSentences) return res.sendStatus(503);
-      if (!object(req.body) || !Object.values(req.body).every(strings)) return res.sendStatus(400);
+      if (!sentenceDictionary(req.body)) return res.sendStatus(400);
       await storage.saveOptOutSentences(req.body);
       return res.json(req.body);
     } catch (error) {
