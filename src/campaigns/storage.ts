@@ -1,0 +1,104 @@
+import { sendTransitions } from './model';
+import type { CampaignDefinition, CampaignRecipient, CampaignSendRecord, CampaignReply, CampaignOptOut, CampaignIdempotencyRecord, SendState } from './model';
+
+/** Implementations must make reservation, transition and idempotency writes atomic. */
+export interface CampaignStorage {
+  saveCampaign(value: CampaignDefinition): Promise<void>;
+  getCampaign(id: string): Promise<CampaignDefinition | undefined>;
+  upsertRecipient(value: CampaignRecipient): Promise<void>;
+  listRecipients(campaignId: string): Promise<CampaignRecipient[]>;
+  reserve(value: CampaignSendRecord): Promise<boolean>;
+  transition(id: string, expected: SendState, next: SendState, at: string, messageId?: string): Promise<boolean>;
+  listSends(campaignId: string): Promise<CampaignSendRecord[]>;
+  saveReply(value: CampaignReply): Promise<boolean>;
+  listReplies(campaignId: string): Promise<CampaignReply[]>;
+  optOut(value: CampaignOptOut): Promise<void>;
+  getOptOut(phone: string): Promise<CampaignOptOut | undefined>;
+  recordIdempotency(value: CampaignIdempotencyRecord): Promise<CampaignIdempotencyRecord>;
+}
+
+const key = (...parts: string[]) => JSON.stringify(parts);
+const copy = <T>(value: T): T => structuredClone(value);
+
+/** Reference adapter for isolated unit tests only; not durable across restarts. */
+export class MemoryCampaignStorage implements CampaignStorage {
+  private campaigns = new Map<string, CampaignDefinition>();
+  private recipients = new Map<string, CampaignRecipient>();
+  private sends = new Map<string, CampaignSendRecord>();
+  private replies = new Map<string, CampaignReply>();
+  private suppressions = new Map<string, CampaignOptOut>();
+  private requests = new Map<string, CampaignIdempotencyRecord>();
+
+  async saveCampaign(value: CampaignDefinition) {
+    this.campaigns.set(value.id, copy(value));
+  }
+
+  async getCampaign(id: string) {
+    return copy(this.campaigns.get(id));
+  }
+
+  async upsertRecipient(value: CampaignRecipient) {
+    const id = key(value.campaignId, value.phone);
+    const previous = this.recipients.get(id);
+    this.recipients.set(id, copy({
+      ...previous,
+      ...value,
+      sources: [...new Set([...(previous?.sources ?? []), ...value.sources])],
+      variables: { ...previous?.variables, ...value.variables },
+    }));
+  }
+
+  async listRecipients(campaignId: string) {
+    return copy([...this.recipients.values()].filter((row) => row.campaignId === campaignId));
+  }
+
+  async reserve(value: CampaignSendRecord) {
+    if (value.state !== 'reserved' || this.sends.has(value.id)) return false;
+    if (this.suppressions.has(value.phone)) return false;
+    if ([...this.sends.values()].some((row) =>
+      row.campaignId === value.campaignId && row.phone === value.phone && row.state !== 'released')) return false;
+    this.sends.set(value.id, copy(value));
+    return true;
+  }
+
+  async transition(id: string, expected: SendState, next: SendState, at: string, messageId?: string) {
+    const row = this.sends.get(id);
+    if (!row || row.state !== expected || !(sendTransitions[expected] as readonly SendState[]).includes(next)) return false;
+    if (row.messageId && messageId && row.messageId !== messageId) return false;
+    this.sends.set(id, { ...row, state: next, updatedAt: at, messageId: row.messageId ?? messageId });
+    return true;
+  }
+
+  async listSends(campaignId: string) {
+    return copy([...this.sends.values()].filter((row) => row.campaignId === campaignId));
+  }
+
+  async saveReply(value: CampaignReply) {
+    const id = key(value.campaignId, value.instanceId, value.messageId);
+    if (this.replies.has(id)) return false;
+    this.replies.set(id, copy(value));
+    return true;
+  }
+
+  async listReplies(campaignId: string) {
+    return copy([...this.replies.values()].filter((row) => row.campaignId === campaignId));
+  }
+
+  async optOut(value: CampaignOptOut) {
+    if (!this.suppressions.has(value.phone)) this.suppressions.set(value.phone, copy(value));
+  }
+
+  async getOptOut(phone: string) {
+    return copy(this.suppressions.get(phone));
+  }
+
+  async recordIdempotency(value: CampaignIdempotencyRecord) {
+    const id = key(value.campaignId, value.operation, value.key);
+    const existing = this.requests.get(id);
+    if (existing && existing.requestFingerprint !== value.requestFingerprint) {
+      throw new Error('Idempotency key reused with different request');
+    }
+    if (!existing) this.requests.set(id, copy(value));
+    return copy(this.requests.get(id)!);
+  }
+}
