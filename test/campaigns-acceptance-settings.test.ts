@@ -26,8 +26,17 @@ const person = (suffix: string): CampaignRecipient => ({
 });
 const context: RecipientContext = { region: '+1' };
 
-function harness() {
+async function harness() {
   const store = new MemoryCampaignStorage();
+  await store.saveCampaign(campaign);
+  // The stacked base introduced lifecycle storage after this branch was cut.
+  // Start through the real storage transition when available.
+  const lifecycle = store as MemoryCampaignStorage & {
+    transitionLifecycle?: (id: string, expected: 'draft', command: 'start') => Promise<boolean>;
+  };
+  if (lifecycle.transitionLifecycle) {
+    assert.equal(await lifecycle.transitionLifecycle(campaign.id, 'draft', 'start'), true);
+  }
   const calls: string[] = [];
   const dispatcher = new CampaignDispatcher(store, {
     send: async (sender, phone) => {
@@ -42,7 +51,7 @@ function harness() {
 }
 
 test('168.5 private cap wins below and above campaign default at exact boundary', async () => {
-  const { dispatcher, calls } = harness();
+  const { dispatcher, calls } = await harness();
   assert.equal(await dispatcher.dispatch(campaign, person('23'), context,
     [{ ...a, privateDailyCap: 1, usedToday: 1 }]), 'no_eligible_sender');
   assert.equal(await dispatcher.dispatch(campaign, person('24'), context,
@@ -55,7 +64,7 @@ test('168.5 private cap wins below and above campaign default at exact boundary'
 });
 
 test('168.6 forbidden sender excluded even when all or explicitly participating', async () => {
-  const { dispatcher, calls } = harness();
+  const { dispatcher, calls } = await harness();
   const forbidden = { ...a, campaignsAllowed: false };
   assert.equal(await dispatcher.dispatch(campaign, person('23'), context, [forbidden]), 'no_eligible_sender');
   assert.equal(await dispatcher.dispatch(campaign, person('24'), context, [forbidden, b]), 'sent');
@@ -80,7 +89,7 @@ test('168.7 variable defaults and language resolution follow explicit, previous,
 });
 
 test('168.8 HTTP preview leaves no reservations and recomputes after new sender and recipients', async () => {
-  const { store, dispatcher, calls } = harness();
+  const { store, dispatcher, calls } = await harness();
   const definition = { ...campaign, defaultDailyCap: 1 };
   await store.saveCampaign(definition);
   await store.upsertRecipient(person('23'));
