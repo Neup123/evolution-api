@@ -11,6 +11,7 @@ import axios, { AxiosInstance } from 'axios';
 import * as jwt from 'jsonwebtoken';
 
 import type { CampaignWebhookAttempt, CampaignWebhookEvent } from '../../../../campaigns/model';
+import type { CampaignStorage } from '../../../../campaigns/storage';
 import { EmitData, EventController, EventControllerInterface } from '../event.controller';
 
 export class WebhookController extends EventController implements EventControllerInterface {
@@ -286,6 +287,25 @@ export class WebhookController extends EventController implements EventControlle
         }
       }
     }
+  }
+
+  /** Deliver only a persisted event, using a destination-validated client supplied by the caller. */
+  public async deliverStoredCampaignEvent(
+    httpService: AxiosInstance,
+    signingSecret: string,
+    storage: Pick<CampaignStorage, 'listWebhookEvents' | 'recordWebhookAttempt'>,
+    campaignId: string,
+    eventId: string,
+  ): Promise<void> {
+    if (!storage.listWebhookEvents || !storage.recordWebhookAttempt) {
+      throw new Error('Campaign webhook storage is unavailable');
+    }
+    const event = (await storage.listWebhookEvents(campaignId)).find((row) => row.id === eventId);
+    if (!event) throw new Error('Campaign webhook event not found');
+    const record = storage.recordWebhookAttempt.bind(storage);
+    await this.deliverCampaignEvent(httpService, signingSecret, event, async (attempt) => {
+      if (!(await record(attempt))) throw new Error('Campaign webhook attempt was not persisted');
+    });
   }
 
   /** Campaign events use the existing retry pipeline; callers own durable event IDs. */

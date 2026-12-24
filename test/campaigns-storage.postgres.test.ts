@@ -4,6 +4,7 @@ import { test } from 'node:test';
 
 import { PrismaClient } from '@prisma/client';
 
+import { WebhookController } from '../src/api/integrations/event/webhook/webhook.controller';
 import { CampaignDefinition, CampaignSendRecord } from '../src/campaigns/model';
 import { PostgresCampaignStorage } from '../src/campaigns/postgres-storage';
 
@@ -95,6 +96,21 @@ test('campaign PostgreSQL repository persists records and prevents duplicate res
     assert.deepEqual(await store.listWebhookAttempts(id), [failedAttempt, successAttempt]);
     assert.equal(await store.recordWebhookAttempt({ ...failedAttempt, eventId: 'missing' }), false);
     assert.deepEqual(await restarted.listWebhookAttempts('missing'), []);
+    const controller = Object.create(WebhookController.prototype);
+    controller.logger = { log() {}, error() {} };
+    let posts = 0;
+    const client = { post: async () => { posts++; return { status: 204 }; } };
+    await controller.deliverStoredCampaignEvent(client, 'synthetic-only', store, id, event.id);
+    assert.equal(posts, 1);
+    const persistedAttempts = await restarted.listWebhookAttempts(id);
+    assert.equal(persistedAttempts.length, 3);
+    const delivered = persistedAttempts.find(row => row.id !== failedAttempt.id && row.id !== successAttempt.id);
+    assert.equal(delivered?.eventId, event.id);
+    assert.equal(delivered?.statusCode, 204);
+    assert.equal(delivered?.error, null);
+    await assert.rejects(controller.deliverStoredCampaignEvent(client, 'synthetic-only', store, id, 'missing'),
+      /event not found/);
+    assert.equal(posts, 1);
     const attempts = await Promise.all([
       store.reserve(send),
       restarted.reserve({ ...send, id: randomUUID(), instanceId: 'synthetic-b' }),
