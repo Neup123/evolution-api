@@ -111,12 +111,46 @@ test('168 recipient timezone, Shabbat, cooldown, editable sentence opt-out and s
   const attempts = (await h.attempts()).filter(a=>a.campaign==='first'||a.campaign==='second');
   assert.equal(attempts.length,1); assert.equal(attempts[0].campaign,'first');
 });
-test('168 region preference permits fallback while mandatory region rejects it', { todo: pending }, async () => {
-  const h = await fixture();
-  await h.configure({ recipientRegion:'+1', onlyEligibleRegion:'+30', regionMode:'prefer' });
-  assert.equal(await h.send(p(1),'campaign','A'),true);
-  await h.configure({ regionMode:'mandatory' });
-  assert.equal(await h.send(p(2),'campaign','A'),false);
+test('168 region preference permits fallback while mandatory region rejects it', async () => {
+  const { CampaignDispatcher } = await import('../src/campaigns/dispatch');
+  const { MemoryCampaignStorage } = await import('../src/campaigns/storage');
+  const store = new MemoryCampaignStorage();
+  const calls: { instance: string; phone: string }[] = [];
+  const dispatcher = new CampaignDispatcher(store, {
+    send: async (instance, phone) => {
+      calls.push({ instance, phone });
+      return { messageId: 'synthetic-' + calls.length };
+    },
+  }, { startHour: 9, endHour: 17, minimumIntervalMs: 0, jitterMs: 0,
+    failureThreshold: 2, breakerPauseMs: 60000, isShabbat: () => false },
+  () => new Date('2026-01-05T12:00:00Z'), () => 0);
+  const sender = { id: 'A', connected: true, campaignsAllowed: true,
+    region: '+30', languages: ['en'], usedToday: 0 };
+  for (const enforcement of ['prefer', 'mandatory'] as const) {
+    const campaign = {
+      id: 'region-' + enforcement, name: 'Synthetic region',
+      audience: { sources: ['imported'] as const, combine: 'OR' as const },
+      templates: { en: { text: 'Synthetic' } }, variableDefaults: {},
+      fallbackLanguage: 'en', participatingInstances: 'all' as const,
+      defaultDailyCap: 10, cooldownDays: 14, optOutKeywords: {},
+      routingRules: [{ dimension: 'region' as const, recipientValue: '+1', senderValue: '+1', enforcement }],
+    };
+    const recipient = { campaignId: campaign.id, phone: enforcement === 'prefer' ? p(1) : p(2),
+      sources: ['imported'] as const, variables: {}, timezone: 'UTC' };
+    await store.saveCampaign(campaign);
+    await store.upsertRecipient(recipient);
+    assert.equal(await store.transitionLifecycle(campaign.id, 'draft', 'start'), true);
+    assert.equal(await dispatcher.dispatch(campaign, recipient, { region: '+1' }, [sender]),
+      enforcement === 'prefer' ? 'sent' : 'no_eligible_sender');
+    const records = await store.listSends(campaign.id);
+    assert.equal(records.length, enforcement === 'prefer' ? 1 : 0);
+    if (enforcement === 'prefer') {
+      assert.equal(records[0].instanceId, 'A');
+      assert.equal(records[0].phone, p(1));
+      assert.equal(records[0].state, 'sent');
+    }
+  }
+  assert.deepEqual(calls, [{ instance: 'A', phone: p(1) }]);
 });
 
 test('168 adopted safety service enforces shared cold quota independently of caller and permits engaged replies', async () => {
