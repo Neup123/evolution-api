@@ -37,6 +37,8 @@ test('168.12 HTTP keyed start, pause, resume and terminal cancel control real sy
     return;
   }
   await store.saveCampaign(campaign);
+  // Persist the entire intended audience before default resolution can trigger completion.
+  for (const suffix of ['23','24','25']) await store.upsertRecipient(recipient(suffix));
   assert.equal(await store.getLifecycle(campaign.id), 'draft');
   const app = express();
   app.use('/campaigns', createCampaignRouter(store, {
