@@ -60,6 +60,12 @@ for (const combine of ['AND', 'OR'] as const) {
         assert.equal(response.status, 200);
         const body = await response.json() as { asOf: string; assignments: Row[] };
         assert.ok(Number.isFinite(Date.parse(body.asOf)));
+        // Aggregate reporting is available on the newer stacked base.
+        // On the old branch-only router the remaining reporting TODO applies.
+        if ('recipientCount' in body || 'assignedCount' in body) {
+          assert.equal(body.recipientCount, body.assignments.length);
+          assert.equal(body.assignedCount, body.assignments.filter(row => row.instanceId).length);
+        }
         return body.assignments;
       };
       const assertReadOnly = async (before: unknown) => {
@@ -122,4 +128,42 @@ for (const combine of ['AND', 'OR'] as const) {
   });
 }
 
-test.todo('168.8 GET /campaigns/:id/preview reporting fields pending: explicit total recipient count, per-number counts split by language/region, exclusion totals and estimated sending days; current response exposes asOf and assignments only, whose counts are asserted above');
+test('168.8 explicit preview aggregate counts reconcile with deduplicated and excluded recipients', async t => {
+  const store = new MemoryCampaignStorage();
+  const campaign: CampaignDefinition = {
+    id: 'preview-aggregate', name: 'Synthetic aggregate', audience: { sources: ['imported', 'contacts'], combine: 'OR' },
+    templates: { en: { text: 'Synthetic' } }, variableDefaults: {}, fallbackLanguage: 'en',
+    participatingInstances: 'all', defaultDailyCap: 1, routingRules: [], cooldownDays: 14, optOutKeywords: {},
+  };
+  await store.saveCampaign(campaign);
+  const recipient = (phone: string, source: 'imported' | 'contacts'): CampaignRecipient =>
+    ({ campaignId: campaign.id, phone, sources: [source], variables: {} });
+  await store.upsertRecipient(recipient(shared, 'imported'));
+  await store.upsertRecipient(recipient(importedOnly, 'imported'));
+  await store.optOut({ phone: contactOnly, sourceCampaignId: campaign.id, optedOutAt: '2026-01-05T12:00:00Z' });
+  const app = express();
+  app.use('/campaigns', createCampaignRouter(store, {
+    snapshot: async () => ({ recipients: [recipient(shared, 'contacts'), recipient(contactOnly, 'contacts')],
+      contexts: new Map([[shared, { region: '+1', previousInstanceId: 'A' }]]), senders: [{ ...a }] }),
+  }, (_req, _res, next) => next()));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const address = server.address(); assert.ok(address && typeof address !== 'string');
+    const url = 'http://127.0.0.1:' + address.port + '/campaigns/' + campaign.id + '/preview';
+    const response = await fetch(url); assert.equal(response.status, 200);
+    const body = await response.json();
+    if (!('recipientCount' in body) && !('assignedCount' in body)) {
+      t.skip('Older branch-only router lacks aggregate fields'); return;
+    }
+    assert.equal(body.recipientCount, 3);
+    assert.equal(body.assignedCount, 1);
+    assert.deepEqual(body.assignments.map((row: Row) => row.phone).sort(), [shared, importedOnly, contactOnly].sort());
+    assert.equal(body.assignments.find((row: Row) => row.phone === shared).instanceId, 'A');
+    assert.equal(body.assignments.find((row: Row) => row.phone === contactOnly).excluded, 'opted_out');
+    assert.equal(body.assignments.find((row: Row) => row.phone === importedOnly).excluded, 'no_eligible_sender');
+    assert.equal(body.recipientCount - body.assignedCount, body.assignments.filter((row: Row) => row.excluded).length);
+    assert.deepEqual(await store.listSends(campaign.id), []);
+  } finally { await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
+});
+test.todo('168.8 remaining preview reporting: explicit per-number counts by language/region, exclusion totals and estimated sending days are not yet exposed');
