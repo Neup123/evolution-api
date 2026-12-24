@@ -33,6 +33,12 @@ test('visible keyboard focus follows filters, conversations and composer', async
   await page.keyboard.press('Tab');
   await expect(second).toBeFocused();
   await page.keyboard.press('Tab');
+  await expect(page.getByRole('combobox',{name:'Outcome status'})).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('textbox',{name:'Outcome note'})).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button',{name:'Save outcome'})).toBeFocused();
+  await page.keyboard.press('Tab');
   await expect(page.getByRole('button',{name:/Use quick reply/})).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(page.getByRole('textbox',{name:'Write a reply'})).toBeFocused();
