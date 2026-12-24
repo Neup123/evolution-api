@@ -12,6 +12,7 @@ import {
   CampaignWebhookEvent,
   SendState,
   sendTransitions,
+  sendWebhookEvents,
 } from './model';
 import { CampaignStorage, mergeImportRows } from './storage';
 
@@ -274,17 +275,30 @@ export class PostgresCampaignStorage implements CampaignStorage {
 
   async transition(id: string, expected: SendState, next: SendState, at: string, messageId?: string) {
     if (!(sendTransitions[expected] as readonly SendState[]).includes(next)) return false;
-    return (
-      (await this.db.$executeRawUnsafe(
-        `UPDATE campaigns.sends SET payload=payload || $3::jsonb
+    const changed = await this.db.$queryRawUnsafe<{ id: string }[]>(
+      `WITH changed AS (
+         UPDATE campaigns.sends SET payload=payload || $3::jsonb
          WHERE id=$1 AND payload->>'state'=$2
-         AND ($4::text IS NULL OR payload->>'messageId' IS NULL OR payload->>'messageId'=$4)`,
-        id,
-        expected,
-        JSON.stringify({ state: next, updatedAt: at, messageId }),
-        messageId ?? null,
-      )) === 1
+         AND ($4::text IS NULL OR payload->>'messageId' IS NULL OR payload->>'messageId'=$4)
+         RETURNING id, campaign_id, payload
+       ), queued AS (
+         INSERT INTO campaigns.webhook_events(campaign_id,id,payload)
+         SELECT c.campaign_id, $5, jsonb_build_object(
+           'id', $5::text, 'campaignId', c.campaign_id, 'event', $6::text,
+           'occurredAt', c.payload->>'updatedAt', 'data', c.payload)
+         FROM changed c JOIN campaigns.definitions d ON d.id=c.campaign_id
+         WHERE $6::text IS NOT NULL AND jsonb_typeof(d.payload->'webhook')='object'
+         ON CONFLICT DO NOTHING
+       )
+       SELECT id FROM changed`,
+      id,
+      expected,
+      JSON.stringify({ state: next, updatedAt: at, messageId }),
+      messageId ?? null,
+      'send:' + id + ':' + next,
+      sendWebhookEvents[next] ?? null,
     );
+    return changed.length === 1;
   }
 
   async listSends(campaignId: string) {
