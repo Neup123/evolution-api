@@ -91,7 +91,22 @@ test('168.12 repeated import/start storage receipts and dispatch reservation pre
   await store.upsertRecipient(row);
   assert.equal((await store.listRecipients(campaign.id)).length, 1);
   assert.equal(await dispatcher.dispatch(campaign, row, { region: '+1' }, [a]), 'sent');
-  assert.equal(await dispatcher.dispatch(campaign, row, { region: '+1' }, [b]), 'not_reserved');
+  // A fully materialized one-recipient campaign now auto-completes.
+  // On the earlier dispatcher the campaign remains running, so the
+  // duplicate must instead be rejected by the reservation guard.
+  const state = await store.getLifecycle(campaign.id);
+  if ('completeIfFinished' in dispatcher) {
+    assert.equal(state, 'completed');
+    assert.equal(await dispatcher.dispatch(campaign, row, { region: '+1' }, [b]), 'campaign_inactive');
+  } else {
+    assert.equal(state, 'running');
+    assert.equal(await dispatcher.dispatch(campaign, row, { region: '+1' }, [b]), 'not_reserved');
+  }
   assert.equal(calls.length, 1);
+  const sends = await store.listSends(campaign.id);
+  assert.equal(sends.length, 1);
+  assert.equal(sends[0].phone, row.phone);
+  assert.equal(sends[0].instanceId, 'A');
+  assert.equal(sends[0].state, 'sent');
 });
 test.todo('168.12 repeated HTTP import and start with same Idempotency-Key must result in one send: pending POST /campaigns/:id/recipients/import (proposed URL) and POST /campaigns/:id/start to worker integration');
