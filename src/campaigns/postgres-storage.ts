@@ -1,4 +1,6 @@
-import { CampaignCommand, CampaignState, nextCampaignState } from './lifecycle';
+import { randomUUID } from 'node:crypto';
+
+import { CampaignCommand, CampaignState, lifecycleWebhookEvents, nextCampaignState } from './lifecycle';
 import {
   CampaignDefinition,
   CampaignIdempotencyRecord,
@@ -116,27 +118,53 @@ export class PostgresCampaignStorage implements CampaignStorage {
     const next = nextCampaignState(expected, command);
     if (!next) return false;
     return (
-      (await this.db.$executeRawUnsafe(
-        `UPDATE campaigns.definitions
-         SET payload = jsonb_set(payload, '{lifecycle}', to_jsonb($3::text))
-         WHERE id=$1 AND COALESCE(payload->>'lifecycle', 'draft')=$2`,
+      (await this.db.$queryRawUnsafe<{ id: string }[]>(
+        `WITH changed AS (
+           UPDATE campaigns.definitions
+           SET payload = jsonb_set(payload, '{lifecycle}', to_jsonb($3::text))
+           WHERE id=$1 AND COALESCE(payload->>'lifecycle', 'draft')=$2
+           RETURNING id, payload->'webhook' AS webhook
+         ), queued AS (
+           INSERT INTO campaigns.webhook_events(campaign_id,id,payload)
+           SELECT id, $4, jsonb_build_object(
+             'id', $4::text, 'campaignId', id, 'event', $5::text, 'occurredAt', $6::text,
+             'data', jsonb_build_object('previousState', $2::text, 'state', $3::text))
+           FROM changed WHERE $5::text IS NOT NULL AND jsonb_typeof(webhook)='object'
+         )
+         SELECT id FROM changed`,
         id,
         expected,
         next,
-      )) === 1
+        randomUUID(),
+        lifecycleWebhookEvents[command] ?? null,
+        new Date().toISOString(),
+      )).length === 1
     );
   }
 
   /** Atomically persist the start receipt alongside the state in the same locked row. */
   async startIdempotent(id: string, key: string): Promise<'started' | 'missing' | 'conflict'> {
-    const changed = await this.db.$executeRawUnsafe(
-      `UPDATE campaigns.definitions
-       SET payload = payload || jsonb_build_object('lifecycle', 'running', 'startKey', $2::text)
-       WHERE id=$1 AND COALESCE(payload->>'lifecycle', 'draft')='draft'`,
+    const changed = await this.db.$queryRawUnsafe<{ id: string }[]>(
+      `WITH changed AS (
+         UPDATE campaigns.definitions
+         SET payload = payload || jsonb_build_object('lifecycle', 'running', 'startKey', $2::text)
+         WHERE id=$1 AND COALESCE(payload->>'lifecycle', 'draft')='draft'
+         RETURNING id, payload->'webhook' AS webhook
+       ), queued AS (
+         INSERT INTO campaigns.webhook_events(campaign_id,id,payload)
+         SELECT id, $3, jsonb_build_object(
+           'id', $3::text, 'campaignId', id, 'event', $4::text, 'occurredAt', $5::text,
+           'data', jsonb_build_object('previousState', 'draft', 'state', 'running'))
+         FROM changed WHERE jsonb_typeof(webhook)='object'
+       )
+       SELECT id FROM changed`,
       id,
       key,
+      randomUUID(),
+      lifecycleWebhookEvents.start,
+      new Date().toISOString(),
     );
-    if (changed === 1) return 'started';
+    if (changed.length === 1) return 'started';
     const rows = await this.db.$queryRawUnsafe<{ matches: boolean }[]>(
       "SELECT COALESCE(payload->>'startKey'=$2, false) AS matches FROM campaigns.definitions WHERE id=$1",
       id,
