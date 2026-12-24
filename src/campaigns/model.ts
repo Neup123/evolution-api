@@ -134,7 +134,7 @@ export interface CampaignReply {
 export interface CampaignOptOut {
   phone: NormalizedPhone;
   optedOutAt: string;
-  sourceCampaignId: CampaignId;
+  sourceCampaignId?: CampaignId;
 }
 
 /** Unique persistence key: (campaignId, operation, key). */

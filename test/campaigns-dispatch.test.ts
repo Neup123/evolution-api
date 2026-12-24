@@ -5,6 +5,7 @@ import { CampaignDispatcher, DispatchPolicy, withinSendingWindow } from '../src/
 import { SenderSnapshot } from '../src/campaigns/distribution';
 import { CampaignCommand, CampaignState, nextCampaignState } from '../src/campaigns/lifecycle';
 import { CampaignDefinition, CampaignRecipient } from '../src/campaigns/model';
+import { suppressInboundOptOut } from '../src/campaigns/opt-out';
 import { MemoryCampaignStorage } from '../src/campaigns/storage';
 
 const policy: DispatchPolicy = {
@@ -212,4 +213,32 @@ test('pause preserves recorded recipient progress and resume sends only pending 
   assert.equal(final.length, 2);
   assert.deepEqual(final[0], progress[0]);
   assert.deepEqual(final.map((row) => row.state), ['sent', 'sent']);
+});
+
+test('editable multilingual opt-out phrases suppress future sends across campaigns without changing caps', async () => {
+  const store = new MemoryCampaignStorage();
+  await store.saveOptOutSentences({ en: ['stop'], el: ['μην στέλνετε'] });
+  const person = recipient(1);
+  const event = (text: string, fromMe = false) => ({
+    key: { remoteJid: person.phone.slice(1) + '@s.whatsapp.net', fromMe },
+    message: { conversation: text },
+  });
+  const at = new Date(noon).toISOString();
+  await suppressInboundOptOut(store, 'messages.upsert', event('unstoppable'), at);
+  await suppressInboundOptOut(store, 'messages.upsert', event('stop', true), at);
+  assert.equal(await store.getOptOut(person.phone), undefined);
+  await suppressInboundOptOut(store, 'messages.upsert', event('Παρακαλώ, ΜΗΝ ΣΤΈΛΝΕΤΕ άλλο!'), at);
+  assert.equal((await store.getOptOut(person.phone))?.optedOutAt, at);
+  await store.saveOptOutSentences({ en: ['unsubscribe me'] });
+  assert.equal((await store.getOptOut(person.phone))?.optedOutAt, at);
+  const other = { ...campaign, id: 'other' };
+  await store.saveCampaign(other);
+  await store.transitionLifecycle(other.id, 'draft', 'start');
+  const dispatcher = new CampaignDispatcher(store, {
+    send: async () => { throw Error('unexpected send'); },
+  }, policy, () => new Date(noon));
+  assert.equal(await dispatcher.dispatch(other, { ...person, campaignId: other.id }, { region: '+1' }, [a]), 'opted_out');
+  assert.equal(await dispatcher.dispatch(other, { ...recipient(2), campaignId: other.id }, { region: '+1' },
+    [{ ...a, privateDailyCap: 1, usedToday: 1 }]), 'no_eligible_sender');
+  assert.equal((await store.listSends(other.id)).length, 0);
 });

@@ -170,6 +170,24 @@ export function createCampaignRouter(
       next(error);
     }
   });
+  router.get('/opt-out-sentences', async (_req, res, next) => {
+    try {
+      if (!storage.getOptOutSentences) return res.sendStatus(503);
+      return res.json(await storage.getOptOutSentences());
+    } catch (error) {
+      next(error);
+    }
+  });
+  router.put('/opt-out-sentences', async (req, res, next) => {
+    try {
+      if (!storage.saveOptOutSentences) return res.sendStatus(503);
+      if (!object(req.body) || !Object.values(req.body).every(strings)) return res.sendStatus(400);
+      await storage.saveOptOutSentences(req.body);
+      return res.json(req.body);
+    } catch (error) {
+      next(error);
+    }
+  });
   router.get('/:id', async (req, res, next) => {
     try {
       const campaign = await storage.getCampaign(req.params.id);
