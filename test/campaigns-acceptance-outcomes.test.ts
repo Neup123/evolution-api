@@ -178,23 +178,66 @@ test('168 per-status counts and rates reconcile with export; success follows con
   } finally {await new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()));}
 });
 
-test('168 one manual outcome change emits exactly one recipient.outcome_changed event with previous and new status', { todo: pending }, async () => {
-  const h = await integration();
-  const statuses = await h.statuses();
-  assert.ok(statuses.length >= 2);
-  await h.mark(first, statuses[0].id, 'initial', 'synthetic-actor');
-  const before = await h.events();
-  const mark = await h.mark(first, statuses[1].id, 'changed', 'synthetic-actor-2');
-  const seen = new Set(before.map(e => e.eventId));
-  const events = (await h.events()).filter(e => !seen.has(e.eventId) && e.phone === first);
-  assert.equal(events.length, 1);
-  assert.equal(events[0].type, 'recipient.outcome_changed');
-  assert.ok(events[0].eventId);
-  assert.equal(events[0].previousStatusId, statuses[0].id);
-  assert.equal(events[0].newStatusId, statuses[1].id);
-  assert.equal(events[0].note, mark.note);
-  assert.equal(events[0].markedBy, mark.markedBy);
-  assert.equal(events[0].markedAt, mark.markedAt);
+test('168 one manual outcome change emits exactly one recipient.outcome_changed event with previous and new status', async t => {
+  const { default: express } = await import('express');
+  const { once } = await import('node:events');
+  const { createCampaignRouter } = await import('../src/campaigns/router');
+  const { MemoryCampaignStorage } = await import('../src/campaigns/storage');
+  const store = new MemoryCampaignStorage();
+  const router = createCampaignRouter(store, {
+    snapshot: async () => ({ recipients: [], contexts: new Map(), senders: [] }),
+  }, (_req, _res, next) => next());
+  if (!router.stack.some(layer => layer.route?.path === '/:id/webhook/events')) {
+    t.skip('Branch-only tree lacks webhook event endpoint');
+    return;
+  }
+  const campaign = { id: 'outcome-change-event', name: 'Synthetic',
+    audience: { sources: ['imported'] as const, combine: 'OR' as const },
+    templates: { en: { text: 'Synthetic' } }, variableDefaults: {}, fallbackLanguage: 'en',
+    participatingInstances: 'all' as const, defaultDailyCap: 10, routingRules: [], cooldownDays: 14,
+    optOutKeywords: {}, webhook: { url: 'https://example.invalid', secret: 'synthetic-secret' },
+    outcomeStatuses: [
+      { id: 'review', name: 'Review', color: '#123456', countsAsSuccess: false },
+      { id: 'done', name: 'Done', color: '#234567', countsAsSuccess: true },
+    ],
+  };
+  await store.saveCampaign(campaign);
+  await store.upsertRecipient({ campaignId: campaign.id, phone: first, sources: ['imported'], variables: {} });
+  const app = express(); app.use(express.json()); app.use('/campaigns', router);
+  const server = app.listen(0, '127.0.0.1'); await once(server, 'listening');
+  try {
+    const address = server.address(); assert.ok(address && typeof address !== 'string');
+    const base = 'http://127.0.0.1:' + address.port + '/campaigns/' + campaign.id;
+    const mark = async (statusId: string, note: string, markedBy: string) => {
+      const response = await fetch(base + '/recipients/' + encodeURIComponent(first) + '/outcome', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ statusId, note, markedBy }),
+      });
+      assert.equal(response.status, 201); return response.json();
+    };
+    const events = async () => {
+      const response = await fetch(base + '/webhook/events'); assert.equal(response.status, 200);
+      return (await response.json()).events as any[];
+    };
+    await mark('review', 'initial', 'synthetic-actor');
+    const before = await events();
+    const changed = await mark('done', 'changed', 'synthetic-actor-2');
+    const after = await events();
+    const seen = new Set(before.map(event => event.id));
+    const added = after.filter(event => !seen.has(event.id));
+    assert.equal(added.length, 1);
+    const event = added[0];
+    assert.equal(event.event, 'recipient.outcome_changed');
+    assert.ok(event.id); assert.equal(event.campaignId, campaign.id);
+    assert.equal(event.data.phone, first);
+    assert.equal(event.data.previousStatusId, 'review');
+    assert.equal(event.data.statusId, 'done');
+    assert.equal(event.data.note, changed.note);
+    assert.equal(event.data.markedBy, changed.markedBy);
+    assert.equal(event.data.markedAt, changed.markedAt);
+    assert.equal(event.occurredAt, changed.markedAt);
+    assert.deepEqual(await store.listWebhookEvents(campaign.id), after);
+  } finally { await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
 });
 
 test.todo('168 manual outcome picker in unified reply board: pending configuration/marking API and browser integration; no board interaction verified');
