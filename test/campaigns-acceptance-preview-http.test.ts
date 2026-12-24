@@ -102,7 +102,18 @@ for (const combine of ['AND', 'OR'] as const) {
       // Changing eligibility after preview must replan, not retain old assignments.
       senders[0].connected = false;
       const third = await preview();
-      assert.deepEqual(third.find(r => r.phone === shared), { phone: shared, excluded: 'sticky_sender_unavailable' });
+      const sticky = third.find(r => r.phone === shared);
+      assert.ok(sticky);
+      assert.equal(sticky.phone, shared);
+      assert.equal(sticky.excluded, 'sticky_sender_unavailable');
+      assert.equal(sticky.instanceId, undefined);
+      // The newer base adds explicit stickiness reporting to the same row.
+      // Assert all three fields together when the expanded contract is present.
+      if ('previousInstanceId' in sticky || 'sticky' in sticky || 'stickinessSatisfied' in sticky) {
+        assert.equal(sticky.previousInstanceId, 'A');
+        assert.equal(sticky.sticky, true);
+        assert.equal(sticky.stickinessSatisfied, false);
+      }
       assert.equal(third.filter(r => r.instanceId === 'B').length, expectedAfter.length - 1);
       await assertReadOnly(updatedRows);
     } finally {
