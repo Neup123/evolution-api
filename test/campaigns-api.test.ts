@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import express from 'express';
 
 import { CampaignDefinition, CampaignRecipient } from '../src/campaigns/model';
+import { phoneFromJid, resolveRecipientHints } from '../src/campaigns/planning-source';
 import { createCampaignRouter } from '../src/campaigns/router';
 import { MemoryCampaignStorage } from '../src/campaigns/storage';
 
@@ -75,4 +76,24 @@ test('campaign HTTP routes validate, authorize, persist and preview without rese
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
+});
+
+test('recipient phone hints resolve calling region and supported country language', () => {
+  const phone = phoneFromJid('302101234567@s.whatsapp.net');
+  assert.equal(phone, '+302101234567');
+  assert.deepEqual(resolveRecipientHints(phone!, { region: '' }), { region: '+30', countryLanguage: 'el' });
+  assert.deepEqual(resolveRecipientHints('+12025550123', { region: '' }), { region: '+1', countryLanguage: 'en' });
+});
+
+test('recipient hints preserve authoritative context and safely fall back for unknown language', () => {
+  const known = { region: '+44', countryLanguage: 'en', previousLanguage: 'fr', previousInstanceId: 'a' };
+  assert.deepEqual(resolveRecipientHints('+302101234567', known), known);
+  assert.deepEqual(resolveRecipientHints('+33123456789', { region: '' }), {
+    region: '+33',
+    countryLanguage: undefined,
+  });
+  const unknown = { region: '', previousInstanceId: 'b' };
+  assert.deepEqual(resolveRecipientHints('+999123456789', unknown), unknown);
+  assert.equal(phoneFromJid('123456789@g.us'), undefined);
+  assert.equal(phoneFromJid('123456789@lid'), undefined);
 });
