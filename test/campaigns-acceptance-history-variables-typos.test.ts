@@ -69,27 +69,94 @@ test('168 full original-number history paginated around campaign marker', {todo:
   const empty=await h.thread('+12025550124');
   assert.equal(empty.entries[0].kind,'campaign-start');
 });
-test('168 retro-match selectable 5–8 day lookback, approval, no resend, original reference', {todo:pending},async()=>{
-  const h=await fixture();
-  // Seed similar outgoing at 4,6,8,9 days and dissimilar at 3 days.
-  const before=await h.recipients();
-  const five=await h.retroPreview(5,0.8);
-  const eight=await h.retroPreview(8,0.8);
-  assert.equal(five.length,1); assert.equal(eight.length,3);
-  assert.ok((await h.retroPreview(8,0.99)).length<eight.length);
-  assert.deepEqual(await h.recipients(),before);
-  await h.approve(eight.map(r=>r.messageId));
-  const rows=await h.recipients();
-  for(const match of eight){
-    const row=rows.find(r=>r.phone===match.phone);
-    assert.ok(row); assert.equal(row.source,'retro-matched'); assert.equal(row.state,'sent');
-    assert.equal(row.instance,match.instance); assert.equal(row.messageId,match.messageId);
-    assert.ok((await h.export()).some(r=>r.phone===match.phone&&r.source==='retro-matched'&&r.state==='sent'));
+test('168 retro-match selectable 5–8 day lookback, approval, no resend, original reference', async t=>{
+  const {default:express}=await import('express');
+  const {once}=await import('node:events');
+  const {createCampaignRouter}=await import('../src/campaigns/router');
+  const {MemoryCampaignStorage}=await import('../src/campaigns/storage');
+  const {CampaignDispatcher}=await import('../src/campaigns/dispatch');
+  const store=new MemoryCampaignStorage();
+  const campaign={id:'retro',name:'Synthetic retro',audience:{sources:['imported'] as const,combine:'OR' as const},
+    templates:{en:{text:'Synthetic'}},variableDefaults:{},fallbackLanguage:'en',participatingInstances:'all' as const,
+    defaultDailyCap:10,routingRules:[],cooldownDays:14,optOutKeywords:{}};
+  const day=86400000,now=Date.now();
+  const history=[4,6,8,9,3].map((days,n)=>({
+    phone:'+120255501'+(23+n),instanceId:n%2?'B':'A',language:'en',messageId:'old-'+n,
+    sentAt:new Date(now-days*day+60000).toISOString(),similarity:[100,90,85,95,20][n],
+  }));
+  const queries:{days:number;threshold:number}[]=[];
+  const replies:unknown[]=[];
+  // Mock only the history discovery boundary. The router owns approval,
+  // deduplication and persistence. Real archive search remains a separate TODO.
+  const router=Reflect.apply(createCampaignRouter,undefined,[store,
+    {snapshot:async()=>({recipients:[],contexts:new Map(),senders:[]})},
+    (_req:any,_res:any,next:any)=>next(),
+    {send:async(instance:string,number:string,text:string)=>{replies.push({instance,number,text});return {messageId:'reply-ack'};}},
+    undefined,undefined,
+    async(_campaign:unknown,since:Date,threshold:number)=>{
+      queries.push({days:Math.round((now-since.getTime())/day),threshold});
+      return history.filter(row=>Date.parse(row.sentAt)>=since.getTime());
+    }]);
+  if(!router.stack.some((layer:any)=>layer.route?.path==='/:id/retro-match/preview')){
+    t.skip('Older branch-only tree lacks retro-match routes');return;
   }
-  assert.ok((await h.stats()).sent>=eight.length);
-  assert.ok((await h.dispatch()).every(p=>!eight.some(r=>r.phone===p)));
-  assert.equal((await h.reply(eight[0].phone,'Synthetic')).instance,eight[0].instance);
+  await store.saveCampaign(campaign);
+  const app=express();app.use(express.json());app.use('/campaigns',router);
+  const server=app.listen(0,'127.0.0.1');await once(server,'listening');
+  try{
+    const address=server.address();assert.ok(address&&typeof address!=='string');
+    const base='http://127.0.0.1:'+address.port+'/campaigns/'+campaign.id;
+    const post=async(path:string,body:unknown)=>{
+      const response=await fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+      assert.ok(response.status>=200&&response.status<300,await response.text().then(x=>x.slice(0,200)));
+    };
+    const request=async(path:string,body:unknown)=>{
+      const response=await fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+      assert.equal(response.status,200);return response.json();
+    };
+    const preview=async(days:number,threshold:number)=>(await request('/retro-match/preview',{days,threshold})).candidates;
+    const five=await preview(5,80),eight=await preview(8,80);
+    assert.deepEqual(five.map((r:any)=>r.messageId),['old-0']);
+    assert.deepEqual(eight.map((r:any)=>r.messageId).sort(),['old-0','old-1','old-2']);
+    assert.equal((await preview(8,99)).length,1);
+    assert.deepEqual(queries.slice(0,3),[{days:5,threshold:80},{days:8,threshold:80},{days:8,threshold:99}]);
+    assert.deepEqual(await store.listSends(campaign.id),[]);
+    assert.deepEqual(await store.listRecipients(campaign.id),[]);
+    assert.deepEqual(await request('/retro-match/approve',{days:8,threshold:80,approved:eight}),{added:3});
+    assert.deepEqual(await request('/retro-match/approve',{days:8,threshold:80,approved:eight}),{added:0});
+    const rows=await store.listSends(campaign.id);
+    assert.equal(rows.length,3);
+    for(const match of eight){
+      const row=rows.find(r=>r.phone===match.phone);assert.ok(row);
+      assert.equal(row.source,'retro-matched');assert.equal(row.state,'sent');
+      assert.equal(row.instanceId,match.instanceId);assert.equal(row.messageId,match.messageId);
+      assert.equal(row.createdAt,match.sentAt);assert.equal(row.updatedAt,match.sentAt);
+    }
+    const result=await fetch(base+'/results');assert.equal(result.status,200);
+    const exported=(await result.json()).rows;
+    assert.equal(exported.length,3);
+    for(const match of eight)assert.ok(exported.some((r:any)=>r.phone===match.phone&&r.source==='retro-matched'&&r.sendStatus==='sent'&&r.sentAt===match.sentAt));
+    const stats=await fetch(base+'/stats');assert.equal(stats.status,200);
+    assert.equal((await stats.json()).totals.sent,3);
+    const board=await fetch(base+'/replies');assert.equal(board.status,200);
+    assert.deepEqual((await board.json()).conversations.map((r:any)=>r.phone).sort(),eight.map((r:any)=>r.phone).sort());
+    assert.equal(await store.transitionLifecycle(campaign.id,'draft','start'),true);
+    let sends=0;
+    const dispatcher=new CampaignDispatcher(store,{send:async()=>{sends++;return {messageId:'unexpected'};}},
+      {startHour:9,endHour:17,minimumIntervalMs:0,jitterMs:0,failureThreshold:2,breakerPauseMs:60000,isShabbat:()=>false},
+      ()=>new Date('2026-01-05T12:00:00Z'),()=>0);
+    for(const match of eight){
+      const recipient={campaignId:campaign.id,phone:match.phone,sources:['imported'] as const,variables:{},timezone:'UTC'};
+      await store.upsertRecipient(recipient);
+      assert.equal(await dispatcher.dispatch(campaign,recipient,{region:'+1'},[{id:match.instanceId,connected:true,campaignsAllowed:true,region:'+1',languages:['en'],usedToday:0}]),'not_reserved');
+    }
+    assert.equal(sends,0);
+    await post('/replies',{phone:eight[0].phone,text:'Synthetic'});
+    assert.deepEqual(replies,[{instance:eight[0].instanceId,number:eight[0].phone,text:'Synthetic'}]);
+  }finally{await new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()));}
 });
+test.todo('168 retro-match real ArchiveService/findMessages discovery and similarity calculation: router approval tested with injected candidate source; archive integration still pending');
+
 test('168 variable discovery, API override, database value, persisted default and non-locking preview', {todo:pending},async()=>{
   const h=await fixture();
   // Fixture seeds existing contact name for second recipient, none for third.
