@@ -73,9 +73,7 @@ export class CampaignDispatcher {
       const now = this.clock();
       if (!withinSendingWindow(now, recipient.timezone, this.policy)) return 'outside_window';
       if (await this.storage.getOptOut(recipient.phone)) return 'opted_out';
-      const available = senders.filter(
-        (sender) => (this.pausedUntil.get(sender.id) ?? 0) <= now.getTime(),
-      );
+      const available = senders.filter((sender) => (this.pausedUntil.get(sender.id) ?? 0) <= now.getTime());
       const assignment = assignRecipient(campaign, recipient, context, available, now);
       if ('excluded' in assignment) return assignment.excluded;
       const sender = assignment.instanceId;
