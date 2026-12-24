@@ -57,6 +57,50 @@ for (const combine of ['AND', 'OR'] as const) {
     });
 }
 
+test('168.3 previous conversation context from planning source survives preview and actual dispatch', async()=>{
+  const {CoreCampaignPlanningSource}=await import('../src/campaigns/planning-source');
+  const {createCampaignRouter}=await import('../src/campaigns/router');
+  const {CampaignDispatcher}=await import('../src/campaigns/dispatch');
+  const {MemoryCampaignStorage}=await import('../src/campaigns/storage');
+  const {default:express}=await import('express');
+  const {once}=await import('node:events');
+  const store=new MemoryCampaignStorage();
+  const campaign={id:'sticky-source',name:'Synthetic',audience:{sources:['imported','contacts'] as const,combine:'OR' as const},
+    templates:{en:{text:'Synthetic'}},variableDefaults:{},fallbackLanguage:'en',participatingInstances:'all' as const,
+    defaultDailyCap:10,routingRules:[],cooldownDays:14,optOutKeywords:{}};
+  await store.saveCampaign(campaign);
+  const recipient={campaignId:campaign.id,phone:shared,sources:['imported'] as const,variables:{},timezone:'UTC'};
+  await store.upsertRecipient(recipient);
+  const contextCalls:string[]=[];
+  const source=new CoreCampaignPlanningSource({
+    instance:{findMany:async()=>[{id:'A',name:'original'},{id:'B',name:'regional'}]},
+    contact:{findMany:async()=>[{remoteJid:shared.slice(1)+'@s.whatsapp.net'}]},
+    chat:{findMany:async()=>[{remoteJid:shared.slice(1)+'@s.whatsapp.net'}]},
+  } as any,()=>true,async id=>({campaignsAllowed:true,region:id==='A'?'+30':'+1',languages:['en'],usedToday:0}),
+    async phone=>{contextCalls.push(phone);return {region:'+1',previousInstanceId:'A'};});
+  const app=express();app.use('/campaigns',createCampaignRouter(store,source,(_req,_res,next)=>next()));
+  const server=app.listen(0,'127.0.0.1');await once(server,'listening');
+  try{
+    const address=server.address();assert.ok(address&&typeof address!=='string');
+    const response=await fetch('http://127.0.0.1:'+address.port+'/campaigns/'+campaign.id+'/preview');
+    assert.equal(response.status,200);
+    const plan=(await response.json()).assignments;
+    assert.equal(plan.length,1);assert.equal(plan[0].phone,shared);assert.equal(plan[0].instanceId,'A');
+    assert.deepEqual(contextCalls,[shared]);assert.deepEqual(await store.listSends(campaign.id),[]);
+    assert.equal(await store.transitionLifecycle(campaign.id,'draft','start'),true);
+    const snapshot=await source.snapshot(campaign);
+    const context=snapshot.contexts.get(shared);assert.ok(context);
+    const attempts:Attempt[]=[];
+    const dispatcher=new CampaignDispatcher(store,{send:async(instanceId,phone)=>{
+      attempts.push({instanceId,phone});return {messageId:'synthetic-ack'};
+    }},{startHour:9,endHour:17,minimumIntervalMs:0,jitterMs:0,failureThreshold:2,breakerPauseMs:60000,isShabbat:()=>false},
+      ()=>new Date('2026-01-05T12:00:00Z'),()=>0);
+    assert.equal(await dispatcher.dispatch(campaign,recipient,context,snapshot.senders),'sent');
+    assert.deepEqual(attempts,[{phone:shared,instanceId:'A'}]);
+    assert.equal((await store.listSends(campaign.id))[0].instanceId,'A');
+  }finally{await new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()));}
+});
+
 test('168.3 previous conversation on A wins over region-matched B in preview and actual send',
   { todo: pendingAudience + '; missing previous conversation discovery; ' + pendingWorker }, async () => {
     const h = await integration('OR');
