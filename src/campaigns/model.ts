@@ -53,10 +53,17 @@ export interface CampaignOutcomeChange {
   markedAt: string;
 }
 
+/** Internal configuration; the signing secret must never be serialized in public responses. */
+export interface CampaignWebhookConfiguration {
+  targetUrl: string;
+  signingSecret: string;
+}
+
 export interface CampaignDefinition {
   id: CampaignId;
   name: string;
   outcomeStatuses?: readonly CampaignOutcomeStatus[];
+  webhook?: CampaignWebhookConfiguration;
   audience: AudienceSelection;
   templates: Readonly<Record<string, CampaignTemplate>>;
   variableDefaults: Readonly<Record<string, string>>;
