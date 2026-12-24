@@ -5,6 +5,15 @@ import { once } from 'node:events';
 // #168 variable picker: actual generated-schema discovery endpoint and
 // persistence of defaults at dispatch, not at preview. Synthetic transport.
 test('168 variable field discovery and persisted default survive dispatcher recreation', async t=>{
+  // Match backend CI's generated Prisma client prerequisite without editing shared workflows.
+  const {execFileSync}=await import('node:child_process');
+  const {existsSync}=await import('node:fs');
+  if(existsSync('src/campaigns/variable-fields.ts')){
+    execFileSync(process.execPath,['node_modules/prisma/build/index.js','generate','--schema','prisma/postgresql-schema.prisma'],{
+      env:{...process.env,DATABASE_PROVIDER:'postgresql',DATABASE_CONNECTION_URI:'postgresql://synthetic:synthetic@127.0.0.1:5432/synthetic'},
+      stdio:'pipe',
+    });
+  }
   const {default:express}=await import('express');
   const {createCampaignRouter}=await import('../src/campaigns/router');
   const {MemoryCampaignStorage}=await import('../src/campaigns/storage');
