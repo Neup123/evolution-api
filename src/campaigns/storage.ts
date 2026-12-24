@@ -9,6 +9,7 @@ import {
   CampaignRecipient,
   CampaignReply,
   CampaignSendRecord,
+  CampaignWebhookAttempt,
   CampaignWebhookEvent,
   SendState,
   sendTransitions,
@@ -17,6 +18,8 @@ import {
 
 /** Implementations must make reservation, transition and idempotency writes atomic. */
 export interface CampaignStorage {
+  recordWebhookAttempt?(attempt: CampaignWebhookAttempt): Promise<boolean>;
+  listWebhookAttempts?(campaignId: string): Promise<CampaignWebhookAttempt[]>;
   enqueueWebhook?(event: CampaignWebhookEvent): Promise<boolean>;
   listWebhookEvents?(campaignId: string): Promise<CampaignWebhookEvent[]>;
   appendOutcome?(value: Omit<CampaignOutcomeChange, 'previousStatusId'>): Promise<CampaignOutcomeChange>;
@@ -59,6 +62,18 @@ const copy = <T>(value: T): T => structuredClone(value);
 /** Reference adapter for isolated unit tests only; not durable across restarts. */
 export class MemoryCampaignStorage implements CampaignStorage {
   private webhookEvents = new Map<string, CampaignWebhookEvent>();
+  private webhookAttempts = new Map<string, CampaignWebhookAttempt>();
+
+  async recordWebhookAttempt(attempt: CampaignWebhookAttempt): Promise<boolean> {
+    const id = key(attempt.campaignId, attempt.eventId, attempt.id);
+    if (!this.webhookEvents.has(key(attempt.campaignId, attempt.eventId)) || this.webhookAttempts.has(id)) return false;
+    this.webhookAttempts.set(id, copy(attempt));
+    return true;
+  }
+
+  async listWebhookAttempts(campaignId: string) {
+    return copy([...this.webhookAttempts.values()].filter((attempt) => attempt.campaignId === campaignId));
+  }
 
   async enqueueWebhook(event: CampaignWebhookEvent): Promise<boolean> {
     const id = key(event.campaignId, event.id);

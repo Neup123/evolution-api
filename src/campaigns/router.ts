@@ -533,6 +533,15 @@ export function createCampaignRouter(
     });
   }
 
+  router.get('/:id/webhook/attempts', async (req, res, next) => {
+    try {
+      if (!(await storage.getCampaign(req.params.id))) return res.sendStatus(404);
+      if (!storage.listWebhookAttempts) return res.sendStatus(503);
+      return res.json({ attempts: await storage.listWebhookAttempts(req.params.id) });
+    } catch (error) {
+      next(error);
+    }
+  });
   router.get('/:id/webhook/events', async (req, res, next) => {
     try {
       if (!(await storage.getCampaign(req.params.id))) return res.sendStatus(404);
