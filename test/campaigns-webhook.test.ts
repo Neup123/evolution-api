@@ -143,3 +143,35 @@ test('webhook worker consumes bounded claims through the delivery boundary and i
   assert.equal(await worker.drain(), 0);
   assert.deepEqual(completed, [['ok-token', 'delivered'], ['bad-token', 'failed'], ['disabled-token', 'disabled']]);
 });
+
+test('webhook worker renews a live claim and does not finish a lost claim', async () => {
+  const claim = { event: { id: 'slow', campaignId: 'campaign', event: 'campaign.started',
+    occurredAt: '2026-01-01T00:00:00Z', data: {} }, token: 'lease' };
+  let release!: () => void;
+  const renewal = new Promise<void>(resolve => { release = resolve; });
+  let renewals = 0;
+  let finishes = 0;
+  let errors = 0;
+  const storage = {
+    claimWebhook: async () => claim,
+    renewWebhook: async (actual: unknown, lease: number) => {
+      assert.equal(actual, claim);
+      assert.equal(lease, 30);
+      renewals++;
+      release();
+      return false;
+    },
+    finishWebhook: async () => { finishes++; return true; },
+  } as any;
+  const worker = new CampaignWebhookWorker(storage, {} as any, { leaseMs: 30, pollMs: 1000, batchSize: 1 },
+    () => { errors++; }, async () => {
+      const keepAlive = setTimeout(() => release(), 1000);
+      await renewal;
+      clearTimeout(keepAlive);
+      return true;
+    });
+  assert.equal(await worker.drain(), 1);
+  assert.equal(renewals, 1);
+  assert.equal(finishes, 0);
+  assert.equal(errors, 1);
+});

@@ -62,6 +62,19 @@ export class PostgresCampaignStorage implements CampaignStorage {
     return rows[0];
   }
 
+  async renewWebhook(claim: CampaignWebhookClaim, leaseMs: number): Promise<boolean> {
+    if (!Number.isSafeInteger(leaseMs) || leaseMs <= 0) throw new Error('Invalid webhook lease');
+    const changed = await this.db.$executeRawUnsafe(
+      `UPDATE campaigns.webhook_events SET lease_until=now()+($4::bigint * interval '1 millisecond')
+       WHERE campaign_id=$1 AND id=$2 AND claim_token=$3 AND delivery_result IS NULL AND lease_until>now()`,
+      claim.event.campaignId,
+      claim.event.id,
+      claim.token,
+      leaseMs,
+    );
+    return changed === 1;
+  }
+
   async finishWebhook(claim: CampaignWebhookClaim, result: CampaignWebhookDeliveryResult): Promise<boolean> {
     const changed = await this.db.$executeRawUnsafe(
       `UPDATE campaigns.webhook_events SET delivery_result=$4,claim_token=NULL,lease_until=NULL
