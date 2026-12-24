@@ -1,3 +1,4 @@
+import { CampaignCommand, CampaignState, nextCampaignState } from './lifecycle';
 import {
   CampaignDefinition,
   CampaignIdempotencyRecord,
@@ -13,6 +14,9 @@ import {
 export interface CampaignStorage {
   saveCampaign(value: CampaignDefinition): Promise<void>;
   getCampaign(id: string): Promise<CampaignDefinition | undefined>;
+  getLifecycle(id: string): Promise<CampaignState | undefined>;
+  transitionLifecycle(id: string, expected: CampaignState, command: CampaignCommand): Promise<boolean>;
+  startIdempotent(id: string, key: string): Promise<'started' | 'missing' | 'conflict'>;
   upsertRecipient(value: CampaignRecipient): Promise<void>;
   listRecipients(campaignId: string): Promise<CampaignRecipient[]>;
   reserve(value: CampaignSendRecord): Promise<boolean>;
@@ -31,6 +35,8 @@ const copy = <T>(value: T): T => structuredClone(value);
 /** Reference adapter for isolated unit tests only; not durable across restarts. */
 export class MemoryCampaignStorage implements CampaignStorage {
   private campaigns = new Map<string, CampaignDefinition>();
+  private lifecycle = new Map<string, CampaignState>();
+  private startKeys = new Map<string, string>();
   private recipients = new Map<string, CampaignRecipient>();
   private sends = new Map<string, CampaignSendRecord>();
   private replies = new Map<string, CampaignReply>();
@@ -39,10 +45,32 @@ export class MemoryCampaignStorage implements CampaignStorage {
 
   async saveCampaign(value: CampaignDefinition) {
     this.campaigns.set(value.id, copy(value));
+    if (!this.lifecycle.has(value.id)) this.lifecycle.set(value.id, 'draft');
   }
 
   async getCampaign(id: string) {
     return copy(this.campaigns.get(id));
+  }
+
+  async getLifecycle(id: string): Promise<CampaignState | undefined> {
+    return this.lifecycle.get(id);
+  }
+
+  async transitionLifecycle(id: string, expected: CampaignState, command: CampaignCommand): Promise<boolean> {
+    if (this.lifecycle.get(id) !== expected) return false;
+    const next = nextCampaignState(expected, command);
+    if (!next) return false;
+    this.lifecycle.set(id, next);
+    return true;
+  }
+
+  async startIdempotent(id: string, key: string): Promise<'started' | 'missing' | 'conflict'> {
+    if (!this.lifecycle.has(id)) return 'missing';
+    if (this.startKeys.get(id) === key) return 'started';
+    if (this.lifecycle.get(id) !== 'draft') return 'conflict';
+    this.lifecycle.set(id, 'running');
+    this.startKeys.set(id, key);
+    return 'started';
   }
 
   async upsertRecipient(value: CampaignRecipient) {

@@ -4,9 +4,16 @@ import { RequestHandler, Router } from 'express';
 
 import { planCampaign, RecipientContext, SenderSnapshot } from './distribution';
 import { CampaignCommand, CampaignState, nextCampaignState } from './lifecycle';
-import { CampaignDefinition, CampaignRecipient } from './model';
+import { CampaignDefinition, CampaignRecipient, CampaignReply, CampaignSendRecord } from './model';
 import { resolveRecipientHints } from './planning-source';
 import { CampaignStorage } from './storage';
+
+export interface CampaignReplyTransport {
+  send(instanceId: string, phone: string, text: string): Promise<{ messageId: string }>;
+}
+
+const confirmedSend = (row: CampaignSendRecord) =>
+  Boolean(row.messageId) && ['sent', 'delivered', 'read', 'replied'].includes(row.state);
 
 export interface CampaignPlanningSource {
   snapshot(campaign: CampaignDefinition): Promise<{
@@ -68,6 +75,7 @@ export function createCampaignRouter(
   },
   source: CampaignPlanningSource,
   auth: RequestHandler,
+  replyTransport?: CampaignReplyTransport,
 ) {
   const router = Router();
   router.use(auth);
@@ -131,6 +139,65 @@ export function createCampaignRouter(
       }
     });
   }
+  router.get('/:id/replies', async (req, res, next) => {
+    try {
+      const id = req.params.id;
+      if (!(await storage.getCampaign(id))) return res.status(404).json({ message: 'Campaign not found' });
+      const sends = (await storage.listSends(id)).filter(confirmedSend);
+      const replies = await storage.listReplies(id);
+      const conversations = await Promise.all(
+        sends.map(async (send) => ({
+          campaignId: id,
+          phone: send.phone,
+          instanceId: send.instanceId,
+          language: send.language,
+          optedOut: Boolean(await storage.getOptOut(send.phone)),
+          replies: replies
+            .filter((reply) => reply.phone === send.phone && reply.instanceId === send.instanceId)
+            .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+        })),
+      );
+      return res.json({ conversations });
+    } catch (error) {
+      next(error);
+    }
+  });
+  router.post('/:id/replies', async (req, res, next) => {
+    try {
+      const id = req.params.id;
+      if (!(await storage.getCampaign(id))) return res.status(404).json({ message: 'Campaign not found' });
+      const body: unknown = req.body;
+      if (!object(body) || !string(body.phone) || !string(body.text) || !/^\+[1-9][0-9]{1,14}$/.test(body.phone)) {
+        return res.status(400).json({ message: 'Invalid reply' });
+      }
+      const { phone, text } = body;
+      const sends = (await storage.listSends(id)).filter((row) => row.phone === phone && confirmedSend(row));
+      if (sends.length !== 1) return res.status(404).json({ message: 'Campaign conversation not found' });
+      const original = sends[0];
+      if (body.instanceId !== undefined && body.instanceId !== original.instanceId) {
+        return res.status(403).json({ message: 'Reply must use the original sending number' });
+      }
+      if (await storage.getOptOut(phone)) return res.status(409).json({ message: 'Recipient opted out' });
+      if (!replyTransport) return res.status(503).json({ message: 'Campaign reply transport unavailable' });
+      const { messageId } = await replyTransport.send(original.instanceId, phone, text);
+      const reply: CampaignReply = {
+        id: randomUUID(),
+        campaignId: id,
+        phone,
+        instanceId: original.instanceId,
+        messageId,
+        direction: 'outbound',
+        text,
+        createdAt: new Date().toISOString(),
+      };
+      if (!(await storage.saveReply(reply))) {
+        return res.status(409).json({ message: 'Reply already recorded' });
+      }
+      return res.status(201).json(reply);
+    } catch (error) {
+      next(error);
+    }
+  });
   router.get('/:id/preview', async (req, res, next) => {
     try {
       const campaign = await storage.getCampaign(req.params.id);

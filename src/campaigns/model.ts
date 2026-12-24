@@ -57,7 +57,8 @@ export interface CampaignRecipient {
  */
 export const sendTransitions = {
   reserved: ['dispatching', 'released'],
-  dispatching: ['sent', 'uncertain', 'failed'],
+  // Release only when the dispatcher knows transport has not been invoked.
+  dispatching: ['sent', 'uncertain', 'failed', 'released'],
   uncertain: ['sent'],
   sent: ['delivered', 'read', 'replied'],
   delivered: ['read', 'replied'],

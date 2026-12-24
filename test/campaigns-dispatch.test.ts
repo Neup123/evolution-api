@@ -41,6 +41,8 @@ test('local sending windows, midnight crossing and fail-closed calendar', () => 
 test('pacing includes deterministic jitter and successful send is not repeated', async () => {
   let time = noon;
   const store = new MemoryCampaignStorage();
+  await store.saveCampaign(campaign);
+  assert.equal(await store.transitionLifecycle(campaign.id, 'draft', 'start'), true);
   const calls: string[] = [];
   const dispatcher = new CampaignDispatcher(store, {
     send: async (_, phone) => { calls.push(phone); return { messageId: phone }; },
@@ -59,6 +61,8 @@ test('pacing includes deterministic jitter and successful send is not repeated',
 test('breaker redistributes pending work but never retries uncertain delivery', async () => {
   let time = noon;
   const store = new MemoryCampaignStorage();
+  await store.saveCampaign(campaign);
+  assert.equal(await store.transitionLifecycle(campaign.id, 'draft', 'start'), true);
   const calls: string[] = [];
   const dispatcher = new CampaignDispatcher(store, {
     send: async (id, phone) => {
@@ -83,6 +87,8 @@ test('breaker redistributes pending work but never retries uncertain delivery', 
 
 test('opt-out and outside-window checks prevent transport calls', async () => {
   const store = new MemoryCampaignStorage();
+  await store.saveCampaign(campaign);
+  assert.equal(await store.transitionLifecycle(campaign.id, 'draft', 'start'), true);
   await store.optOut({ phone: recipient(1).phone, sourceCampaignId: 'other', optedOutAt: new Date(noon).toISOString() });
   const dispatcher = new CampaignDispatcher(store, {
     send: async () => { assert.fail('transport must not run'); },
@@ -113,4 +119,35 @@ test('paused and cancelled campaigns never reach transport, including pause duri
   };
   assert.equal(await run(), 'campaign_inactive');
   assert.equal((await store.listSends(campaign.id))[0].state, 'released');
+});
+
+test('pause after entering dispatching releases an unsent recipient for resumption', async () => {
+  const store = new MemoryCampaignStorage();
+  await store.saveCampaign(campaign);
+  assert.equal(await store.transitionLifecycle(campaign.id, 'draft', 'start'), true);
+  const transition = store.transition.bind(store);
+  let pauseOnce = true;
+  store.transition = async (id, expected, next, at, messageId) => {
+    const changed = await transition(id, expected, next, at, messageId);
+    if (changed && next === 'dispatching' && pauseOnce) {
+      pauseOnce = false;
+      assert.equal(await store.transitionLifecycle(campaign.id, 'running', 'pause'), true);
+    }
+    return changed;
+  };
+  const calls: string[] = [];
+  const dispatcher = new CampaignDispatcher(store, {
+    send: async (_, phone) => {
+      calls.push(phone);
+      return { messageId: phone };
+    },
+  }, policy, () => new Date(noon), () => 0);
+  const run = () => dispatcher.dispatch(campaign, recipient(1), { region: '+1' }, [a]);
+  assert.equal(await run(), 'campaign_inactive');
+  assert.deepEqual(calls, []);
+  assert.deepEqual((await store.listSends(campaign.id)).map((row) => row.state), ['released']);
+  assert.equal(await store.transitionLifecycle(campaign.id, 'paused', 'resume'), true);
+  assert.equal(await run(), 'sent');
+  assert.deepEqual(calls, [recipient(1).phone]);
+  assert.deepEqual((await store.listSends(campaign.id)).map((row) => row.state), ['released', 'sent']);
 });
