@@ -10,6 +10,8 @@ import {
   CampaignReply,
   CampaignSendRecord,
   CampaignWebhookAttempt,
+  CampaignWebhookClaim,
+  CampaignWebhookDeliveryResult,
   CampaignWebhookEvent,
   SendState,
   sendTransitions,
@@ -29,6 +31,47 @@ export class PostgresCampaignStorage implements CampaignStorage {
   private async rows<T>(sql: string, ...args: unknown[]): Promise<T[]> {
     const rows = await this.db.$queryRawUnsafe<{ payload: T }[]>(sql, ...args);
     return rows.map((row) => row.payload);
+  }
+
+  /** Database-clock leases fence concurrent workers; expired claims are recoverable. */
+  async claimWebhook(leaseMs: number): Promise<CampaignWebhookClaim | undefined> {
+    if (!Number.isSafeInteger(leaseMs) || leaseMs <= 0) throw new Error('Invalid webhook lease');
+    const token = randomUUID();
+    const rows = await this.db.$queryRawUnsafe<{ event: CampaignWebhookEvent; token: string }[]>(
+      `WITH candidate AS (
+         SELECT e.campaign_id,e.id FROM campaigns.webhook_events e
+         JOIN campaigns.definitions d ON d.id=e.campaign_id
+         WHERE e.delivery_result IS NULL AND (e.lease_until IS NULL OR e.lease_until<=now())
+           AND jsonb_typeof(d.payload->'webhook')='object'
+           AND NOT EXISTS (
+             SELECT 1 FROM campaigns.webhook_attempts a
+             WHERE a.campaign_id=e.campaign_id AND a.event_id=e.id
+               AND (a.payload->>'statusCode')::integer BETWEEN 200 AND 299
+               AND a.payload->>'error' IS NULL
+           )
+         ORDER BY e.payload->>'occurredAt',e.campaign_id,e.id
+         LIMIT 1 FOR UPDATE OF e SKIP LOCKED
+       )
+       UPDATE campaigns.webhook_events e
+       SET claim_token=$1,lease_until=now()+($2::bigint * interval '1 millisecond')
+       FROM candidate c WHERE e.campaign_id=c.campaign_id AND e.id=c.id
+       RETURNING e.payload AS event,e.claim_token AS token`,
+      token,
+      leaseMs,
+    );
+    return rows[0];
+  }
+
+  async finishWebhook(claim: CampaignWebhookClaim, result: CampaignWebhookDeliveryResult): Promise<boolean> {
+    const changed = await this.db.$executeRawUnsafe(
+      `UPDATE campaigns.webhook_events SET delivery_result=$4,claim_token=NULL,lease_until=NULL
+       WHERE campaign_id=$1 AND id=$2 AND claim_token=$3 AND delivery_result IS NULL`,
+      claim.event.campaignId,
+      claim.event.id,
+      claim.token,
+      result,
+    );
+    return changed === 1;
   }
 
   async recordWebhookAttempt(attempt: CampaignWebhookAttempt): Promise<boolean> {

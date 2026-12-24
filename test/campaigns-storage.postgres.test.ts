@@ -285,3 +285,41 @@ test('PostgreSQL start keys are durable and replay never reactivates a campaign'
     }
   }
 });
+
+test('webhook claim is exclusive, recoverable and fenced against stale workers', async () => {
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL;
+  assert.ok(url);
+  const db = new PrismaClient({ datasourceUrl: url });
+  const second = new PrismaClient({ datasourceUrl: url });
+  const store = new PostgresCampaignStorage(db);
+  const restarted = new PostgresCampaignStorage(second);
+  const id = randomUUID();
+  const event = { id: 'claim-test', campaignId: id, event: 'campaign.started',
+    occurredAt: '2026-01-01T00:00:00Z', data: {} };
+  try {
+    await store.saveCampaign({
+      id, name: 'Claim test', audience: { sources: ['imported'], combine: 'OR' },
+      templates: { en: { text: 'Test' } }, variableDefaults: {}, fallbackLanguage: 'en',
+      participatingInstances: 'all', defaultDailyCap: 1, routingRules: [], cooldownDays: 2,
+      optOutKeywords: {}, webhook: { targetUrl: 'https://example.invalid/hooks', signingSecret: 'synthetic-only' },
+    });
+    await store.enqueueWebhook(event);
+    const claims = await Promise.all([store.claimWebhook(60000), restarted.claimWebhook(60000)]);
+    assert.equal(claims.filter(Boolean).length, 1);
+    const first = claims.find(Boolean)!;
+    assert.deepEqual(first.event, event);
+    await db.$executeRaw`UPDATE campaigns.webhook_events SET lease_until=now()-interval '1 second' WHERE campaign_id=${id}`;
+    const recovered = await restarted.claimWebhook(60000);
+    assert.ok(recovered);
+    assert.notEqual(recovered.token, first.token);
+    assert.equal(await store.finishWebhook(first, 'failed'), false);
+    assert.equal(await restarted.finishWebhook(recovered, 'delivered'), true);
+    assert.equal(await store.claimWebhook(60000), undefined);
+  } finally {
+    try {
+      await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${id}`;
+    } finally {
+      await Promise.all([db.$disconnect(), second.$disconnect()]);
+    }
+  }
+});
