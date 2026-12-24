@@ -42,11 +42,19 @@ test('168 each accepted manual outcome change emits exactly one event with previ
       assert.equal(change.previousStatusId,n===0?null:'review');
       assert.equal(change.statusId,input.statusId);assert.equal(change.markedBy,input.markedBy);
       assert.equal(change.note,input.note);assert.ok(Number.isFinite(Date.parse(change.markedAt)));
-      const all=await events();assert.equal(all.length,n+1);
-      const event=all[n];
+      const all=await events();
+      const changesOnly=all.filter((e:any)=>e.event==='recipient.outcome_changed');
+      const successes=all.filter((e:any)=>e.event==='recipient.case_marked_success');
+      assert.equal(changesOnly.length,n+1);assert.equal(successes.length,n);
+      assert.equal(all.length,n===0?1:3);
+      const event=changesOnly[n];
       assert.equal(event.event,'recipient.outcome_changed');assert.equal(event.campaignId,campaign.id);
       assert.equal(event.occurredAt,change.markedAt);assert.ok(event.id);
       assert.deepEqual(event.data,change);
+      if(n===1){
+        assert.equal(successes[0].campaignId,campaign.id);assert.equal(successes[0].occurredAt,change.markedAt);
+        assert.deepEqual(successes[0].data,{...change,success:true,previousSuccess:false});
+      }
       assert.equal(new Set(all.map((e:any)=>e.id)).size,all.length);
     }
     const before=await events();

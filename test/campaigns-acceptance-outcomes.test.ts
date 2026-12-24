@@ -225,9 +225,15 @@ test('168 one manual outcome change emits exactly one recipient.outcome_changed 
     const after = await events();
     const seen = new Set(before.map(event => event.id));
     const added = after.filter(event => !seen.has(event.id));
-    assert.equal(added.length, 1);
-    const event = added[0];
+    assert.equal(added.length, 2);
+    const outcomeEvents = added.filter(event => event.event === 'recipient.outcome_changed');
+    const successEvents = added.filter(event => event.event === 'recipient.case_marked_success');
+    assert.equal(outcomeEvents.length, 1); assert.equal(successEvents.length, 1);
+    const event = outcomeEvents[0];
     assert.equal(event.event, 'recipient.outcome_changed');
+    assert.deepEqual(successEvents[0].data, { ...changed, success: true, previousSuccess: false });
+    assert.equal(successEvents[0].campaignId, campaign.id);
+    assert.equal(successEvents[0].occurredAt, changed.markedAt);
     assert.ok(event.id); assert.equal(event.campaignId, campaign.id);
     assert.equal(event.data.phone, first);
     assert.equal(event.data.previousStatusId, 'review');
