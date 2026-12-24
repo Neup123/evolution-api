@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { RequestHandler, Router } from 'express';
 
 import { planCampaign, RecipientContext, SenderSnapshot } from './distribution';
+import { CampaignCommand, CampaignState, nextCampaignState } from './lifecycle';
 import { CampaignDefinition, CampaignRecipient } from './model';
 import { resolveRecipientHints } from './planning-source';
 import { CampaignStorage } from './storage';
@@ -59,7 +60,14 @@ export function validDefinition(value: unknown): value is Omit<CampaignDefinitio
 }
 
 /** Mount only behind the Evo global API-key guard, not an instance-scoped credential. */
-export function createCampaignRouter(storage: CampaignStorage, source: CampaignPlanningSource, auth: RequestHandler) {
+export function createCampaignRouter(
+  storage: CampaignStorage & {
+    getLifecycle?(id: string): Promise<CampaignState | undefined>;
+    transitionLifecycle?(id: string, expected: CampaignState, command: CampaignCommand): Promise<boolean>;
+  },
+  source: CampaignPlanningSource,
+  auth: RequestHandler,
+) {
   const router = Router();
   router.use(auth);
   router.post('/create', async (req, res, next) => {
@@ -93,6 +101,26 @@ export function createCampaignRouter(storage: CampaignStorage, source: CampaignP
       next(error);
     }
   });
+  for (const command of ['start', 'pause', 'resume', 'cancel'] as const) {
+    router.post(`/:id/${command}`, async (req, res, next) => {
+      try {
+        if (!storage.getLifecycle || !storage.transitionLifecycle) {
+          return res.status(503).json({ message: 'Campaign lifecycle storage unavailable' });
+        }
+        const id = req.params.id;
+        const state = await storage.getLifecycle(id);
+        if (!state) return res.status(404).json({ message: 'Campaign not found' });
+        const target = nextCampaignState(state, command);
+        if (!target) return res.status(409).json({ message: 'Invalid lifecycle transition', state });
+        if (!(await storage.transitionLifecycle(id, state, command))) {
+          return res.status(409).json({ message: 'Campaign state changed concurrently' });
+        }
+        return res.json({ campaignId: id, state: target });
+      } catch (error) {
+        next(error);
+      }
+    });
+  }
   router.get('/:id/preview', async (req, res, next) => {
     try {
       const campaign = await storage.getCampaign(req.params.id);
