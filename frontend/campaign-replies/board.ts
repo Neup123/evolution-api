@@ -24,9 +24,11 @@ export function threadKey(r: Conversation): string {
   return JSON.stringify([r.campaignId,r.phone,r.instanceId]);
 }
 export function mountReplyBoard(root: HTMLElement, api: BoardApi): () => void {
-  let rows: Conversation[] = [], selected = '', draft = '', busy = false, disposed = false;
+  let rows: Conversation[] = [], selected = '', busy = false, disposed = false;
   let error = '', loading = true;
   const filters = emptyFilters();
+  // Drafts belong to the full conversation identity, not the currently visible pane.
+  const drafts = new Map<string, string>();
   const live = document.createElement('p');
   live.setAttribute('role','status'); live.setAttribute('aria-live','polite');
   live.setAttribute('aria-atomic','true');
@@ -87,7 +89,7 @@ export function mountReplyBoard(root: HTMLElement, api: BoardApi): () => void {
       clear.dataset.focusKey='clear'; list.append(clear);
     }
     for(const row of visible){
-      const b=button('',row.phone+' · '+row.senderLabel,()=>{if(selected!==threadKey(row)) draft='';selected=threadKey(row);focusAfterRender=mobile()?'chat-header':'thread-'+selected;render();});
+      const b=button('',row.phone+' · '+row.senderLabel,()=>{selected=threadKey(row);focusAfterRender=mobile()?'chat-header':'thread-'+selected;render();});
       b.dataset.focusKey='thread-'+threadKey(row);
       b.onkeydown=e=>{
         const buttons=Array.from(list.querySelectorAll<HTMLButtonElement>('.campaign-thread'));
@@ -104,9 +106,9 @@ export function mountReplyBoard(root: HTMLElement, api: BoardApi): () => void {
     root.append(list,chat);
     if(!active){chat.append(el('p','Choose a conversation to reply.'));restoreFocus();return;}
     const header=el('header');header.tabIndex=-1;header.dataset.focusKey='chat-header';
-    const back=()=>{focusAfterRender='thread-'+selected;selected='';draft='';render();};
+    const back=()=>{focusAfterRender='thread-'+selected;selected='';render();};
     const backButton=button('Back','Back to conversations',back);backButton.dataset.focusKey='back';
-    chat.onkeydown=e=>{if(e.key==='Escape' && !(e.target instanceof HTMLTextAreaElement) && !(e.target instanceof HTMLInputElement)){e.preventDefault();back();}};
+    chat.onkeydown=e=>{if(e.key==='Escape' && !e.isComposing){e.preventDefault();back();}};
     header.append(backButton,el('strong',active.phone),el('small','From '+active.senderLabel+' · '+active.campaignName));chat.append(header);
     const messages=el('div','','campaign-messages'); messages.setAttribute('role','log');
     for(const m of active.messages){
@@ -115,19 +117,20 @@ export function mountReplyBoard(root: HTMLElement, api: BoardApi): () => void {
     chat.append(messages);
     if(error){const alert=el('p',error);alert.setAttribute('role','alert');chat.append(alert);}
     if(active.optedOut){chat.append(el('p','Opted out · Replies disabled'));restoreFocus();return;}
+    const key=threadKey(active);
     const quick=el('div','','campaign-quick');
-    for(const q of active.quickReplies) quick.append(button(q,'Use quick reply: '+q,()=>{draft=q;render();root.querySelector('textarea')?.focus();}));
+    for(const q of active.quickReplies) quick.append(button(q,'Use quick reply: '+q,()=>{drafts.set(key,q);render();root.querySelector('textarea')?.focus();}));
     chat.append(quick);
     const form=el('form','','campaign-composer'), input=el('textarea');
-    input.dataset.focusKey='composer'; input.value=draft; input.placeholder='Write a reply'; input.setAttribute('aria-label','Write a reply'); input.disabled=busy;
-    const send=button('➤','Send from '+active.senderLabel,()=>void submit());send.dataset.focusKey='send';send.disabled=busy||!draft.trim();
-    input.oninput=()=>{draft=input.value;send.disabled=busy||!draft.trim();};
-    input.onkeydown=e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)&&!e.isComposing){e.preventDefault();void submit();}};
+    input.dataset.focusKey='composer'; input.value=drafts.get(key) ?? ''; input.placeholder='Write a reply'; input.setAttribute('aria-label','Write a reply'); input.disabled=busy;
+    const send=button('➤','Send from '+active.senderLabel,()=>void submit());send.dataset.focusKey='send';send.disabled=busy||!input.value.trim();
+    input.oninput=()=>{drafts.set(key,input.value);send.disabled=busy||!input.value.trim();};
+    input.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();void submit();}};
     form.onsubmit=e=>{e.preventDefault();void submit();};
     async function submit(){
-      if(busy||!draft.trim()||!active||active.optedOut)return;
-      const text=draft; const key=selected; busy=true;error='';render();
-      try{await api.reply(active,text);if(selected===key)draft='';await refresh();}
+      const text=drafts.get(key) ?? '';
+      if(busy||!text.trim()||active.optedOut)return; busy=true;error='';render();
+      try{await api.reply(active,text);drafts.delete(key);await refresh();}
       catch{error='Could not send reply. Check the conversation before trying again.';}
       finally{busy=false;if(selected===key)focusAfterRender='composer';render();}
     }
