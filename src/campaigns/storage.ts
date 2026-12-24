@@ -22,6 +22,7 @@ export interface CampaignStorage {
   transitionLifecycle(id: string, expected: CampaignState, command: CampaignCommand): Promise<boolean>;
   startIdempotent(id: string, key: string): Promise<'started' | 'missing' | 'conflict'>;
   upsertRecipient(value: CampaignRecipient): Promise<void>;
+  importRecipients?(request: CampaignIdempotencyRecord, rows: CampaignRecipient[]): Promise<'imported' | 'conflict'>;
   listRecipients(campaignId: string): Promise<CampaignRecipient[]>;
   recordRetroMatch?(value: CampaignSendRecord): Promise<boolean>;
   reserve(value: CampaignSendRecord): Promise<boolean>;
@@ -34,6 +35,15 @@ export interface CampaignStorage {
   optOut(value: CampaignOptOut): Promise<void>;
   getOptOut(phone: string): Promise<CampaignOptOut | undefined>;
   recordIdempotency(value: CampaignIdempotencyRecord): Promise<CampaignIdempotencyRecord>;
+}
+
+export function mergeImportRows(rows: CampaignRecipient[]): CampaignRecipient[] {
+  const unique = new Map<string, CampaignRecipient>();
+  for (const row of rows) {
+    const previous = unique.get(row.phone);
+    unique.set(row.phone, { ...previous, ...row, variables: { ...previous?.variables, ...row.variables } });
+  }
+  return [...unique.values()];
 }
 
 const key = (...parts: string[]) => JSON.stringify(parts);
@@ -96,6 +106,29 @@ export class MemoryCampaignStorage implements CampaignStorage {
     this.lifecycle.set(id, 'running');
     this.startKeys.set(id, key);
     return 'started';
+  }
+
+  async importRecipients(request: CampaignIdempotencyRecord, rows: CampaignRecipient[]) {
+    const id = key(request.campaignId, request.operation, request.key);
+    const previous = this.requests.get(id);
+    if (previous) return previous.requestFingerprint === request.requestFingerprint ? 'imported' : 'conflict';
+    const merged = mergeImportRows(rows);
+    // No await between receipt and writes in the reference adapter.
+    for (const row of merged) {
+      const recipientKey = key(row.campaignId, row.phone);
+      const old = this.recipients.get(recipientKey);
+      this.recipients.set(
+        recipientKey,
+        copy({
+          ...old,
+          ...row,
+          sources: [...new Set([...(old?.sources ?? []), ...row.sources])],
+          variables: { ...old?.variables, ...row.variables },
+        }),
+      );
+    }
+    this.requests.set(id, copy(request));
+    return 'imported';
   }
 
   async upsertRecipient(value: CampaignRecipient) {

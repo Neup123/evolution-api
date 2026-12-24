@@ -44,6 +44,19 @@ test('campaign PostgreSQL repository persists records and prevents duplicate res
     assert.equal(recipients.length, 1);
     assert.deepEqual([...recipients[0].sources].sort(), ['contacts', 'imported']);
     assert.equal(recipients[0].variables.name, 'Test');
+    const batch = { campaignId: id, operation: 'import' as const, key: 'batch', requestFingerprint: 'same', result: { imported: 1 } };
+    const batchRows = [{ ...recipients[0], variables: { name: 'Batch' } }];
+    assert.deepEqual(await Promise.all([
+      store.importRecipients(batch, batchRows), restarted.importRecipients(batch, batchRows),
+    ]), ['imported', 'imported']);
+    await store.upsertRecipient({ ...recipients[0], variables: { name: 'Newer' } });
+    assert.equal(await restarted.importRecipients(batch, batchRows), 'imported');
+    assert.equal((await restarted.listRecipients(id))[0].variables.name, 'Newer');
+    assert.equal(await restarted.importRecipients({ ...batch, requestFingerprint: 'different' }, batchRows), 'conflict');
+    const badBatch = { ...batch, key: 'rollback' };
+    await assert.rejects(store.importRecipients(badBatch, [...batchRows, { ...batchRows[0], phone: 'invalid' }]));
+    assert.equal((await restarted.listRecipients(id))[0].variables.name, 'Newer');
+    assert.equal(await restarted.importRecipients(badBatch, batchRows), 'imported');
     const attempts = await Promise.all([
       store.reserve(send),
       restarted.reserve({ ...send, id: randomUUID(), instanceId: 'synthetic-b' }),
