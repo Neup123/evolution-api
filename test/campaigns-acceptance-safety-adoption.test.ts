@@ -93,14 +93,48 @@ test('168 hybrid sticky policy waits temporary blocks and switches only after 72
     else assert.equal(next.waiting,true);
   }
 });
-test('168 recipient timezone, Shabbat, cooldown, editable sentence opt-out and start order', { todo: pending }, async () => {
+test('168 recipient timezone, Shabbat gate and exact 14-day cooldown prevent premature dispatch', async () => {
+  const { CampaignDispatcher } = await import('../src/campaigns/dispatch');
+  const { MemoryCampaignStorage } = await import('../src/campaigns/storage');
+  const store = new MemoryCampaignStorage();
+  const campaign = {
+    id:'safety-calendar', name:'Synthetic calendar', audience:{sources:['imported'] as const,combine:'OR' as const},
+    templates:{en:{text:'Synthetic'}},variableDefaults:{},fallbackLanguage:'en',
+    participatingInstances:'all' as const,defaultDailyCap:10,routingRules:[],cooldownDays:14,optOutKeywords:{},
+  };
+  await store.saveCampaign(campaign);
+  const recipient={campaignId:campaign.id,phone:p(1),sources:['imported'] as const,variables:{},timezone:'Europe/Athens'};
+  await store.upsertRecipient(recipient);
+  assert.equal(await store.transitionLifecycle(campaign.id,'draft','start'),true);
+  const sender={id:'A',connected:true,campaignsAllowed:true,region:'+1',languages:['en'],usedToday:0};
+  let now=new Date('2026-01-05T23:00:00Z'),shabbat=false;
+  const calls:string[]=[];
+  const calendarChecks:{at:string;timezone:string}[]=[];
+  const dispatcher=new CampaignDispatcher(store,{send:async(instance,phone)=>{
+    calls.push(instance+':'+phone);return {messageId:'synthetic-ack'};
+  }},{startHour:9,endHour:17,minimumIntervalMs:0,jitterMs:0,failureThreshold:2,breakerPauseMs:60000,
+    isShabbat:(at,timezone)=>{calendarChecks.push({at:at.toISOString(),timezone});return shabbat;}},
+    ()=>now,()=>0);
+  const dispatch=(lastCampaignAt?:string)=>dispatcher.dispatch(campaign,recipient,{region:'+1',lastCampaignAt},[sender]);
+  assert.equal(await dispatch(),'outside_window');
+  now=new Date('2026-01-05T10:00:00Z');
+  shabbat=true;
+  assert.equal(await dispatch(),'outside_window');
+  assert.deepEqual(calendarChecks,[{at:now.toISOString(),timezone:'Europe/Athens'}]);
+  shabbat=false;
+  const ago=(days:number)=>new Date(now.getTime()-days*86400000).toISOString();
+  assert.equal(await dispatch(ago(13)),'cooldown');
+  assert.equal(await dispatch(new Date(now.getTime()-14*86400000+1).toISOString()),'cooldown');
+  assert.deepEqual(calls,[]);
+  assert.deepEqual(await store.listSends(campaign.id),[]);
+  assert.equal(await dispatch(ago(14)),'sent');
+  assert.deepEqual(calls,['A:'+recipient.phone]);
+  const rows=await store.listSends(campaign.id);
+  assert.equal(rows.length,1);assert.equal(rows[0].state,'sent');
+  assert.equal(rows[0].messageId,'synthetic-ack');
+});
+test('168 editable sentence opt-out and campaign first-start scheduling', { todo: pending }, async () => {
   const h = await fixture();
-  for (const setting of [{ recipientLocalNight:true },{ shabbat:true },{ lastCampaignDaysAgo:13 }]) {
-    await h.configure(setting);
-    assert.equal(await h.send(p(1),'campaign','A'),false);
-  }
-  await h.configure({ lastCampaignDaysAgo:14, recipientLocalNight:false, shabbat:false });
-  assert.equal(await h.send(p(1),'campaign','A'),true);
   await h.keywords(['synthetic-stop']);
   await h.configure({ nextInboundText:'Please synthetic-stop these messages' });
   await h.inbound(p(2),'A',true);
