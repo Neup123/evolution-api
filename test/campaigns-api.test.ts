@@ -97,3 +97,74 @@ test('recipient hints preserve authoritative context and safely fall back for un
   assert.equal(phoneFromJid('123456789@g.us'), undefined);
   assert.equal(phoneFromJid('123456789@lid'), undefined);
 });
+
+test('GET campaign and status enforce authentication, isolate campaigns and report persisted attempts', async () => {
+  const storage = new MemoryCampaignStorage();
+  const definition: CampaignDefinition = {
+    id: 'target',
+    name: 'Synthetic status fixture',
+    audience: { sources: ['imported'], combine: 'OR' },
+    templates: { en: { text: 'Test' } },
+    variableDefaults: {},
+    fallbackLanguage: 'en',
+    participatingInstances: 'all',
+    defaultDailyCap: 10,
+    routingRules: [],
+    cooldownDays: 2,
+    optOutKeywords: { en: ['STOP'] },
+  };
+  await storage.saveCampaign(definition);
+  await storage.saveCampaign({ ...definition, id: 'other' });
+  const app = express();
+  app.use('/campaigns', createCampaignRouter(storage, {
+    snapshot: async () => { throw new Error('Read endpoints must not invoke planning'); },
+  }, (req, res, next) => {
+    if (req.get('apikey') !== 'synthetic-test-key') {
+      res.sendStatus(401);
+      return;
+    }
+    next();
+  }));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const base = 'http://127.0.0.1:' + address.port + '/campaigns';
+    const headers = { apikey: 'synthetic-test-key' };
+    const get = (path: string) => fetch(base + path, { headers });
+    for (const suffix of ['', '/status']) {
+      assert.equal((await fetch(base + '/target' + suffix)).status, 401);
+      assert.equal((await get('/missing' + suffix)).status, 404);
+    }
+    const campaign = await get('/target');
+    assert.equal(campaign.status, 200);
+    assert.deepEqual(await campaign.json(), definition);
+    const status = async () => {
+      const response = await get('/target/status');
+      assert.equal(response.status, 200);
+      return response.json();
+    };
+    assert.deepEqual(await status(), { campaignId: 'target', sendCounts: {}, totalAttempts: 0 });
+    const at = '2026-01-05T12:00:00Z';
+    for (const [id, campaignId, phone] of [
+      ['one', 'target', '+12025550123'],
+      ['two', 'target', '+12025550124'],
+      ['three', 'other', '+12025550125'],
+    ]) {
+      assert.equal(await storage.reserve({
+        id, campaignId, phone, instanceId: 'a', language: 'en', state: 'reserved', createdAt: at, updatedAt: at,
+      }), true);
+    }
+    assert.equal(await storage.transition('one', 'reserved', 'dispatching', at), true);
+    assert.equal(await storage.transition('one', 'dispatching', 'sent', at, 'message-1'), true);
+    assert.deepEqual(await status(), { campaignId: 'target', sendCounts: { sent: 1, reserved: 1 }, totalAttempts: 2 });
+    assert.equal(await storage.transition('two', 'reserved', 'dispatching', at), true);
+    assert.equal(await storage.transition('two', 'dispatching', 'uncertain', at), true);
+    assert.deepEqual(await status(), { campaignId: 'target', sendCounts: { sent: 1, uncertain: 1 }, totalAttempts: 2 });
+    assert.equal((await storage.listSends('target')).length, 2);
+    assert.equal((await storage.listSends('other')).length, 1);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
