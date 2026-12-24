@@ -129,7 +129,7 @@ export function mountReplyBoard(root: HTMLElement, api: BoardApi): () => void {
     form.onsubmit=e=>{e.preventDefault();void submit();};
     async function submit(){
       const text=drafts.get(key) ?? '';
-      if(busy||!text.trim()||active.optedOut)return; busy=true;error='';render();
+      if(busy||!text.trim()||!active||active.optedOut)return; busy=true;error='';render();
       try{await api.reply(active,text);drafts.delete(key);await refresh();}
       catch{error='Could not send reply. Check the conversation before trying again.';}
       finally{busy=false;if(selected===key)focusAfterRender='composer';render();}
