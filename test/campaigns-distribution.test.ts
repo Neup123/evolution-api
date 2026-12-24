@@ -37,8 +37,8 @@ test('mandatory routing blocks fallback; prefer allows it', () => {
   assert.equal('excluded' in route({ ...campaign, routingRules: [rule] }, { region: '+1', previousInstanceId: 'a' }), true);
 });
 
-test('private caps override in both directions and private veto wins', () => {
-  assert.equal('instanceId' in route(campaign, { region: '+1' }, [{ ...b, privateDailyCap: 2, usedToday: 1 }]), true);
+test('campaign and private caps both constrain allowance and private veto wins', () => {
+  assert.equal('instanceId' in route(campaign, { region: '+1' }, [{ ...b, privateDailyCap: 2, usedToday: 1 }]), false);
   assert.equal('excluded' in route({ ...campaign, defaultDailyCap: 10 }, { region: '+1' }, [{ ...b, privateDailyCap: 1, usedToday: 1 }]), true);
   assert.equal('excluded' in route(campaign, { region: '+1' }, [{ ...b, campaignsAllowed: false }]), true);
 });
@@ -56,7 +56,9 @@ test('preview never mutates counters and includes additions on recomputation', (
   assert.equal(first.filter((r) => 'instanceId' in r).length, 1);
   assert.equal(a.usedToday, 0);
   const second = planCampaign(campaign, [...rows, { ...recipient, phone: '+12025550125' }], new Map(), [a, { ...b, privateDailyCap: 2 }], now);
-  assert.equal(second.filter((r) => 'instanceId' in r).length, 3);
+  assert.equal(second.filter((r) => 'instanceId' in r).length, 2);
+  const third = planCampaign({ ...campaign, defaultDailyCap: 2 }, [...rows, { ...recipient, phone: '+12025550125' }], new Map(), [a, { ...b, privateDailyCap: 2 }], now);
+  assert.equal(third.filter((r) => 'instanceId' in r).length, 3);
 });
 
 test('global opt-out and cooldown exclude recipients', () => {
