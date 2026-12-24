@@ -106,6 +106,43 @@ test('168 inbound trigger waits five minutes, filters and dedupes, never consume
   await h.advance(5);
   assert.equal((await h.attempts()).length,1);
 });
+test('168 sticky sender waits during failure circuit pause without fallback or retry of uncertain delivery', async () => {
+  const {CampaignDispatcher}=await import('../src/campaigns/dispatch');
+  const {MemoryCampaignStorage}=await import('../src/campaigns/storage');
+  const store=new MemoryCampaignStorage();
+  const campaign={id:'sticky-breaker',name:'Synthetic',audience:{sources:['imported'] as const,combine:'OR' as const},
+    templates:{en:{text:'Synthetic'}},variableDefaults:{},fallbackLanguage:'en',participatingInstances:'all' as const,
+    defaultDailyCap:10,routingRules:[],cooldownDays:14,optOutKeywords:{}};
+  await store.saveCampaign(campaign);
+  const recipients=[p(1),p(2)].map(phone=>({campaignId:campaign.id,phone,sources:['imported'] as const,variables:{},timezone:'UTC'}));
+  for(const recipient of recipients)await store.upsertRecipient(recipient);
+  assert.equal(await store.transitionLifecycle(campaign.id,'draft','start'),true);
+  const senders=['A','B'].map(id=>({id,connected:true,campaignsAllowed:true,region:'+1',languages:['en'],usedToday:0}));
+  let now=Date.parse('2026-01-05T12:00:00Z');
+  const calls:string[]=[];
+  const dispatcher=new CampaignDispatcher(store,{send:async(instance,phone)=>{
+    calls.push(instance+':'+phone);
+    if(phone===recipients[0].phone)throw Error('Synthetic ambiguous transport failure');
+    return {messageId:'synthetic-ack'};
+  }},{startHour:9,endHour:17,minimumIntervalMs:0,jitterMs:0,failureThreshold:1,breakerPauseMs:60000,isShabbat:()=>false},
+    ()=>new Date(now),()=>0);
+  const dispatch=(n:number)=>dispatcher.dispatch(campaign,recipients[n],{region:'+1',previousInstanceId:'A'},senders);
+  assert.equal(await dispatch(0),'uncertain');
+  const before=await store.listSends(campaign.id);
+  assert.equal(before.length,1);assert.equal(before[0].state,'uncertain');
+  now+=59999;
+  assert.equal(await dispatch(1),'sticky_sender_unavailable');
+  assert.deepEqual(await store.listSends(campaign.id),before);
+  assert.deepEqual(calls,['A:'+recipients[0].phone]);
+  now+=1;
+  assert.equal(await dispatch(0),'not_reserved');
+  assert.equal(await dispatch(1),'sent');
+  assert.deepEqual(calls,['A:'+recipients[0].phone,'A:'+recipients[1].phone]);
+  const rows=await store.listSends(campaign.id);
+  assert.equal(rows.length,2);
+  assert.equal(rows.find(row=>row.phone===recipients[0].phone)?.state,'uncertain');
+  assert.equal(rows.find(row=>row.phone===recipients[1].phone)?.state,'sent');
+});
 test('168 hybrid sticky policy waits temporary blocks and switches only after 72h disconnect or ban', { todo: pending }, async () => {
   for (const reason of ['disconnect','ban','cap','failurePause']) {
     const h = await fixture();
