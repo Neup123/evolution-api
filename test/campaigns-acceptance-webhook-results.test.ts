@@ -50,13 +50,44 @@ test('168 webhook logical event identity, retry backoff, HMAC and delivery log',
   assert.ok(retry[1].at > retry[0].at);
   assert.ok(retry[2].at - retry[1].at >= 2 * (retry[1].at - retry[0].at));
 });
-test('168 optional webhook absent does not change sending', { todo: pending }, async () => {
-  const h = await fixture();
-  const result = await h.runEvents(false);
-  assert.ok(result.sends > 0);
-  assert.deepEqual(result.deliveries, []);
-  assert.deepEqual(result.log, []);
+test('168 optional webhook absent does not change sending', async () => {
+  const { CampaignDispatcher } = await import('../src/campaigns/dispatch');
+  const { MemoryCampaignStorage } = await import('../src/campaigns/storage');
+  const store = new MemoryCampaignStorage();
+  const campaign = {
+    id:'no-webhook',name:'Synthetic without webhook',
+    audience:{sources:['imported'] as const,combine:'OR' as const},
+    templates:{en:{text:'Synthetic'}},variableDefaults:{},fallbackLanguage:'en',
+    participatingInstances:'all' as const,defaultDailyCap:10,routingRules:[],
+    cooldownDays:14,optOutKeywords:{},
+  };
+  await store.saveCampaign(campaign);
+  assert.equal((await store.getCampaign(campaign.id))?.webhook,undefined);
+  const phone='+12025550123';
+  const recipient={campaignId:campaign.id,phone,sources:['imported'] as const,variables:{},timezone:'UTC'};
+  await store.upsertRecipient(recipient);
+  assert.equal(await store.transitionLifecycle(campaign.id,'draft','start'),true);
+  const calls:unknown[]=[];
+  const dispatcher=new CampaignDispatcher(store,{
+    send:async(instance,number,template)=>{
+      calls.push({instance,number,template});
+      return {messageId:'synthetic-ack'};
+    },
+  },{startHour:9,endHour:17,minimumIntervalMs:0,jitterMs:0,failureThreshold:2,breakerPauseMs:60000,isShabbat:()=>false},
+    ()=>new Date('2026-01-05T12:00:00Z'),()=>0);
+  const result=await dispatcher.dispatch(campaign,recipient,{region:'+1'},[
+    {id:'A',connected:true,campaignsAllowed:true,region:'+1',languages:['en'],usedToday:0},
+  ]);
+  assert.equal(result,'sent');
+  assert.deepEqual(calls,[{instance:'A',number:phone,template:{text:'Synthetic'}}]);
+  const records=await store.listSends(campaign.id);
+  assert.equal(records.length,1);
+  assert.equal(records[0].state,'sent');
+  assert.equal(records[0].messageId,'synthetic-ack');
+  // No delivery log is exposed on this base. Absence of webhook attempts
+  // is a separate pending integration assertion, not an invented empty log.
 });
+test.todo('168 optional webhook absent: verify zero delivery attempts and zero delivery-log rows once campaign webhook pipeline is wired');
 test('168 actual CSV and JSON one row per recipient, totals and breakdowns reconcile', async t => {
   const { default: express } = await import('express');
   const { once } = await import('node:events');
