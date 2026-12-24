@@ -145,3 +145,12 @@ export interface CampaignIdempotencyRecord {
   requestFingerprint: string;
   result: unknown;
 }
+
+/** Durable campaign webhook outbox entry; no destination credentials are stored here. */
+export interface CampaignWebhookEvent {
+  id: string;
+  campaignId: CampaignId;
+  event: string;
+  occurredAt: string;
+  data: unknown;
+}
