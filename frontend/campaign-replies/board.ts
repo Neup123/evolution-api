@@ -14,6 +14,12 @@ export function mountReplyBoard(root: HTMLElement, api: BoardApi): () => void {
   let rows: Conversation[] = [], selected = '', draft = '', busy = false, disposed = false;
   let error = '', loading = true;
   const filters = emptyFilters();
+  const live = document.createElement('p');
+  live.setAttribute('role','status'); live.setAttribute('aria-live','polite');
+  live.setAttribute('aria-atomic','true');
+  live.style.cssText='position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap';
+  let focusAfterRender = '';
+  const mobile = () => window.matchMedia('(max-width:700px)').matches;
   function el<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', cls = ''): HTMLElementTagNameMap[K] {
     const node = document.createElement(tag); node.textContent = text; node.className = cls; return node;
   }
@@ -22,14 +28,28 @@ export function mountReplyBoard(root: HTMLElement, api: BoardApi): () => void {
   }
   function render() {
     if (disposed) return;
-    root.replaceChildren(); root.className='campaign-board';
+    const previous = document.activeElement as HTMLElement | null;
+    const focusKey = focusAfterRender || (previous && root.contains(previous) ? previous.dataset.focusKey : '') || '';
+    focusAfterRender='';
+    const restoreFocus = () => {
+      if(!focusKey) return;
+      const target = Array.from(root.querySelectorAll<HTMLElement>('[data-focus-key]')).find(n=>n.dataset.focusKey===focusKey && n.getClientRects().length && !n.hasAttribute('disabled'));
+      (target ?? root.querySelector<HTMLElement>('.campaign-list select') ?? root.querySelector<HTMLElement>('header'))?.focus();
+    };
+    // Keep the live region mounted across renders so assistive technology announces changes.
+    for(const child of Array.from(root.children)) if(child!==live) child.remove();
+    if(!live.parentElement) root.append(live);
+    root.className='campaign-board';
     const list = el('section','','campaign-list');
     const chat = el('section','','campaign-chat');
+    list.setAttribute('aria-label','Campaign conversations');
+    list.setAttribute('aria-busy',String(loading));
+    chat.setAttribute('aria-label','Selected conversation');
     const toolbar = el('div','','campaign-filters');
     const title = el('h2','Campaign replies');
     list.append(title,toolbar);
     function dropdown(label: string, key: 'campaign'|'sender'|'language', values: [string,string][]) {
-      const s = el('select'); s.setAttribute('aria-label',label);
+      const s = el('select'); s.setAttribute('aria-label',label); s.dataset.focusKey='filter-'+key;
       for(const [id,name] of [['','All '+label.toLowerCase()],...new Map(values)]){
         const o=el('option',name); o.value=id; s.append(o);
       }
@@ -39,50 +59,69 @@ export function mountReplyBoard(root: HTMLElement, api: BoardApi): () => void {
     dropdown('Sending numbers','sender',rows.map(r=>[r.instanceId,r.senderLabel]));
     dropdown('Languages','language',rows.map(r=>[r.language,r.language]));
     for(const [key,label] of [['waiting','Waiting for reply'],['unread','Unread']] as const){
-      const l=el('label',label), c=el('input'); c.type='checkbox'; c.checked=filters[key];
+      const l=el('label',label), c=el('input'); c.type='checkbox'; c.checked=filters[key]; c.dataset.focusKey='filter-'+key;
       c.onchange=()=>{filters[key]=c.checked;render();}; l.prepend(c);toolbar.append(l);
     }
     const visible=filterRows(rows,filters);
     const active=visible.find(r=>threadKey(r)===selected);
     if(!active) selected='';
     root.dataset.open=String(!!active);
-    if(loading) list.append(el('p','Loading conversations…'));
-    else if(!visible.length) list.append(el('p','No matching conversations.'));
+    const status = loading ? 'Loading conversations…' : error ? error : !rows.length ? 'No campaign conversations yet. Campaign recipients will appear here.' : !visible.length ? 'No matching conversations. Change or clear the filters.' : visible.length+' conversations';
+    if(live.textContent!==status) live.textContent=status;
+    if(loading || (!error && !visible.length)) list.append(el('p',status));
+    if(!loading && !error && rows.length && !visible.length) {
+      const clear=button('Clear filters','Clear filters',()=>{Object.assign(filters,emptyFilters());focusAfterRender='filter-campaign';render();});
+      clear.dataset.focusKey='clear'; list.append(clear);
+    }
     for(const row of visible){
-      const b=button('',row.phone+' · '+row.senderLabel,()=>{if(selected!==threadKey(row)) draft='';selected=threadKey(row);render();});
+      const b=button('',row.phone+' · '+row.senderLabel,()=>{if(selected!==threadKey(row)) draft='';selected=threadKey(row);focusAfterRender=mobile()?'chat-header':'thread-'+selected;render();});
+      b.dataset.focusKey='thread-'+threadKey(row);
+      b.onkeydown=e=>{
+        const buttons=Array.from(list.querySelectorAll<HTMLButtonElement>('.campaign-thread'));
+        const index=buttons.indexOf(b);
+        const next=e.key==='ArrowDown'?Math.min(index+1,buttons.length-1):e.key==='ArrowUp'?Math.max(index-1,0):e.key==='Home'?0:e.key==='End'?buttons.length-1:-1;
+        if(next>=0){e.preventDefault();buttons[next]?.focus();}
+      };
       b.className='campaign-thread'; b.setAttribute('aria-pressed',String(threadKey(row)===selected));
       b.append(el('strong',row.phone),el('small',row.campaignName+' · '+row.senderLabel+' · '+row.language),
         el('span',row.messages.at(-1)?.text??''),el('small',[row.unread?row.unread+' unread':'',row.waiting?'Waiting':'',row.optedOut?'Opted out':''].filter(Boolean).join(' · ')));
       list.append(b);
     }
-    if(error){const alert=el('p',error);alert.setAttribute('role','alert');list.append(alert,button('↻','Retry loading',()=>void refresh()));}
+    if(error){const alert=el('p',error);alert.setAttribute('role','alert');const retry=button('↻','Retry loading',()=>void refresh());retry.dataset.focusKey='retry';list.append(alert,retry);}
     root.append(list,chat);
-    if(!active){chat.append(el('p','Choose a conversation to reply.'));return;}
-    const header=el('header');header.append(button('Back','Back to conversations',()=>{selected='';draft='';render();}),el('strong',active.phone),el('small','From '+active.senderLabel+' · '+active.campaignName));chat.append(header);
+    if(!active){chat.append(el('p','Choose a conversation to reply.'));restoreFocus();return;}
+    const header=el('header');header.tabIndex=-1;header.dataset.focusKey='chat-header';
+    const back=()=>{focusAfterRender='thread-'+selected;selected='';draft='';render();};
+    const backButton=button('Back','Back to conversations',back);backButton.dataset.focusKey='back';
+    chat.onkeydown=e=>{if(e.key==='Escape' && !(e.target instanceof HTMLTextAreaElement) && !(e.target instanceof HTMLInputElement)){e.preventDefault();back();}};
+    header.append(backButton,el('strong',active.phone),el('small','From '+active.senderLabel+' · '+active.campaignName));chat.append(header);
     const messages=el('div','','campaign-messages'); messages.setAttribute('role','log');
     for(const m of active.messages){
       const bubble=el('div','','campaign-message '+m.direction);bubble.append(el('span',m.text),el('small',new Date(m.createdAt).toLocaleString()));messages.append(bubble);
     }
     chat.append(messages);
-    if(active.optedOut){chat.append(el('p','Opted out · Replies disabled'));return;}
+    if(error){const alert=el('p',error);alert.setAttribute('role','alert');chat.append(alert);}
+    if(active.optedOut){chat.append(el('p','Opted out · Replies disabled'));restoreFocus();return;}
     const quick=el('div','','campaign-quick');
     for(const q of active.quickReplies) quick.append(button(q,'Use quick reply: '+q,()=>{draft=q;render();root.querySelector('textarea')?.focus();}));
     chat.append(quick);
     const form=el('form','','campaign-composer'), input=el('textarea');
-    input.value=draft; input.placeholder='Write a reply'; input.setAttribute('aria-label','Write a reply'); input.disabled=busy;
-    const send=button('➤','Send from '+active.senderLabel,()=>void submit());send.disabled=busy||!draft.trim();
+    input.dataset.focusKey='composer'; input.value=draft; input.placeholder='Write a reply'; input.setAttribute('aria-label','Write a reply'); input.disabled=busy;
+    const send=button('➤','Send from '+active.senderLabel,()=>void submit());send.dataset.focusKey='send';send.disabled=busy||!draft.trim();
     input.oninput=()=>{draft=input.value;send.disabled=busy||!draft.trim();};
+    input.onkeydown=e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)&&!e.isComposing){e.preventDefault();void submit();}};
     form.onsubmit=e=>{e.preventDefault();void submit();};
     async function submit(){
       if(busy||!draft.trim()||!active||active.optedOut)return;
       const text=draft; const key=selected; busy=true;error='';render();
       try{await api.reply(active,text);if(selected===key)draft='';await refresh();}
       catch{error='Could not send reply. Check the conversation before trying again.';}
-      finally{busy=false;render();}
+      finally{busy=false;if(selected===key)focusAfterRender='composer';render();}
     }
-    form.append(input,send);chat.append(form);
+    form.append(input,send);chat.append(form);restoreFocus();
   }
   async function refresh(){
+    loading=true;error='';render();
     try{rows=await api.list();error='';}
     catch{error='Could not load campaign conversations.';}
     finally{loading=false;render();}
