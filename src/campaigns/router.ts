@@ -388,7 +388,7 @@ export function createCampaignRouter(
       ] as const;
       const csvCell = (value: unknown) => {
         const raw = String(value ?? '');
-        const safe = typeof value === 'string' && /^[\\s]*[=+@-]/.test(raw) ? "'" + raw : raw;
+        const safe = typeof value === 'string' && /^(?:\s*[=+@-]|[\t\r\n])/.test(raw) ? "'" + raw : raw;
         return '"' + safe.replace(/"/g, '""') + '"';
       };
       return res
