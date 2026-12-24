@@ -57,11 +57,50 @@ test('168.9 GET /campaigns/:id/replies filters by sender, language and unread', 
   }
 });
 
-test('168.9 POST /campaigns/:id/replies routes each reply to its persisted original sender', { todo: 'Missing reply endpoint and injected transport (proposed path)' }, async () => {
-  const h = await board();
-  const result = await h.reply({ phone: first, text });
-  assert.ok(result.status >= 200 && result.status < 300);
-  assert.deepEqual(h.calls, [{ instanceId: 'A', phone: first, text }]);
+test('168.9 POST /campaigns/:id/replies routes each reply to its persisted original sender', async t => {
+  const {default:express}=await import('express');
+  const {once}=await import('node:events');
+  const {createCampaignRouter}=await import('../src/campaigns/router');
+  const {MemoryCampaignStorage}=await import('../src/campaigns/storage');
+  const store=new MemoryCampaignStorage();
+  const calls:ReplyCall[]=[];
+  const router=createCampaignRouter(store,{snapshot:async()=>({recipients:[],contexts:new Map(),senders:[]})},
+    (_req,_res,next)=>next(),
+    {send:async(instanceId,phone,text)=>{calls.push({instanceId,phone,text});return {messageId:'ack-'+calls.length};}});
+  if(!router.stack.some(layer=>layer.route?.path==='/:id/replies')){
+    t.skip('Older branch-only tree lacks reply routes');return;
+  }
+  const campaign={id:'board-original',name:'Synthetic',audience:{sources:['imported'] as const,combine:'OR' as const},
+    templates:{en:{text:'Synthetic'},el:{text:'Synthetic'}},variableDefaults:{},fallbackLanguage:'en',
+    participatingInstances:'all' as const,defaultDailyCap:10,routingRules:[],cooldownDays:14,optOutKeywords:{}};
+  await store.saveCampaign(campaign);
+  const at='2026-01-05T12:00:00Z';
+  for(const [phone,instanceId,language] of [[first,'A','en'],[second,'B','el']]){
+    const id='send-'+instanceId;
+    await store.upsertRecipient({campaignId:campaign.id,phone,sources:['imported'],variables:{}});
+    assert.equal(await store.reserve({id,campaignId:campaign.id,phone,instanceId,language,state:'reserved',createdAt:at,updatedAt:at}),true);
+    assert.equal(await store.transition(id,'reserved','dispatching',at),true);
+    assert.equal(await store.transition(id,'dispatching','sent',at,'message-'+instanceId),true);
+  }
+  const app=express();app.use(express.json());app.use('/campaigns',router);
+  const server=app.listen(0,'127.0.0.1');await once(server,'listening');
+  try{
+    const address=server.address();assert.ok(address&&typeof address!=='string');
+    const url='http://127.0.0.1:'+address.port+'/campaigns/'+campaign.id+'/replies';
+    for(const [phone,instanceId] of [[first,'A'],[second,'B']]){
+      const response=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone,text})});
+      assert.equal(response.status,201);
+      const reply=await response.json();
+      assert.equal(reply.instanceId,instanceId);assert.equal(reply.phone,phone);assert.equal(reply.direction,'outbound');
+    }
+    assert.deepEqual(calls,[{instanceId:'A',phone:first,text},{instanceId:'B',phone:second,text}]);
+    const stored=await store.listReplies(campaign.id);
+    assert.equal(stored.length,2);
+    assert.deepEqual(stored.map(row=>[row.instanceId,row.phone,row.messageId]).sort(),[['A',first,'ack-1'],['B',second,'ack-2']]);
+    const wrong=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone:second,text,instanceId:'A'})});
+    assert.equal(wrong.status,403);assert.equal(calls.length,2);
+    assert.deepEqual(await store.listReplies(campaign.id),stored);
+  }finally{await new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()));}
 });
 
 test('168.9 board rejects non-campaign recipient and unauthorized requests without transport', async t => {
