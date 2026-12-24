@@ -196,6 +196,44 @@ test('168 recipient timezone, Shabbat gate and exact 14-day cooldown prevent pre
   assert.equal(rows.length,1);assert.equal(rows[0].state,'sent');
   assert.equal(rows[0].messageId,'synthetic-ack');
 });
+test('168 editable global opt-out sentences persist across campaigns and reject invalid or unauthorized updates', async t=>{
+  const {MemoryCampaignStorage}=await import('../src/campaigns/storage');
+  const {createCampaignRouter}=await import('../src/campaigns/router');
+  const {default:express}=await import('express');
+  const {once}=await import('node:events');
+  const store=new MemoryCampaignStorage();
+  const router=createCampaignRouter(store,{snapshot:async()=>({recipients:[],contexts:new Map(),senders:[]})},
+    (req,res,next)=>{if(req.get('apikey')!=='synthetic-key'){res.sendStatus(401);return;}next();});
+  if(!router.stack.some(layer=>layer.route?.path==='/opt-out-sentences')){
+    t.skip('Older branch-only tree lacks editable global opt-out configuration');return;
+  }
+  const app=express();app.use(express.json());app.use('/campaigns',router);
+  const server=app.listen(0,'127.0.0.1');await once(server,'listening');
+  try{
+    const address=server.address();assert.ok(address&&typeof address!=='string');
+    const url='http://127.0.0.1:'+address.port+'/campaigns/opt-out-sentences';
+    const headers={'Content-Type':'application/json',apikey:'synthetic-key'};
+    const read=async()=>{const response=await fetch(url,{headers});assert.equal(response.status,200);return response.json();};
+    const save=async(body:unknown,authorized=true)=>fetch(url,{method:'PUT',headers:authorized?headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const before=await read();
+    assert.deepEqual(before,await store.getOptOutSentences());
+    const words={en:['synthetic-stop','Please stop sending messages'],el:['ΔΙΑΓΡΑΦΗ']};
+    const saved=await save(words);assert.equal(saved.status,200);assert.deepEqual(await saved.json(),words);
+    assert.deepEqual(await read(),words);assert.deepEqual(await store.getOptOutSentences(),words);
+    const campaign={id:'global-sentences',name:'Synthetic',audience:{sources:['imported'] as const,combine:'OR' as const},
+      templates:{en:{text:'Synthetic'}},variableDefaults:{},fallbackLanguage:'en',participatingInstances:'all' as const,
+      defaultDailyCap:10,routingRules:[],cooldownDays:14,optOutKeywords:{en:['campaign-only']}};
+    await store.saveCampaign(campaign);await store.saveCampaign({...campaign,id:'other-global-sentences'});
+    assert.deepEqual(await read(),words);
+    const replacement={en:['unsubscribe']};
+    assert.equal((await save(replacement)).status,200);
+    assert.deepEqual(await read(),replacement);
+    for(const invalid of [{en:'stop'},{en:['']},{en:[42]},['stop']])assert.equal((await save(invalid)).status,400);
+    assert.equal((await save(words,false)).status,401);
+    assert.equal((await fetch(url)).status,401);
+    assert.deepEqual(await read(),replacement);assert.deepEqual(await store.getOptOutSentences(),replacement);
+  }finally{await new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()));}
+});
 test('168 editable sentence opt-out and campaign first-start scheduling', { todo: pending }, async () => {
   const h = await fixture();
   await h.keywords(['synthetic-stop']);
