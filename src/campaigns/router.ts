@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { RequestHandler, Router } from 'express';
 
-import { planCampaign, RecipientContext, SenderSnapshot } from './distribution';
+import { planCampaign, RecipientContext, selectAudience, SenderSnapshot } from './distribution';
 import { CampaignCommand, CampaignState, nextCampaignState } from './lifecycle';
 import { CampaignDefinition, CampaignRecipient, CampaignReply, CampaignSendRecord, defaultOutcomeStatuses } from './model';
 import { resolveRecipientHints } from './planning-source';
@@ -167,6 +167,108 @@ export function createCampaignRouter(
       }
     });
   }
+  // Both representations and statistics use the same recipient-level projection.
+  async function resultRows(campaign: CampaignDefinition) {
+    if (!storage.listOutcomes) throw new Error('Campaign outcome storage unavailable');
+    const snapshot = await source.snapshot(campaign);
+    const recipients = selectAudience(campaign, [...(await storage.listRecipients(campaign.id)), ...snapshot.recipients]);
+    const sends = await storage.listSends(campaign.id);
+    const replies = await storage.listReplies(campaign.id);
+    const statuses = campaign.outcomeStatuses ?? defaultOutcomeStatuses;
+    const phones = [...new Set([...recipients.map((row) => row.phone), ...sends.map((row) => row.phone)])].sort();
+    return Promise.all(
+      phones.map(async (phone) => {
+        const send = sends.find((row) => row.phone === phone && row.state !== 'released');
+        const recipient = recipients.find((row) => row.phone === phone);
+        const firstReply = replies
+          .filter((row) => row.phone === phone && row.direction === 'inbound' && row.instanceId === send?.instanceId)
+          .map((row) => row.createdAt)
+          .sort()[0];
+        const optOut = await storage.getOptOut(phone);
+        const history = await storage.listOutcomes!(campaign.id, phone);
+        const outcome = history[history.length - 1];
+        const status = statuses.find((item) => item.id === outcome?.statusId);
+        return {
+          phone,
+          language: send?.language ?? recipient?.explicitLanguage ?? null,
+          instanceId: send?.instanceId ?? null,
+          sendStatus: send?.state ?? 'pending',
+          assignedAt: send?.createdAt ?? null,
+          sentAt: send?.state === 'sent' ? send.updatedAt : null,
+          replied: Boolean(firstReply || send?.state === 'replied'),
+          firstReplyAt: firstReply ?? null,
+          optedOut: Boolean(optOut),
+          optedOutAt: optOut?.optedOutAt ?? null,
+          outcomeStatusId: outcome?.statusId ?? null,
+          outcomeStatusName: status?.name ?? null,
+          note: outcome?.note ?? null,
+          markedBy: outcome?.markedBy ?? null,
+          markedAt: outcome?.markedAt ?? null,
+          countsAsSuccess: status?.countsAsSuccess ?? false,
+        };
+      }),
+    );
+  }
+
+  router.get('/:id/results', async (req, res, next) => {
+    try {
+      const campaign = await storage.getCampaign(req.params.id);
+      if (!campaign) return res.sendStatus(404);
+      if (!storage.listOutcomes) return res.sendStatus(503);
+      const format = req.query.format ?? 'json';
+      if (format !== 'json' && format !== 'csv') return res.sendStatus(400);
+      const rows = await resultRows(campaign);
+      if (format === 'json') return res.json({ rows });
+      const columns = [
+        'phone', 'language', 'instanceId', 'sendStatus', 'assignedAt', 'sentAt', 'replied', 'firstReplyAt',
+        'optedOut', 'optedOutAt', 'outcomeStatusId', 'outcomeStatusName', 'note', 'markedBy', 'markedAt', 'countsAsSuccess',
+      ] as const;
+      const csvCell = (value: unknown) => {
+        const raw = String(value ?? '');
+        const safe = typeof value === 'string' && /^[\\s]*[=+@-]/.test(raw) ? "'" + raw : raw;
+        return '"' + safe.replace(/"/g, '""') + '"';
+      };
+      return res.type('text/csv').send(
+        [columns.join(','), ...rows.map((row) => columns.map((column) => csvCell(row[column])).join(','))].join('\r\n'),
+      );
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get('/:id/stats', async (req, res, next) => {
+    try {
+      const campaign = await storage.getCampaign(req.params.id);
+      if (!campaign) return res.sendStatus(404);
+      if (!storage.listOutcomes) return res.sendStatus(503);
+      const rows = await resultRows(campaign);
+      const summarize = (items: typeof rows) => {
+        const recipients = items.length;
+        const rate = (count: number) => recipients ? count / recipients : 0;
+        const sent = items.filter((row) => ['sent', 'delivered', 'read', 'replied'].includes(row.sendStatus)).length;
+        const failed = items.filter((row) => row.sendStatus === 'failed').length;
+        const replied = items.filter((row) => row.replied).length;
+        const optOuts = items.filter((row) => row.optedOut).length;
+        const successes = items.filter((row) => row.countsAsSuccess).length;
+        return { recipients, sent, failed, replied, optOuts, successes, replyRate: rate(replied),
+          optOutRate: rate(optOuts), successRate: rate(successes) };
+      };
+      const breakdown = (field: 'instanceId' | 'language') =>
+        [...new Set(rows.map((row) => row[field]))].map((value) => ({
+          [field]: value, ...summarize(rows.filter((row) => row[field] === value)),
+        }));
+      const statuses = campaign.outcomeStatuses ?? defaultOutcomeStatuses;
+      const outcomes = [...statuses.map((status) => ({ statusId: status.id, name: status.name, color: status.color })),
+        { statusId: null, name: 'Unmarked', color: null }].map((status) => {
+        const count = rows.filter((row) => row.outcomeStatusId === status.statusId).length;
+        return { ...status, count, rate: rows.length ? count / rows.length : 0 };
+      });
+      return res.json({ totals: summarize(rows), outcomes, byInstance: breakdown('instanceId'), byLanguage: breakdown('language') });
+    } catch (error) {
+      next(error);
+    }
+  });
+
   router.get('/:id/outcome-statuses', async (req, res, next) => {
     try {
       const campaign = await storage.getCampaign(req.params.id);
