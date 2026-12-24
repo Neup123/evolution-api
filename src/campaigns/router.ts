@@ -13,6 +13,7 @@ import {
 } from './model';
 import { resolveRecipientHints } from './planning-source';
 import { CampaignStorage } from './storage';
+import { discoverVariableFields } from './variable-fields';
 
 export interface RetroMatchCandidate {
   phone: string;
@@ -189,6 +190,9 @@ export function createCampaignRouter(
     } catch (error) {
       next(error);
     }
+  });
+  router.get('/variable-fields', (_req, res) => {
+    return res.json({ fields: discoverVariableFields() });
   });
   router.get('/:id', async (req, res, next) => {
     try {

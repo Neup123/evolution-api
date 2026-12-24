@@ -9,6 +9,7 @@ import { CampaignDefinition, CampaignRecipient } from '../src/campaigns/model';
 import { phoneFromJid, resolveRecipientHints } from '../src/campaigns/planning-source';
 import { CampaignReplyTransport, createCampaignRouter } from '../src/campaigns/router';
 import { MemoryCampaignStorage } from '../src/campaigns/storage';
+import { discoverVariableFields } from '../src/campaigns/variable-fields';
 
 test('campaign HTTP routes validate, authorize, persist and preview without reservations', async () => {
   const storage = new MemoryCampaignStorage();
@@ -50,6 +51,11 @@ test('campaign HTTP routes validate, authorize, persist and preview without rese
     const post = (body: unknown, authorized = true) => fetch(base + '/create', {
       method: 'POST', headers: authorized ? headers : { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     });
+    const fieldsUrl = base + '/variable-fields';
+    assert.equal((await fetch(fieldsUrl)).status, 401);
+    const fieldsResponse = await fetch(fieldsUrl, { headers });
+    assert.equal(fieldsResponse.status, 200);
+    assert.deepEqual((await fieldsResponse.json()).fields, discoverVariableFields());
     const settingsUrl = base + '/opt-out-sentences';
     const putSentences = (body: unknown, authorized = true) => fetch(settingsUrl, {
       method: 'PUT', headers: authorized ? headers : { 'Content-Type': 'application/json' },
@@ -736,4 +742,16 @@ test('retro-match preview is read only and approval records historical sends wit
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
+});
+
+test('variable picker metadata derives from existing Prisma models and respects exposure policy', () => {
+  const fields = discoverVariableFields();
+  assert.ok(fields.some(field => field.name === 'contact.pushName' && field.type === 'String' && field.nullable));
+  assert.ok(fields.some(field => field.name === 'chat.name'));
+  assert.ok(fields.some(field => field.name === 'recipientengagement.lastInboundAt' && field.type === 'DateTime'));
+  assert.ok(!fields.some(field => ['id', 'instanceId', 'profilePicUrl', 'Instance', 'labels'].includes(field.field)));
+  assert.equal(new Set(fields.map(field => field.name)).size, fields.length);
+  const restricted = discoverVariableFields({ models: ['Contact'], types: ['String'], excludedFields: ['pushName'] });
+  assert.ok(restricted.some(field => field.field === 'username'));
+  assert.ok(restricted.every(field => field.model === 'Contact' && field.type === 'String' && field.field !== 'pushName'));
 });
