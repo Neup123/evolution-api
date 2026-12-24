@@ -117,9 +117,15 @@ test('campaign PostgreSQL repository persists records and prevents duplicate res
     await assert.rejects(restarted.recordIdempotency({ ...request, requestFingerprint: 'b' }), /Idempotency key reused/);
     const reply = { id: randomUUID(), campaignId: id, phone, instanceId: winner.instanceId,
       messageId: randomUUID(), direction: 'inbound' as const, text: 'STOP', createdAt: at };
-    assert.equal(await store.saveReply(reply), true);
-    assert.equal(await restarted.saveReply(reply), false);
+    const replyWrites = await Promise.all([store.saveReply(reply), restarted.saveReply(reply)]);
+    assert.equal(replyWrites.filter(Boolean).length, 1);
     assert.deepEqual(await restarted.listReplies(id), [reply]);
+    const replyEvents = (await restarted.listWebhookEvents(id)).filter(row => row.event === 'recipient.reply_received');
+    assert.equal(replyEvents.length, 1);
+    assert.equal(replyEvents[0].occurredAt, at);
+    assert.deepEqual(replyEvents[0].data, { ...reply, language: 'en' });
+    assert.equal(await store.saveReply({ ...reply, id: randomUUID(), messageId: randomUUID(), direction: 'outbound' }), true);
+    assert.equal((await restarted.listWebhookEvents(id)).filter(row => row.event === 'recipient.reply_received').length, 1);
     await store.optOut({ phone, optedOutAt: at, sourceCampaignId: id });
     assert.equal((await restarted.getOptOut(phone))?.sourceCampaignId, id);
   } finally {

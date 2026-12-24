@@ -306,15 +306,32 @@ export class PostgresCampaignStorage implements CampaignStorage {
   }
 
   async saveReply(value: CampaignReply) {
-    return (
-      (await this.db.$executeRawUnsafe(
-        'INSERT INTO campaigns.replies(campaign_id,instance_id,message_id,payload) VALUES ($1,$2,$3,$4::jsonb) ON CONFLICT DO NOTHING',
-        value.campaignId,
-        value.instanceId,
-        value.messageId,
-        JSON.stringify(value),
-      )) === 1
+    const inserted = await this.db.$queryRawUnsafe<{ campaign_id: string }[]>(
+      `WITH inserted AS (
+         INSERT INTO campaigns.replies(campaign_id,instance_id,message_id,payload)
+         VALUES ($1,$2,$3,$4::jsonb) ON CONFLICT DO NOTHING RETURNING campaign_id,payload
+       ), queued AS (
+         INSERT INTO campaigns.webhook_events(campaign_id,id,payload)
+         SELECT r.campaign_id, $5, jsonb_build_object(
+           'id', $5::text, 'campaignId', r.campaign_id, 'event', 'recipient.reply_received',
+           'occurredAt', r.payload->>'createdAt', 'data', r.payload || jsonb_build_object('language', (
+             SELECT s.payload->>'language' FROM campaigns.sends s
+             WHERE s.campaign_id=r.campaign_id AND s.phone=r.payload->>'phone'
+               AND s.payload->>'instanceId'=r.payload->>'instanceId'
+             ORDER BY (s.payload->>'state'='released'), s.payload->>'createdAt' DESC, s.id LIMIT 1
+           )))
+         FROM inserted r JOIN campaigns.definitions d ON d.id=r.campaign_id
+         WHERE r.payload->>'direction'='inbound' AND jsonb_typeof(d.payload->'webhook')='object'
+         ON CONFLICT DO NOTHING
+       )
+       SELECT campaign_id FROM inserted`,
+      value.campaignId,
+      value.instanceId,
+      value.messageId,
+      JSON.stringify(value),
+      'reply:' + JSON.stringify([value.campaignId, value.instanceId, value.messageId]),
     );
+    return inserted.length === 1;
   }
 
   async listReplies(campaignId: string) {

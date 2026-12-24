@@ -270,6 +270,19 @@ export class MemoryCampaignStorage implements CampaignStorage {
     const id = key(value.campaignId, value.instanceId, value.messageId);
     if (this.replies.has(id)) return false;
     this.replies.set(id, copy(value));
+    if (value.direction === 'inbound' && this.campaigns.get(value.campaignId)?.webhook) {
+      const send = [...this.sends.values()].find(
+        (row) => row.campaignId === value.campaignId && row.phone === value.phone && row.instanceId === value.instanceId,
+      );
+      const event: CampaignWebhookEvent = {
+        id: 'reply:' + id,
+        campaignId: value.campaignId,
+        event: 'recipient.reply_received',
+        occurredAt: value.createdAt,
+        data: { ...value, language: send?.language ?? null },
+      };
+      this.webhookEvents.set(key(event.campaignId, event.id), copy(event));
+    }
     return true;
   }
 
