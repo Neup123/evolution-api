@@ -85,6 +85,11 @@ test('168.10 persisted global opt-out and cross-campaign cooldown prevent transp
   await start(second);
   const opted = recipient('23');
   const cooling = recipient('24');
+  // Materialize the complete audience before dispatch persists defaults and checks completion.
+  for (const row of [opted, cooling]) {
+    await store.upsertRecipient(row);
+    await store.upsertRecipient({ ...row, campaignId: second.id });
+  }
   assert.equal(await dispatcher.dispatch(campaign, opted, { region: '+1' }, [a]), 'sent');
   assert.equal(await dispatcher.dispatch(campaign, cooling, { region: '+1' }, [a]), 'sent');
   await store.optOut({ phone: opted.phone, sourceCampaignId: campaign.id, optedOutAt: now.toISOString() });
@@ -101,6 +106,7 @@ test.todo('168.10 STOP reply automatically persists opt-out and prior sends auto
 test('168.11 disconnect redistributes pending recipient but never resends sent or uncertain recipient', async () => {
   const { store, dispatcher, calls } = await harness();
   const sent = recipient('23'), pending = recipient('24'), uncertain = recipient('25');
+  for (const row of [sent, pending, uncertain]) await store.upsertRecipient(row);
   const ctx = { region: '+1' };
   assert.equal(await dispatcher.dispatch(campaign, sent, ctx, [a, b]), 'sent');
   assert.equal(await dispatcher.dispatch(campaign, uncertain, ctx, [a, b]), 'uncertain');
