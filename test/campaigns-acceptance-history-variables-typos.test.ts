@@ -112,3 +112,19 @@ test('168 variable discovery, API override, database value, persisted default an
   assert.equal((await h.persistedValues(third)).customGreeting,'Default greeting');
 });
 test.todo('168 manager variable picker inserts existing database field and new custom variable; actual browser/manager integration pending');
+
+test('168 adopted mistakes generator preserves protected tokens even with forced mutation', async () => {
+  const { generateNaturalMistakes } = await import('../src/api/services/mistakes-generator.service');
+  const policy = { enabled: true, probability: 100, minLetters: 1, maxLetters: 1 };
+  const tokens = ['https://example.invalid/path','example.com','user@example.com','@contact','+12025550123'];
+  for (const token of tokens) {
+    assert.equal(generateNaturalMistakes(token,policy,()=>0),token);
+    const input = 'ordinary words ' + token;
+    const output = generateNaturalMistakes(input,policy,()=>0);
+    assert.ok(output.endsWith(token));
+    assert.equal(output.length,input.length);
+    assert.equal([...output].filter((c,i)=>c!==input[i]).length,1);
+  }
+  // Existing per-message protection passes independently; cumulative
+  // scheduling and persistent deferral remain the separate TODOs above.
+});
