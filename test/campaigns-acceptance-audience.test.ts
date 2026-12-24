@@ -88,3 +88,45 @@ test('168.8 preview does not lock audience or assignments; subsequent API additi
     assert.ok(h.attempts.some(row => row.instanceId === 'B'));
     assert.equal(h.attempts.filter(row => row.instanceId === 'A').length, 1);
   });
+
+test('168 existing contacts and chats feed actual planning source and AND/OR selection', async () => {
+  const { CoreCampaignPlanningSource } = await import('../src/campaigns/planning-source');
+  const { planCampaign } = await import('../src/campaigns/distribution');
+  const { MemoryCampaignStorage } = await import('../src/campaigns/storage');
+  const jid = (phone: string) => phone.slice(1) + '@s.whatsapp.net';
+  const contacts = [{ remoteJid: jid(shared) }, { remoteJid: jid(contactOnly) }, { remoteJid: '12345@lid' }];
+  const chats = [{ remoteJid: jid(shared) }, { remoteJid: jid(contactOnly) }, { remoteJid: '12345@g.us' }];
+  const reads: string[] = [];
+  const contexts: string[] = [];
+  const repository = {
+    instance: { findMany: async () => [{ id: 'A', name: 'original' }, { id: 'B', name: 'regional' }] },
+    contact: { findMany: async () => { reads.push('contact'); return structuredClone(contacts); } },
+    chat: { findMany: async () => { reads.push('chat'); return structuredClone(chats); } },
+  };
+  const source = new CoreCampaignPlanningSource(repository as any, () => true,
+    async id => ({ campaignsAllowed: true, region: id === 'A' ? '+30' : '+1', languages: ['en'], usedToday: 0 }),
+    async phone => { contexts.push(phone); return { region: '+1', ...(phone === shared ? { previousInstanceId: 'A' } : {}) }; });
+  for (const combine of ['AND', 'OR'] as const) {
+    const campaign = {
+      id: 'core-' + combine, name: 'Synthetic', audience: { sources: ['imported', 'contacts'] as ('imported'|'contacts')[], combine },
+      templates: { en: { text: 'Synthetic' } }, variableDefaults: {}, fallbackLanguage: 'en', participatingInstances: 'all' as const,
+      defaultDailyCap: 10, routingRules: [], cooldownDays: 14, optOutKeywords: { en: ['STOP'] },
+    };
+    const storage = new MemoryCampaignStorage();
+    await storage.saveCampaign(campaign);
+    for (const phone of [shared, shared, importedOnly]) await storage.upsertRecipient({
+      campaignId: campaign.id, phone, sources: ['imported'], variables: {},
+    });
+    const snapshot = await source.snapshot(campaign);
+    assert.deepEqual(snapshot.recipients.map(r => r.phone).sort(), [shared, contactOnly].sort());
+    const before = await storage.listRecipients(campaign.id);
+    const plan = planCampaign(campaign, [...before, ...snapshot.recipients], snapshot.contexts, snapshot.senders, new Date());
+    assert.deepEqual(plan.map(r => r.phone).sort(), combine === 'AND' ? [shared] : [shared, importedOnly, contactOnly].sort());
+    assert.equal(plan.find(r => r.phone === shared)?.instanceId, 'A');
+    assert.deepEqual(await storage.listRecipients(campaign.id), before);
+    assert.deepEqual(await storage.listSends(campaign.id), []);
+    assert.deepEqual(snapshot.senders.map(s => s.usedToday), [0,0]);
+  }
+  assert.deepEqual(reads.sort(), ['chat','chat','contact','contact']);
+  assert.deepEqual(contexts.sort(), [shared,shared,contactOnly,contactOnly].sort());
+});
