@@ -1,0 +1,92 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { CampaignDispatcher, DispatchPolicy, withinSendingWindow } from '../src/campaigns/dispatch';
+import { SenderSnapshot } from '../src/campaigns/distribution';
+import { CampaignDefinition, CampaignRecipient } from '../src/campaigns/model';
+import { MemoryCampaignStorage } from '../src/campaigns/storage';
+
+const policy: DispatchPolicy = {
+  startHour: 9, endHour: 17, minimumIntervalMs: 1000, jitterMs: 1000,
+  failureThreshold: 2, breakerPauseMs: 60000, isShabbat: () => false,
+};
+const campaign: CampaignDefinition = {
+  id: 'c', name: 'Synthetic', audience: { sources: ['imported'], combine: 'OR' },
+  templates: { en: { text: 'Test' } }, variableDefaults: {}, fallbackLanguage: 'en',
+  participatingInstances: 'all', defaultDailyCap: 10, routingRules: [],
+  cooldownDays: 2, optOutKeywords: { en: ['STOP'] },
+};
+const a: SenderSnapshot = {
+  id: 'a', connected: true, campaignsAllowed: true, region: '+1', languages: ['en'], usedToday: 0,
+};
+const b: SenderSnapshot = { ...a, id: 'b' };
+const recipient = (n: number): CampaignRecipient => ({
+  campaignId: 'c', phone: '+120255501' + String(n).padStart(2, '0'),
+  sources: ['imported'], variables: {}, timezone: 'UTC',
+});
+const noon = Date.parse('2026-01-05T12:00:00Z');
+
+test('local sending windows, midnight crossing and fail-closed calendar', () => {
+  const now = new Date(noon);
+  assert.equal(withinSendingWindow(now, 'UTC', policy), true);
+  assert.equal(withinSendingWindow(now, 'America/Los_Angeles', policy), false);
+  assert.equal(withinSendingWindow(now, undefined, policy), false);
+  assert.equal(withinSendingWindow(now, 'invalid', policy), false);
+  assert.equal(withinSendingWindow(now, 'UTC', { ...policy, isShabbat: () => true }), false);
+  assert.equal(withinSendingWindow(now, 'UTC', { ...policy, isShabbat: () => { throw Error('calendar'); } }), false);
+  assert.equal(withinSendingWindow(new Date('2026-01-05T23:00:00Z'), 'UTC', { ...policy, startHour: 22, endHour: 5 }), true);
+  assert.equal(withinSendingWindow(new Date('2026-01-05T17:00:00Z'), 'UTC', policy), false);
+});
+
+test('pacing includes deterministic jitter and successful send is not repeated', async () => {
+  let time = noon;
+  const store = new MemoryCampaignStorage();
+  const calls: string[] = [];
+  const dispatcher = new CampaignDispatcher(store, {
+    send: async (_, phone) => { calls.push(phone); return { messageId: phone }; },
+  }, policy, () => new Date(time), () => 0.5);
+  const run = (n: number) => dispatcher.dispatch(campaign, recipient(n), { region: '+1' }, [a]);
+  assert.equal(await run(1), 'sent');
+  time += 1499;
+  assert.equal(await run(2), 'paced');
+  time++;
+  assert.equal(await run(2), 'sent');
+  time += 1500;
+  assert.equal(await run(1), 'not_reserved');
+  assert.deepEqual(calls, [recipient(1).phone, recipient(2).phone]);
+});
+
+test('breaker redistributes pending work but never retries uncertain delivery', async () => {
+  let time = noon;
+  const store = new MemoryCampaignStorage();
+  const calls: string[] = [];
+  const dispatcher = new CampaignDispatcher(store, {
+    send: async (id, phone) => {
+      calls.push(id + ':' + phone);
+      if (id === 'a') throw Error('unknown outcome');
+      return { messageId: phone };
+    },
+  }, policy, () => new Date(time), () => 0);
+  const run = (n: number, previousInstanceId?: string) =>
+    dispatcher.dispatch(campaign, recipient(n), { region: '+1', previousInstanceId }, [a, b]);
+  assert.equal(await run(1), 'uncertain');
+  time += 1000;
+  assert.equal(await run(2), 'uncertain');
+  time += 1000;
+  assert.equal(await run(3), 'sent');
+  time += 1000;
+  assert.equal(await run(1), 'not_reserved');
+  assert.equal(await run(4, 'a'), 'sticky_sender_unavailable');
+  assert.deepEqual(calls, ['a:' + recipient(1).phone, 'a:' + recipient(2).phone, 'b:' + recipient(3).phone]);
+  assert.equal((await store.listSends('c')).filter((row) => row.state === 'uncertain').length, 2);
+});
+
+test('opt-out and outside-window checks prevent transport calls', async () => {
+  const store = new MemoryCampaignStorage();
+  await store.optOut({ phone: recipient(1).phone, sourceCampaignId: 'other', optedOutAt: new Date(noon).toISOString() });
+  const dispatcher = new CampaignDispatcher(store, {
+    send: async () => { assert.fail('transport must not run'); },
+  }, policy, () => new Date(noon));
+  assert.equal(await dispatcher.dispatch(campaign, recipient(1), { region: '+1' }, [a]), 'opted_out');
+  assert.equal(await dispatcher.dispatch(campaign, { ...recipient(2), timezone: undefined }, { region: '+1' }, [a]), 'outside_window');
+});
