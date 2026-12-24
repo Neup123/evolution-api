@@ -113,7 +113,8 @@ export function mountReplyBoard(root: HTMLElement, api: BoardApi, outcomes?: Res
         if(next>=0){e.preventDefault();buttons[next]?.focus();}
       };
       b.className='campaign-thread'; b.setAttribute('aria-pressed',String(threadKey(row)===selected));
-      b.append(el('strong',row.phone),el('small',row.campaignName+' · '+row.senderLabel+' · '+row.language),
+      const phone=el('strong',row.phone);phone.dir='ltr';phone.style.unicodeBidi='isolate';
+      b.append(phone,el('small',row.campaignName+' · '+row.senderLabel+' · '+row.language),
         el('span',row.messages.at(-1)?.text??''),el('small',[row.unread?row.unread+' unread':'',row.waiting?'Waiting':'',row.optedOut?'Opted out':''].filter(Boolean).join(' · ')));
       const outcome=outcomeFor(row);
       if(outcome.status)b.append(statusLabel(outcome.status));
@@ -121,12 +122,13 @@ export function mountReplyBoard(root: HTMLElement, api: BoardApi, outcomes?: Res
     }
     if(error){const alert=el('p',error);alert.setAttribute('role','alert');const retry=button('↻','Retry loading',()=>void refresh());retry.dataset.focusKey='retry';list.append(alert,retry);}
     root.append(list,chat);
-    if(!active){chat.append(el('p','Choose a conversation to reply.'));restoreFocus();return;}
+    if(!active){chat.append(el('p',loading?'Loading conversations…':error?'Conversations unavailable. Retry loading from the list.':!rows.length?'No conversations to display.':!visible.length?'No matching conversations.':'Choose a conversation to reply.'));restoreFocus();return;}
     const header=el('header');header.tabIndex=-1;header.dataset.focusKey='chat-header';
     const back=()=>{focusAfterRender='thread-'+selected;selected='';render();};
     const backButton=button('Back','Back to conversations',back);backButton.dataset.focusKey='back';
     chat.onkeydown=e=>{if(e.key==='Escape' && !e.isComposing){e.preventDefault();back();}};
-    header.append(backButton,el('strong',active.phone),el('small','From '+active.senderLabel+' · '+active.campaignName));chat.append(header);
+    const phone=el('strong',active.phone);phone.dir='ltr';phone.style.unicodeBidi='isolate';
+    header.append(backButton,phone,el('small','From '+active.senderLabel+' · '+active.campaignName));chat.append(header);
     if(outcomes){
       const current=outcomeFor(active);
       if(current.status)header.append(statusLabel(current.status));
@@ -169,7 +171,7 @@ export function mountReplyBoard(root: HTMLElement, api: BoardApi, outcomes?: Res
     }
     const messages=el('div','','campaign-messages'); messages.setAttribute('role','log');
     for(const m of active.messages){
-      const bubble=el('div','','campaign-message '+m.direction);bubble.append(el('span',m.text),el('small',new Date(m.createdAt).toLocaleString()));messages.append(bubble);
+      const bubble=el('div','','campaign-message '+m.direction);const body=el('span',m.text);body.dir='auto';const time=el('small',new Intl.DateTimeFormat('en-GB',{dateStyle:'medium',timeStyle:'short'}).format(new Date(m.createdAt)));time.dir='ltr';time.style.unicodeBidi='isolate';bubble.append(body,time);messages.append(bubble);
     }
     chat.append(messages);
     if(error){const alert=el('p',error);alert.setAttribute('role','alert');chat.append(alert);}
@@ -177,9 +179,10 @@ export function mountReplyBoard(root: HTMLElement, api: BoardApi, outcomes?: Res
     const key=threadKey(active);
     const quick=el('div','','campaign-quick');
     for(const q of active.quickReplies) quick.append(button(q,'Use quick reply: '+q,()=>{drafts.set(key,q);render();root.querySelector('textarea')?.focus();}));
+    if(active.quickReplies.length){quick.prepend(el('small','Quick replies'));}
     chat.append(quick);
     const form=el('form','','campaign-composer'), input=el('textarea');
-    input.dataset.focusKey='composer'; input.value=drafts.get(key) ?? ''; input.placeholder='Write a reply'; input.setAttribute('aria-label','Write a reply'); input.disabled=busy;
+    input.dir='auto';input.dataset.focusKey='composer'; input.value=drafts.get(key) ?? ''; input.placeholder='Write a reply'; input.setAttribute('aria-label','Write a reply'); input.disabled=busy;
     const send=button('➤','Send from '+active.senderLabel,()=>void submit());send.dataset.focusKey='send';send.disabled=busy||!input.value.trim();
     input.oninput=()=>{drafts.set(key,input.value);send.disabled=busy||!input.value.trim();};
     input.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();void submit();}};
