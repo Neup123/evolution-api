@@ -1,4 +1,4 @@
-import { createHmac } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 
 import { EventDto } from '@api/integrations/event/event.dto';
 import { PrismaRepository } from '@api/repository/repository.service';
@@ -9,6 +9,8 @@ import { Logger } from '@config/logger.config';
 // import { BadRequestException } from '@exceptions';
 import axios, { AxiosInstance } from 'axios';
 import * as jwt from 'jsonwebtoken';
+
+import type { CampaignWebhookAttempt, CampaignWebhookEvent } from '../../../../campaigns/model';
 
 import { EmitData, EventController, EventControllerInterface } from '../event.controller';
 
@@ -291,15 +293,43 @@ export class WebhookController extends EventController implements EventControlle
   public async deliverCampaignEvent(
     httpService: AxiosInstance,
     signingSecret: string,
-    event: { id: string; campaignId: string; event: string; occurredAt: string; data: unknown },
+    event: CampaignWebhookEvent,
+    recordAttempt?: (attempt: CampaignWebhookAttempt) => Promise<unknown>,
   ): Promise<void> {
     const body = JSON.stringify(event);
     const signature = createHmac('sha256', signingSecret).update(body).digest('hex');
-    await this.retryWebhookRequest(httpService, body, 'campaign.webhook', '', '', undefined, undefined, {
-      'Content-Type': 'application/json',
-      'X-Webhook-Signature': 'sha256=' + signature,
-      'Idempotency-Key': event.id,
-    });
+    const observe = recordAttempt
+      ? async (statusCode: number | null, error: CampaignWebhookAttempt['error']) => {
+          try {
+            await recordAttempt({
+              id: randomUUID(),
+              campaignId: event.campaignId,
+              eventId: event.id,
+              attemptedAt: new Date().toISOString(),
+              statusCode,
+              error,
+            });
+          } catch {
+            // A failed audit write must not trigger another HTTP delivery.
+            this.logger.error('Campaign webhook attempt could not be recorded');
+          }
+        }
+      : undefined;
+    await this.retryWebhookRequest(
+      httpService,
+      body,
+      'campaign.webhook',
+      '',
+      '',
+      undefined,
+      undefined,
+      {
+        'Content-Type': 'application/json',
+        'X-Webhook-Signature': 'sha256=' + signature,
+        'Idempotency-Key': event.id,
+      },
+      observe,
+    );
   }
 
   private async retryWebhookRequest(
@@ -311,6 +341,7 @@ export class WebhookController extends EventController implements EventControlle
     maxRetries?: number,
     delaySeconds?: number,
     headers?: Record<string, string>,
+    observe?: (statusCode: number | null, error: CampaignWebhookAttempt['error']) => Promise<void>,
   ): Promise<void> {
     const webhookConfig = configService.get<Webhook>('WEBHOOK');
     const maxRetryAttempts = maxRetries ?? webhookConfig.RETRY?.MAX_ATTEMPTS ?? 10;
@@ -324,7 +355,8 @@ export class WebhookController extends EventController implements EventControlle
 
     while (attempts < maxRetryAttempts) {
       try {
-        await httpService.post('', webhookData, headers ? { headers } : undefined);
+        const response = await httpService.post('', webhookData, headers ? { headers } : undefined);
+        await observe?.(response.status, null);
         if (attempts > 0) {
           this.logger.log({
             local: `${origin}`,
@@ -337,6 +369,8 @@ export class WebhookController extends EventController implements EventControlle
         attempts++;
 
         const isTimeout = error.code === 'ECONNABORTED';
+        const statusCode = typeof error?.response?.status === 'number' ? error.response.status : null;
+        await observe?.(statusCode, statusCode !== null ? 'http' : isTimeout ? 'timeout' : 'network');
 
         if (error?.response?.status && nonRetryableStatusCodes.includes(error.response.status)) {
           this.logger.error({
