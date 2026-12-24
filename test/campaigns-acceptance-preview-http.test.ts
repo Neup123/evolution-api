@@ -17,7 +17,7 @@ const contactOnly = '+12025550125';
 const later = '+12025550126';
 const unrelated = '+12025550127';
 const a: SenderSnapshot = {
-  id: 'A', connected: true, campaignsAllowed: true, region: '+30', languages: ['en'], usedToday: 0,
+  id: 'A', connected: true, campaignsAllowed: true, region: '+30', languages: ['en'], usedToday: 0, privateDailyCap: 1,
 };
 const b: SenderSnapshot = { ...a, id: 'B', region: '+1', privateDailyCap: 4 };
 type Row = { phone: string; instanceId?: string; excluded?: string; language?: string };
@@ -28,7 +28,7 @@ for (const combine of ['AND', 'OR'] as const) {
       id: 'preview-' + combine, name: 'Synthetic preview',
       audience: { sources: ['imported', 'contacts'], combine },
       templates: { en: { text: 'Synthetic' } }, variableDefaults: {}, fallbackLanguage: 'en',
-      participatingInstances: 'all', defaultDailyCap: 1, routingRules: [],
+      participatingInstances: 'all', defaultDailyCap: 4, routingRules: [],
       cooldownDays: 2, optOutKeywords: { en: ['STOP'] },
     };
     const store = new MemoryCampaignStorage();
