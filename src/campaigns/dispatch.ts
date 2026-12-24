@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { assignRecipient, RecipientContext, SenderSnapshot } from './distribution';
+import { CampaignState } from './lifecycle';
 import { CampaignDefinition, CampaignRecipient, CampaignTemplate } from './model';
 import { CampaignStorage } from './storage';
 
@@ -42,7 +43,7 @@ export class CampaignDispatcher {
   private busy = false;
 
   constructor(
-    private readonly storage: CampaignStorage,
+    private readonly storage: CampaignStorage & { getLifecycle?(id: string): Promise<CampaignState | undefined> },
     private readonly transport: DispatchTransport,
     private readonly policy: DispatchPolicy,
     private readonly clock = () => new Date(),
@@ -70,6 +71,9 @@ export class CampaignDispatcher {
     if (this.busy) return 'worker_busy';
     this.busy = true;
     try {
+      if (this.storage.getLifecycle && (await this.storage.getLifecycle(campaign.id)) !== 'running') {
+        return 'campaign_inactive';
+      }
       const now = this.clock();
       if (!withinSendingWindow(now, recipient.timezone, this.policy)) return 'outside_window';
       if (await this.storage.getOptOut(recipient.phone)) return 'opted_out';
@@ -91,6 +95,12 @@ export class CampaignDispatcher {
         updatedAt: at,
       });
       if (!reserved) return 'not_reserved';
+      if (this.storage.getLifecycle && (await this.storage.getLifecycle(campaign.id)) !== 'running') {
+        if (!(await this.storage.transition(id, 'reserved', 'released', this.clock().toISOString()))) {
+          throw new Error('Inactive campaign reservation could not be released');
+        }
+        return 'campaign_inactive';
+      }
       if (!(await this.storage.transition(id, 'reserved', 'dispatching', at))) return 'reservation_lost';
       this.nextAt.set(sender, now.getTime() + this.policy.minimumIntervalMs + this.random() * this.policy.jitterMs);
       let result: { messageId: string };
