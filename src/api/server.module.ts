@@ -3,9 +3,9 @@ import { Chatwoot, configService, ProviderSession } from '@config/env.config';
 import { eventEmitter } from '@config/event.config';
 import { Logger } from '@config/logger.config';
 
-import { BusinessController } from './controllers/business.controller';
 import { suppressInboundOptOut } from '../campaigns/opt-out';
 import { PostgresCampaignStorage } from '../campaigns/postgres-storage';
+import { BusinessController } from './controllers/business.controller';
 import { CallController } from './controllers/call.controller';
 import { ChatController } from './controllers/chat.controller';
 import { GroupController } from './controllers/group.controller';
