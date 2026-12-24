@@ -45,3 +45,13 @@ body{margin:0;background:#f2f5f4;color:#20332e;font:15px system-ui,sans-serif}
 .campaign-statistics th,.campaign-statistics td{text-align:start;padding:8px;border-bottom:1px solid #d5dfda}
 .campaign-statistics :focus-visible,.campaign-preview-nav :focus-visible{outline:2px solid #176a4b;outline-offset:2px}
 @media(max-width:700px){.campaign-preview-nav{margin:0;padding:4px 8px}.campaign-board{height:calc(100dvh - 52px)}.campaign-statistics{margin:0;border:0;padding:12px;border-radius:0}.campaign-outcome input{width:140px}.campaign-status-stat{font-size:13px}}
+
+/* Equal-width selectors and a dedicated, aligned checkbox row. */
+.campaign-filters{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));align-items:center}
+.campaign-filters select{grid-column:span 2;min-width:0;width:100%}
+.campaign-filters label{grid-column:span 3;display:flex;align-items:center;gap:6px;white-space:nowrap;font-size:13px}
+.campaign-thread{text-align:start}
+.campaign-list{border-right:0;border-inline-end:1px solid #d5dfda}
+.campaign-message span{unicode-bidi:plaintext;text-align:start}
+.campaign-quick>small{flex-basis:100%}
+@media(max-width:700px){.campaign-list{border:0}}
