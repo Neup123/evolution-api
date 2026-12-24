@@ -62,6 +62,7 @@ export function validDefinition(value: unknown): value is Omit<CampaignDefinitio
 /** Mount only behind the Evo global API-key guard, not an instance-scoped credential. */
 export function createCampaignRouter(
   storage: CampaignStorage & {
+    startIdempotent?(id: string, key: string): Promise<'started' | 'missing' | 'conflict'>;
     getLifecycle?(id: string): Promise<CampaignState | undefined>;
     transitionLifecycle?(id: string, expected: CampaignState, command: CampaignCommand): Promise<boolean>;
   },
@@ -108,6 +109,15 @@ export function createCampaignRouter(
           return res.status(503).json({ message: 'Campaign lifecycle storage unavailable' });
         }
         const id = req.params.id;
+        const key = req.get('Idempotency-Key');
+        if (command === 'start' && key !== undefined) {
+          if (!key.trim() || key.length > 255) return res.status(400).json({ message: 'Invalid idempotency key' });
+          if (!storage.startIdempotent) return res.status(503).json({ message: 'Idempotent start unavailable' });
+          const result = await storage.startIdempotent(id, key);
+          if (result === 'missing') return res.status(404).json({ message: 'Campaign not found' });
+          if (result === 'conflict') return res.status(409).json({ message: 'Invalid lifecycle transition' });
+          return res.json({ campaignId: id, state: 'running' });
+        }
         const state = await storage.getLifecycle(id);
         if (!state) return res.status(404).json({ message: 'Campaign not found' });
         const target = nextCampaignState(state, command);
