@@ -1,0 +1,66 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { MemoryCampaignStorage } from '../src/campaigns/storage';
+import type { CampaignSendRecord } from '../src/campaigns/model';
+
+const phone = '+12025550123';
+const at = '2026-01-01T00:00:00Z';
+const reservation = (id: string, instanceId = 'a', campaignId = 'c'): CampaignSendRecord => ({
+  id, instanceId, campaignId, phone, language: 'en', state: 'reserved', createdAt: at, updatedAt: at,
+});
+
+test('recipient sources merge without duplicate recipients or cross-campaign leakage', async () => {
+  const store = new MemoryCampaignStorage();
+  await store.upsertRecipient({ campaignId: 'c', phone, sources: ['imported'], variables: { name: 'Test' } });
+  await store.upsertRecipient({ campaignId: 'c', phone, sources: ['contacts'], variables: {} });
+  await store.upsertRecipient({ campaignId: 'other', phone, sources: ['imported'], variables: {} });
+  const rows = await store.listRecipients('c');
+  assert.equal(rows.length, 1);
+  assert.deepEqual(rows[0].sources, ['imported', 'contacts']);
+  assert.equal(rows[0].variables.name, 'Test');
+  assert.equal((await store.listRecipients('other')).length, 1);
+});
+
+test('concurrent reservations and uncertain sends cannot cause a second send', async () => {
+  const store = new MemoryCampaignStorage();
+  assert.deepEqual(await Promise.all([store.reserve(reservation('1')), store.reserve(reservation('2', 'b'))]), [true, false]);
+  assert.equal(await store.transition('1', 'reserved', 'dispatching', at), true);
+  assert.equal(await store.transition('1', 'dispatching', 'uncertain', at), true);
+  assert.equal(await store.transition('1', 'uncertain', 'released', at), false);
+  assert.equal(await store.reserve(reservation('3', 'b')), false);
+  assert.equal(await store.transition('1', 'uncertain', 'sent', at, 'message-1'), true);
+  assert.equal(await store.transition('1', 'sent', 'delivered', at, 'different-message'), false);
+  assert.equal((await store.listSends('c'))[0].instanceId, 'a');
+});
+
+test('only an undispatched released reservation allows reassignment', async () => {
+  const store = new MemoryCampaignStorage();
+  assert.equal(await store.reserve(reservation('1')), true);
+  assert.equal(await store.transition('1', 'reserved', 'released', at), true);
+  assert.equal(await store.reserve(reservation('2', 'b')), true);
+});
+
+test('global opt-out blocks a later campaign', async () => {
+  const store = new MemoryCampaignStorage();
+  await store.optOut({ phone, optedOutAt: at, sourceCampaignId: 'c' });
+  assert.equal(await store.reserve(reservation('1', 'a', 'other')), false);
+  assert.equal((await store.getOptOut(phone))?.sourceCampaignId, 'c');
+});
+
+test('idempotency replays original result and rejects conflicting requests', async () => {
+  const store = new MemoryCampaignStorage();
+  const request = { campaignId: 'c', operation: 'import' as const, key: 'k', requestFingerprint: 'hash', result: { count: 1 } };
+  await store.recordIdempotency(request);
+  assert.deepEqual(await store.recordIdempotency({ ...request, result: { count: 2 } }), request);
+  await assert.rejects(store.recordIdempotency({ ...request, requestFingerprint: 'different' }), /Idempotency key reused/);
+});
+
+test('reply event deduplication and defensive copies', async () => {
+  const store = new MemoryCampaignStorage();
+  const reply = { id: 'r', campaignId: 'c', phone, instanceId: 'a', messageId: 'm', direction: 'inbound' as const, text: 'test', createdAt: at };
+  assert.equal(await store.saveReply(reply), true);
+  assert.equal(await store.saveReply({ ...reply, id: 'duplicate' }), false);
+  const rows = await store.listReplies('c');
+  rows[0].text = 'changed';
+  assert.equal((await store.listReplies('c'))[0].text, 'test');
+});
