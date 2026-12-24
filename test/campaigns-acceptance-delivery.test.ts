@@ -1,0 +1,97 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { CampaignDispatcher } from '../src/campaigns/dispatch';
+import { SenderSnapshot } from '../src/campaigns/distribution';
+import { CampaignDefinition, CampaignRecipient } from '../src/campaigns/model';
+import { MemoryCampaignStorage } from '../src/campaigns/storage';
+
+const campaign: CampaignDefinition = {
+  id: 'first', name: 'Synthetic acceptance',
+  audience: { sources: ['imported'], combine: 'OR' },
+  templates: { en: { text: 'Synthetic' } }, variableDefaults: {}, fallbackLanguage: 'en',
+  participatingInstances: 'all', defaultDailyCap: 10, routingRules: [],
+  cooldownDays: 2, optOutKeywords: { en: ['STOP'] },
+};
+const a: SenderSnapshot = { id: 'A', connected: true, campaignsAllowed: true, region: '+1', languages: ['en'], usedToday: 0 };
+const b: SenderSnapshot = { ...a, id: 'B' };
+const now = new Date('2026-01-05T12:00:00Z');
+const recipient = (suffix: string, campaignId = campaign.id): CampaignRecipient => ({
+  campaignId, phone: '+120255501' + suffix, sources: ['imported'], variables: {}, timezone: 'UTC',
+});
+async function harness() {
+  const store = new MemoryCampaignStorage();
+  const start = async (definition: CampaignDefinition) => {
+    await store.saveCampaign(definition);
+    const lifecycle = store as MemoryCampaignStorage & {
+      transitionLifecycle?: (id: string, expected: 'draft', command: 'start') => Promise<boolean>;
+    };
+    if (lifecycle.transitionLifecycle) assert.equal(await lifecycle.transitionLifecycle(definition.id, 'draft', 'start'), true);
+  };
+  await start(campaign);
+  const calls: { sender: string; phone: string }[] = [];
+  const dispatcher = new CampaignDispatcher(store, {
+    send: async (sender, phone) => {
+      calls.push({ sender, phone });
+      if (phone === recipient('25').phone) throw Error('Synthetic ambiguous delivery');
+      return { messageId: 'synthetic-' + calls.length };
+    },
+  }, {
+    startHour: 9, endHour: 17, minimumIntervalMs: 0, jitterMs: 0,
+    failureThreshold: 2, breakerPauseMs: 60000, isShabbat: () => false,
+  }, () => now, () => 0);
+  return { store, dispatcher, calls, start };
+}
+
+test.todo('168.9 board list and reply must use original sender even if another sender is eligible: pending GET /campaigns/:id/replies and POST /campaigns/:id/replies (proposed paths; issue specifies operations, not URLs); assert outbound transport instance equals persisted original send instance');
+
+test('168.10 persisted global opt-out and cross-campaign cooldown prevent transport', async () => {
+  const { store, dispatcher, calls, start } = await harness();
+  const second = { ...campaign, id: 'second' };
+  await start(second);
+  const opted = recipient('23');
+  const cooling = recipient('24');
+  assert.equal(await dispatcher.dispatch(campaign, opted, { region: '+1' }, [a]), 'sent');
+  assert.equal(await dispatcher.dispatch(campaign, cooling, { region: '+1' }, [a]), 'sent');
+  await store.optOut({ phone: opted.phone, sourceCampaignId: campaign.id, optedOutAt: now.toISOString() });
+  assert.equal(await dispatcher.dispatch(second, { ...opted, campaignId: second.id }, { region: '+1' }, [b]), 'opted_out');
+  assert.equal(await dispatcher.dispatch(second, { ...cooling, campaignId: second.id },
+    { region: '+1', lastCampaignAt: now.toISOString() }, [b]), 'cooldown');
+  assert.equal(await dispatcher.dispatch(second, { ...cooling, campaignId: second.id },
+    { region: '+1', lastCampaignAt: '2026-01-03T12:00:00Z' }, [b]), 'sent');
+  assert.equal(calls.length, 3);
+  assert.deepEqual(await store.listSends(second.id).then(rows => rows.map(row => row.phone)), [cooling.phone]);
+});
+test.todo('168.10 STOP reply automatically persists opt-out and prior sends automatically populate cooldown: pending inbound reply/event handler (no endpoint path specified in issue) and campaign history planning/dispatch integration');
+
+test('168.11 disconnect redistributes pending recipient but never resends sent or uncertain recipient', async () => {
+  const { store, dispatcher, calls } = await harness();
+  const sent = recipient('23'), pending = recipient('24'), uncertain = recipient('25');
+  const ctx = { region: '+1' };
+  assert.equal(await dispatcher.dispatch(campaign, sent, ctx, [a, b]), 'sent');
+  assert.equal(await dispatcher.dispatch(campaign, uncertain, ctx, [a, b]), 'uncertain');
+  const disconnected = [{ ...a, connected: false }, b];
+  assert.equal(await dispatcher.dispatch(campaign, pending, ctx, disconnected), 'sent');
+  assert.equal(await dispatcher.dispatch(campaign, sent, ctx, disconnected), 'not_reserved');
+  assert.equal(await dispatcher.dispatch(campaign, uncertain, ctx, disconnected), 'not_reserved');
+  assert.deepEqual(calls, [{ sender: 'A', phone: sent.phone }, { sender: 'A', phone: uncertain.phone }, { sender: 'B', phone: pending.phone }]);
+  assert.deepEqual((await store.listSends(campaign.id)).map(row => row.state).sort(), ['sent', 'sent', 'uncertain']);
+});
+test.todo('168.11 automatic mid-campaign redistribution pending worker disconnect event integration; direct dispatch test covers refreshed sender snapshots');
+
+test('168.12 repeated import/start storage receipts and dispatch reservation prevent duplicate send', async () => {
+  const { store, dispatcher, calls } = await harness();
+  for (const operation of ['import', 'start'] as const) {
+    const receipt = { campaignId: campaign.id, operation, key: 'synthetic-key', requestFingerprint: 'same-request', result: { accepted: true } };
+    assert.deepEqual(await store.recordIdempotency(receipt), receipt);
+    assert.deepEqual(await store.recordIdempotency({ ...receipt, result: { accepted: false } }), receipt);
+    await assert.rejects(store.recordIdempotency({ ...receipt, requestFingerprint: 'different-request' }), /Idempotency key reused/);
+  }
+  const row = recipient('23');
+  await store.upsertRecipient(row);
+  await store.upsertRecipient(row);
+  assert.equal((await store.listRecipients(campaign.id)).length, 1);
+  assert.equal(await dispatcher.dispatch(campaign, row, { region: '+1' }, [a]), 'sent');
+  assert.equal(await dispatcher.dispatch(campaign, row, { region: '+1' }, [b]), 'not_reserved');
+  assert.equal(calls.length, 1);
+});
+test.todo('168.12 repeated HTTP import and start with same Idempotency-Key must result in one send: pending POST /campaigns/:id/recipients/import (proposed URL) and POST /campaigns/:id/start to worker integration');
