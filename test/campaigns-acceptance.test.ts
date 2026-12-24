@@ -26,8 +26,17 @@ const person = (suffix: string, source: 'imported' | 'contacts'): CampaignRecipi
 const target = person('23', 'imported');
 const context: RecipientContext = { region: '+1' };
 
-function harness() {
+async function harness() {
   const store = new MemoryCampaignStorage();
+  await store.saveCampaign(campaign);
+  // The stacked base introduced lifecycle storage after this branch was cut.
+  // Start through the real storage transition when available.
+  const lifecycle = store as MemoryCampaignStorage & {
+    transitionLifecycle?: (id: string, expected: 'draft', command: 'start') => Promise<boolean>;
+  };
+  if (lifecycle.transitionLifecycle) {
+    assert.equal(await lifecycle.transitionLifecycle(campaign.id, 'draft', 'start'), true);
+  }
   const calls: { sender: string; phone: string }[] = [];
   const dispatcher = new CampaignDispatcher(store, {
     send: async (sender, phone) => {
@@ -42,7 +51,7 @@ function harness() {
 }
 
 test('168.1 duplicate imported and contact rows produce exactly one transport send', async () => {
-  const { store, calls, dispatcher } = harness();
+  const { store, calls, dispatcher } = await harness();
   const rows = [target, { ...target }, person('23', 'contacts')];
   const audience = selectAudience(campaign, rows);
   assert.deepEqual(audience.map(row => row.phone), [target.phone]);
@@ -69,7 +78,7 @@ test('168.2 AND is exact intersection; OR is exact union, excluding another camp
 });
 
 test('168.3 sticky sender beats better region and does not silently switch when unavailable', async () => {
-  const { dispatcher, calls } = harness();
+  const { dispatcher, calls } = await harness();
   const sticky = { ...context, previousInstanceId: 'A' };
   assert.equal(await dispatcher.dispatch(campaign, target, sticky, [b, a]), 'sent');
   assert.equal(await dispatcher.dispatch(campaign, person('24', 'imported'), sticky,
@@ -82,7 +91,7 @@ test('168.4 mandatory plus-one never falls back; preferred falls back only if ma
     const definition: CampaignDefinition = {
       ...campaign, routingRules: [{ dimension: 'region', recipientValue: '+1', senderValue: '+1', enforcement }],
     };
-    const { dispatcher, calls } = harness();
+    const { dispatcher, calls } = await harness();
     assert.equal(await dispatcher.dispatch(definition, target, context, [a, b]), 'sent');
     assert.deepEqual(calls, [{ sender: 'B', phone: target.phone }]);
     for (const unavailable of [{ ...b, connected: false }, { ...b, campaignsAllowed: false },
