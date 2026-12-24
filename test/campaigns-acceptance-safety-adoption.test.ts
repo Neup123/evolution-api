@@ -118,3 +118,57 @@ test('168 region preference permits fallback while mandatory region rejects it',
   await h.configure({ regionMode:'mandatory' });
   assert.equal(await h.send(p(2),'campaign','A'),false);
 });
+
+test('168 adopted safety service enforces shared cold quota independently of caller and permits engaged replies', async () => {
+  const { OutboundSafetyService, normalizeAutomationSafety } = await import('../src/api/services/outbound-safety.service');
+  const policy = normalizeAutomationSafety({ enabled: true, outreach: { newOrDormantRecipientsPerDay: 2 },
+    duplicate: { enabled: false }, rateLimit: { minimumIntervalMs: 0 } });
+  assert.equal(policy.outreach.dormantAfterDays, 180);
+  // Repository double implements only persistence/query operations, not
+  // classification or quota decisions. Both callers use the same service.
+  const engagement = new Map<string, any>();
+  const audits: any[] = [];
+  const key = (instanceId: string, recipient: string) => instanceId + ':' + recipient;
+  const repository = {
+    recipientEngagement: {
+      findUnique: async ({ where }: any) => engagement.get(key(where.instanceId_recipient.instanceId, where.instanceId_recipient.recipient)) ?? null,
+      upsert: async ({ where, create, update }: any) => {
+        const k = key(where.instanceId_recipient.instanceId, where.instanceId_recipient.recipient);
+        const row = engagement.has(k) ? { ...engagement.get(k), ...update } : create;
+        engagement.set(k, row); return row;
+      },
+      count: async ({ where }: any) => [...engagement.values()].filter(row => row.instanceId === where.instanceId && row.lastOutreachAt >= where.lastOutreachAt.gte).length,
+      findFirst: async ({ where }: any) => [...engagement.values()].filter(row => row.instanceId === where.instanceId && row.lastOutreachAt >= where.lastOutreachAt.gte).sort((a,b) => +a.lastOutreachAt - +b.lastOutreachAt)[0] ?? null,
+    },
+    outboundMessageAudit: {
+      deleteMany: async () => ({ count: 0 }),
+      count: async ({ where }: any) => audits.filter(row => row.instanceId === where.instanceId && (!where.recipient || row.recipient === where.recipient) && where.status.in.includes(row.status) && row.requestedAt >= where.requestedAt.gte).length,
+      findFirst: async () => null,
+      findMany: async () => [],
+      create: async ({ data }: any) => { const row = { ...data, id: String(audits.length), requestedAt: new Date() }; audits.push(row); return row; },
+      update: async ({ where, data }: any) => Object.assign(audits.find(row => row.id === where.id), data),
+    },
+  };
+  const privateCaller = new OutboundSafetyService(repository as any);
+  const campaignCaller = new OutboundSafetyService(repository as any);
+  const instance = 'acceptance-shared-quota';
+  const jid = (n: number) => '120255501' + n + '@s.whatsapp.net';
+  const daysAgo = (days: number) => new Date(Date.now() - days * 86400000);
+  await privateCaller.recordActivity(instance,jid(23),true,daysAgo(1));
+  await privateCaller.recordActivity(instance,jid(24),false,daysAgo(181));
+  await privateCaller.recordActivity(instance,jid(25),false,daysAgo(179));
+  const send = async (service: typeof privateCaller, n: number, allowed: boolean) => {
+    const decision = await service.begin(instance,jid(n),{ conversation: 'Synthetic ' + n },policy);
+    assert.equal(decision.allowed,allowed);
+    if (decision.allowed) await service.sent(instance,decision.auditId);
+    else assert.equal(decision.code,'outreach_recipient_limit');
+  };
+  await send(privateCaller,23,true);
+  await send(campaignCaller,24,true);
+  await send(campaignCaller,25,true);
+  await send(campaignCaller,26,false);
+  await send(privateCaller,23,true);
+  assert.deepEqual(audits.map(row => row.recipientCategory),['NEW','DORMANT','ENGAGED','NEW','NEW']);
+  assert.equal([...engagement.values()].filter(row => row.lastOutreachAt).length,2);
+  assert.equal(audits.filter(row => row.status==='SENT').length,4);
+});
