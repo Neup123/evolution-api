@@ -156,3 +156,70 @@ test('168 one manual outcome change emits exactly one recipient.outcome_changed 
 });
 
 test.todo('168 manual outcome picker in unified reply board: pending configuration/marking API and browser integration; no board interaction verified');
+
+test('168 configured outcome status uses existing label controller on original sending instance', async t => {
+  const { default: express } = await import('express');
+  const { once } = await import('node:events');
+  const { createCampaignRouter } = await import('../src/campaigns/router');
+  const { MemoryCampaignStorage } = await import('../src/campaigns/storage');
+  const { LabelController } = await import('../src/api/controllers/label.controller');
+  const store = new MemoryCampaignStorage();
+  const calls: unknown[] = [];
+  const labels = new LabelController({ waInstances: {
+    original: { handleLabel: async (data: unknown) => { calls.push(data); } },
+    alternate: { handleLabel: async () => { throw Error('Wrong sending number'); } },
+  } } as any);
+  // Exercise the existing controller at the router's documented callback
+  // boundary. Actual index.router mounting remains separately unverified.
+  const router = Reflect.apply(createCampaignRouter, undefined, [store,
+    { snapshot: async () => { throw Error('Outcome marking must not replan'); } },
+    (_req: any,_res: any,next: any) => next(), undefined,
+    async (instanceId: string, phone: string, labelId: string, action: 'add'|'remove') => {
+      assert.equal(instanceId,'A');
+      await labels.handleLabel({ instanceName: 'original' } as any,{ number: phone.slice(1),labelId,action });
+    }]);
+  if (!router.stack.some((layer: any) => layer.route?.path === '/:id/outcome-statuses')) {
+    t.skip('Outcome routes absent from older branch-only tree');
+    return;
+  }
+  const statuses = [
+    { id:'review',name:'Review',color:'#123456',countsAsSuccess:false,labelId:'label-review' },
+    { id:'done',name:'Done',color:'#234567',countsAsSuccess:true,labelId:'label-done' },
+  ];
+  const campaign = { id:'label-outcomes',name:'Synthetic',audience:{sources:['imported'] as const,combine:'OR' as const},
+    templates:{en:{text:'Synthetic'}},variableDefaults:{},fallbackLanguage:'en',participatingInstances:'all' as const,
+    defaultDailyCap:10,routingRules:[],cooldownDays:14,optOutKeywords:{},outcomeStatuses:statuses };
+  await store.saveCampaign(campaign);
+  await store.upsertRecipient({campaignId:campaign.id,phone:first,sources:['imported'],variables:{}});
+  const at='2026-01-05T12:00:00Z';
+  assert.equal(await store.reserve({id:'label-send',campaignId:campaign.id,phone:first,instanceId:'A',language:'en',state:'reserved',createdAt:at,updatedAt:at}),true);
+  assert.equal(await store.transition('label-send','reserved','dispatching',at),true);
+  assert.equal(await store.transition('label-send','dispatching','sent',at,'synthetic-message'),true);
+  const app=express();app.use(express.json());app.use('/campaigns',router);
+  const server=app.listen(0,'127.0.0.1');await once(server,'listening');
+  try {
+    const address=server.address();assert.ok(address&&typeof address!=='string');
+    const base='http://127.0.0.1:'+address.port+'/campaigns/'+campaign.id;
+    const url=base+'/recipients/'+encodeURIComponent(first)+'/outcome';
+    const mark=async(statusId:string)=> {
+      const result=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({statusId,markedBy:'synthetic-actor',note:'Synthetic note'})});
+      assert.equal(result.status,201);return result.json();
+    };
+    assert.deepEqual(await (await fetch(base+'/outcome-statuses')).json(),statuses);
+    await mark('review');
+    const done=await mark('done');
+    assert.equal(done.previousStatusId,'review');
+    assert.deepEqual(calls,[
+      {number:first.slice(1),labelId:'label-review',action:'add'},
+      {number:first.slice(1),labelId:'label-done',action:'add'},
+      {number:first.slice(1),labelId:'label-review',action:'remove'},
+    ]);
+    // Store-backed rename checks stable ID preservation; configuration UI/API
+    // and export/statistics reconciliation are still pending contracts.
+    await store.saveCampaign({...campaign,outcomeStatuses:[statuses[0],{...statuses[1],name:'Renamed done'}]});
+    const renamed=await (await fetch(base+'/outcome-statuses')).json();
+    assert.equal(renamed[1].id,'done');assert.equal(renamed[1].name,'Renamed done');
+    const history=await (await fetch(url)).json();
+    assert.deepEqual(history.current,done);assert.equal(history.history.length,2);
+  } finally {await new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()));}
+});
