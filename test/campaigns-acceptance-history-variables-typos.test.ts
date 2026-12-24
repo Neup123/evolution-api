@@ -145,11 +145,17 @@ test('168 retro-match selectable 5–8 day lookback, approval, no resend, origin
     const dispatcher=new CampaignDispatcher(store,{send:async()=>{sends++;return {messageId:'unexpected'};}},
       {startHour:9,endHour:17,minimumIntervalMs:0,jitterMs:0,failureThreshold:2,breakerPauseMs:60000,isShabbat:()=>false},
       ()=>new Date('2026-01-05T12:00:00Z'),()=>0);
+    // Materialize the entire audience before dispatch; otherwise the first
+    // already-sent recipient completes the temporarily one-person campaign.
+    for(const match of eight)await store.upsertRecipient({campaignId:campaign.id,phone:match.phone,sources:['imported'],variables:{},timezone:'UTC'});
     for(const match of eight){
       const recipient={campaignId:campaign.id,phone:match.phone,sources:['imported'] as const,variables:{},timezone:'UTC'};
-      await store.upsertRecipient(recipient);
-      assert.equal(await dispatcher.dispatch(campaign,recipient,{region:'+1'},[{id:match.instanceId,connected:true,campaignsAllowed:true,region:'+1',languages:['en'],usedToday:0}]),'not_reserved');
+      const state=await store.getLifecycle(campaign.id);
+      assert.ok(state==='running'||state==='completed');
+      assert.equal(await dispatcher.dispatch(campaign,recipient,{region:'+1'},[{id:match.instanceId,connected:true,campaignsAllowed:true,region:'+1',languages:['en'],usedToday:0}]),state==='completed'?'campaign_inactive':'not_reserved');
     }
+    assert.equal(await store.getLifecycle(campaign.id),'completed');
+    assert.deepEqual(await store.listSends(campaign.id),rows);
     assert.equal(sends,0);
     await post('/replies',{phone:eight[0].phone,text:'Synthetic'});
     assert.deepEqual(replies,[{instance:eight[0].instanceId,number:eight[0].phone,text:'Synthetic'}]);
