@@ -1,4 +1,4 @@
-// Proposed reply-board transport contract; backend endpoints are pending PR #170.
+// Reply transport contract from backend PR #170, commit 64b422b.
 export interface Message {
   id: string;
   direction: 'inbound' | 'outbound';
@@ -22,7 +22,31 @@ export interface BoardApi {
   list(): Promise<Conversation[]>;
   reply(thread: Conversation, text: string): Promise<void>;
 }
-export function createApi(request: (path: string, init?: RequestInit) => Promise<Response>): BoardApi {
+export interface CampaignBoardSource {
+  id: string;
+  name: string;
+}
+export interface BoardCatalog {
+  campaigns(): Promise<readonly CampaignBoardSource[]>;
+  senderLabel?(instanceId: string): string;
+  quickReplies?(language: string): readonly string[];
+}
+interface ReplyRow {
+  campaignId: string;
+  phone: string;
+  instanceId: string;
+  language: string;
+  optedOut: boolean;
+  replies: Message[];
+}
+const repliesPath = (id: string) => '/campaigns/' + encodeURIComponent(id) + '/replies';
+
+// Campaign discovery and display metadata are supplied by the host; the
+// backend currently exposes per-campaign replies, not a global board list.
+export function createApi(
+  request: (path: string, init?: RequestInit) => Promise<Response>,
+  catalog: BoardCatalog,
+): BoardApi {
   async function checked(path: string, init?: RequestInit): Promise<Response> {
     const response = await request(path, init);
     if (!response.ok) throw new Error('Campaign board request failed');
@@ -30,11 +54,36 @@ export function createApi(request: (path: string, init?: RequestInit) => Promise
   }
   return {
     async list() {
-      return (await (await checked('/campaign/replies')).json()) as Conversation[];
+      const campaigns = await catalog.campaigns();
+      const groups = await Promise.all(campaigns.map(async campaign => {
+        const payload = await (await checked(repliesPath(campaign.id))).json() as { conversations: ReplyRow[] };
+        if (!Array.isArray(payload.conversations)) throw new Error('Invalid campaign board response');
+        return payload.conversations.map((row): Conversation => {
+          if (row.campaignId !== campaign.id || !Array.isArray(row.replies)) {
+            throw new Error('Invalid campaign conversation');
+          }
+          const messages = row.replies.map(({id, direction, text, createdAt}) => ({id, direction, text, createdAt}));
+          return {
+            campaignId: campaign.id,
+            campaignName: campaign.name,
+            phone: row.phone,
+            instanceId: row.instanceId,
+            senderLabel: catalog.senderLabel?.(row.instanceId) ?? row.instanceId,
+            language: row.language,
+            optedOut: row.optedOut,
+            messages,
+            waiting: messages.at(-1)?.direction === 'inbound',
+            // No read cursor is exposed yet: do not fabricate unread counts.
+            unread: 0,
+            quickReplies: [...(catalog.quickReplies?.(row.language) ?? [])],
+          };
+        });
+      }));
+      return groups.flat();
     },
     async reply(thread, text) {
       if (!text.trim() || thread.optedOut) throw new Error('Reply unavailable');
-      await checked('/campaign/' + encodeURIComponent(thread.campaignId) + '/reply', {
+      await checked(repliesPath(thread.campaignId), {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({phone: thread.phone, instanceId: thread.instanceId, text: text.trim()}),
