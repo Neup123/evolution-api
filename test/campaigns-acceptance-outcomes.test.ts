@@ -110,30 +110,72 @@ test('168 custom status and rename preserve stable marking in CSV, JSON and stat
   assert.equal(stats.byStatus.find(s => s.statusId === custom.id)?.count, json.filter(r => r.outcomeStatusId === custom.id).length);
 });
 
-test('168 per-status counts and rates reconcile with export; success follows configurable flag not display name', { todo: pending }, async () => {
-  const h = await integration();
-  const custom = { id: 'custom-positive', name: 'Escalated', color: '#123456', countsAsSuccess: true };
-  await h.add(custom);
-  const ordinary = (await h.statuses()).find(s => !s.countsAsSuccess);
-  assert.ok(ordinary);
-  await h.mark(first, custom.id, '', 'synthetic-actor');
-  await h.mark(second, ordinary.id, '', 'synthetic-actor');
-  const rows = await h.exportJson();
-  const statuses = await h.statuses();
-  const stats = await h.stats();
-  assert.ok(rows.length >= 2);
-  assert.equal(stats.recipients, rows.length);
-  for (const status of statuses) {
-    const count = rows.filter(r => r.outcomeStatusId === status.id).length;
-    const bucket = stats.byStatus.find(s => s.statusId === status.id);
-    if (count > 0) assert.ok(bucket);
-    assert.equal(bucket?.count ?? 0, count);
-    assert.ok(Math.abs((bucket?.rate ?? 0) - 100 * count / rows.length) <= 0.01);
+test('168 per-status counts and rates reconcile with export; success follows configurable flag not display name', async t => {
+  const { default: express } = await import('express');
+  const { once } = await import('node:events');
+  const { createCampaignRouter } = await import('../src/campaigns/router');
+  const { MemoryCampaignStorage } = await import('../src/campaigns/storage');
+  const store = new MemoryCampaignStorage();
+  const router = createCampaignRouter(store, {
+    snapshot: async () => ({ recipients: [], contexts: new Map(), senders: [] }),
+  }, (_req,_res,next) => next());
+  if (!router.stack.some(layer => layer.route?.path === '/:id/stats')) {
+    t.skip('Older branch-only tree lacks statistics endpoint');
+    return;
   }
-  const successIds = new Set(statuses.filter(s => s.countsAsSuccess).map(s => s.id));
-  const successes = rows.filter(r => successIds.has(r.outcomeStatusId)).length;
-  assert.equal(stats.successes, successes);
-  assert.ok(Math.abs(stats.successRate - 100 * successes / rows.length) <= 0.01);
+  const statuses = [
+    { id:'custom-positive',name:'Escalated',color:'#123456',countsAsSuccess:true },
+    { id:'custom-negative',name:'Successful',color:'#654321',countsAsSuccess:false },
+    { id:'unused',name:'Unused',color:'#334455',countsAsSuccess:false },
+  ];
+  const definition = { name:'Synthetic status counts',audience:{sources:['imported'] as const,combine:'OR' as const},
+    templates:{en:{text:'Synthetic'}},variableDefaults:{},fallbackLanguage:'en',participatingInstances:'all' as const,
+    defaultDailyCap:10,routingRules:[],cooldownDays:14,optOutKeywords:{},outcomeStatuses:statuses };
+  const app=express();app.use(express.json());app.use('/campaigns',router);
+  const server=app.listen(0,'127.0.0.1');await once(server,'listening');
+  try {
+    const address=server.address();assert.ok(address&&typeof address!=='string');
+    const root='http://127.0.0.1:'+address.port+'/campaigns';
+    const headers={'Content-Type':'application/json'};
+    const created=await fetch(root+'/create',{method:'POST',headers,body:JSON.stringify(definition)});
+    assert.equal(created.status,201);
+    const campaign=await created.json();
+    const base=root+'/'+campaign.id;
+    const third='+12025550125';
+    for(const phone of [first,second,third])await store.upsertRecipient({
+      campaignId:campaign.id,phone,sources:['imported'],variables:{},
+    });
+    const read=async(path:string)=>{const response=await fetch(base+path);assert.equal(response.status,200);return response.json();};
+    assert.deepEqual(await read('/outcome-statuses'),statuses);
+    const mark=async(phone:string,statusId:string)=>{
+      const response=await fetch(base+'/recipients/'+encodeURIComponent(phone)+'/outcome',{
+        method:'POST',headers,body:JSON.stringify({statusId,markedBy:'synthetic-actor',note:''}),
+      });
+      assert.equal(response.status,201);return response.json();
+    };
+    await mark(first,statuses[0].id);await mark(second,statuses[1].id);
+    const reconcile=async(expectedSuccesses:number)=>{
+      const rows=(await read('/results?format=json')).rows as any[];
+      const stats=await read('/stats');
+      assert.deepEqual(rows.map(row=>row.phone).sort(),[first,second,third].sort());
+      assert.equal(stats.totals.recipients,rows.length);
+      const successIds=new Set(statuses.filter(s=>s.countsAsSuccess).map(s=>s.id));
+      for(const status of [...statuses,{id:null,name:'Unmarked'}]){
+        const count=rows.filter(r=>r.outcomeStatusId===status.id).length;
+        const bucket=stats.outcomes.find((s:any)=>s.statusId===status.id);
+        assert.ok(bucket);assert.equal(bucket.name,status.name);assert.equal(bucket.count,count);
+        assert.ok(Math.abs(100*bucket.rate-100*count/rows.length)<=0.01);
+      }
+      assert.equal(stats.outcomes.reduce((sum:number,b:any)=>sum+b.count,0),rows.length);
+      const successes=rows.filter(r=>successIds.has(r.outcomeStatusId)).length;
+      assert.equal(successes,expectedSuccesses);assert.equal(stats.totals.successes,successes);
+      assert.ok(Math.abs(100*stats.totals.successRate-100*successes/rows.length)<=0.01);
+    };
+    await reconcile(1);
+    const changed=await mark(second,statuses[0].id);
+    assert.equal(changed.previousStatusId,statuses[1].id);
+    await reconcile(2);
+  } finally {await new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()));}
 });
 
 test('168 one manual outcome change emits exactly one recipient.outcome_changed event with previous and new status', { todo: pending }, async () => {
