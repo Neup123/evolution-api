@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { test } from 'node:test';
+
+import { PrismaClient } from '@prisma/client';
+
+import { CampaignDefinition, CampaignSendRecord } from '../src/campaigns/model';
+import { PostgresCampaignStorage } from '../src/campaigns/postgres-storage';
+
+test('campaign PostgreSQL repository persists records and prevents duplicate reservations', async () => {
+  // Explicit test-only connection; never fall back to the application database.
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL;
+  assert.ok(url, 'CAMPAIGNS_TEST_DATABASE_URL is required');
+  const db = new PrismaClient({ datasourceUrl: url });
+  const second = new PrismaClient({ datasourceUrl: url });
+  const store = new PostgresCampaignStorage(db);
+  const restarted = new PostgresCampaignStorage(second);
+  const id = randomUUID();
+  const phone = '+1202555' + String(Math.floor(Math.random() * 10000)).padStart(4, '0');
+  const at = new Date().toISOString();
+  const definition: CampaignDefinition = {
+    id,
+    name: 'Synthetic storage test',
+    audience: { sources: ['imported', 'contacts'], combine: 'OR' },
+    templates: { en: { text: 'Test' } },
+    variableDefaults: {},
+    fallbackLanguage: 'en',
+    participatingInstances: 'all',
+    defaultDailyCap: 10,
+    routingRules: [],
+    cooldownDays: 2,
+    optOutKeywords: { en: ['STOP'] },
+  };
+  const send: CampaignSendRecord = {
+    id: randomUUID(), campaignId: id, phone, instanceId: 'synthetic-a', language: 'en',
+    state: 'reserved', createdAt: at, updatedAt: at,
+  };
+  try {
+    await store.saveCampaign(definition);
+    assert.deepEqual(await restarted.getCampaign(id), definition);
+    await store.upsertRecipient({ campaignId: id, phone, sources: ['imported'], variables: { name: 'Test' } });
+    await restarted.upsertRecipient({ campaignId: id, phone, sources: ['contacts'], variables: {} });
+    const recipients = await store.listRecipients(id);
+    assert.equal(recipients.length, 1);
+    assert.deepEqual([...recipients[0].sources].sort(), ['contacts', 'imported']);
+    assert.equal(recipients[0].variables.name, 'Test');
+    const attempts = await Promise.all([
+      store.reserve(send),
+      restarted.reserve({ ...send, id: randomUUID(), instanceId: 'synthetic-b' }),
+    ]);
+    assert.equal(attempts.filter(Boolean).length, 1);
+    const [winner] = await restarted.listSends(id);
+    assert.equal(await store.transition(winner.id, 'reserved', 'dispatching', at), true);
+    assert.equal(await restarted.transition(winner.id, 'dispatching', 'uncertain', at), true);
+    assert.equal(await store.reserve({ ...send, id: randomUUID() }), false);
+    assert.equal(await restarted.transition(winner.id, 'uncertain', 'released', at), false);
+    const request = { campaignId: id, operation: 'import' as const, key: 'test', requestFingerprint: 'a', result: 1 };
+    await store.recordIdempotency(request);
+    assert.deepEqual(await restarted.recordIdempotency({ ...request, result: 2 }), request);
+    await assert.rejects(restarted.recordIdempotency({ ...request, requestFingerprint: 'b' }), /Idempotency key reused/);
+    const reply = { id: randomUUID(), campaignId: id, phone, instanceId: winner.instanceId,
+      messageId: randomUUID(), direction: 'inbound' as const, text: 'STOP', createdAt: at };
+    assert.equal(await store.saveReply(reply), true);
+    assert.equal(await restarted.saveReply(reply), false);
+    assert.deepEqual(await restarted.listReplies(id), [reply]);
+    await store.optOut({ phone, optedOutAt: at, sourceCampaignId: id });
+    assert.equal((await restarted.getOptOut(phone))?.sourceCampaignId, id);
+  } finally {
+    try {
+      await db.$executeRaw`DELETE FROM campaigns.suppressions WHERE phone=${phone} AND payload->>'sourceCampaignId'=${id}`;
+      await db.$executeRaw`DELETE FROM campaigns.requests WHERE campaign_id=${id}`;
+      await db.$executeRaw`DELETE FROM campaigns.replies WHERE campaign_id=${id}`;
+      await db.$executeRaw`DELETE FROM campaigns.sends WHERE campaign_id=${id}`;
+      await db.$executeRaw`DELETE FROM campaigns.recipients WHERE campaign_id=${id}`;
+      await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${id}`;
+    } finally {
+      await Promise.all([db.$disconnect(), second.$disconnect()]);
+    }
+  }
+});
