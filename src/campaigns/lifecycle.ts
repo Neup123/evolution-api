@@ -4,12 +4,15 @@ export const lifecycleTransitions = {
   running: { pause: 'paused', cancel: 'cancelled' },
   paused: { resume: 'running', cancel: 'cancelled' },
   cancelled: {},
+  completed: {},
 } as const;
 
 export type CampaignState = keyof typeof lifecycleTransitions;
 export type CampaignCommand = 'start' | 'pause' | 'resume' | 'cancel';
 
 export function nextCampaignState(state: CampaignState, command: CampaignCommand): CampaignState | undefined {
+  if (!Object.prototype.hasOwnProperty.call(lifecycleTransitions, state)) return undefined;
   const transitions: Partial<Record<CampaignCommand, CampaignState>> = lifecycleTransitions[state];
+  if (!Object.prototype.hasOwnProperty.call(transitions, command)) return undefined;
   return transitions[command];
 }
