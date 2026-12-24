@@ -42,7 +42,42 @@ async function harness() {
   return { store, dispatcher, calls, start };
 }
 
-test.todo('168.9 board list and reply must use original sender even if another sender is eligible: pending GET /campaigns/:id/replies and POST /campaigns/:id/replies (proposed paths; issue specifies operations, not URLs); assert outbound transport instance equals persisted original send instance');
+test('168.9 dispatcher assignment persists through board list and original-sender reply', async t => {
+  const {default:express}=await import('express');
+  const {once}=await import('node:events');
+  const {createCampaignRouter}=await import('../src/campaigns/router');
+  const {store,dispatcher,calls}=await harness();
+  const replyCalls:{instanceId:string;phone:string;text:string}[]=[];
+  const router=createCampaignRouter(store,{snapshot:async()=>({recipients:[],contexts:new Map(),senders:[a,b]})},
+    (_req,_res,next)=>next(),{send:async(instanceId,phone,text)=>{
+      replyCalls.push({instanceId,phone,text});return {messageId:'synthetic-reply'};
+    }});
+  if(!router.stack.some(layer=>layer.route?.path==='/:id/replies')){
+    t.skip('Older branch-only tree lacks reply routes');return;
+  }
+  const row=recipient('23');
+  await store.upsertRecipient(row);
+  assert.equal(await dispatcher.dispatch(campaign,row,{region:'+1',previousInstanceId:'B'},[a,b]),'sent');
+  assert.deepEqual(calls,[{sender:'B',phone:row.phone}]);
+  const sends=await store.listSends(campaign.id);
+  assert.equal(sends.length,1);assert.equal(sends[0].instanceId,'B');
+  const app=express();app.use(express.json());app.use('/campaigns',router);
+  const server=app.listen(0,'127.0.0.1');await once(server,'listening');
+  try{
+    const address=server.address();assert.ok(address&&typeof address!=='string');
+    const url='http://127.0.0.1:'+address.port+'/campaigns/'+campaign.id+'/replies';
+    const list=await fetch(url);assert.equal(list.status,200);
+    const conversations=(await list.json()).conversations;
+    assert.equal(conversations.length,1);
+    assert.equal(conversations[0].phone,row.phone);assert.equal(conversations[0].instanceId,'B');
+    const response=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone:row.phone,text:'Synthetic follow-up'})});
+    assert.equal(response.status,201);
+    assert.deepEqual(replyCalls,[{instanceId:'B',phone:row.phone,text:'Synthetic follow-up'}]);
+    const replies=await store.listReplies(campaign.id);
+    assert.equal(replies.length,1);assert.equal(replies[0].instanceId,'B');assert.equal(replies[0].messageId,'synthetic-reply');
+    assert.deepEqual(await store.listSends(campaign.id),sends);
+  }finally{await new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()));}
+});
 
 test('168.10 persisted global opt-out and cross-campaign cooldown prevent transport', async () => {
   const { store, dispatcher, calls, start } = await harness();
