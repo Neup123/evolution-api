@@ -1,0 +1,120 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+// #168 comments 8020229168, 8020367199, 8020389071, 8020431082,
+// 8020988353, 8021097898. Exercise existing safety/queue, not a second quota.
+// Observations below must come from real production services with isolated DB,
+// clock and transport. No substitute classifier, limiter or scheduler.
+type H = {
+  defaults(): Promise<{ dormantDays: number; inboundDelayMinutes: number; cooldownDays: number; stickyWaitHours: number; stickyPolicy: string; shabbatPause: boolean; regionMode: string }>;
+  configure(options: object): Promise<void>;
+  activity(phone: string, instance: string, direction: 'inbound'|'outbound', daysAgo: number): Promise<void>;
+  classify(phone: string, instance: string): Promise<string>;
+  send(phone: string, source: 'private'|'campaign', instance: string): Promise<boolean>;
+  preview(): Promise<{ effectiveCap: number; alreadySentToday: number; remaining: number; blockTier: string; category: string }>;
+  inbound(phone: string, instance: string, passesFilters: boolean): Promise<void>;
+  advance(minutes: number): Promise<void>;
+  attempts(): Promise<{ phone: string; instance: string; source: string; campaign: string }[]>;
+  block(instance: string, reason: string): Promise<void>;
+  next(phone: string): Promise<{ instance?: string; waiting: boolean }>;
+  keywords(words: string[]): Promise<void>;
+  suppressed(phone: string): Promise<boolean>;
+  startCampaign(id: string): Promise<void>;
+};
+const pending = 'Campaign integration with existing OutboundSafetyService, RecipientEngagement, queue, general suppression and hybrid scheduler not mounted in acceptance base';
+async function fixture(): Promise<H> { throw Error(pending); }
+const p = (n: number) => '+12025550' + String(100+n);
+test('168 defaults and hard private cap share cold openings with private traffic', { todo: pending }, async () => {
+  const h = await fixture();
+  const d = await h.defaults();
+  assert.equal(d.dormantDays,180); assert.equal(d.inboundDelayMinutes,5);
+  assert.equal(d.cooldownDays,14); assert.equal(d.stickyWaitHours,72);
+  assert.equal(d.stickyPolicy,'hybrid'); assert.equal(d.shabbatPause,true); assert.equal(d.regionMode,'prefer');
+  await h.configure({ privateCap:3, campaignCap:9, number:'A' });
+  assert.equal(await h.classify(p(1),'A'),'NEW');
+  await h.activity(p(2),'A','outbound',1);
+  assert.equal(await h.classify(p(2),'A'),'NEW');
+  await h.activity(p(3),'A','inbound',179);
+  await h.activity(p(4),'A','inbound',181);
+  assert.equal(await h.classify(p(3),'A'),'ENGAGED');
+  assert.equal(await h.classify(p(4),'A'),'DORMANT');
+  assert.equal(await h.send(p(1),'private','A'),true);
+  assert.equal(await h.send(p(4),'campaign','A'),true);
+  assert.equal((await h.preview()).alreadySentToday,2);
+  assert.equal((await h.preview()).remaining,1);
+  assert.equal(await h.send(p(3),'campaign','A'),true);
+  assert.equal((await h.preview()).alreadySentToday,2);
+  assert.equal(await h.send(p(2),'campaign','A'),true);
+  assert.equal(await h.send(p(5),'campaign','A'),false);
+  assert.equal((await h.preview()).remaining,0);
+  assert.ok((await h.preview()).blockTier);
+});
+test('168 campaign can tighten but never override hard limits and locked settings', { todo: pending }, async () => {
+  const h = await fixture();
+  await h.configure({ privateCap:10, campaignCap:2 });
+  assert.equal((await h.preview()).effectiveCap,2);
+  for (const setting of [
+    { campaignsAllowed:false }, { privateWindowClosed:true }, { mandatoryPrivateRegionMismatch:true },
+    { failureCircuitOpen:true }, { suppressed:true }, { lockedPrivateSettingConflict:true },
+  ]) {
+    await h.configure({ ...setting, campaignRequestsOverride:true });
+    assert.equal(await h.send(p(1),'campaign','A'),false);
+    assert.ok((await h.preview()).blockTier);
+  }
+});
+test('168 inbound trigger waits five minutes, filters and dedupes, never consumes cold quota', { todo: pending }, async () => {
+  const h = await fixture();
+  await h.configure({ inboundTrigger:true, privateCap:0, campaignActive:true });
+  await h.inbound(p(1),'A',true);
+  await h.inbound(p(2),'B',false);
+  await h.advance(4);
+  assert.deepEqual(await h.attempts(),[]);
+  await h.advance(1);
+  assert.deepEqual((await h.attempts()).map(a=>[a.phone,a.instance,a.source]),[[p(1),'A','inbound-trigger']]);
+  assert.equal((await h.preview()).alreadySentToday,0);
+  await h.inbound(p(1),'B',true);
+  await h.advance(5);
+  assert.equal((await h.attempts()).length,1);
+  await h.configure({ optedOutPhones:[p(3)], coolingPhones:[p(4)], alreadySentPhones:[p(5)] });
+  for (const n of [3,4,5]) await h.inbound(p(n),'A',true);
+  await h.advance(5);
+  assert.equal((await h.attempts()).length,1);
+});
+test('168 hybrid sticky policy waits temporary blocks and switches only after 72h disconnect or ban', { todo: pending }, async () => {
+  for (const reason of ['disconnect','ban','cap','failurePause']) {
+    const h = await fixture();
+    await h.configure({ stickyPhone:p(1), original:'A', alternate:'B', alternateEligible:true });
+    await h.block('A',reason);
+    await h.advance(72*60-1);
+    assert.equal((await h.next(p(1))).waiting,true);
+    await h.advance(1);
+    const next = await h.next(p(1));
+    if (reason==='disconnect'||reason==='ban') assert.equal(next.instance,'B');
+    else assert.equal(next.waiting,true);
+  }
+});
+test('168 recipient timezone, Shabbat, cooldown, editable sentence opt-out and start order', { todo: pending }, async () => {
+  const h = await fixture();
+  for (const setting of [{ recipientLocalNight:true },{ shabbat:true },{ lastCampaignDaysAgo:13 }]) {
+    await h.configure(setting);
+    assert.equal(await h.send(p(1),'campaign','A'),false);
+  }
+  await h.configure({ lastCampaignDaysAgo:14, recipientLocalNight:false, shabbat:false });
+  assert.equal(await h.send(p(1),'campaign','A'),true);
+  await h.keywords(['synthetic-stop']);
+  await h.configure({ nextInboundText:'Please synthetic-stop these messages' });
+  await h.inbound(p(2),'A',true);
+  assert.equal(await h.suppressed(p(2)),true);
+  await h.configure({ privateCap:1, resetQuota:true, twoCampaignsSameNumber:true });
+  await h.startCampaign('first'); await h.startCampaign('second');
+  await h.advance(1);
+  const attempts = (await h.attempts()).filter(a=>a.campaign==='first'||a.campaign==='second');
+  assert.equal(attempts.length,1); assert.equal(attempts[0].campaign,'first');
+});
+test('168 region preference permits fallback while mandatory region rejects it', { todo: pending }, async () => {
+  const h = await fixture();
+  await h.configure({ recipientRegion:'+1', onlyEligibleRegion:'+30', regionMode:'prefer' });
+  assert.equal(await h.send(p(1),'campaign','A'),true);
+  await h.configure({ regionMode:'mandatory' });
+  assert.equal(await h.send(p(2),'campaign','A'),false);
+});
