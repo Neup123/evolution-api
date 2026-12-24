@@ -1,0 +1,133 @@
+import {
+  CampaignDefinition,
+  CampaignIdempotencyRecord,
+  CampaignOptOut,
+  CampaignRecipient,
+  CampaignReply,
+  CampaignSendRecord,
+  SendState,
+  sendTransitions,
+} from './model';
+import { CampaignStorage } from './storage';
+
+/** Inject a PostgreSQL-backed Prisma client; no dependency on core models. */
+export interface CampaignDatabase {
+  $queryRawUnsafe<T>(sql: string, ...args: unknown[]): Promise<T>;
+  $executeRawUnsafe(sql: string, ...args: unknown[]): Promise<number>;
+}
+
+export class PostgresCampaignStorage implements CampaignStorage {
+  constructor(private readonly db: CampaignDatabase) {}
+
+  private async rows<T>(sql: string, ...args: unknown[]): Promise<T[]> {
+    const rows = await this.db.$queryRawUnsafe<{ payload: T }[]>(sql, ...args);
+    return rows.map((row) => row.payload);
+  }
+
+  async saveCampaign(value: CampaignDefinition) {
+    await this.db.$executeRawUnsafe(
+      'INSERT INTO campaigns.definitions(id,payload) VALUES ($1,$2::jsonb) ON CONFLICT(id) DO UPDATE SET payload=EXCLUDED.payload',
+      value.id,
+      JSON.stringify(value),
+    );
+  }
+
+  async getCampaign(id: string) {
+    return (await this.rows<CampaignDefinition>('SELECT payload FROM campaigns.definitions WHERE id=$1', id))[0];
+  }
+
+  async upsertRecipient(value: CampaignRecipient) {
+    await this.db.$executeRawUnsafe(
+      `INSERT INTO campaigns.recipients AS r(campaign_id,phone,payload) VALUES ($1,$2,$3::jsonb)
+       ON CONFLICT(campaign_id,phone) DO UPDATE SET payload =
+       r.payload || EXCLUDED.payload || jsonb_build_object(
+         'sources', (SELECT jsonb_agg(DISTINCT s) FROM jsonb_array_elements(
+           (r.payload->'sources') || (EXCLUDED.payload->'sources')) AS t(s)),
+         'variables', (r.payload->'variables') || (EXCLUDED.payload->'variables'))`,
+      value.campaignId,
+      value.phone,
+      JSON.stringify(value),
+    );
+  }
+
+  async listRecipients(campaignId: string) {
+    return this.rows<CampaignRecipient>('SELECT payload FROM campaigns.recipients WHERE campaign_id=$1', campaignId);
+  }
+
+  async reserve(value: CampaignSendRecord) {
+    if (value.state !== 'reserved') return false;
+    return (
+      (await this.db.$executeRawUnsafe(
+        `INSERT INTO campaigns.sends(id,campaign_id,phone,payload)
+         SELECT $1,$2,$3,$4::jsonb WHERE NOT EXISTS (SELECT 1 FROM campaigns.suppressions WHERE phone=$3)
+         ON CONFLICT DO NOTHING`,
+        value.id,
+        value.campaignId,
+        value.phone,
+        JSON.stringify(value),
+      )) === 1
+    );
+  }
+
+  async transition(id: string, expected: SendState, next: SendState, at: string, messageId?: string) {
+    if (!(sendTransitions[expected] as readonly SendState[]).includes(next)) return false;
+    return (
+      (await this.db.$executeRawUnsafe(
+        `UPDATE campaigns.sends SET payload=payload || $3::jsonb
+         WHERE id=$1 AND payload->>'state'=$2
+         AND ($4::text IS NULL OR payload->>'messageId' IS NULL OR payload->>'messageId'=$4)`,
+        id,
+        expected,
+        JSON.stringify({ state: next, updatedAt: at, messageId }),
+        messageId ?? null,
+      )) === 1
+    );
+  }
+
+  async listSends(campaignId: string) {
+    return this.rows<CampaignSendRecord>('SELECT payload FROM campaigns.sends WHERE campaign_id=$1', campaignId);
+  }
+
+  async saveReply(value: CampaignReply) {
+    return (
+      (await this.db.$executeRawUnsafe(
+        'INSERT INTO campaigns.replies(campaign_id,instance_id,message_id,payload) VALUES ($1,$2,$3,$4::jsonb) ON CONFLICT DO NOTHING',
+        value.campaignId,
+        value.instanceId,
+        value.messageId,
+        JSON.stringify(value),
+      )) === 1
+    );
+  }
+
+  async listReplies(campaignId: string) {
+    return this.rows<CampaignReply>('SELECT payload FROM campaigns.replies WHERE campaign_id=$1', campaignId);
+  }
+
+  async optOut(value: CampaignOptOut) {
+    await this.db.$executeRawUnsafe(
+      'INSERT INTO campaigns.suppressions(phone,payload) VALUES ($1,$2::jsonb) ON CONFLICT DO NOTHING',
+      value.phone,
+      JSON.stringify(value),
+    );
+  }
+
+  async getOptOut(phone: string) {
+    return (await this.rows<CampaignOptOut>('SELECT payload FROM campaigns.suppressions WHERE phone=$1', phone))[0];
+  }
+
+  async recordIdempotency(value: CampaignIdempotencyRecord) {
+    const [existing] = await this.rows<CampaignIdempotencyRecord>(
+      `INSERT INTO campaigns.requests AS r(campaign_id,operation,key,payload) VALUES ($1,$2,$3,$4::jsonb)
+       ON CONFLICT(campaign_id,operation,key) DO UPDATE SET payload=r.payload RETURNING payload`,
+      value.campaignId,
+      value.operation,
+      value.key,
+      JSON.stringify(value),
+    );
+    if (existing.requestFingerprint !== value.requestFingerprint) {
+      throw new Error('Idempotency key reused with different request');
+    }
+    return existing;
+  }
+}
