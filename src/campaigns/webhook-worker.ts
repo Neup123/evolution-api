@@ -41,20 +41,23 @@ export class CampaignWebhookWorker {
         if (!claim) break;
         let lost = false;
         let pending: Promise<void> | undefined;
-        const heartbeat = setInterval(() => {
-          if (pending || lost) return;
-          pending = this.storage
-            .renewWebhook(claim, this.options.leaseMs)
-            .then((renewed) => {
-              if (!renewed) lost = true;
-            })
-            .catch(() => {
-              lost = true;
-            })
-            .finally(() => {
-              pending = undefined;
-            });
-        }, Math.max(1, Math.floor(this.options.leaseMs / 3)));
+        const heartbeat = setInterval(
+          () => {
+            if (pending || lost) return;
+            pending = this.storage
+              .renewWebhook(claim, this.options.leaseMs)
+              .then((renewed) => {
+                if (!renewed) lost = true;
+              })
+              .catch(() => {
+                lost = true;
+              })
+              .finally(() => {
+                pending = undefined;
+              });
+          },
+          Math.max(1, Math.floor(this.options.leaseMs / 3)),
+        );
         heartbeat.unref();
         let result: CampaignWebhookDeliveryResult;
         try {
