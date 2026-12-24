@@ -161,7 +161,44 @@ test('168 retro-match selectable 5–8 day lookback, approval, no resend, origin
     assert.deepEqual(replies,[{instance:eight[0].instanceId,number:eight[0].phone,text:'Synthetic'}]);
   }finally{await new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()));}
 });
-test.todo('168 retro-match real ArchiveService/findMessages discovery and similarity calculation: router approval tested with injected candidate source; archive integration still pending');
+test('168 historical archive timestamp resolves original account and time-valid LID ownership', async t=>{
+  const {ArchiveService}=await import('../src/api/services/archive.service');
+  if(typeof ArchiveService.prototype.campaignMessageTimestamp!=='function'){
+    t.skip('Older branch-only archive lacks campaign timestamp interface');return;
+  }
+  const pn='12025550123@s.whatsapp.net', other='12025550124@s.whatsapp.net',lid='123456@lid';
+  const sentAt=new Date('2026-01-05T12:00:00Z');
+  const records=[
+    {accountId:'A',waMessageId:'historical',chatJid:lid,fromMe:true,sentAt},
+    {accountId:'B',waMessageId:'historical',chatJid:pn,fromMe:true,sentAt:new Date('2026-01-06T12:00:00Z')},
+  ];
+  const mappings=[
+    {accountId:'A',pnJid:pn,lidJid:lid,validFrom:new Date('2026-01-01'),validTo:new Date('2026-01-10')},
+    {accountId:'A',pnJid:other,lidJid:lid,validFrom:new Date('2026-01-10'),validTo:null},
+  ];
+  // Repository double evaluates query predicates only; the actual ArchiveService
+  // decides whether an alias belongs to the recipient at the message timestamp.
+  const messages=(where:any)=>records.filter(r=>r.accountId===where.accountId&&r.waMessageId===where.waMessageId&&r.fromMe===where.fromMe&&
+    (typeof where.chatJid==='string'?r.chatJid===where.chatJid:where.chatJid.in.includes(r.chatJid)));
+  const prisma={
+    archiveAccount:{findUnique:async({where}:any)=>['A','B'].includes(where.instanceName)?{id:where.instanceName}:null},
+    archiveMessage:{findFirst:async({where}:any)=>messages(where)[0]??null,findMany:async({where}:any)=>messages(where)},
+    archiveIdentityMapping:{findMany:async({where}:any)=>mappings.filter(m=>m.accountId===where.accountId&&
+      (!where.pnJid||m.pnJid===where.pnJid)&&
+      (typeof where.lidJid!=='string'||m.lidJid===where.lidJid)&&
+      (!where.validFrom||(m.validFrom<=where.validFrom.lte&&(!m.validTo||m.validTo>where.validFrom.lte))))},
+  };
+  const config={get:(name:string)=>name==='DATABASE'?{PROVIDER:'postgresql'}:name==='ARCHIVE'?{ENABLED:false}:{}};
+  const archive=new ArchiveService(prisma as any,config as any);
+  assert.equal(await archive.campaignMessageTimestamp('A','historical',pn,true),sentAt.toISOString());
+  assert.equal(await archive.campaignMessageTimestamp('A','historical',other,true),undefined);
+  assert.equal(await archive.campaignMessageTimestamp('A','historical',pn,false),undefined);
+  assert.equal(await archive.campaignMessageTimestamp('B','historical',pn,true),'2026-01-06T12:00:00.000Z');
+  assert.equal(await archive.campaignMessageTimestamp('missing','historical',pn,true),undefined);
+  mappings.push({accountId:'A',pnJid:other,lidJid:lid,validFrom:new Date('2026-01-02'),validTo:new Date('2026-01-09')});
+  assert.equal(await archive.campaignMessageTimestamp('A','historical',pn,true),undefined);
+});
+test.todo('168 retro-match mounted findMessages discovery and similarity calculation: router approval and historical archive timestamp tested, isolated production mounting fixture still pending');
 
 test('168 variable discovery, API override, database value, persisted default and non-locking preview', {todo:pending},async()=>{
   const h=await fixture();
