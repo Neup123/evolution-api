@@ -242,3 +242,25 @@ test('editable multilingual opt-out phrases suppress future sends across campaig
     [{ ...a, privateDailyCap: 1, usedToday: 1 }]), 'no_eligible_sender');
   assert.equal((await store.listSends(other.id)).length, 0);
 });
+
+test('dispatch persists configured variable defaults before transport and preserves explicit values', async () => {
+  const store = new MemoryCampaignStorage();
+  const definition = { ...campaign, templates: { en: { text: '{{name}} {{custom}}' } },
+    variableDefaults: { name: 'Default', custom: 'Fallback' } };
+  await store.saveCampaign(definition);
+  await store.startIdempotent(definition.id, 'start');
+  const person = { ...recipient(1), variables: { name: ' ', custom: 'Explicit' } };
+  await store.upsertRecipient(person);
+  const calls: string[] = [];
+  const dispatcher = new CampaignDispatcher(store, {
+    send: async (_, __, template) => {
+      assert.deepEqual((await store.listRecipients(definition.id))[0].variables, { name: 'Default', custom: 'Explicit' });
+      calls.push(template.text);
+      return { messageId: 'message' };
+    },
+  }, policy, () => new Date(noon));
+  assert.equal(await dispatcher.dispatch(definition, person, { region: '+1' }, [a]), 'sent');
+  assert.deepEqual(calls, ['Default Explicit']);
+  const persisted = await store.resolveRecipientDefaults({ ...person, variables: { name: 'Changed', custom: 'Changed' } });
+  assert.deepEqual(persisted.variables, { name: 'Default', custom: 'Explicit' });
+});

@@ -41,6 +41,18 @@ export function selectAudience(campaign: CampaignDefinition, recipients: readonl
   });
 }
 
+/** Resolve missing configured defaults without changing explicit nonblank values. */
+export function resolveVariableDefaults(campaign: CampaignDefinition, recipient: CampaignRecipient) {
+  return Object.fromEntries(
+    Object.entries(campaign.variableDefaults).map(([name, fallback]) => [
+      name,
+      Object.prototype.hasOwnProperty.call(recipient.variables, name) && recipient.variables[name]?.trim()
+        ? recipient.variables[name]
+        : fallback,
+    ]),
+  );
+}
+
 export function assignRecipient(
   campaign: CampaignDefinition,
   recipient: CampaignRecipient,

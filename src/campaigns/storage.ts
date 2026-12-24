@@ -22,6 +22,7 @@ export interface CampaignStorage {
   transitionLifecycle(id: string, expected: CampaignState, command: CampaignCommand): Promise<boolean>;
   startIdempotent(id: string, key: string): Promise<'started' | 'missing' | 'conflict'>;
   upsertRecipient(value: CampaignRecipient): Promise<void>;
+  resolveRecipientDefaults(value: CampaignRecipient): Promise<CampaignRecipient>;
   importRecipients?(request: CampaignIdempotencyRecord, rows: CampaignRecipient[]): Promise<'imported' | 'conflict'>;
   listRecipients(campaignId: string): Promise<CampaignRecipient[]>;
   recordRetroMatch?(value: CampaignSendRecord): Promise<boolean>;
@@ -129,6 +130,22 @@ export class MemoryCampaignStorage implements CampaignStorage {
     }
     this.requests.set(id, copy(request));
     return 'imported';
+  }
+
+  async resolveRecipientDefaults(value: CampaignRecipient): Promise<CampaignRecipient> {
+    const id = key(value.campaignId, value.phone);
+    const previous = this.recipients.get(id);
+    const resolved = copy({
+      ...value,
+      ...previous,
+      sources: [...new Set([...(previous?.sources ?? []), ...value.sources])],
+      variables: {
+        ...value.variables,
+        ...Object.fromEntries(Object.entries(previous?.variables ?? {}).filter(([, text]) => text.trim())),
+      },
+    });
+    this.recipients.set(id, resolved);
+    return copy(resolved);
   }
 
   async upsertRecipient(value: CampaignRecipient) {
