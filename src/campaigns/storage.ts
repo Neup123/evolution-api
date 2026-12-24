@@ -15,6 +15,7 @@ import {
 export interface CampaignStorage {
   appendOutcome?(value: Omit<CampaignOutcomeChange, 'previousStatusId'>): Promise<CampaignOutcomeChange>;
   listOutcomes?(campaignId: string, phone: string): Promise<CampaignOutcomeChange[]>;
+  listCampaigns?(): Promise<CampaignDefinition[]>;
   saveCampaign(value: CampaignDefinition): Promise<void>;
   getCampaign(id: string): Promise<CampaignDefinition | undefined>;
   getLifecycle(id: string): Promise<CampaignState | undefined>;
@@ -57,6 +58,10 @@ export class MemoryCampaignStorage implements CampaignStorage {
 
   async listOutcomes(campaignId: string, phone: string) {
     return copy(this.outcomes.get(key(campaignId, phone)) ?? []);
+  }
+
+  async listCampaigns() {
+    return copy([...this.campaigns.values()]);
   }
 
   async saveCampaign(value: CampaignDefinition) {

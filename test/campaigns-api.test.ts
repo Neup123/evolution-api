@@ -588,3 +588,56 @@ test('manual outcome audit preserves stable IDs and invokes mapped labels on the
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
 });
+
+test('campaign discovery, exports and statistics share recipient data and UTC buckets', async () => {
+  const storage = new MemoryCampaignStorage();
+  const definition: CampaignDefinition = {
+    id: 'results', name: 'Results', audience: { sources: ['imported'], combine: 'OR' },
+    templates: { en: { text: 'Test' } }, variableDefaults: {}, fallbackLanguage: 'en',
+    participatingInstances: 'all', defaultDailyCap: 10, routingRules: [], cooldownDays: 14, optOutKeywords: {},
+    webhook: { targetUrl: 'https://example.invalid/events', signingSecret: 'synthetic-only' },
+  };
+  await storage.saveCampaign(definition);
+  const phone = '+12025550123';
+  const at = '2026-01-05T12:00:00Z';
+  await storage.upsertRecipient({ campaignId: definition.id, phone, sources: ['imported'], variables: {} });
+  await storage.reserve({ id: 'send', campaignId: definition.id, phone, instanceId: 'original', language: 'en',
+    state: 'reserved', createdAt: at, updatedAt: at });
+  await storage.transition('send', 'reserved', 'dispatching', at);
+  await storage.transition('send', 'dispatching', 'sent', at, 'message');
+  await storage.appendOutcome({ id: 'mark', campaignId: definition.id, phone, statusId: 'successful',
+    markedBy: 'operator', markedAt: at });
+  const app = express();
+  app.use('/campaigns', createCampaignRouter(storage, {
+    snapshot: async () => ({ recipients: [], contexts: new Map(), senders: [] }),
+  }, (req, res, next) => {
+    if (req.get('apikey') !== 'synthetic-test-key') { res.sendStatus(401); return; }
+    next();
+  }));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const base = 'http://127.0.0.1:' + address.port + '/campaigns';
+    const headers = { apikey: 'synthetic-test-key' };
+    assert.equal((await fetch(base)).status, 401);
+    const discovery = await (await fetch(base, { headers })).json();
+    assert.equal(discovery.campaigns[0].id, definition.id);
+    assert.equal(discovery.campaigns[0].state, 'draft');
+    assert.equal(discovery.campaigns[0].webhook.signingSecret, undefined);
+    const json = await (await fetch(base + '/results/results', { headers })).json();
+    assert.equal(json.rows.length, 1);
+    assert.equal(json.rows[0].phone, phone);
+    assert.equal(json.rows[0].outcomeStatusId, 'successful');
+    const csv = await (await fetch(base + '/results/results?format=csv', { headers })).text();
+    assert.equal(csv.split('\r\n').length, 2);
+    assert.ok(csv.includes(phone));
+    const stats = await (await fetch(base + '/results/stats', { headers })).json();
+    assert.equal(stats.totals.recipients, json.rows.length);
+    assert.equal(stats.totals.successes, 1);
+    assert.deepEqual(stats.timeSeries, [{ date: '2026-01-05', sent: 1, replied: 0, optOuts: 0, successes: 1 }]);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});

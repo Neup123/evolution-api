@@ -63,6 +63,10 @@ export class PostgresCampaignStorage implements CampaignStorage {
     );
   }
 
+  async listCampaigns() {
+    return this.rows<CampaignDefinition>('SELECT payload FROM campaigns.definitions ORDER BY id');
+  }
+
   async getCampaign(id: string) {
     return (await this.rows<CampaignDefinition>('SELECT payload FROM campaigns.definitions WHERE id=$1', id))[0];
   }
