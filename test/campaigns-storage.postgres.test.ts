@@ -78,3 +78,54 @@ test('campaign PostgreSQL repository persists records and prevents duplicate res
     }
   }
 });
+
+test('durable lifecycle transitions reject stale commands and preserve terminal cancellation', async () => {
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL;
+  assert.ok(url, 'CAMPAIGNS_TEST_DATABASE_URL is required');
+  const db = new PrismaClient({ datasourceUrl: url });
+  const second = new PrismaClient({ datasourceUrl: url });
+  const store = new PostgresCampaignStorage(db);
+  const restarted = new PostgresCampaignStorage(second);
+  const id = randomUUID();
+  const definition: CampaignDefinition = {
+    id,
+    name: 'Synthetic lifecycle test',
+    audience: { sources: ['imported'], combine: 'OR' },
+    templates: { en: { text: 'Test' } },
+    variableDefaults: {},
+    fallbackLanguage: 'en',
+    participatingInstances: 'all',
+    defaultDailyCap: 10,
+    routingRules: [],
+    cooldownDays: 2,
+    optOutKeywords: { en: ['STOP'] },
+  };
+  try {
+    assert.equal(await store.getLifecycle(id), undefined);
+    await store.saveCampaign(definition);
+    assert.equal(await restarted.getLifecycle(id), 'draft');
+    const starts = await Promise.all([
+      store.transitionLifecycle(id, 'draft', 'start'),
+      restarted.transitionLifecycle(id, 'draft', 'start'),
+    ]);
+    assert.equal(starts.filter(Boolean).length, 1);
+    assert.equal(await restarted.getLifecycle(id), 'running');
+    assert.equal(await store.transitionLifecycle(id, 'draft', 'cancel'), false);
+    assert.equal(await restarted.transitionLifecycle(id, 'running', 'pause'), true);
+    assert.equal(await store.getLifecycle(id), 'paused');
+    assert.equal(await store.transitionLifecycle(id, 'paused', 'resume'), true);
+    assert.equal(await restarted.transitionLifecycle(id, 'running', 'cancel'), true);
+    await store.saveCampaign({ ...definition, name: 'Updated definition' });
+    assert.equal(await restarted.getLifecycle(id), 'cancelled');
+    for (const command of ['start', 'pause', 'resume', 'cancel'] as const) {
+      assert.equal(await store.transitionLifecycle(id, 'cancelled', command), false);
+    }
+    assert.equal(await restarted.getLifecycle(id), 'cancelled');
+  } finally {
+    try {
+      await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${id}`;
+    } finally {
+      await Promise.all([db.$disconnect(), second.$disconnect()]);
+    }
+  }
+});
