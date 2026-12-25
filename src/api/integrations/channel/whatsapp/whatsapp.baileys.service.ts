@@ -275,6 +275,7 @@ import { v4 } from 'uuid';
 
 import { queuedCampaignOptOut } from '../../../../campaigns/opt-out';
 import { PostgresCampaignStorage } from '../../../../campaigns/postgres-storage';
+import { campaignQueueAdmission } from '../../../../campaigns/queue-admission';
 import { QueueOutcome, reconcileCampaignQueue } from '../../../../campaigns/queue-reconciliation';
 import { BAILEYS_VERSION, BaileysApiMethod, isBaileysApiMethod } from './baileys.methods';
 import { BaileysMessageProcessor } from './baileysMessage.processor';
@@ -3754,16 +3755,7 @@ export class BaileysStartupService extends ChannelStartupService {
           safetyError.retryAfterSeconds,
           effectiveSafety,
           isIntegration,
-          campaignSendId
-            ? async (tx, queueId) => {
-                const recorded = await new PostgresCampaignStorage(tx).recordQueueAdmission(
-                  campaignSendId,
-                  queueId,
-                  new Date().toISOString(),
-                );
-                if (!recorded) throw new Error('Campaign queue admission could not be recorded');
-              }
-            : undefined,
+          campaignSendId ? campaignQueueAdmission(campaignSendId) : undefined,
         );
         this.startOutboundQueueWorker();
         return queued;
