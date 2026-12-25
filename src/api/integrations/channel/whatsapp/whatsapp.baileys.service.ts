@@ -3830,7 +3830,12 @@ export class BaileysStartupService extends ChannelStartupService {
           (process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql' &&
           (await queuedCampaignOptOut(new PostgresCampaignStorage(this.prismaRepository), this.instanceId, queued.id))
         ) {
-          await this.outboundMessageQueue.fail(queued.id, 'Campaign recipient opted out', 'recipient_suppressed', queued);
+          await this.outboundMessageQueue.fail(
+            queued.id,
+            'Campaign recipient opted out',
+            'recipient_suppressed',
+            queued,
+          );
           return;
         }
         if (payload?.kind === 'linked-publication') {
