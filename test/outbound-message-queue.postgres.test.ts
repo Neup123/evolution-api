@@ -4,11 +4,12 @@ import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 
 import { OutboundMessageQueueService } from '../src/api/services/outbound-message-queue.service';
-import { CampaignDispatcher } from '../src/campaigns/dispatch';
+import { CampaignDispatchWorker, createCoreCampaignTransport } from '../src/campaigns/production-dispatch';
 import { CampaignDefinition, CampaignRecipient } from '../src/campaigns/model';
 import { PostgresCampaignStorage } from '../src/campaigns/postgres-storage';
 import { campaignQueueAdmission } from '../src/campaigns/queue-admission';
 import { reconcileCampaignQueue } from '../src/campaigns/queue-reconciliation';
+import { isShabbatBlocked } from '../src/campaigns/shabbat-calendar';
 
 async function main() {
   if (!process.env.DATABASE_CONNECTION_URI) throw new Error('DATABASE_CONNECTION_URI is required');
@@ -92,19 +93,21 @@ async function main() {
       participatingInstances: 'all', defaultDailyCap: 10, routingRules: [], cooldownDays: 0, optOutKeywords: {},
     };
     const target: CampaignRecipient = {
-      campaignId, phone, sources: ['imported'], variables: {}, timezone: 'UTC',
+      campaignId, phone, sources: ['imported'], variables: {}, timezone: 'Asia/Jerusalem',
+      location: { latitude: 31.8, longitude: 35.2 },
     };
     let admissionEntered!: (id: string) => void;
     const entered = new Promise<string>(resolve => { admissionEntered = resolve; });
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
-    let activeDispatch: Promise<string> | undefined;
+    let activeDispatch: Promise<void> | undefined;
     try {
       await store.saveCampaign(definition);
       await store.upsertRecipient(target);
       assert.equal(await store.transitionLifecycle(campaignId, 'draft', 'start'), true);
-      const dispatcher = new CampaignDispatcher(store, {
-        send: async (instanceId, recipientPhone, template, sendId) => {
+      const transport = createCoreCampaignTransport(async instanceId => ({
+        connected: true,
+        sendCampaignMessage: async (recipientPhone, template, sendId) => {
           const receipt = await service.enqueueText(
             instanceId, recipientPhone.slice(1) + '@s.whatsapp.net',
             { number: recipientPhone.slice(1), text: template.text }, 'minimum_interval', 1,
@@ -129,13 +132,16 @@ async function main() {
           }), true);
           return { queued: true, queueId: receipt.queueId, correlated: true };
         },
-      }, {
+      }));
+      const sender = { id: instance.id, connected: true, campaignsAllowed: true, region: '+1', languages: ['en'], usedToday: 0 };
+      const dispatchWorker = new CampaignDispatchWorker(store, {
+        snapshot: async () => ({ recipients: [], contexts: new Map(), senders: [sender] }),
+        contextFor: async () => ({ region: '+1', previousInstanceId: instance.id }),
+      }, transport, {
         startHour: 0, endHour: 24, minimumIntervalMs: 0, jitterMs: 0,
-        failureThreshold: 1, breakerPauseMs: 1000, isShabbat: () => false,
-      });
-      const dispatch = dispatcher.dispatch(definition, target, { region: '+1' }, [{
-        id: instance.id, connected: true, campaignsAllowed: true, region: '+1', languages: ['en'], usedToday: 0,
-      }]);
+        failureThreshold: 1, breakerPauseMs: 1000, isShabbat: isShabbatBlocked,
+      }, () => new Date('2026-01-05T12:00:00Z'));
+      const dispatch = dispatchWorker.tick();
       activeDispatch = dispatch;
       const queueId = await Promise.race([
         entered,
@@ -148,15 +154,14 @@ async function main() {
       } finally {
         release();
       }
-      assert.equal(await dispatch, 'queued');
+      await dispatch;
       const [send] = await observedStore.listSends(campaignId);
       assert.equal(send.state, 'sent');
       assert.equal(send.queueId, queueId);
       assert.equal(send.messageId, 'synthetic-ack');
       assert.equal(await observer.outboundMessageQueue.findUnique({ where: { id: queueId } }), null);
-      assert.equal(await dispatcher.dispatch(definition, target, { region: '+1' }, [{
-        id: instance.id, connected: true, campaignsAllowed: true, region: '+1', languages: ['en'], usedToday: 0,
-      }]), 'not_reserved');
+      await dispatchWorker.tick();
+      assert.equal((await observedStore.listSends(campaignId)).length, 1);
 
       const rollbackPhone = '+12025550124';
       const rollbackId = randomUUID();

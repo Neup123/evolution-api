@@ -51,6 +51,6 @@ jobs:
       - name: Apply campaign webhook claims migration
         run: npx prisma db execute --schema prisma/postgresql-schema.prisma --file prisma/postgresql-migrations/20261224060000_campaign_webhook_claims/migration.sql
       - name: Campaign unit tests
-        run: npx tsx --test test/campaigns-storage.test.ts test/campaigns-distribution.test.ts test/campaigns-dispatch.test.ts test/campaigns-api.test.ts test/campaigns-archive.test.ts test/campaigns-webhook.test.ts
+        run: npx tsx --test test/campaigns-storage.test.ts test/campaigns-distribution.test.ts test/campaigns-dispatch.test.ts test/campaigns-production-dispatch.test.ts test/campaigns-api.test.ts test/campaigns-archive.test.ts test/campaigns-webhook.test.ts
       - name: Campaign PostgreSQL integration tests
         run: npx tsx --test test/campaigns-storage.postgres.test.ts

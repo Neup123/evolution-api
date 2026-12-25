@@ -18,7 +18,7 @@ export interface DispatchPolicy {
   jitterMs: number;
   failureThreshold: number;
   breakerPauseMs: number;
-  isShabbat: (at: Date, timezone: string) => boolean;
+  isShabbat: (at: Date, timezone: string, recipient?: CampaignRecipient) => boolean;
 }
 
 export type DispatchReceipt = { messageId: string } | { queued: true; queueId: string; correlated: true };
@@ -28,7 +28,12 @@ export interface DispatchTransport {
 }
 
 /** Fail closed on missing timezone or calendar errors. Hours are local, end exclusive. */
-export function withinSendingWindow(at: Date, timezone: string | undefined, policy: DispatchPolicy): boolean {
+export function withinSendingWindow(
+  at: Date,
+  timezone: string | undefined,
+  policy: DispatchPolicy,
+  recipient?: CampaignRecipient,
+): boolean {
   if (!timezone) return false;
   try {
     const hour = Number(
@@ -37,7 +42,7 @@ export function withinSendingWindow(at: Date, timezone: string | undefined, poli
     const { startHour, endHour } = policy;
     if (startHour < 0 || startHour >= 24 || endHour < 0 || endHour > 24 || startHour === endHour) return false;
     const inWindow = startHour < endHour ? hour >= startHour && hour < endHour : hour >= startHour || hour < endHour;
-    return inWindow && !policy.isShabbat(at, timezone);
+    return inWindow && !policy.isShabbat(at, timezone, recipient);
   } catch {
     return false;
   }
@@ -100,7 +105,7 @@ export class CampaignDispatcher {
         return 'campaign_inactive';
       }
       const now = this.clock();
-      if (!withinSendingWindow(now, recipient.timezone, this.policy)) return 'outside_window';
+      if (!withinSendingWindow(now, recipient.timezone, this.policy, recipient)) return 'outside_window';
       if (await this.storage.getOptOut(recipient.phone)) return 'opted_out';
       const available = senders.filter((sender) => (this.pausedUntil.get(sender.id) ?? 0) <= now.getTime());
       const planned = assignRecipient(campaign, recipient, context, available, now);

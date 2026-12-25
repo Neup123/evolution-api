@@ -1,6 +1,7 @@
 import { AutomationSafetySettings, MistakesGeneratorSettings } from './settings.dto';
 
 export type TemplateSettings = {
+  campaigns?: { allowed: boolean; region: string; languages: string[]; dailyCap?: number };
   localReadTtlSeconds?: number | null;
   localReadTtlOverrides?: Record<string, number> | null;
   automationSafety?: AutomationSafetySettings | null;

@@ -38,6 +38,7 @@ const confirmedSend = (row: CampaignSendRecord) =>
   Boolean(row.messageId) && ['sent', 'delivered', 'read', 'replied'].includes(row.state);
 
 export interface CampaignPlanningSource {
+  contextFor?(phone: string): Promise<RecipientContext>;
   snapshot(campaign: CampaignDefinition): Promise<{
     recipients: CampaignRecipient[];
     contexts: ReadonlyMap<string, RecipientContext>;
@@ -216,6 +217,15 @@ export function createCampaignRouter(
           typeof item.phone !== 'string' ||
           !/^\+[1-9][0-9]{1,14}$/.test(item.phone) ||
           (item.explicitLanguage !== undefined && !string(item.explicitLanguage)) ||
+          (item.timezone !== undefined && !string(item.timezone)) ||
+          (item.location !== undefined &&
+            (!object(item.location) ||
+              typeof item.location.latitude !== 'number' ||
+              !Number.isFinite(item.location.latitude) ||
+              Math.abs(item.location.latitude) >= 60 ||
+              typeof item.location.longitude !== 'number' ||
+              !Number.isFinite(item.location.longitude) ||
+              Math.abs(item.location.longitude) > 180)) ||
           (item.variables !== undefined && !dictionary(item.variables))
         )
           return res.sendStatus(400);
@@ -230,6 +240,10 @@ export function createCampaignRouter(
           sources: ['imported'],
           variables,
           ...(typeof item.explicitLanguage === 'string' ? { explicitLanguage: item.explicitLanguage } : {}),
+          ...(typeof item.timezone === 'string' ? { timezone: item.timezone } : {}),
+          ...(object(item.location)
+            ? { location: { latitude: item.location.latitude as number, longitude: item.location.longitude as number } }
+            : {}),
         });
       }
       if (!storage.importRecipients) return res.sendStatus(503);
@@ -679,7 +693,11 @@ export function createCampaignRouter(
       const recipients = [...(await storage.listRecipients(campaign.id)), ...snapshot.recipients];
       const contexts = new Map(snapshot.contexts);
       for (const recipient of recipients) {
-        const context = resolveRecipientHints(recipient.phone, contexts.get(recipient.phone) ?? { region: '' });
+        const context = resolveRecipientHints(
+          recipient.phone,
+          contexts.get(recipient.phone) ??
+            (source.contextFor ? await source.contextFor(recipient.phone) : { region: '' }),
+        );
         if (await storage.getOptOut(recipient.phone)) context.optedOut = true;
         contexts.set(recipient.phone, context);
       }
