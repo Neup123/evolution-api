@@ -32,3 +32,13 @@ export async function suppressInboundOptOut(storage: CampaignStorage, event: str
     }
   }
 }
+
+/** Recheck durable campaign suppression at the existing queue's delivery boundary. */
+export async function queuedCampaignOptOut(
+  storage: Pick<CampaignStorage, 'findQueuedSend' | 'getOptOut'>,
+  instanceId: string,
+  queueId: string,
+): Promise<boolean> {
+  const send = await storage.findQueuedSend(instanceId, queueId);
+  return Boolean(send && (await storage.getOptOut(send.phone)));
+}

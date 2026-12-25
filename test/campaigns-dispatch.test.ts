@@ -5,7 +5,7 @@ import { CampaignDispatcher, DispatchPolicy, withinSendingWindow } from '../src/
 import { SenderSnapshot } from '../src/campaigns/distribution';
 import { CampaignCommand, CampaignState, nextCampaignState } from '../src/campaigns/lifecycle';
 import { CampaignDefinition, CampaignRecipient } from '../src/campaigns/model';
-import { suppressInboundOptOut } from '../src/campaigns/opt-out';
+import { queuedCampaignOptOut, suppressInboundOptOut } from '../src/campaigns/opt-out';
 import { MemoryCampaignStorage } from '../src/campaigns/storage';
 
 const policy: DispatchPolicy = {
@@ -309,4 +309,24 @@ test('existing outbound queue admission is not a campaign delivery acknowledgeme
   time += 2000;
   assert.equal(await dispatcher.dispatch(campaign, recipient(1), { region: '+1' }, [a]), 'not_reserved');
   assert.equal(calls, 1);
+});
+
+test('queue delivery rechecks multilingual opt-out after campaign queue admission', async () => {
+  const store = new MemoryCampaignStorage();
+  await store.saveCampaign(campaign);
+  await store.upsertRecipient(recipient(1));
+  await store.startIdempotent(campaign.id, 'start');
+  const dispatcher = new CampaignDispatcher(store, {
+    send: async () => ({ queued: true, queueId: 'core-queue-id' }),
+  }, policy, () => new Date(noon));
+  assert.equal(await dispatcher.dispatch(campaign, recipient(1), { region: '+1' }, [a]), 'queued');
+  assert.equal(await queuedCampaignOptOut(store, a.id, 'core-queue-id'), false);
+  await store.saveOptOutSentences({ el: ['μην στέλνετε'] });
+  await suppressInboundOptOut(store, 'messages.upsert', {
+    key: { remoteJid: recipient(1).phone.slice(1) + '@s.whatsapp.net', fromMe: false },
+    message: { conversation: 'Παρακαλώ, μην στέλνετε άλλο!' },
+  }, new Date(noon + 1000).toISOString());
+  assert.equal(await queuedCampaignOptOut(store, a.id, 'core-queue-id'), true);
+  assert.equal(await queuedCampaignOptOut(store, b.id, 'core-queue-id'), false);
+  assert.equal(await queuedCampaignOptOut(store, a.id, 'unrelated-queue'), false);
 });

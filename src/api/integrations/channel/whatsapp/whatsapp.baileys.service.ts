@@ -273,6 +273,8 @@ import sharp from 'sharp';
 import { PassThrough, Readable } from 'stream';
 import { v4 } from 'uuid';
 
+import { queuedCampaignOptOut } from '../../../../campaigns/opt-out';
+import { PostgresCampaignStorage } from '../../../../campaigns/postgres-storage';
 import { BAILEYS_VERSION, BaileysApiMethod, isBaileysApiMethod } from './baileys.methods';
 import { BaileysMessageProcessor } from './baileysMessage.processor';
 import { useVoiceCallsBaileys } from './voiceCalls/useVoiceCallsBaileys';
@@ -3824,6 +3826,13 @@ export class BaileysStartupService extends ChannelStartupService {
           data?: SendTextDto;
           isIntegration?: boolean;
         } & SendTextDto;
+        if (
+          (process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql' &&
+          (await queuedCampaignOptOut(new PostgresCampaignStorage(this.prismaRepository), this.instanceId, queued.id))
+        ) {
+          await this.outboundMessageQueue.fail(queued.id, 'Campaign recipient opted out', 'recipient_suppressed', queued);
+          return;
+        }
         if (payload?.kind === 'linked-publication') {
           const owner = this.client?.user?.id ? jidNormalizedUser(this.client.user.id) : '';
           const linked = readLinkedQueuePayload(payload, {

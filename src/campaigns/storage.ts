@@ -38,6 +38,7 @@ export interface CampaignStorage {
   recordRetroMatch?(value: CampaignSendRecord): Promise<boolean>;
   reserve(value: CampaignSendRecord): Promise<boolean>;
   transition(id: string, expected: SendState, next: SendState, at: string, messageId?: string): Promise<boolean>;
+  findQueuedSend(instanceId: string, queueId: string): Promise<CampaignSendRecord | undefined>;
   recordQueueAdmission(id: string, queueId: string, at: string): Promise<boolean>;
   listSends(campaignId: string): Promise<CampaignSendRecord[]>;
   saveReply(value: CampaignReply): Promise<boolean>;
@@ -301,6 +302,10 @@ export class MemoryCampaignStorage implements CampaignStorage {
       this.webhookEvents.set(key(event.campaignId, event.id), copy(event));
     }
     return true;
+  }
+
+  async findQueuedSend(instanceId: string, queueId: string) {
+    return copy([...this.sends.values()].find((row) => row.instanceId === instanceId && row.queueId === queueId));
   }
 
   async recordQueueAdmission(id: string, queueId: string, at: string): Promise<boolean> {
