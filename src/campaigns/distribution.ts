@@ -1,3 +1,4 @@
+import { classifyOutreachRecipient } from '../utils/outreach-classification';
 import { CampaignDefinition, CampaignRecipient, CampaignTemplate } from './model';
 
 export interface SenderSnapshot {
@@ -8,6 +9,7 @@ export interface SenderSnapshot {
   languages: readonly string[];
   privateDailyCap?: number;
   usedToday: number;
+  dormantAfterDays?: number;
 }
 
 export interface RecipientContext {
@@ -17,6 +19,19 @@ export interface RecipientContext {
   countryLanguage?: string;
   optedOut?: boolean;
   lastCampaignAt?: string;
+  engagementByInstance?: Readonly<
+    Record<string, { lastInboundAt?: string; lastOutreachAt?: string; pendingCold?: boolean }>
+  >;
+}
+
+/** An active reply or a cold recipient already counted in the rolling day consumes no new slot. */
+export function consumesColdOpening(sender: SenderSnapshot, context: RecipientContext, now: Date): boolean {
+  const relationship = context.engagementByInstance?.[sender.id];
+  const inbound = relationship?.lastInboundAt ? new Date(relationship.lastInboundAt) : undefined;
+  const category = classifyOutreachRecipient(true, inbound, now, sender.dormantAfterDays ?? 180);
+  if (category === 'ENGAGED' || relationship?.pendingCold) return false;
+  const lastOutreach = relationship?.lastOutreachAt ? Date.parse(relationship.lastOutreachAt) : NaN;
+  return !Number.isFinite(lastOutreach) || lastOutreach < now.getTime() - 86_400_000;
 }
 
 export type Assignment = { instanceId: string; language: string; template: CampaignTemplate } | { excluded: string };
@@ -82,7 +97,7 @@ export function assignRecipient(
       sender.connected &&
       sender.campaignsAllowed &&
       (campaign.participatingInstances === 'all' || campaign.participatingInstances.includes(sender.id)) &&
-      sender.usedToday < cap(sender) &&
+      (!consumesColdOpening(sender, context, now) || sender.usedToday < cap(sender)) &&
       rules.every((rule) => rule.enforcement !== 'mandatory' || matches(sender, rule)),
   );
   const score = (sender: SenderSnapshot) =>
@@ -94,7 +109,7 @@ export function assignRecipient(
           score(b) - score(a) ||
           Number(b.region === context.region) - Number(a.region === context.region) ||
           Number(b.languages.includes(language)) - Number(a.languages.includes(language)) ||
-          a.usedToday / cap(a) - b.usedToday / cap(b) ||
+          a.usedToday / Math.max(1, cap(a)) - b.usedToday / Math.max(1, cap(b)) ||
           a.id.localeCompare(b.id),
       )[0];
   if (!selected) return { excluded: context.previousInstanceId ? 'sticky_sender_unavailable' : 'no_eligible_sender' };
@@ -139,7 +154,8 @@ export function planCampaign(
     );
     if ('instanceId' in assignment) {
       const sender = snapshot.find((candidate) => candidate.id === assignment.instanceId);
-      if (sender) sender.usedToday++;
+      if (sender && consumesColdOpening(sender, contexts.get(recipient.phone) ?? { region: '' }, now))
+        sender.usedToday++;
     }
     return { phone: recipient.phone, ...assignment };
   });

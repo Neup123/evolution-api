@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 
 import { PrismaClient } from '@prisma/client';
 
 import { OutboundMessageQueueService } from '../src/api/services/outbound-message-queue.service';
+import { OutboundSafetyService } from '../src/api/services/outbound-safety.service';
 import { CampaignDispatchWorker, createCoreCampaignTransport } from '../src/campaigns/production-dispatch';
 import { CampaignDefinition, CampaignRecipient } from '../src/campaigns/model';
 import { PostgresCampaignStorage } from '../src/campaigns/postgres-storage';
@@ -160,8 +163,43 @@ async function main() {
       assert.equal(send.queueId, queueId);
       assert.equal(send.messageId, 'synthetic-ack');
       assert.equal(await observer.outboundMessageQueue.findUnique({ where: { id: queueId } }), null);
-      await dispatchWorker.tick();
-      assert.equal((await observedStore.listSends(campaignId)).length, 1);
+      const failedTarget = { ...target, phone: '+12025550125' };
+      await store.upsertRecipient(failedTarget);
+      let failedQueueId = '';
+      let transportCalls = 0;
+      const failingTransport = createCoreCampaignTransport(async instanceId => ({
+        connected: true,
+        sendCampaignMessage: async (recipientPhone, template, sendId) => {
+          transportCalls++;
+          const receipt = await service.enqueueText(
+            instanceId, recipientPhone.slice(1) + '@s.whatsapp.net',
+            { number: recipientPhone.slice(1), text: template.text }, 'minimum_interval', 1,
+            undefined, false, async (tx, queueId) => {
+              failedQueueId = queueId;
+              await campaignQueueAdmission(sendId)(tx, queueId);
+              throw new Error('forced end-to-end rollback');
+            },
+          );
+          return { queued: true, queueId: receipt.queueId, correlated: true };
+        },
+      }));
+      const rollbackWorker = new CampaignDispatchWorker(store, {
+        snapshot: async () => ({ recipients: [], contexts: new Map(), senders: [sender] }),
+        contextFor: async () => ({ region: '+1', previousInstanceId: instance.id }),
+      }, failingTransport, {
+        startHour: 0, endHour: 24, minimumIntervalMs: 0, jitterMs: 0,
+        failureThreshold: 1, breakerPauseMs: 1000, isShabbat: isShabbatBlocked,
+      }, () => new Date('2026-01-05T12:00:00Z'));
+      await rollbackWorker.tick();
+      assert.ok(failedQueueId);
+      assert.equal(await observer.outboundMessageQueue.findUnique({ where: { id: failedQueueId } }), null);
+      assert.equal(await observedStore.findQueuedSend(instance.id, failedQueueId), undefined);
+      const failedSend = (await observedStore.listSends(campaignId)).find(row => row.phone === failedTarget.phone);
+      assert.equal(failedSend?.state, 'uncertain');
+      assert.equal(failedSend?.queueId, undefined);
+      await rollbackWorker.tick();
+      assert.equal(transportCalls, 1);
+      console.log('campaign-dispatch-end-to-end-rollback-tests-pass');
 
       const rollbackPhone = '+12025550124';
       const rollbackId = randomUUID();
@@ -194,6 +232,58 @@ async function main() {
       await prisma.$executeRaw`DELETE FROM campaigns.recipients WHERE campaign_id = ${campaignId}`;
       await prisma.$executeRaw`DELETE FROM campaigns.definitions WHERE id = ${campaignId}`;
       await observer.$disconnect();
+    }
+    const safetyService = new OutboundSafetyService(prisma as any);
+    const outreachPolicy = {
+      enabled: true, typing: { enabled: false }, rateLimit: { minimumIntervalMs: 0 },
+      duplicate: { enabled: false }, outreach: { enabled: true, newOrDormantRecipientsPerDay: 1, dormantAfterDays: 180 },
+    };
+    // Force the audit write to fail after the cold counter is claimed: both writes
+    // must roll back together, without retaining quota for a message never admitted.
+    const rollbackInstance = await prisma.instance.create({ data: { name: `outreach-rollback-${Date.now()}` } });
+    const rollbackRecipient = '15550001999@s.whatsapp.net';
+    await prisma.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION public.test_reject_outbound_audit() RETURNS trigger AS $$
+      BEGIN IF NEW."recipient" = '15550001999@s.whatsapp.net' THEN RAISE EXCEPTION 'synthetic audit failure'; END IF;
+      RETURN NEW; END; $$ LANGUAGE plpgsql`);
+    await prisma.$executeRawUnsafe(`CREATE TRIGGER test_reject_outbound_audit BEFORE INSERT ON "OutboundMessageAudit"
+      FOR EACH ROW EXECUTE FUNCTION public.test_reject_outbound_audit()`);
+    try {
+      await assert.rejects(safetyService.begin(rollbackInstance.id, rollbackRecipient, { conversation: 'Synthetic' }, outreachPolicy));
+      assert.equal(await prisma.recipientEngagement.findUnique({
+        where: { instanceId_recipient: { instanceId: rollbackInstance.id, recipient: rollbackRecipient } },
+      }), null);
+      assert.equal(await prisma.outboundMessageAudit.count({ where: { instanceId: rollbackInstance.id } }), 0);
+      console.log('outbound-outreach-transaction-rollback-tests-pass');
+    } finally {
+      await prisma.$executeRawUnsafe('DROP TRIGGER IF EXISTS test_reject_outbound_audit ON "OutboundMessageAudit"');
+      await prisma.$executeRawUnsafe('DROP FUNCTION IF EXISTS public.test_reject_outbound_audit()');
+      await prisma.instance.delete({ where: { id: rollbackInstance.id } });
+    }
+
+    // Separate Node processes cannot share the in-memory begin lock.
+    const concurrentInstance = await prisma.instance.create({ data: { name: `outreach-concurrent-${Date.now()}` } });
+    await prisma.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION public.test_slow_outreach() RETURNS trigger AS $$
+      BEGIN IF NEW."recipient" IN ('15550001001@s.whatsapp.net', '15550001002@s.whatsapp.net') THEN
+        PERFORM pg_sleep(2); END IF; RETURN NEW; END; $$ LANGUAGE plpgsql`);
+    await prisma.$executeRawUnsafe(`CREATE TRIGGER test_slow_outreach BEFORE INSERT ON "RecipientEngagement"
+      FOR EACH ROW EXECUTE FUNCTION public.test_slow_outreach()`);
+    try {
+      const run = promisify(execFile);
+      const recipientA = '15550001001@s.whatsapp.net';
+      const recipientB = '15550001002@s.whatsapp.net';
+      const execute = async (recipient: string) => {
+        const result = await run(process.execPath, ['--import', 'tsx', 'test/fixtures/outbound-safety-concurrent-worker.ts', concurrentInstance.id, recipient]);
+        return JSON.parse(result.stdout.trim().split('\n').slice(-1)[0]);
+      };
+      const decisions = await Promise.all([execute(recipientA), execute(recipientB)]);
+      assert.equal(decisions.filter(result => result.allowed).length, 1);
+      assert.equal(decisions.filter(result => !result.allowed && result.code === 'outreach_recipient_limit').length, 1);
+      assert.equal(await prisma.recipientEngagement.count({ where: { instanceId: concurrentInstance.id, lastOutreachAt: { not: null } } }), 1);
+      console.log('outbound-outreach-cross-process-tests-pass');
+    } finally {
+      await prisma.$executeRawUnsafe('DROP TRIGGER IF EXISTS test_slow_outreach ON "RecipientEngagement"');
+      await prisma.$executeRawUnsafe('DROP FUNCTION IF EXISTS public.test_slow_outreach()');
+      await prisma.instance.delete({ where: { id: concurrentInstance.id } });
     }
   } finally {
     await prisma.instance.delete({ where: { id: instance.id } });

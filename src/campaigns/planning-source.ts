@@ -11,6 +11,7 @@ export interface CampaignSenderPolicy {
   languages: readonly string[];
   privateDailyCap?: number;
   usedToday: number;
+  dormantAfterDays?: number;
 }
 
 /** Only canonical individual phone JIDs are accepted; groups and LIDs are not phone numbers. */
