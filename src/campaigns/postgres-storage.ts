@@ -400,6 +400,16 @@ export class PostgresCampaignStorage implements CampaignStorage {
     return changed.length === 1;
   }
 
+  async recordQueueAdmission(id: string, queueId: string, at: string): Promise<boolean> {
+    if (!queueId) return false;
+    const changed = await this.db.$executeRawUnsafe(
+      "UPDATE campaigns.sends SET payload=payload || $2::jsonb WHERE id=$1 AND payload->>'state'='dispatching'",
+      id,
+      JSON.stringify({ state: 'uncertain', queueId, updatedAt: at }),
+    );
+    return changed === 1;
+  }
+
   async listSends(campaignId: string) {
     return this.rows<CampaignSendRecord>('SELECT payload FROM campaigns.sends WHERE campaign_id=$1', campaignId);
   }

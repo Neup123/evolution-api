@@ -304,6 +304,7 @@ test('existing outbound queue admission is not a campaign delivery acknowledgeme
   assert.equal(await dispatcher.dispatch(campaign, recipient(1), { region: '+1' }, [a]), 'queued');
   assert.equal((await store.listSends(campaign.id))[0].state, 'uncertain');
   assert.equal((await store.listSends(campaign.id))[0].messageId, undefined);
+  assert.equal((await store.listSends(campaign.id))[0].queueId, 'core-queue-id');
   assert.equal(await store.getLifecycle(campaign.id), 'running');
   time += 2000;
   assert.equal(await dispatcher.dispatch(campaign, recipient(1), { region: '+1' }, [a]), 'not_reserved');
