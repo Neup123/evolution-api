@@ -342,7 +342,13 @@ export class PostgresCampaignStorage implements CampaignStorage {
     if (value.state !== 'sent' || value.source !== 'retro-matched' || !value.messageId) return false;
     return (
       (await this.db.$executeRawUnsafe(
-        'INSERT INTO campaigns.sends(id,campaign_id,phone,payload) VALUES ($1,$2,$3,$4::jsonb) ON CONFLICT DO NOTHING',
+        `WITH recipient AS (
+           INSERT INTO campaigns.recipients(campaign_id,phone,payload)
+           VALUES ($2,$3,jsonb_build_object('campaignId',$2::text,'phone',$3::text,'sources',jsonb_build_array('imported'),'variables','{}'::jsonb))
+           ON CONFLICT DO NOTHING
+         )
+         INSERT INTO campaigns.sends(id,campaign_id,phone,payload)
+         VALUES ($1,$2,$3,$4::jsonb) ON CONFLICT DO NOTHING`,
         value.id,
         value.campaignId,
         value.phone,

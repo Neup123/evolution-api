@@ -255,6 +255,15 @@ export class MemoryCampaignStorage implements CampaignStorage {
       )
     )
       return false;
+    const recipientKey = key(value.campaignId, value.phone);
+    if (!this.recipients.has(recipientKey)) {
+      this.recipients.set(recipientKey, {
+        campaignId: value.campaignId,
+        phone: value.phone,
+        sources: ['imported'],
+        variables: {},
+      });
+    }
     this.sends.set(value.id, copy(value));
     return true;
   }

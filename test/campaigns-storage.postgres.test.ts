@@ -363,3 +363,45 @@ test('configured outcome success transitions emit the specified webhook atomical
     }
   }
 });
+
+test('retro-match persists a previously unknown recipient and never duplicates the historical send', async () => {
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL;
+  assert.ok(url);
+  const db = new PrismaClient({ datasourceUrl: url });
+  const second = new PrismaClient({ datasourceUrl: url });
+  const store = new PostgresCampaignStorage(db);
+  const restarted = new PostgresCampaignStorage(second);
+  const id = randomUUID();
+  const phone = '+12025550199';
+  const at = new Date().toISOString();
+  try {
+    await store.saveCampaign({
+      id, name: 'Retro test', audience: { sources: ['imported'], combine: 'OR' },
+      templates: { en: { text: 'Test' } }, variableDefaults: {}, fallbackLanguage: 'en',
+      participatingInstances: 'all', defaultDailyCap: 1, routingRules: [], cooldownDays: 2,
+      optOutKeywords: {},
+    });
+    const send: CampaignSendRecord = {
+      id: randomUUID(), campaignId: id, phone, instanceId: 'historical', language: 'en',
+      state: 'sent', source: 'retro-matched', messageId: 'historical-message', createdAt: at, updatedAt: at,
+    };
+    const results = await Promise.all([
+      store.recordRetroMatch(send), restarted.recordRetroMatch({ ...send, id: randomUUID() }),
+    ]);
+    assert.equal(results.filter(Boolean).length, 1);
+    assert.equal((await restarted.listSends(id)).length, 1);
+    assert.equal((await restarted.listSends(id))[0].messageId, send.messageId);
+    assert.deepEqual(await restarted.listRecipients(id), [
+      { campaignId: id, phone, sources: ['imported'], variables: {} },
+    ]);
+    await store.upsertRecipient({ campaignId: id, phone, sources: ['contacts'], variables: { name: 'Existing' } });
+    assert.equal(await restarted.recordRetroMatch({ ...send, id: randomUUID() }), false);
+    assert.equal((await restarted.listRecipients(id))[0].variables.name, 'Existing');
+  } finally {
+    try {
+      await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${id}`;
+    } finally {
+      await Promise.all([db.$disconnect(), second.$disconnect()]);
+    }
+  }
+});
