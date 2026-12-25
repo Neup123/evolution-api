@@ -3711,7 +3711,7 @@ export class BaileysStartupService extends ChannelStartupService {
   }
 
   // Send Message Controller
-  public async textMessage(data: SendTextDto, isIntegration = false, fromQueue = false) {
+  public async textMessage(data: SendTextDto, isIntegration = false, fromQueue = false, campaignSendId?: string) {
     const text = data.text;
 
     if (!text || text.trim().length === 0) {
@@ -3754,6 +3754,16 @@ export class BaileysStartupService extends ChannelStartupService {
           safetyError.retryAfterSeconds,
           effectiveSafety,
           isIntegration,
+          campaignSendId
+            ? async (tx, queueId) => {
+                const recorded = await new PostgresCampaignStorage(tx).recordQueueAdmission(
+                  campaignSendId,
+                  queueId,
+                  new Date().toISOString(),
+                );
+                if (!recorded) throw new Error('Campaign queue admission could not be recorded');
+              }
+            : undefined,
         );
         this.startOutboundQueueWorker();
         return queued;

@@ -37,6 +37,7 @@ export type OutboundQueueSnapshot = {
 };
 
 type QueueFinalizer = (tx: Prisma.TransactionClient) => Promise<void>;
+type QueueAdmission = (tx: Prisma.TransactionClient, queueId: string) => Promise<void>;
 
 type QueueClaim = {
   instanceId: string;
@@ -133,6 +134,7 @@ export class OutboundMessageQueueService {
     retryAfterSeconds: number,
     rawPolicy?: AutomationSafetySettings | null,
     isIntegration = false,
+    admission?: QueueAdmission,
   ) {
     return this.enqueue(
       instanceId,
@@ -142,6 +144,8 @@ export class OutboundMessageQueueService {
       reason,
       retryAfterSeconds,
       rawPolicy,
+      undefined,
+      admission,
     );
   }
 
@@ -181,6 +185,7 @@ export class OutboundMessageQueueService {
     retryAfterSeconds: number,
     rawPolicy?: AutomationSafetySettings | null,
     id?: string,
+    admission?: QueueAdmission,
   ) {
     const policy = normalizeAutomationSafety(rawPolicy);
     const now = new Date();
@@ -346,7 +351,15 @@ export class OutboundMessageQueueService {
       reason,
       scheduledAt,
     };
-    const item = await this.repository.outboundMessageQueue.create({ data }).catch((error: unknown) => {
+    const item = await (
+      admission
+        ? this.repository.$transaction(async (tx) => {
+            const created = await tx.outboundMessageQueue.create({ data });
+            await admission(tx, created.id);
+            return created;
+          })
+        : this.repository.outboundMessageQueue.create({ data })
+    ).catch((error: unknown) => {
       // The primary key is the final guard against concurrent queue inserts.
       if (id && (error as { code?: string })?.code === 'P2002') throw new OutboundQueueDuplicateError(id);
       throw error;

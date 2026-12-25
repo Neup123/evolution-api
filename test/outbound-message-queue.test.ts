@@ -304,6 +304,53 @@ async function main() {
   assert.equal((await service.snapshot('instance-1')).pendingCount, 0);
   assert.equal((await service.snapshot('instance-2')).pendingCount, 1);
 
+  // A campaign admission must commit with its queue row, before a worker can observe it.
+  const visible: any[] = [];
+  let correlated: string | undefined;
+  const transactionRepository = {
+    ...repository,
+    outboundMessageQueue: {
+      ...repository.outboundMessageQueue,
+      count: async () => 0,
+      findMany: async () => [],
+      findFirst: async () => null,
+      deleteMany: async () => ({ count: 0 }),
+    },
+    $transaction: async (operation: any) => {
+      const staged: any[] = [];
+      let stagedCorrelation: string | undefined;
+      const tx = {
+        outboundMessageQueue: {
+          create: async ({ data }: any) => {
+            const row = { ...data, id: 'atomic-queue', status: 'PENDING' };
+            staged.push(row);
+            return row;
+          },
+        },
+        correlate: (id: string) => { stagedCorrelation = id; },
+      };
+      const result = await operation(tx);
+      visible.push(...staged);
+      correlated = stagedCorrelation;
+      return result;
+    },
+  };
+  const atomicService = new OutboundMessageQueueService(transactionRepository as any);
+  const params = ['atomic-instance', recipient, { number: '15551234567', text: 'Synthetic' }, 'minimum_interval', 1] as const;
+  await assert.rejects(atomicService.enqueueText(...params, undefined, false, async (tx: any, id) => {
+    assert.equal(visible.length, 0);
+    tx.correlate(id);
+    throw new Error('forced admission failure');
+  }), /forced admission failure/);
+  assert.equal(visible.length, 0);
+  assert.equal(correlated, undefined);
+  const atomic = await atomicService.enqueueText(...params, undefined, false, async (tx: any, id) => {
+    assert.equal(visible.length, 0);
+    tx.correlate(id);
+  });
+  assert.equal(visible.length, 1);
+  assert.equal(correlated, atomic.queueId);
+
   console.log('outbound-message-queue-tests-pass');
 }
 

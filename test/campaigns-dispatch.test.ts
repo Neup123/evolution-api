@@ -300,7 +300,7 @@ test('existing outbound queue admission is not a campaign delivery acknowledgeme
   let calls = 0;
   let time = noon;
   const dispatcher = new CampaignDispatcher(store, {
-    send: async () => { calls++; return { queued: true, queueId: 'core-queue-id' }; },
+    send: async (_instance, _phone, _template, id) => { calls++; assert.equal(await store.recordQueueAdmission(id, 'core-queue-id', new Date(time).toISOString()), true); return { queued: true, queueId: 'core-queue-id', correlated: true }; },
   }, policy, () => new Date(time), () => 0);
   assert.equal(await dispatcher.dispatch(campaign, recipient(1), { region: '+1' }, [a]), 'queued');
   assert.equal((await store.listSends(campaign.id))[0].state, 'uncertain');
@@ -318,7 +318,7 @@ test('queue delivery rechecks multilingual opt-out after campaign queue admissio
   await store.upsertRecipient(recipient(1));
   await store.startIdempotent(campaign.id, 'start');
   const dispatcher = new CampaignDispatcher(store, {
-    send: async () => ({ queued: true, queueId: 'core-queue-id' }),
+    send: async (_instance, _phone, _template, id) => { assert.equal(await store.recordQueueAdmission(id, 'core-queue-id', new Date(noon).toISOString()), true); return { queued: true, queueId: 'core-queue-id', correlated: true }; },
   }, policy, () => new Date(noon));
   assert.equal(await dispatcher.dispatch(campaign, recipient(1), { region: '+1' }, [a]), 'queued');
   assert.equal(await queuedCampaignOptOut(store, a.id, 'core-queue-id'), false);
@@ -339,7 +339,7 @@ test('queue reconciliation requires a confirmed outcome and never replays an ack
   await store.startIdempotent(campaign.id, 'start');
   let time = noon;
   const dispatcher = new CampaignDispatcher(store, {
-    send: async (_, phone) => ({ queued: true, queueId: phone }),
+    send: async (_, phone, _template, id) => { assert.equal(await store.recordQueueAdmission(id, phone, new Date(time).toISOString()), true); return { queued: true, queueId: phone, correlated: true }; },
   }, policy, () => new Date(time), () => 0);
   assert.equal(await dispatcher.dispatch(campaign, recipient(1), { region: '+1' }, [a]), 'queued');
   time += 2000;
@@ -356,4 +356,24 @@ test('queue reconciliation requires a confirmed outcome and never replays an ack
   assert.deepEqual((await store.listSends(campaign.id)).map(row => [row.state, row.messageId]), [
     ['sent', 'ack'], ['failed', undefined],
   ]);
+});
+
+test('queue completion before the admission receipt does not overwrite the confirmed outcome', async () => {
+  const store = new MemoryCampaignStorage();
+  await store.saveCampaign(campaign);
+  await store.upsertRecipient(recipient(1));
+  await store.startIdempotent(campaign.id, 'start');
+  const at = new Date(noon).toISOString();
+  const dispatcher = new CampaignDispatcher(store, {
+    send: async (instance, _phone, _template, id) => {
+      assert.equal(await store.recordQueueAdmission(id, 'early-queue', at), true);
+      assert.equal(await reconcileCampaignQueue(store, instance, 'early-queue', { kind: 'sent', messageId: 'ack' }, at), true);
+      return { queued: true, queueId: 'early-queue', correlated: true };
+    },
+  }, policy, () => new Date(noon));
+  assert.equal(await dispatcher.dispatch(campaign, recipient(1), { region: '+1' }, [a]), 'queued');
+  const [send] = await store.listSends(campaign.id);
+  assert.equal(send.state, 'sent');
+  assert.equal(send.messageId, 'ack');
+  assert.equal(send.queueId, 'early-queue');
 });
