@@ -1,0 +1,432 @@
+import { randomUUID } from 'node:crypto';
+
+import { CampaignCommand, CampaignState, lifecycleWebhookEvents, nextCampaignState } from './lifecycle';
+import {
+  CampaignDefinition,
+  CampaignIdempotencyRecord,
+  CampaignOptOut,
+  CampaignOutcomeChange,
+  CampaignRecipient,
+  CampaignReply,
+  CampaignSendRecord,
+  CampaignWebhookAttempt,
+  CampaignWebhookEvent,
+  defaultOutcomeStatuses,
+  SendState,
+  sendTransitions,
+  sendWebhookEvents,
+} from './model';
+
+/** Implementations must make reservation, transition and idempotency writes atomic. */
+export interface CampaignStorage {
+  recordWebhookAttempt?(attempt: CampaignWebhookAttempt): Promise<boolean>;
+  listWebhookAttempts?(campaignId: string): Promise<CampaignWebhookAttempt[]>;
+  enqueueWebhook?(event: CampaignWebhookEvent): Promise<boolean>;
+  listWebhookEvents?(campaignId: string): Promise<CampaignWebhookEvent[]>;
+  appendOutcome?(value: Omit<CampaignOutcomeChange, 'previousStatusId'>): Promise<CampaignOutcomeChange>;
+  listOutcomes?(campaignId: string, phone: string): Promise<CampaignOutcomeChange[]>;
+  listCampaigns?(): Promise<CampaignDefinition[]>;
+  saveCampaign(value: CampaignDefinition): Promise<void>;
+  getCampaign(id: string): Promise<CampaignDefinition | undefined>;
+  getLifecycle(id: string): Promise<CampaignState | undefined>;
+  transitionLifecycle(id: string, expected: CampaignState, command: CampaignCommand): Promise<boolean>;
+  startIdempotent(id: string, key: string): Promise<'started' | 'missing' | 'conflict'>;
+  upsertRecipient(value: CampaignRecipient): Promise<void>;
+  resolveRecipientDefaults(value: CampaignRecipient): Promise<CampaignRecipient>;
+  importRecipients?(request: CampaignIdempotencyRecord, rows: CampaignRecipient[]): Promise<'imported' | 'conflict'>;
+  listRecipients(campaignId: string): Promise<CampaignRecipient[]>;
+  recordRetroMatch?(value: CampaignSendRecord): Promise<boolean>;
+  reserve(value: CampaignSendRecord): Promise<boolean>;
+  transition(id: string, expected: SendState, next: SendState, at: string, messageId?: string): Promise<boolean>;
+  reconcileQueueFailure(id: string, queueId: string, at: string): Promise<boolean>;
+  findQueuedSend(instanceId: string, queueId: string): Promise<CampaignSendRecord | undefined>;
+  recordQueueAdmission(id: string, queueId: string, at: string): Promise<boolean>;
+  listSends(campaignId: string): Promise<CampaignSendRecord[]>;
+  saveReply(value: CampaignReply): Promise<boolean>;
+  listReplies(campaignId: string): Promise<CampaignReply[]>;
+  getOptOutSentences?(): Promise<Record<string, string[]>>;
+  saveOptOutSentences?(value: Record<string, string[]>): Promise<void>;
+  optOut(value: CampaignOptOut): Promise<void>;
+  getOptOut(phone: string): Promise<CampaignOptOut | undefined>;
+  recordIdempotency(value: CampaignIdempotencyRecord): Promise<CampaignIdempotencyRecord>;
+}
+
+export function mergeImportRows(rows: CampaignRecipient[]): CampaignRecipient[] {
+  const unique = new Map<string, CampaignRecipient>();
+  for (const row of rows) {
+    const previous = unique.get(row.phone);
+    unique.set(row.phone, { ...previous, ...row, variables: { ...previous?.variables, ...row.variables } });
+  }
+  return [...unique.values()];
+}
+
+const key = (...parts: string[]) => JSON.stringify(parts);
+const copy = <T>(value: T): T => structuredClone(value);
+
+/** Defaults apply only when no global opt-out settings have been saved. */
+export const defaultOptOutSentences = (): Record<string, string[]> => ({
+  en: ['STOP'],
+  he: ['הסר'],
+  el: ['παύση'],
+});
+
+/** Reference adapter for isolated unit tests only; not durable across restarts. */
+export class MemoryCampaignStorage implements CampaignStorage {
+  private webhookEvents = new Map<string, CampaignWebhookEvent>();
+  private webhookAttempts = new Map<string, CampaignWebhookAttempt>();
+
+  async recordWebhookAttempt(attempt: CampaignWebhookAttempt): Promise<boolean> {
+    const id = key(attempt.campaignId, attempt.eventId, attempt.id);
+    if (!this.webhookEvents.has(key(attempt.campaignId, attempt.eventId)) || this.webhookAttempts.has(id)) return false;
+    this.webhookAttempts.set(id, copy(attempt));
+    return true;
+  }
+
+  async listWebhookAttempts(campaignId: string) {
+    return copy([...this.webhookAttempts.values()].filter((attempt) => attempt.campaignId === campaignId));
+  }
+
+  async enqueueWebhook(event: CampaignWebhookEvent): Promise<boolean> {
+    const id = key(event.campaignId, event.id);
+    if (this.webhookEvents.has(id)) return false;
+    this.webhookEvents.set(id, copy(event));
+    return true;
+  }
+
+  async listWebhookEvents(campaignId: string) {
+    return copy([...this.webhookEvents.values()].filter((event) => event.campaignId === campaignId));
+  }
+
+  private outcomes = new Map<string, CampaignOutcomeChange[]>();
+  private campaigns = new Map<string, CampaignDefinition>();
+  private lifecycle = new Map<string, CampaignState>();
+  private startKeys = new Map<string, string>();
+  private startOrder = new Map<string, number>();
+  private nextStartOrder = 0;
+  private recipients = new Map<string, CampaignRecipient>();
+  private sends = new Map<string, CampaignSendRecord>();
+  private replies = new Map<string, CampaignReply>();
+  private optOutSentences: Record<string, string[]> | undefined;
+  private suppressions = new Map<string, CampaignOptOut>();
+  private requests = new Map<string, CampaignIdempotencyRecord>();
+
+  async appendOutcome(value: Omit<CampaignOutcomeChange, 'previousStatusId'>) {
+    const id = key(value.campaignId, value.phone);
+    const history = this.outcomes.get(id) ?? [];
+    const change = { ...value, previousStatusId: history[history.length - 1]?.statusId ?? null };
+    this.outcomes.set(id, [...history, copy(change)]);
+    const campaign = this.campaigns.get(value.campaignId);
+    if (campaign?.webhook) {
+      const statuses = campaign.outcomeStatuses ?? defaultOutcomeStatuses;
+      const success = statuses.some((status) => status.id === change.statusId && status.countsAsSuccess);
+      const previousSuccess = statuses.some(
+        (status) => status.id === change.previousStatusId && status.countsAsSuccess,
+      );
+      const event: CampaignWebhookEvent = {
+        id: 'outcome:' + change.id,
+        campaignId: change.campaignId,
+        event: 'recipient.outcome_changed',
+        occurredAt: change.markedAt,
+        data: change,
+      };
+      this.webhookEvents.set(key(event.campaignId, event.id), copy(event));
+      if (success !== previousSuccess) {
+        const successEvent = {
+          ...event,
+          id: 'outcome-success:' + change.id,
+          event: 'recipient.case_marked_success',
+          data: { ...change, success, previousSuccess },
+        };
+        this.webhookEvents.set(key(successEvent.campaignId, successEvent.id), copy(successEvent));
+      }
+    }
+    return copy(change);
+  }
+
+  async listOutcomes(campaignId: string, phone: string) {
+    return copy(this.outcomes.get(key(campaignId, phone)) ?? []);
+  }
+
+  async listCampaigns() {
+    return copy(
+      [...this.campaigns.values()].sort(
+        (a, b) =>
+          (this.startOrder.get(a.id) ?? Number.MAX_SAFE_INTEGER) -
+            (this.startOrder.get(b.id) ?? Number.MAX_SAFE_INTEGER) || a.id.localeCompare(b.id),
+      ),
+    );
+  }
+
+  async saveCampaign(value: CampaignDefinition) {
+    this.campaigns.set(value.id, copy(value));
+    if (!this.lifecycle.has(value.id)) this.lifecycle.set(value.id, 'draft');
+  }
+
+  async getCampaign(id: string) {
+    return copy(this.campaigns.get(id));
+  }
+
+  async getLifecycle(id: string): Promise<CampaignState | undefined> {
+    return this.lifecycle.get(id);
+  }
+
+  async transitionLifecycle(id: string, expected: CampaignState, command: CampaignCommand): Promise<boolean> {
+    if (this.lifecycle.get(id) !== expected) return false;
+    const next = nextCampaignState(expected, command);
+    if (!next) return false;
+    this.lifecycle.set(id, next);
+    if (command === 'start') this.startOrder.set(id, ++this.nextStartOrder);
+    this.recordLifecycleWebhook(id, expected, next, command);
+    return true;
+  }
+
+  async startIdempotent(id: string, key: string): Promise<'started' | 'missing' | 'conflict'> {
+    if (!this.lifecycle.has(id)) return 'missing';
+    if (this.startKeys.get(id) === key) return 'started';
+    if (this.lifecycle.get(id) !== 'draft') return 'conflict';
+    this.lifecycle.set(id, 'running');
+    this.startOrder.set(id, ++this.nextStartOrder);
+    this.startKeys.set(id, key);
+    this.recordLifecycleWebhook(id, 'draft', 'running', 'start');
+    return 'started';
+  }
+
+  private recordLifecycleWebhook(
+    id: string,
+    previousState: CampaignState,
+    state: CampaignState,
+    command: CampaignCommand,
+  ) {
+    const name = lifecycleWebhookEvents[command];
+    if (!name || !this.campaigns.get(id)?.webhook) return;
+    const event: CampaignWebhookEvent = {
+      id: randomUUID(),
+      campaignId: id,
+      event: name,
+      occurredAt: new Date().toISOString(),
+      data: { previousState, state },
+    };
+    this.webhookEvents.set(key(id, event.id), copy(event));
+  }
+
+  async importRecipients(request: CampaignIdempotencyRecord, rows: CampaignRecipient[]) {
+    const id = key(request.campaignId, request.operation, request.key);
+    const previous = this.requests.get(id);
+    if (previous) return previous.requestFingerprint === request.requestFingerprint ? 'imported' : 'conflict';
+    const merged = mergeImportRows(rows);
+    // No await between receipt and writes in the reference adapter.
+    for (const row of merged) {
+      const recipientKey = key(row.campaignId, row.phone);
+      const old = this.recipients.get(recipientKey);
+      this.recipients.set(
+        recipientKey,
+        copy({
+          ...old,
+          ...row,
+          sources: [...new Set([...(old?.sources ?? []), ...row.sources])],
+          variables: { ...old?.variables, ...row.variables },
+        }),
+      );
+    }
+    this.requests.set(id, copy(request));
+    return 'imported';
+  }
+
+  async resolveRecipientDefaults(value: CampaignRecipient): Promise<CampaignRecipient> {
+    const id = key(value.campaignId, value.phone);
+    const previous = this.recipients.get(id);
+    const resolved = copy({
+      ...value,
+      ...previous,
+      sources: [...new Set([...(previous?.sources ?? []), ...value.sources])],
+      variables: {
+        ...value.variables,
+        ...Object.fromEntries(Object.entries(previous?.variables ?? {}).filter(([, text]) => text.trim())),
+      },
+    });
+    this.recipients.set(id, resolved);
+    return copy(resolved);
+  }
+
+  async upsertRecipient(value: CampaignRecipient) {
+    const id = key(value.campaignId, value.phone);
+    const previous = this.recipients.get(id);
+    this.recipients.set(
+      id,
+      copy({
+        ...previous,
+        ...value,
+        sources: [...new Set([...(previous?.sources ?? []), ...value.sources])],
+        variables: { ...previous?.variables, ...value.variables },
+      }),
+    );
+  }
+
+  async listRecipients(campaignId: string) {
+    return copy([...this.recipients.values()].filter((row) => row.campaignId === campaignId));
+  }
+
+  async recordRetroMatch(value: CampaignSendRecord) {
+    if (value.state !== 'sent' || value.source !== 'retro-matched' || !value.messageId) return false;
+    if (this.sends.has(value.id)) return false;
+    if (
+      [...this.sends.values()].some(
+        (row) => row.campaignId === value.campaignId && row.phone === value.phone && row.state !== 'released',
+      )
+    )
+      return false;
+    const recipientKey = key(value.campaignId, value.phone);
+    if (!this.recipients.has(recipientKey)) {
+      this.recipients.set(recipientKey, {
+        campaignId: value.campaignId,
+        phone: value.phone,
+        sources: ['imported'],
+        variables: {},
+      });
+    }
+    this.sends.set(value.id, copy(value));
+    return true;
+  }
+
+  async reserve(value: CampaignSendRecord) {
+    if (value.state !== 'reserved' || this.sends.has(value.id)) return false;
+    if (this.suppressions.has(value.phone)) return false;
+    if (
+      [...this.sends.values()].some(
+        (row) => row.campaignId === value.campaignId && row.phone === value.phone && row.state !== 'released',
+      )
+    )
+      return false;
+    this.sends.set(value.id, copy(value));
+    return true;
+  }
+
+  async transition(id: string, expected: SendState, next: SendState, at: string, messageId?: string) {
+    const row = this.sends.get(id);
+    if (!row || row.state !== expected || !(sendTransitions[expected] as readonly SendState[]).includes(next))
+      return false;
+    if (row.messageId && messageId && row.messageId !== messageId) return false;
+    const updated = {
+      ...row,
+      state: next,
+      updatedAt: at,
+      messageId: row.messageId ?? messageId,
+      ...(next === 'delivered' ? { deliveredAt: row.deliveredAt ?? at } : {}),
+      ...(next === 'read' ? { readAt: row.readAt ?? at } : {}),
+    };
+    this.sends.set(id, updated);
+    const name = sendWebhookEvents[next];
+    if (name && this.campaigns.get(row.campaignId)?.webhook) {
+      const event: CampaignWebhookEvent = {
+        id: 'send:' + id + ':' + next,
+        campaignId: row.campaignId,
+        event: name,
+        occurredAt: at,
+        data: updated,
+      };
+      this.webhookEvents.set(key(event.campaignId, event.id), copy(event));
+    }
+    return true;
+  }
+
+  async reconcileQueueFailure(id: string, queueId: string, at: string): Promise<boolean> {
+    const row = this.sends.get(id);
+    if (!row || row.state !== 'uncertain' || row.queueId !== queueId) return false;
+    const updated: CampaignSendRecord = { ...row, state: 'failed', updatedAt: at };
+    this.sends.set(id, updated);
+    if (this.campaigns.get(row.campaignId)?.webhook) {
+      const event: CampaignWebhookEvent = {
+        id: 'send:' + id + ':failed',
+        campaignId: row.campaignId,
+        event: sendWebhookEvents.failed!,
+        occurredAt: at,
+        data: updated,
+      };
+      this.webhookEvents.set(key(event.campaignId, event.id), copy(event));
+    }
+    return true;
+  }
+
+  async findQueuedSend(instanceId: string, queueId: string) {
+    return copy([...this.sends.values()].find((row) => row.instanceId === instanceId && row.queueId === queueId));
+  }
+
+  async recordQueueAdmission(id: string, queueId: string, at: string): Promise<boolean> {
+    const row = this.sends.get(id);
+    if (!queueId || !row || row.state !== 'dispatching') return false;
+    this.sends.set(id, { ...row, state: 'uncertain', queueId, updatedAt: at });
+    return true;
+  }
+
+  async listSends(campaignId: string) {
+    return copy([...this.sends.values()].filter((row) => row.campaignId === campaignId));
+  }
+
+  async saveReply(value: CampaignReply) {
+    const id = key(value.campaignId, value.instanceId, value.messageId);
+    if (this.replies.has(id)) return false;
+    this.replies.set(id, copy(value));
+    if (value.direction === 'inbound' && this.campaigns.get(value.campaignId)?.webhook) {
+      const send = [...this.sends.values()].find(
+        (row) =>
+          row.campaignId === value.campaignId && row.phone === value.phone && row.instanceId === value.instanceId,
+      );
+      const event: CampaignWebhookEvent = {
+        id: 'reply:' + id,
+        campaignId: value.campaignId,
+        event: 'recipient.reply_received',
+        occurredAt: value.createdAt,
+        data: { ...value, language: send?.language ?? null },
+      };
+      this.webhookEvents.set(key(event.campaignId, event.id), copy(event));
+    }
+    return true;
+  }
+
+  async listReplies(campaignId: string) {
+    return copy([...this.replies.values()].filter((row) => row.campaignId === campaignId));
+  }
+
+  async getOptOutSentences() {
+    return copy(this.optOutSentences ?? defaultOptOutSentences());
+  }
+
+  async saveOptOutSentences(value: Record<string, string[]>) {
+    this.optOutSentences = copy(value);
+  }
+
+  async optOut(value: CampaignOptOut) {
+    if (this.suppressions.has(value.phone)) return;
+    this.suppressions.set(value.phone, copy(value));
+    for (const campaign of this.campaigns.values()) {
+      if (!campaign.webhook) continue;
+      const recipient = this.recipients.get(key(campaign.id, value.phone));
+      const send = [...this.sends.values()]
+        .filter((row) => row.campaignId === campaign.id && row.phone === value.phone && row.state !== 'released')
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+      if (!recipient && !send && campaign.id !== value.sourceCampaignId) continue;
+      const event: CampaignWebhookEvent = {
+        id: 'opt-out:' + value.phone,
+        campaignId: campaign.id,
+        event: 'recipient.opt_out',
+        occurredAt: value.optedOutAt,
+        data: { ...value, instanceId: send?.instanceId ?? null, language: send?.language ?? null },
+      };
+      this.webhookEvents.set(key(campaign.id, event.id), copy(event));
+    }
+  }
+
+  async getOptOut(phone: string) {
+    return copy(this.suppressions.get(phone));
+  }
+
+  async recordIdempotency(value: CampaignIdempotencyRecord) {
+    const id = key(value.campaignId, value.operation, value.key);
+    const existing = this.requests.get(id);
+    if (existing && existing.requestFingerprint !== value.requestFingerprint) {
+      throw new Error('Idempotency key reused with different request');
+    }
+    if (!existing) this.requests.set(id, copy(value));
+    return copy(this.requests.get(id)!);
+  }
+}

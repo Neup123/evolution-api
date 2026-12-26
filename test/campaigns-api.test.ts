@@ -1,0 +1,906 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { test } from 'node:test';
+
+import express from 'express';
+
+import { CampaignCommand, CampaignState, nextCampaignState } from '../src/campaigns/lifecycle';
+import { CampaignDefinition, CampaignRecipient } from '../src/campaigns/model';
+import { phoneFromJid, resolveRecipientHints } from '../src/campaigns/planning-source';
+import { CampaignReplyTransport, createCampaignRouter } from '../src/campaigns/router';
+import { MemoryCampaignStorage } from '../src/campaigns/storage';
+import { discoverVariableFields } from '../src/campaigns/variable-fields';
+
+test('campaign HTTP routes validate, authorize, persist and preview without reservations', async () => {
+  const storage = new MemoryCampaignStorage();
+  const recipients: CampaignRecipient[] = [];
+  const definition: Omit<CampaignDefinition, 'id'> = {
+    name: 'Synthetic',
+    audience: { sources: ['imported', 'contacts'], combine: 'OR' },
+    templates: { en: { text: 'Hello {{name}}' } },
+    variableDefaults: { name: 'friend' },
+    fallbackLanguage: 'en',
+    participatingInstances: 'all',
+    defaultDailyCap: 10,
+    routingRules: [],
+    cooldownDays: 2,
+    optOutKeywords: { en: ['STOP'] },
+  };
+  const app = express();
+  app.use(express.json());
+  app.use('/campaigns', createCampaignRouter(storage, {
+    snapshot: async () => ({
+      recipients,
+      contexts: new Map(),
+      senders: [{ id: 'a', connected: true, campaignsAllowed: true, region: '', languages: ['en'], usedToday: 0 }],
+    }),
+  }, (req, res, next) => {
+    if (req.get('apikey') !== 'synthetic-test-key') {
+      res.sendStatus(401);
+      return;
+    }
+    next();
+  }));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const base = 'http://127.0.0.1:' + address.port + '/campaigns';
+    const headers = { apikey: 'synthetic-test-key', 'Content-Type': 'application/json' };
+    const post = (body: unknown, authorized = true) => fetch(base + '/create', {
+      method: 'POST', headers: authorized ? headers : { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    const fieldsUrl = base + '/variable-fields';
+    assert.equal((await fetch(fieldsUrl)).status, 401);
+    const fieldsResponse = await fetch(fieldsUrl, { headers });
+    assert.equal(fieldsResponse.status, 200);
+    assert.deepEqual((await fieldsResponse.json()).fields, discoverVariableFields());
+    const settingsUrl = base + '/opt-out-sentences';
+    const putSentences = (body: unknown, authorized = true) => fetch(settingsUrl, {
+      method: 'PUT', headers: authorized ? headers : { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const validSentences = { en: ['stop'], el: ['μην στέλνετε'] };
+    assert.deepEqual(await (await fetch(settingsUrl, { headers })).json(), {
+      en: ['STOP'], he: ['הסר'], el: ['παύση'],
+    });
+    assert.equal((await putSentences(validSentences, false)).status, 401);
+    assert.equal((await putSentences(validSentences)).status, 200);
+    for (const invalid of [null, [], { en: 'stop' }, { en: [42] }, { en: ['stop', null] },
+      { en: ['  '] }, { en: { phrase: 'stop' } }, { en: ['stop'], el: false }]) {
+      assert.equal((await putSentences(invalid)).status, 400);
+      assert.deepEqual(await storage.getOptOutSentences(), validSentences);
+    }
+    assert.deepEqual(await (await fetch(settingsUrl, { headers })).json(), validSentences);
+    assert.equal((await putSentences({})).status, 200);
+    assert.deepEqual(await storage.getOptOutSentences(), {});
+    assert.equal((await post(definition, false)).status, 401);
+    assert.equal((await post({ ...definition, defaultDailyCap: -1 })).status, 400);
+    assert.equal((await fetch(base + '/missing/preview', { headers })).status, 404);
+    const created = await post(definition);
+    assert.equal(created.status, 201);
+    const campaign = await created.json() as CampaignDefinition;
+    assert.ok(campaign.id);
+    assert.deepEqual(await storage.getCampaign(campaign.id), campaign);
+    const importUrl = base + '/' + campaign.id + '/recipients/import';
+    const importRows = (body: unknown) => fetch(importUrl, {
+      method: 'POST', headers, body: JSON.stringify(body),
+    });
+    const keyedImport = (body: unknown, key: string) => fetch(importUrl, {
+      method: 'POST', headers: { ...headers, 'Idempotency-Key': key }, body: JSON.stringify(body),
+    });
+    const importedPhone = '+12025550999';
+    const row = { phone: importedPhone, variables: { name: 'Custom' }, explicitLanguage: 'en', timezone: 'Asia/Jerusalem', location: { latitude: 31.8, longitude: 35.2 } };
+    assert.equal((await importRows({ recipients: [row, { phone: 'invalid' }] })).status, 400);
+    assert.deepEqual(await storage.listRecipients(campaign.id), []);
+    assert.equal((await importRows({ recipients: [{ ...row, variables: { name: 7 } }] })).status, 400);
+    assert.equal((await importRows({ recipients: [{ ...row, location: { latitude: 90, longitude: 0 } }] })).status, 400);
+    assert.equal((await importRows({ recipients: [row, row] })).status, 200);
+    assert.equal((await keyedImport({ recipients: [row] }, 'batch-1')).status, 200);
+    assert.equal((await keyedImport({ recipients: [row] }, 'batch-1')).status, 200);
+    assert.equal((await keyedImport({ recipients: [{ ...row, variables: { name: 'changed' } }] }, 'batch-1')).status, 409);
+    assert.deepEqual(await storage.listRecipients(campaign.id), [{
+      campaignId: campaign.id, phone: importedPhone, sources: ['imported'],
+      variables: { name: 'Custom' }, explicitLanguage: 'en', timezone: 'Asia/Jerusalem', location: { latitude: 31.8, longitude: 35.2 },
+    }]);
+    const preview = async () => {
+      const response = await fetch(base + '/' + campaign.id + '/preview', { headers });
+      assert.equal(response.status, 200);
+      return (await response.json()).assignments;
+    };
+    assert.equal((await preview()).length, 1);
+    const person: CampaignRecipient = {
+      campaignId: campaign.id, phone: '+12025550123', sources: ['imported'], variables: {},
+    };
+    await storage.upsertRecipient(person);
+    assert.equal((await preview()).find((row: { phone: string }) => row.phone === importedPhone).instanceId, 'a');
+    recipients.push({ ...person, phone: '+12025550124', sources: ['contacts'] });
+    assert.equal((await preview()).length, 3);
+    await storage.optOut({ phone: person.phone, sourceCampaignId: campaign.id, optedOutAt: new Date().toISOString() });
+    assert.equal((await preview()).find((row: { phone: string }) => row.phone === person.phone).excluded, 'opted_out');
+    assert.deepEqual(await storage.listSends(campaign.id), []);
+    const at = new Date().toISOString();
+    assert.equal(await storage.reserve({ id: 'existing', campaignId: campaign.id, phone: importedPhone,
+      instanceId: 'a', language: 'en', state: 'reserved', createdAt: at, updatedAt: at }), true);
+    const saved = await storage.listSends(campaign.id);
+    const report = await (await fetch(base + '/' + campaign.id + '/preview', { headers })).json();
+    assert.equal(report.assignments.find((entry: { phone: string }) => entry.phone === importedPhone).excluded, 'already_processed');
+    assert.equal(report.assignedCount, 1);
+    assert.deepEqual(report.numbers[0].breakdown, [{ language: 'en', region: '+1', recipients: 1 }]);
+    assert.equal(report.numbers[0].plannedRecipients, 1);
+    assert.deepEqual(await storage.listSends(campaign.id), saved);
+    assert.equal(await storage.transition('existing', 'reserved', 'released', at), true);
+    const afterRelease = await (await fetch(base + '/' + campaign.id + '/preview', { headers })).json();
+    assert.equal(afterRelease.assignedCount, 2);
+    assert.equal(afterRelease.numbers[0].plannedRecipients, 2);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
+test('recipient phone hints resolve calling region and supported country language', () => {
+  const phone = phoneFromJid('302101234567@s.whatsapp.net');
+  assert.equal(phone, '+302101234567');
+  assert.deepEqual(resolveRecipientHints(phone!, { region: '' }), { region: '+30', countryLanguage: 'el' });
+  assert.deepEqual(resolveRecipientHints('+12025550123', { region: '' }), { region: '+1', countryLanguage: 'en' });
+});
+
+test('recipient hints preserve authoritative context and safely fall back for unknown language', () => {
+  const known = { region: '+44', countryLanguage: 'en', previousLanguage: 'fr', previousInstanceId: 'a' };
+  assert.deepEqual(resolveRecipientHints('+302101234567', known), known);
+  assert.deepEqual(resolveRecipientHints('+33123456789', { region: '' }), {
+    region: '+33',
+    countryLanguage: undefined,
+  });
+  const unknown = { region: '', previousInstanceId: 'b' };
+  assert.deepEqual(resolveRecipientHints('+999123456789', unknown), unknown);
+  assert.equal(phoneFromJid('123456789@g.us'), undefined);
+  assert.equal(phoneFromJid('123456789@lid'), undefined);
+});
+
+test('GET campaign and status enforce authentication, isolate campaigns and report persisted attempts', async () => {
+  const storage = new MemoryCampaignStorage();
+  const definition: CampaignDefinition = {
+    id: 'target',
+    name: 'Synthetic status fixture',
+    audience: { sources: ['imported'], combine: 'OR' },
+    templates: { en: { text: 'Test' } },
+    variableDefaults: {},
+    fallbackLanguage: 'en',
+    participatingInstances: 'all',
+    defaultDailyCap: 10,
+    routingRules: [],
+    cooldownDays: 2,
+    optOutKeywords: { en: ['STOP'] },
+  };
+  await storage.saveCampaign(definition);
+  await storage.saveCampaign({ ...definition, id: 'other' });
+  const app = express();
+  app.use('/campaigns', createCampaignRouter(storage, {
+    snapshot: async () => { throw new Error('Read endpoints must not invoke planning'); },
+  }, (req, res, next) => {
+    if (req.get('apikey') !== 'synthetic-test-key') {
+      res.sendStatus(401);
+      return;
+    }
+    next();
+  }));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const base = 'http://127.0.0.1:' + address.port + '/campaigns';
+    const headers = { apikey: 'synthetic-test-key' };
+    const get = (path: string) => fetch(base + path, { headers });
+    for (const suffix of ['', '/status']) {
+      assert.equal((await fetch(base + '/target' + suffix)).status, 401);
+      assert.equal((await get('/missing' + suffix)).status, 404);
+    }
+    const campaign = await get('/target');
+    assert.equal(campaign.status, 200);
+    assert.deepEqual(await campaign.json(), definition);
+    const status = async () => {
+      const response = await get('/target/status');
+      assert.equal(response.status, 200);
+      return response.json();
+    };
+    assert.deepEqual(await status(), { campaignId: 'target', sendCounts: {}, totalAttempts: 0 });
+    const at = '2026-01-05T12:00:00Z';
+    for (const [id, campaignId, phone] of [
+      ['one', 'target', '+12025550123'],
+      ['two', 'target', '+12025550124'],
+      ['three', 'other', '+12025550125'],
+    ]) {
+      assert.equal(await storage.reserve({
+        id, campaignId, phone, instanceId: 'a', language: 'en', state: 'reserved', createdAt: at, updatedAt: at,
+      }), true);
+    }
+    assert.equal(await storage.transition('one', 'reserved', 'dispatching', at), true);
+    assert.equal(await storage.transition('one', 'dispatching', 'sent', at, 'message-1'), true);
+    assert.deepEqual(await status(), { campaignId: 'target', sendCounts: { sent: 1, reserved: 1 }, totalAttempts: 2 });
+    assert.equal(await storage.transition('two', 'reserved', 'dispatching', at), true);
+    assert.equal(await storage.transition('two', 'dispatching', 'uncertain', at), true);
+    assert.deepEqual(await status(), { campaignId: 'target', sendCounts: { sent: 1, uncertain: 1 }, totalAttempts: 2 });
+    assert.equal((await storage.listSends('target')).length, 2);
+    assert.equal((await storage.listSends('other')).length, 1);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
+test('campaign lifecycle allows start, pause, resume and cancel only from valid states', () => {
+  assert.equal(nextCampaignState('draft', 'start'), 'running');
+  assert.equal(nextCampaignState('running', 'pause'), 'paused');
+  assert.equal(nextCampaignState('paused', 'resume'), 'running');
+  assert.equal(nextCampaignState('draft', 'pause'), undefined);
+  assert.equal(nextCampaignState('draft', 'resume'), undefined);
+  assert.equal(nextCampaignState('running', 'start'), undefined);
+  assert.equal(nextCampaignState('running', 'resume'), undefined);
+  assert.equal(nextCampaignState('paused', 'start'), undefined);
+  assert.equal(nextCampaignState('paused', 'pause'), undefined);
+});
+
+test('cancellation is available from every nonterminal state and cannot be reversed', () => {
+  for (const state of ['draft', 'running', 'paused'] as const) {
+    assert.equal(nextCampaignState(state, 'cancel'), 'cancelled');
+  }
+  for (const command of ['start', 'pause', 'resume', 'cancel'] as const) {
+    assert.equal(nextCampaignState('cancelled', command), undefined);
+  }
+});
+
+test('HTTP lifecycle commands authorize and enforce valid transitions', async () => {
+  const states = new Map<string, CampaignState>([['target', 'draft'], ['keyed', 'draft']]);
+  const receipts = new Map<string, string>();
+  const storage = Object.assign(new MemoryCampaignStorage(), {
+    getLifecycle: async (id: string) => states.get(id),
+    startIdempotent: async (id: string, key: string): Promise<'started' | 'missing' | 'conflict'> => {
+      if (!states.has(id)) return 'missing';
+      if (receipts.get(id) === key) return 'started';
+      if (states.get(id) !== 'draft') return 'conflict';
+      states.set(id, 'running');
+      receipts.set(id, key);
+      return 'started';
+    },
+    transitionLifecycle: async (id: string, expected: CampaignState, command: CampaignCommand) => {
+      if (states.get(id) !== expected) return false;
+      const next = nextCampaignState(expected, command);
+      if (!next) return false;
+      states.set(id, next);
+      return true;
+    },
+  });
+  const app = express();
+  app.use('/campaigns', createCampaignRouter(storage, {
+    snapshot: async () => { throw new Error('Lifecycle commands must not invoke planning'); },
+  }, (req, res, next) => {
+    if (req.get('apikey') !== 'synthetic-test-key') {
+      res.sendStatus(401);
+      return;
+    }
+    next();
+  }));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const base = 'http://127.0.0.1:' + address.port + '/campaigns/';
+    const post = (command: CampaignCommand, id = 'target', authorized = true) => fetch(base + id + '/' + command, {
+      method: 'POST', headers: authorized ? { apikey: 'synthetic-test-key' } : {},
+    });
+    assert.equal((await post('start', 'target', false)).status, 401);
+    assert.equal((await post('start', 'missing')).status, 404);
+    assert.equal((await post('pause')).status, 409);
+    assert.equal((await post('resume')).status, 409);
+    assert.equal(states.get('target'), 'draft');
+    const advance = async (command: CampaignCommand, state: CampaignState) => {
+      const response = await post(command);
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { campaignId: 'target', state });
+      assert.equal(states.get('target'), state);
+    };
+    await advance('start', 'running');
+    assert.equal((await post('start')).status, 409);
+    await advance('pause', 'paused');
+    assert.equal((await post('pause')).status, 409);
+    await advance('resume', 'running');
+    assert.equal((await post('resume')).status, 409);
+    await advance('cancel', 'cancelled');
+    for (const command of ['start', 'pause', 'resume', 'cancel'] as const) {
+      const response = await post(command);
+      assert.equal(response.status, 409);
+      assert.deepEqual(await response.json(), { message: 'Invalid lifecycle transition', state: 'cancelled' });
+    }
+    assert.equal(states.get('target'), 'cancelled');
+    const keyedStart = (key: string) => fetch(base + 'keyed/start', {
+      method: 'POST', headers: { apikey: 'synthetic-test-key', 'Idempotency-Key': key },
+    });
+    assert.equal((await keyedStart('')).status, 400);
+    const first = await keyedStart('request-1');
+    assert.equal(first.status, 200);
+    assert.deepEqual(await first.json(), { campaignId: 'keyed', state: 'running' });
+    assert.equal((await post('pause', 'keyed')).status, 200);
+    const replay = await keyedStart('request-1');
+    assert.equal(replay.status, 200);
+    assert.deepEqual(await replay.json(), { campaignId: 'keyed', state: 'running' });
+    assert.equal(states.get('keyed'), 'paused');
+    assert.equal((await keyedStart('request-2')).status, 409);
+    assert.equal((await post('cancel', 'keyed')).status, 200);
+    assert.equal((await keyedStart('request-1')).status, 200);
+    assert.equal(states.get('keyed'), 'cancelled');
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
+test('campaign reply HTTP endpoints enforce scope, original sender and transport acknowledgement', async () => {
+  const storage = new MemoryCampaignStorage();
+  const definition: CampaignDefinition = {
+    id: 'target',
+    name: 'Synthetic reply fixture',
+    audience: { sources: ['imported'], combine: 'OR' },
+    templates: { en: { text: 'Test' } },
+    variableDefaults: {},
+    fallbackLanguage: 'en',
+    participatingInstances: 'all',
+    defaultDailyCap: 10,
+    routingRules: [],
+    cooldownDays: 2,
+    optOutKeywords: { en: ['STOP'] },
+  };
+  await storage.saveCampaign(definition);
+  await storage.saveCampaign({ ...definition, id: 'other' });
+  const at = '2026-01-05T12:00:00Z';
+  const phone = '+12025550123';
+  const suppressed = '+12025550124';
+  const unrelated = '+12025550125';
+  const pending = '+12025550126';
+  for (const [id, campaignId, recipient, instanceId] of [
+    ['first', 'target', phone, 'original'],
+    ['second', 'target', suppressed, 'original'],
+    ['third', 'other', unrelated, 'alternative'],
+    ['fourth', 'target', pending, 'original'],
+  ]) {
+    assert.equal(await storage.reserve({
+      id, campaignId, phone: recipient, instanceId, language: 'en', state: 'reserved', createdAt: at, updatedAt: at,
+    }), true);
+    if (id !== 'fourth') {
+      assert.equal(await storage.transition(id, 'reserved', 'dispatching', at), true);
+      assert.equal(await storage.transition(id, 'dispatching', 'sent', at, 'initial-' + id), true);
+    }
+  }
+  await storage.optOut({ phone: suppressed, sourceCampaignId: 'target', optedOutAt: at });
+  const inbound = {
+    id: 'inbound', campaignId: 'target', phone, instanceId: 'original', messageId: 'incoming',
+    direction: 'inbound' as const, text: 'Hello', createdAt: at,
+  };
+  await storage.saveReply(inbound);
+  await storage.saveReply({ ...inbound, id: 'wrong-sender', instanceId: 'alternative', messageId: 'wrong-sender' });
+  await storage.saveReply({ ...inbound, id: 'wrong-campaign', campaignId: 'other', messageId: 'wrong-campaign' });
+  const calls: string[][] = [];
+  let connected = true;
+  const transport: CampaignReplyTransport = {
+    send: async (instanceId, recipient, text) => {
+      calls.push([instanceId, recipient, text]);
+      if (!connected) throw new Error('Original campaign sending instance unavailable');
+      return { messageId: 'reply-ack' };
+    },
+  };
+  const makeRouter = (sender?: CampaignReplyTransport) => createCampaignRouter(storage, {
+    snapshot: async () => { throw new Error('Reply endpoints must not invoke planning'); },
+  }, (req, res, next) => {
+    if (req.get('apikey') !== 'synthetic-test-key') {
+      res.sendStatus(401);
+      return;
+    }
+    next();
+  }, sender);
+  const app = express();
+  app.use(express.json());
+  app.use('/campaigns', makeRouter(transport));
+  app.use('/unmounted', makeRouter());
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const base = 'http://127.0.0.1:' + address.port;
+    const headers = { apikey: 'synthetic-test-key', 'Content-Type': 'application/json' };
+    const route = '/campaigns/target/replies';
+    const post = (body: unknown, path = route, authorized = true) => fetch(base + path, {
+      method: 'POST', headers: authorized ? headers : { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    assert.equal((await fetch(base + route)).status, 401);
+    assert.equal((await post({ phone, text: 'Reply' }, route, false)).status, 401);
+    assert.equal((await fetch(base + '/campaigns/missing/replies', { headers })).status, 404);
+    const list = await fetch(base + route, { headers });
+    assert.equal(list.status, 200);
+    const { conversations } = await list.json();
+    assert.equal(conversations.length, 2);
+    assert.deepEqual(conversations.find((row: { phone: string }) => row.phone === phone), {
+      campaignId: 'target', phone, instanceId: 'original', language: 'en', optedOut: false, replies: [inbound],
+    });
+    assert.equal(conversations.find((row: { phone: string }) => row.phone === suppressed).optedOut, true);
+    assert.equal((await post({ phone: unrelated, text: 'Reply' })).status, 404);
+    assert.equal((await post({ phone: pending, text: 'Reply' })).status, 404);
+    assert.equal((await post({ phone: suppressed, text: 'Reply' })).status, 409);
+    assert.equal((await post({ phone, text: 'Reply', instanceId: 'alternative' })).status, 403);
+    assert.equal((await post({ phone, text: 'Reply' }, '/unmounted/target/replies')).status, 503);
+    assert.deepEqual(calls, []);
+    connected = false;
+    assert.equal((await post({ phone, text: 'Disconnected' })).status, 500);
+    assert.deepEqual(calls, [['original', phone, 'Disconnected']]);
+    assert.equal((await storage.listReplies('target')).filter((row) => row.direction === 'outbound').length, 0);
+    connected = true;
+    const response = await post({ phone, text: 'Reply' });
+    assert.equal(response.status, 201);
+    const reply = await response.json();
+    assert.equal(reply.instanceId, 'original');
+    assert.equal(reply.messageId, 'reply-ack');
+    assert.equal(reply.direction, 'outbound');
+    assert.deepEqual(calls, [['original', phone, 'Disconnected'], ['original', phone, 'Reply']]);
+    assert.deepEqual((await storage.listReplies('target')).filter((row) => row.direction === 'outbound'), [reply]);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
+test('preview reports deduplicated AND and OR counts and stickiness without writes', async () => {
+  const storage = new MemoryCampaignStorage();
+  const definition: CampaignDefinition = {
+    id: 'target', name: 'Preview reporting', audience: { sources: ['imported', 'contacts'], combine: 'OR' },
+    templates: { en: { text: 'Test' } }, variableDefaults: {}, fallbackLanguage: 'en',
+    participatingInstances: 'all', defaultDailyCap: 10, routingRules: [], cooldownDays: 2, optOutKeywords: {},
+  };
+  const sticky = '+12025550123';
+  const unavailable = '+12025550124';
+  const imported = '+12025550125';
+  const contact = '+12025550126';
+  const person = (phone: string, source: 'imported' | 'contacts'): CampaignRecipient => ({
+    campaignId: definition.id, phone, sources: [source], variables: {},
+  });
+  await storage.saveCampaign(definition);
+  for (const phone of [sticky, unavailable, imported]) await storage.upsertRecipient(person(phone, 'imported'));
+  const contacts = [sticky, unavailable, contact, sticky].map((phone) => person(phone, 'contacts'));
+  const contexts = new Map([
+    [sticky, { region: '+1', previousInstanceId: 'original' }],
+    [unavailable, { region: '+1', previousInstanceId: 'offline' }],
+  ]);
+  const senders = [
+    { id: 'original', connected: true, campaignsAllowed: true, region: '+44', languages: ['en'], usedToday: 0 },
+    { id: 'alternative', connected: true, campaignsAllowed: true, region: '+1', languages: ['en'], usedToday: 0 },
+    { id: 'offline', connected: false, campaignsAllowed: true, region: '+1', languages: ['en'], usedToday: 0 },
+  ];
+  const app = express();
+  app.use('/campaigns', createCampaignRouter(storage, {
+    snapshot: async () => ({ recipients: contacts, contexts, senders }),
+  }, (req, res, next) => {
+    if (req.get('apikey') !== 'synthetic-test-key') {
+      res.sendStatus(401);
+      return;
+    }
+    next();
+  }));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const url = 'http://127.0.0.1:' + address.port + '/campaigns/target/preview';
+    const headers = { apikey: 'synthetic-test-key' };
+    const savedRecipients = await storage.listRecipients(definition.id);
+    for (const combine of ['OR', 'AND'] as const) {
+      const current: CampaignDefinition = { ...definition, audience: { ...definition.audience, combine } };
+      await storage.saveCampaign(current);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const response = await fetch(url, { headers });
+        assert.equal(response.status, 200);
+        const result = await response.json();
+        assert.equal(result.recipientCount, combine === 'OR' ? 4 : 2);
+        assert.equal(result.assignedCount, combine === 'OR' ? 3 : 1);
+        assert.equal(result.assignments.length, result.recipientCount);
+        assert.equal(result.numbers.length, senders.length);
+        const quota = result.numbers.find((row: { instanceId: string }) => row.instanceId === 'original');
+        assert.equal(quota.effectiveCap, 10);
+        assert.equal(quota.coldOpeningsUsed, 0);
+        assert.equal(quota.remaining, 10);
+        assert.ok(quota.projectedColdOpenings >= 1);
+        assert.equal(result.numbers.reduce((sum: number, number: { plannedRecipients: number }) => sum + number.plannedRecipients, 0), result.assignedCount);
+        assert.deepEqual(quota.breakdown, [{ language: 'en', region: '+1', recipients: 1 }]);
+        assert.equal(senders[0].usedToday, 0);
+        const rows = new Map<string, Record<string, unknown>>(
+          result.assignments.map((row: { phone: string }) => [row.phone, row]),
+        );
+        assert.equal(rows.size, result.recipientCount);
+        assert.equal(rows.get(sticky)?.instanceId, 'original');
+        assert.equal(rows.get(sticky)?.previousInstanceId, 'original');
+        assert.equal(rows.get(sticky)?.sticky, true);
+        assert.equal(rows.get(sticky)?.stickinessSatisfied, true);
+        assert.equal(rows.get(unavailable)?.previousInstanceId, 'offline');
+        assert.equal(rows.get(unavailable)?.sticky, true);
+        assert.equal(rows.get(unavailable)?.stickinessSatisfied, false);
+        assert.equal(rows.get(unavailable)?.excluded, 'sticky_sender_unavailable');
+        assert.equal(rows.get(unavailable)?.instanceId, undefined);
+        for (const phone of [imported, contact]) {
+          assert.equal(rows.has(phone), combine === 'OR');
+          if (combine === 'OR') {
+            assert.equal(rows.get(phone)?.previousInstanceId, null);
+            assert.equal(rows.get(phone)?.sticky, false);
+            assert.equal(rows.get(phone)?.stickinessSatisfied, false);
+          }
+        }
+        assert.deepEqual(await storage.getCampaign(definition.id), current);
+        assert.equal(await storage.getLifecycle(definition.id), 'draft');
+        assert.deepEqual(await storage.listRecipients(definition.id), savedRecipients);
+        assert.deepEqual(await storage.listSends(definition.id), []);
+        assert.ok(senders.every((sender) => sender.usedToday === 0));
+      }
+    }
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
+test('preview applies cross-campaign cooldown using persisted attempts without mutating its source', async () => {
+  const storage = new MemoryCampaignStorage();
+  const target: CampaignDefinition = {
+    id: 'target-cooldown', name: 'Target', audience: { sources: ['imported'], combine: 'OR' },
+    templates: { en: { text: 'Test' } }, variableDefaults: {}, fallbackLanguage: 'en',
+    participatingInstances: 'all', defaultDailyCap: 10, routingRules: [], cooldownDays: 14, optOutKeywords: {},
+  };
+  const prior = { ...target, id: 'prior-cooldown' };
+  await storage.saveCampaign(target);
+  await storage.saveCampaign(prior);
+  const phones = ['+12025550131', '+12025550132', '+12025550133', '+12025550134'];
+  for (const phone of phones) await storage.upsertRecipient({ campaignId: target.id, phone, sources: ['imported'], variables: {} });
+  const recent = new Date(Date.now() - 86400000).toISOString();
+  const old = new Date(Date.now() - 15 * 86400000).toISOString();
+  for (const [index, phone] of phones.entries()) {
+    const at = index === 3 ? old : recent;
+    const id = 'old-' + index;
+    assert.equal(await storage.reserve({ id, campaignId: prior.id, phone, instanceId: 'original', language: 'en',
+      state: 'reserved', createdAt: at, updatedAt: at }), true);
+    if (index === 2) assert.equal(await storage.transition(id, 'reserved', 'released', at), true);
+    else {
+      assert.equal(await storage.transition(id, 'reserved', 'dispatching', at), true);
+      assert.equal(await storage.transition(id, 'dispatching', index === 1 ? 'failed' : 'sent', at), true);
+    }
+  }
+  const sourceContexts = new Map(phones.map(phone => [phone, { region: '+1' }]));
+  const app = express();
+  app.use('/campaigns', createCampaignRouter(storage, {
+    snapshot: async () => ({ recipients: [], contexts: sourceContexts, senders: [
+      { id: 'original', connected: true, campaignsAllowed: true, region: '+1', languages: ['en'], usedToday: 0 },
+    ] }),
+  }, (_req, _res, next) => next()));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const url = `http://127.0.0.1:${address.port}/campaigns/${target.id}/preview`;
+    const before = await storage.listSends(prior.id);
+    const result = await (await fetch(url)).json();
+    const rows = new Map<string, any>(result.assignments.map((row: { phone: string }) => [row.phone, row]));
+    assert.equal(rows.get(phones[0]).excluded, 'cooldown');
+    assert.deepEqual(rows.get(phones[0]).blockers, [{ tier: 'campaign', reason: 'cooldown' }]);
+    for (const phone of phones.slice(1)) assert.equal(rows.get(phone).instanceId, 'original');
+    assert.equal(result.assignedCount, 3);
+    assert.deepEqual(await storage.listSends(prior.id), before);
+    assert.deepEqual(await storage.listSends(target.id), []);
+    assert.deepEqual(sourceContexts.get(phones[0]), { region: '+1' });
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  }
+});
+
+test('optional webhook configuration persists privately and never returns its signing secret', async () => {
+  const storage = new MemoryCampaignStorage();
+  const definition: Omit<CampaignDefinition, 'id'> = {
+    name: 'Webhook fixture', audience: { sources: ['imported'], combine: 'OR' },
+    templates: { en: { text: 'Test' } }, variableDefaults: {}, fallbackLanguage: 'en',
+    participatingInstances: 'all', defaultDailyCap: 10, routingRules: [], cooldownDays: 2, optOutKeywords: {},
+  };
+  const webhook = { targetUrl: 'https://example.invalid/events', signingSecret: 'synthetic-signing-secret' };
+  const app = express();
+  app.use(express.json());
+  app.use('/campaigns', createCampaignRouter(storage, {
+    snapshot: async () => ({ recipients: [], contexts: new Map(), senders: [] }),
+  }, (req, res, next) => {
+    if (req.get('apikey') !== 'synthetic-test-key') {
+      res.sendStatus(401);
+      return;
+    }
+    next();
+  }));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const base = 'http://127.0.0.1:' + address.port + '/campaigns';
+    const headers = { apikey: 'synthetic-test-key', 'Content-Type': 'application/json' };
+    const create = (body: unknown) => fetch(base + '/create', {
+      method: 'POST', headers, body: JSON.stringify(body),
+    });
+    for (const invalid of [
+      { ...webhook, targetUrl: 'http://example.invalid/events' },
+      { ...webhook, targetUrl: 'https://user:pass@example.invalid/events' },
+      { ...webhook, signingSecret: '' },
+    ]) {
+      assert.equal((await create({ ...definition, webhook: invalid })).status, 400);
+    }
+    const response = await create({ ...definition, webhook });
+    assert.equal(response.status, 201);
+    const created = await response.json();
+    assert.deepEqual(created.webhook, { targetUrl: webhook.targetUrl, configured: true });
+    assert.ok(!JSON.stringify(created).includes(webhook.signingSecret));
+    assert.deepEqual((await storage.getCampaign(created.id))?.webhook, webhook);
+    const retrieved = await fetch(base + '/' + created.id, { headers });
+    assert.equal(retrieved.status, 200);
+    assert.deepEqual(await retrieved.json(), created);
+    const without = await create(definition);
+    assert.equal(without.status, 201);
+    assert.equal((await without.json()).webhook, undefined);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
+test('manual outcome audit preserves stable IDs and invokes mapped labels on the original instance', async () => {
+  const storage = new MemoryCampaignStorage();
+  const definition: CampaignDefinition = {
+    id: 'outcome', name: 'Outcome fixture', audience: { sources: ['imported'], combine: 'OR' },
+    templates: { en: { text: 'Test' } }, variableDefaults: {}, fallbackLanguage: 'en',
+    participatingInstances: 'all', defaultDailyCap: 10, routingRules: [], cooldownDays: 14, optOutKeywords: {},
+    outcomeStatuses: [
+      { id: 'custom', name: 'Follow up', color: '#123456', countsAsSuccess: false, labelId: 'label-a' },
+      { id: 'done', name: 'Done', color: '#123456', countsAsSuccess: true, labelId: 'label-b' },
+    ],
+  };
+  await storage.saveCampaign(definition);
+  const phone = '+12025550123';
+  const at = new Date().toISOString();
+  await storage.reserve({ id: 's', campaignId: definition.id, phone, instanceId: 'original', language: 'en',
+    state: 'reserved', createdAt: at, updatedAt: at });
+  await storage.transition('s', 'reserved', 'dispatching', at);
+  await storage.transition('s', 'dispatching', 'sent', at, 'message');
+  const calls: unknown[][] = [];
+  const app = express();
+  app.use(express.json());
+  app.use('/campaigns', createCampaignRouter(storage, {
+    snapshot: async () => ({ recipients: [], contexts: new Map(), senders: [] }),
+  }, (req, res, next) => {
+    if (req.get('apikey') !== 'synthetic-test-key') { res.sendStatus(401); return; }
+    next();
+  }, undefined, async (...args) => { calls.push(args); }));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const url = 'http://127.0.0.1:' + address.port + '/campaigns/outcome/recipients/' + phone + '/outcome';
+    const headers = { apikey: 'synthetic-test-key', 'Content-Type': 'application/json' };
+    const mark = (statusId: string, authorized = true) => fetch(url, {
+      method: 'POST', headers: authorized ? headers : { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ statusId, markedBy: 'operator', note: 'manual' }),
+    });
+    assert.equal((await mark('custom', false)).status, 401);
+    assert.equal((await mark('missing')).status, 400);
+    assert.equal((await mark('custom')).status, 201);
+    assert.equal((await mark('done')).status, 201);
+    const response = await fetch(url, { headers });
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.current.statusId, 'done');
+    assert.equal(result.history.length, 2);
+    assert.equal(result.history[0].previousStatusId, null);
+    assert.equal(result.history[1].previousStatusId, 'custom');
+    assert.equal(result.current.markedBy, 'operator');
+    assert.equal(result.current.note, 'manual');
+    assert.deepEqual(calls, [
+      ['original', phone, 'label-a', 'add'],
+      ['original', phone, 'label-b', 'add'],
+      ['original', phone, 'label-a', 'remove'],
+    ]);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
+test('campaign discovery, exports and statistics share recipient data and UTC buckets', async () => {
+  const storage = new MemoryCampaignStorage();
+  const definition: CampaignDefinition = {
+    id: 'results', name: 'Results', audience: { sources: ['imported'], combine: 'OR' },
+    templates: { en: { text: 'Test' } }, variableDefaults: {}, fallbackLanguage: 'en',
+    participatingInstances: 'all', defaultDailyCap: 10, routingRules: [], cooldownDays: 14, optOutKeywords: {},
+    webhook: { targetUrl: 'https://example.invalid/events', signingSecret: 'synthetic-only' },
+  };
+  await storage.saveCampaign(definition);
+  const phone = '+12025550123';
+  const at = '2026-01-05T12:00:00Z';
+  await storage.upsertRecipient({ campaignId: definition.id, phone, sources: ['imported'], variables: {} });
+  await storage.reserve({ id: 'send', campaignId: definition.id, phone, instanceId: 'original', language: 'en',
+    state: 'reserved', createdAt: at, updatedAt: at });
+  await storage.transition('send', 'reserved', 'dispatching', at);
+  await storage.transition('send', 'dispatching', 'sent', at, 'message');
+  await storage.transition('send', 'sent', 'delivered', '2026-01-07T12:00:00Z');
+  await storage.saveReply({ id: 'reply', campaignId: definition.id, phone, instanceId: 'original',
+    messageId: 'reply-message', direction: 'inbound', text: 'Reply', createdAt: '2026-01-08T12:00:00Z' });
+  await storage.appendOutcome({ id: 'mark', campaignId: definition.id, phone, statusId: 'successful',
+    markedBy: 'operator', markedAt: at, note: '  =SUM(1,2)' });
+  const app = express();
+  app.use('/campaigns', createCampaignRouter(storage, {
+    snapshot: async () => ({ recipients: [], contexts: new Map(), senders: [] }),
+  }, (req, res, next) => {
+    if (req.get('apikey') !== 'synthetic-test-key') { res.sendStatus(401); return; }
+    next();
+  }, undefined, undefined, async (instanceId, recipient, messageId, fromMe) => {
+    assert.equal(instanceId, 'original');
+    assert.equal(recipient, phone);
+    assert.equal(messageId, fromMe ? 'message' : 'reply-message');
+    return fromMe ? '2026-01-04T12:00:00Z' : '2026-01-06T12:00:00Z';
+  }));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const base = 'http://127.0.0.1:' + address.port + '/campaigns';
+    const headers = { apikey: 'synthetic-test-key' };
+    assert.equal((await fetch(base)).status, 401);
+    const discovery = await (await fetch(base, { headers })).json();
+    assert.equal(discovery.campaigns[0].id, definition.id);
+    assert.equal(discovery.campaigns[0].state, 'draft');
+    assert.equal(discovery.campaigns[0].webhook.signingSecret, undefined);
+    const json = await (await fetch(base + '/results/results', { headers })).json();
+    assert.equal(json.rows.length, 1);
+    assert.equal(json.rows[0].phone, phone);
+    assert.equal(json.rows[0].outcomeStatusId, 'successful');
+    assert.equal(json.rows[0].sentAt, '2026-01-04T12:00:00Z');
+    assert.equal(json.rows[0].firstReplyAt, '2026-01-06T12:00:00Z');
+    const csv = await (await fetch(base + '/results/results?format=csv', { headers })).text();
+    assert.equal(csv.split('\r\n').length, 2);
+    assert.ok(csv.includes(phone));
+    assert.equal(json.rows[0].note, '  =SUM(1,2)');
+    assert.ok(csv.includes("\"'  =SUM(1,2)\""));
+    for (const note of ['\tordinary', '\rordinary', '\nordinary', '  +1', '  -1', '  @SUM(1)', 'ordinary "quote"']) {
+      await storage.appendOutcome({ id: 'mark-' + note, campaignId: definition.id, phone,
+        statusId: 'successful', markedBy: 'operator', markedAt: at, note });
+      const exported = await (await fetch(base + '/results/results?format=csv', { headers })).text();
+      const raw = await (await fetch(base + '/results/results', { headers })).json();
+      assert.equal(raw.rows[0].note, note);
+      const expected = note.startsWith('ordinary') ? note : "'" + note;
+      assert.ok(exported.includes('"' + expected.replace(/"/g, '""') + '"'));
+    }
+    const stats = await (await fetch(base + '/results/stats', { headers })).json();
+    assert.equal(stats.totals.recipients, json.rows.length);
+    assert.equal(stats.totals.successes, 1);
+    assert.deepEqual(stats.timeSeries, [
+      { date: '2026-01-04', sent: 1, replied: 0, optOuts: 0, successes: 0 },
+      { date: '2026-01-05', sent: 0, replied: 0, optOuts: 0, successes: 1 },
+      { date: '2026-01-06', sent: 0, replied: 1, optOuts: 0, successes: 0 },
+    ]);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
+test('funnel and exports retain recorded delivery and read receipts after a reply', async () => {
+  const storage = new MemoryCampaignStorage();
+  const definition: CampaignDefinition = {
+    id: 'funnel', name: 'Funnel', audience: { sources: ['imported'], combine: 'OR' },
+    templates: { en: { text: 'Test' }, el: { text: 'Test' } }, variableDefaults: {}, fallbackLanguage: 'en',
+    participatingInstances: 'all', defaultDailyCap: 10, routingRules: [], cooldownDays: 0, optOutKeywords: {},
+  };
+  await storage.saveCampaign(definition);
+  const at = '2026-01-05T12:00:00Z';
+  const cases = [
+    { phone: '+12025550131', instanceId: 'a', language: 'en', stages: ['sent'] },
+    { phone: '+12025550132', instanceId: 'a', language: 'en', stages: ['sent', 'delivered'] },
+    { phone: '+12025550133', instanceId: 'b', language: 'el', stages: ['sent', 'delivered', 'read', 'replied'] },
+    { phone: '+12025550134', instanceId: 'b', language: 'el', stages: ['sent', 'replied'] },
+    { phone: '+12025550135', instanceId: 'b', language: 'en', stages: ['failed'] },
+  ] as const;
+  for (const [index, item] of cases.entries()) {
+    await storage.upsertRecipient({ campaignId: definition.id, phone: item.phone, sources: ['imported'], variables: {} });
+    const id = 'funnel-' + index;
+    assert.equal(await storage.reserve({ id, campaignId: definition.id, phone: item.phone, instanceId: item.instanceId,
+      language: item.language, state: 'reserved', createdAt: at, updatedAt: at }), true);
+    assert.equal(await storage.transition(id, 'reserved', 'dispatching', at), true);
+    let previous: any = 'dispatching';
+    for (const stage of item.stages) {
+      assert.equal(await storage.transition(id, previous, stage, at, stage === 'sent' ? 'msg-' + index : undefined), true);
+      previous = stage;
+    }
+  }
+  await storage.optOut({ phone: cases[4].phone, optedOutAt: at });
+  const app = express();
+  app.use('/campaigns', createCampaignRouter(storage, {
+    snapshot: async () => ({ recipients: [], contexts: new Map(), senders: [] }),
+  }, (_req, _res, next) => next()));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const base = `http://127.0.0.1:${address.port}/campaigns/funnel`;
+    const result = await (await fetch(base + '/results')).json();
+    const stats = await (await fetch(base + '/stats')).json();
+    assert.deepEqual(result.rows.map((row: any) => [row.delivered, row.read, row.replied]), [
+      [false, false, false], [true, false, false], [true, true, true], [false, false, true], [false, false, false],
+    ]);
+    for (const [key, count] of Object.entries({ sent: 4, delivered: 2, read: 1, replied: 2, failed: 1, optOuts: 1 }))
+      assert.equal(stats.totals[key], count);
+    assert.equal(stats.byInstance.find((row: any) => row.instanceId === 'b').read, 1);
+    assert.equal(stats.byLanguage.find((row: any) => row.language === 'en').delivered, 1);
+    assert.equal(stats.totals.delivered, result.rows.filter((row: any) => row.delivered).length);
+    assert.equal(stats.totals.read, result.rows.filter((row: any) => row.read).length);
+    const csv = await (await fetch(base + '/results?format=csv')).text();
+    assert.ok(csv.split('\r\n')[0].includes('sentAt,delivered,read,replied'));
+    assert.equal(csv.split('\r\n').length, cases.length + 1);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  }
+});
+
+test('retro-match preview is read only and approval records historical sends without transport', async () => {
+  const storage = new MemoryCampaignStorage();
+  const definition: CampaignDefinition = {
+    id: 'retro', name: 'Retro', audience: { sources: ['imported'], combine: 'OR' },
+    templates: { en: { text: 'Test' } }, variableDefaults: {}, fallbackLanguage: 'en',
+    participatingInstances: 'all', defaultDailyCap: 10, routingRules: [], cooldownDays: 14, optOutKeywords: {},
+  };
+  await storage.saveCampaign(definition);
+  const candidate = { phone: '+12025550123', instanceId: 'original', messageId: 'old-message',
+    language: 'en', sentAt: new Date(Date.now() - 86400000).toISOString(), similarity: 95 };
+  const app = express();
+  app.use(express.json());
+  app.use('/campaigns', createCampaignRouter(storage, {
+    snapshot: async () => ({ recipients: [], contexts: new Map(), senders: [] }),
+  }, (_req, _res, next) => next(), { send: async () => { throw new Error('must never send'); } },
+  undefined, undefined, async (_campaign, since, threshold) => {
+    assert.ok(Date.parse(candidate.sentAt) >= since.getTime());
+    assert.equal(threshold, 90);
+    return [candidate];
+  }));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const base = 'http://127.0.0.1:' + address.port + '/campaigns/retro/retro-match/';
+    const post = (action: string, body: unknown) => fetch(base + action, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    const preview = await (await post('preview', { days: 7, threshold: 90 })).json();
+    assert.deepEqual(preview.candidates, [candidate]);
+    assert.equal((await storage.listSends('retro')).length, 0);
+    const approved = [candidate];
+    assert.equal((await (await post('approve', { days: 7, threshold: 90, approved })).json()).added, 1);
+    assert.equal((await (await post('approve', { days: 7, threshold: 90, approved })).json()).added, 0);
+    const rows = await storage.listSends('retro');
+    assert.equal(rows[0].source, 'retro-matched');
+    assert.equal(rows[0].state, 'sent');
+    assert.equal(rows[0].messageId, candidate.messageId);
+    assert.equal(rows[0].createdAt, candidate.sentAt);
+    assert.equal(await storage.reserve({ ...rows[0], id: 'new', state: 'reserved' }), false);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
+test('variable picker metadata derives from existing Prisma models and respects exposure policy', () => {
+  const fields = discoverVariableFields();
+  assert.ok(fields.some(field => field.name === 'contact.pushName' && field.type === 'String' && field.nullable));
+  assert.ok(fields.some(field => field.name === 'chat.name'));
+  assert.ok(fields.some(field => field.name === 'recipientengagement.lastInboundAt' && field.type === 'DateTime'));
+  assert.ok(!fields.some(field => ['id', 'instanceId', 'profilePicUrl', 'Instance', 'labels'].includes(field.field)));
+  assert.equal(new Set(fields.map(field => field.name)).size, fields.length);
+  const restricted = discoverVariableFields({ models: ['Contact'], types: ['String'], excludedFields: ['pushName'] });
+  assert.ok(restricted.some(field => field.field === 'username'));
+  assert.ok(restricted.every(field => field.model === 'Contact' && field.type === 'String' && field.field !== 'pushName'));
+});

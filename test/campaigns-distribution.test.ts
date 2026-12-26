@@ -1,0 +1,241 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { assignRecipient, planCampaign, planCampaignWithQuota, selectAudience, SenderSnapshot } from '../src/campaigns/distribution';
+import { CampaignDefinition, CampaignRecipient } from '../src/campaigns/model';
+import { readOutreachSnapshot } from '../src/campaigns/outreach-adapter';
+import { applyNumberOutreachLimit, normalizeAutomationSafety } from '../src/api/services/outbound-safety.service';
+
+const campaign: CampaignDefinition = {
+  id: 'c', name: 'Test', audience: { sources: ['imported', 'contacts'], combine: 'OR' },
+  templates: { en: { text: 'Hello {{name}}' }, el: { text: 'Hi', buttons: [{ id: 'yes', label: 'Yes' }] } },
+  variableDefaults: { name: 'friend' }, fallbackLanguage: 'en', participatingInstances: 'all',
+  defaultDailyCap: 1, routingRules: [], cooldownDays: 2, optOutKeywords: { en: ['STOP'] },
+};
+const recipient: CampaignRecipient = { campaignId: 'c', phone: '+12025550123', sources: ['imported'], variables: {} };
+const a: SenderSnapshot = { id: 'a', connected: true, campaignsAllowed: true, region: '+30', languages: ['el'], usedToday: 0 };
+const b: SenderSnapshot = { ...a, id: 'b', region: '+1', languages: ['en'] };
+const now = new Date('2026-01-03T00:00:00Z');
+const route = (definition = campaign, context = { region: '+1' }, senders = [a, b], person = recipient) =>
+  assignRecipient(definition, person, context, senders, now);
+
+test('AND/OR deduplicate imported and contact rows', () => {
+  const rows: CampaignRecipient[] = [recipient, recipient, { ...recipient, sources: ['contacts'] },
+    { ...recipient, phone: '+12025550124' }];
+  assert.equal(selectAudience(campaign, rows).length, 2);
+  assert.equal(selectAudience({ ...campaign, audience: { ...campaign.audience, combine: 'AND' } }, rows).length, 1);
+});
+
+test('stickiness wins over region preference and never falls back when unavailable', () => {
+  const context = { region: '+1', previousInstanceId: 'a' };
+  assert.deepEqual(route(campaign, context), { instanceId: 'a', language: 'en', template: { text: 'Hello friend' } });
+  assert.deepEqual(route(campaign, context, [{ ...a, connected: false }, b]), { excluded: 'sticky_sender_unavailable' });
+});
+
+test('mandatory routing blocks fallback; prefer allows it', () => {
+  const rule = { dimension: 'region' as const, recipientValue: '+1', senderValue: '+1', enforcement: 'mandatory' as const };
+  assert.deepEqual(route({ ...campaign, routingRules: [rule] }, { region: '+1' }, [a]), { excluded: 'no_eligible_sender' });
+  assert.equal('instanceId' in route({ ...campaign, routingRules: [{ ...rule, enforcement: 'prefer' }] }, { region: '+1' }, [a]), true);
+  assert.equal('excluded' in route({ ...campaign, routingRules: [rule] }, { region: '+1', previousInstanceId: 'a' }), true);
+});
+
+test('campaign and private caps both constrain allowance and private veto wins', () => {
+  assert.equal('instanceId' in route(campaign, { region: '+1' }, [{ ...b, privateDailyCap: 2, usedToday: 1 }]), false);
+  assert.equal('excluded' in route({ ...campaign, defaultDailyCap: 10 }, { region: '+1' }, [{ ...b, privateDailyCap: 1, usedToday: 1 }]), true);
+  assert.equal('excluded' in route(campaign, { region: '+1' }, [{ ...b, campaignsAllowed: false }]), true);
+});
+
+test('language fallback, default variables and author-selected buttons', () => {
+  assert.deepEqual(route(campaign, { region: '+1' }, [b], { ...recipient, variables: { name: ' ' } }),
+    { instanceId: 'b', language: 'en', template: { text: 'Hello friend' } });
+  assert.deepEqual(route(campaign, { region: '+1', previousLanguage: 'el', countryLanguage: 'en' }),
+    { instanceId: 'b', language: 'el', template: campaign.templates.el });
+});
+
+test('preview never mutates counters and includes additions on recomputation', () => {
+  const rows = [recipient, { ...recipient, phone: '+12025550124' }];
+  const first = planCampaign(campaign, rows, new Map(), [a], now);
+  assert.equal(first.filter((r) => 'instanceId' in r).length, 1);
+  assert.equal(a.usedToday, 0);
+  const second = planCampaign(campaign, [...rows, { ...recipient, phone: '+12025550125' }], new Map(), [a, { ...b, privateDailyCap: 2 }], now);
+  assert.equal(second.filter((r) => 'instanceId' in r).length, 2);
+  const third = planCampaign({ ...campaign, defaultDailyCap: 2 }, [...rows, { ...recipient, phone: '+12025550125' }], new Map(), [a, { ...b, privateDailyCap: 2 }], now);
+  assert.equal(third.filter((r) => 'instanceId' in r).length, 3);
+});
+
+test('global opt-out and cooldown exclude recipients', () => {
+  assert.deepEqual(route(campaign, { region: '+1', optedOut: true }), { excluded: 'opted_out' });
+  assert.deepEqual(route(campaign, { region: '+1', lastCampaignAt: '2026-01-02T00:00:00Z' }), { excluded: 'cooldown' });
+});
+
+test('preview explains every exclusion tier using the same rules as sender selection', () => {
+  const explain = (definition: CampaignDefinition, context: any, senders: SenderSnapshot[], processed = false) => {
+    const plan = planCampaignWithQuota(definition, [recipient], new Map([[recipient.phone, context]]), senders, now,
+      processed ? new Set([recipient.phone]) : new Set());
+    return plan.assignments[0];
+  };
+  assert.deepEqual(explain(campaign, { region: '+1', optedOut: true }, [b]).blockers,
+    [{ tier: 'global', reason: 'opted_out' }]);
+  assert.deepEqual(explain(campaign, { region: '+1', lastCampaignAt: '2026-01-02T00:00:00Z' }, [b]).blockers,
+    [{ tier: 'campaign', reason: 'cooldown' }]);
+  assert.deepEqual(explain({ ...campaign, templates: {} }, { region: '+1' }, [b]).blockers,
+    [{ tier: 'campaign', reason: 'missing_template' }]);
+  assert.deepEqual(explain(campaign, { region: '+1' }, [b], true).blockers,
+    [{ tier: 'campaign', reason: 'already_processed' }]);
+  assert.deepEqual(explain(campaign, { region: '+1', previousInstanceId: 'missing' }, [b]).blockers,
+    [{ tier: 'availability', reason: 'sticky_sender_unavailable', instanceId: 'missing' }]);
+  assert.deepEqual(explain(campaign, { region: '+1' }, []).blockers,
+    [{ tier: 'availability', reason: 'no_senders' }]);
+  const blocked = { ...b, connected: false, campaignsAllowed: false, privateDailyCap: 1, usedToday: 1, region: '+30' };
+  const definition: CampaignDefinition = { ...campaign, participatingInstances: ['other'], routingRules: [
+    { dimension: 'region', recipientValue: '+1', senderValue: '+1', enforcement: 'mandatory' },
+  ] };
+  assert.deepEqual(explain(definition, { region: '+1', previousInstanceId: 'b' }, [blocked]).blockers, [
+    { tier: 'availability', reason: 'disconnected', instanceId: 'b' },
+    { tier: 'number', reason: 'campaigns_forbidden', instanceId: 'b' },
+    { tier: 'campaign', reason: 'number_not_selected', instanceId: 'b' },
+    { tier: 'number', reason: 'cold_opening_cap', instanceId: 'b' },
+    { tier: 'campaign', reason: 'cold_opening_cap', instanceId: 'b' },
+    { tier: 'campaign', reason: 'mandatory_routing', instanceId: 'b', dimension: 'region' },
+  ]);
+  assert.equal('instanceId' in route(definition, { region: '+1', previousInstanceId: 'b' }, [blocked]), false);
+  const engaged = { region: '+1', previousInstanceId: 'b', engagementByInstance: { b: { lastInboundAt: '2026-01-02T00:00:00Z' } } };
+  assert.equal('instanceId' in explain(campaign, engaged, [{ ...b, privateDailyCap: 1, usedToday: 1 }]), true);
+});
+
+test('cold-opening caps exempt engaged replies and recipients already counted in the rolling day', () => {
+  const full = { ...b, privateDailyCap: 1, usedToday: 1, dormantAfterDays: 180 };
+  const engaged = { region: '+1', previousInstanceId: 'b', engagementByInstance: {
+    b: { lastInboundAt: '2026-01-02T00:00:00Z' },
+  } };
+  const dormant = { region: '+1', previousInstanceId: 'b', engagementByInstance: {
+    b: { lastInboundAt: '2025-01-01T00:00:00Z' },
+  } };
+  assert.equal('instanceId' in route(campaign, engaged, [full]), true);
+  assert.equal('excluded' in route(campaign, dormant, [full]), true);
+  assert.equal('excluded' in route(campaign, { region: '+1', previousInstanceId: 'b' }, [full]), true);
+  const alreadyCounted = { ...dormant, engagementByInstance: { b: {
+    ...dormant.engagementByInstance.b, lastOutreachAt: '2026-01-02T12:00:00Z',
+  } } };
+  assert.equal('instanceId' in route(campaign, alreadyCounted, [full]), true);
+  const alreadyQueued = { ...dormant, engagementByInstance: { b: { ...dormant.engagementByInstance.b, pendingCold: true } } };
+  assert.equal('instanceId' in route(campaign, alreadyQueued, [full]), true);
+  assert.equal('excluded' in route(campaign, engaged, [{ ...full, campaignsAllowed: false }]), true);
+});
+
+test('preview does not spend a cold slot on an engaged reply', () => {
+  const active = { ...recipient, phone: '+12025550124' };
+  const contexts = new Map([[active.phone, { region: '+1', engagementByInstance: {
+    b: { lastInboundAt: '2026-01-02T00:00:00Z' },
+  } }]]);
+  const result = planCampaign(campaign, [active, recipient], contexts, [b], now);
+  assert.equal(result.filter(row => 'instanceId' in row).length, 2);
+  assert.equal(b.usedToday, 0);
+});
+
+test('quota preview explains hard and campaign caps and projects cold openings without writes', () => {
+  const active = { ...recipient, phone: '+12025550124' };
+  const cold = { ...recipient, phone: '+12025550125' };
+  const blocked = { ...recipient, phone: '+12025550126' };
+  const contexts = new Map([
+    [active.phone, { region: '+1', previousInstanceId: 'b', engagementByInstance: { b: { lastInboundAt: '2026-01-02T00:00:00Z' } } }],
+    [cold.phone, { region: '+1', previousInstanceId: 'b' }],
+    [blocked.phone, { region: '+1', previousInstanceId: 'b' }],
+  ]);
+  const sender = { ...b, privateDailyCap: 2, usedToday: 1 };
+  const definition = { ...campaign, defaultDailyCap: 3 };
+  const result = planCampaignWithQuota(definition, [active, cold, blocked], contexts, [sender], now);
+  assert.deepEqual(result.numbers, [{ instanceId: 'b', privateDailyCap: 2, campaignDailyCap: 3,
+    effectiveCap: 2, coldOpeningsUsed: 1, remaining: 1, projectedColdOpenings: 1, projectedRemaining: 0,
+    plannedRecipients: 2, breakdown: [{ language: 'en', region: '+1', recipients: 2 }] }]);
+  assert.equal('instanceId' in result.assignments[0], true);
+  assert.equal(result.assignments[0].outreachCategory, 'ENGAGED');
+  assert.equal('instanceId' in result.assignments[1], true);
+  assert.equal(result.assignments[1].outreachCategory, 'NEW');
+  assert.deepEqual(result.assignments[2].capBlocks, [{ instanceId: 'b', category: 'NEW', tiers: ['number'] }]);
+  const campaignLimited = planCampaignWithQuota({ ...definition, defaultDailyCap: 1 }, [cold], contexts, [sender], now);
+  assert.deepEqual(campaignLimited.assignments[0].capBlocks, [{ instanceId: 'b', category: 'NEW', tiers: ['campaign'] }]);
+  assert.equal(sender.usedToday, 1);
+  assert.deepEqual(planCampaignWithQuota(definition, [active, cold, blocked], contexts, [sender], now), result);
+});
+
+test('preview breakdown uses actual deduplicated assignments, region hints and resolved languages', () => {
+  const first = { ...recipient, sources: ['imported', 'contacts'] as CampaignRecipient['sources'] };
+  const second = { ...recipient, phone: '+12025550124', explicitLanguage: 'el' };
+  const unknown = { ...recipient, phone: '+12025550125' };
+  const excluded = { ...recipient, phone: '+12025550126' };
+  const processed = { ...recipient, phone: '+12025550127' };
+  const contexts = new Map([
+    [first.phone, { region: '+1', previousInstanceId: 'b' }],
+    [second.phone, { region: '+30', previousInstanceId: 'a' }],
+    [unknown.phone, { region: '', previousInstanceId: 'b' }],
+    [excluded.phone, { region: '+1', optedOut: true }],
+    [processed.phone, { region: '+1', previousInstanceId: 'b' }],
+  ]);
+  const rows: CampaignRecipient[] = [first, { ...first, sources: ['contacts'] }, second, unknown, excluded, processed];
+  const senders = [{ ...a, privateDailyCap: 5 }, { ...b, privateDailyCap: 5 }, { ...a, id: 'offline', connected: false }];
+  const definition = { ...campaign, defaultDailyCap: 5 };
+  const plan = planCampaignWithQuota(definition, rows, contexts, senders, now, new Set([processed.phone]));
+  assert.equal(plan.assignments.length, 5);
+  assert.equal(plan.assignments.find(row => row.phone === processed.phone)?.excluded, 'already_processed');
+  assert.equal(plan.assignments.find(row => row.phone === excluded.phone)?.excluded, 'opted_out');
+  assert.deepEqual(plan.numbers.map(({ instanceId, plannedRecipients, breakdown }) => ({ instanceId, plannedRecipients, breakdown })), [
+    { instanceId: 'a', plannedRecipients: 1, breakdown: [{ language: 'el', region: '+30', recipients: 1 }] },
+    { instanceId: 'b', plannedRecipients: 2, breakdown: [
+      { language: 'en', region: null, recipients: 1 }, { language: 'en', region: '+1', recipients: 1 },
+    ] },
+    { instanceId: 'offline', plannedRecipients: 0, breakdown: [] },
+  ]);
+  assert.equal(plan.numbers.reduce((sum, number) => sum + number.plannedRecipients, 0),
+    plan.assignments.filter(row => 'instanceId' in row).length);
+  assert.ok(senders.every(sender => sender.usedToday === 0));
+  const andPlan = planCampaignWithQuota({ ...definition, audience: { ...definition.audience, combine: 'AND' } }, rows, contexts, senders, now);
+  assert.equal(andPlan.assignments.length, 1);
+  assert.equal(andPlan.numbers.find(number => number.instanceId === 'b')?.plannedRecipients, 1);
+});
+
+const adapterNow = new Date('2026-01-03T12:00:00Z');
+const queued = ['counted', 'cold', 'active', '123@g.us'].map(recipient => ({ recipient }));
+const engagement = [
+  { recipient: 'counted', lastOutreachAt: new Date('2026-01-03T01:00:00Z'), lastInboundAt: null },
+  { recipient: 'active', lastOutreachAt: null, lastInboundAt: new Date('2026-01-03T10:00:00Z') },
+].map(row => ({ ...row, recipient: row.recipient.includes('@') ? row.recipient : row.recipient + '@s.whatsapp.net' }));
+const prisma = {
+  outboundMessageQueue: { findMany: async () => queued.map(row => ({ recipient: row.recipient.includes('@') ? row.recipient : row.recipient + '@s.whatsapp.net' })) },
+  recipientEngagement: { findMany: async () => engagement },
+} as any;
+
+test('outreach snapshot counts unique cold private and queued recipients, not active replies', async () => {
+  const result = await readOutreachSnapshot(prisma, 'synthetic', {
+    enabled: true, outreach: { enabled: true, newOrDormantRecipientsPerDay: 4, dormantAfterDays: 180 },
+  }, 8, adapterNow);
+  assert.deepEqual(result, { usedToday: 2, privateDailyCap: 4, dormantAfterDays: 180 });
+  assert.deepEqual(await readOutreachSnapshot(prisma, 'synthetic', {
+    enabled: true, outreach: { enabled: true, newOrDormantRecipientsPerDay: 4, dormantAfterDays: 180 },
+  }, 2, adapterNow), { usedToday: 2, privateDailyCap: 2, dormantAfterDays: 180 });
+  assert.equal(await readOutreachSnapshot(prisma, 'synthetic', { enabled: false }, 4, adapterNow), undefined);
+});
+
+
+test('scoped and campaign settings cannot disable or raise a number cold-opening limit', () => {
+  const hard = { enabled: true, rateLimit: { instancePerDay: 5, minimumIntervalMs: 2000 },
+    outreach: { enabled: true, newOrDormantRecipientsPerDay: 4, dormantAfterDays: 180 } };
+  const disabled = normalizeAutomationSafety(applyNumberOutreachLimit({ enabled: false }, hard, 3));
+  assert.equal(disabled.enabled, true);
+  assert.equal(disabled.outreach.enabled, true);
+  assert.equal(disabled.outreach.newOrDormantRecipientsPerDay, 3);
+  const tighter = normalizeAutomationSafety(applyNumberOutreachLimit({ enabled: true,
+    rateLimit: { instancePerDay: 100, minimumIntervalMs: 0 }, outreach: {
+    enabled: true, newOrDormantRecipientsPerDay: 2, dormantAfterDays: 90,
+  } }, hard, 3));
+  assert.equal(tighter.outreach.newOrDormantRecipientsPerDay, 2);
+  assert.equal(tighter.outreach.dormantAfterDays, 90);
+  assert.equal(tighter.rateLimit.instancePerDay, 5);
+  assert.equal(tighter.rateLimit.minimumIntervalMs, 2000);
+  const campaign = normalizeAutomationSafety(applyNumberOutreachLimit({ enabled: true, outreach: {
+    enabled: true, newOrDormantRecipientsPerDay: 20, dormantAfterDays: 365,
+  } }, undefined, undefined, 1));
+  assert.equal(campaign.outreach.newOrDormantRecipientsPerDay, 1);
+  assert.equal(campaign.outreach.dormantAfterDays, 365);
+  assert.throws(() => applyNumberOutreachLimit(undefined, hard, -1), /Invalid number outreach cap/);
+});

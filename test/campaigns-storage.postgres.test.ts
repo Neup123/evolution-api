@@ -1,0 +1,572 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { test } from 'node:test';
+
+import { PrismaClient } from '@prisma/client';
+
+import { WebhookController } from '../src/api/integrations/event/webhook/webhook.controller';
+import { CampaignDefinition, CampaignSendRecord } from '../src/campaigns/model';
+import { suppressInboundOptOut } from '../src/campaigns/opt-out';
+import { PostgresCampaignStorage } from '../src/campaigns/postgres-storage';
+import { CampaignDispatchWorker, runCampaignTickWithLock } from '../src/campaigns/production-dispatch';
+import { reconcileCampaignQueue } from '../src/campaigns/queue-reconciliation';
+
+test('PostgreSQL preserves editable opt-out defaults and explicit empty configuration', async () => {
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL;
+  assert.ok(url, 'CAMPAIGNS_TEST_DATABASE_URL is required');
+  const db = new PrismaClient({ datasourceUrl: url });
+  const second = new PrismaClient({ datasourceUrl: url });
+  const store = new PostgresCampaignStorage(db);
+  const restarted = new PostgresCampaignStorage(second);
+  const phone = '+12025550991';
+  try {
+    await db.$executeRaw`DELETE FROM campaigns.settings WHERE key='opt-out-sentences'`;
+    assert.deepEqual(await store.getOptOutSentences(), { en: ['STOP'], he: ['הסר'], el: ['παύση'] });
+    await suppressInboundOptOut(store, 'messages.upsert', {
+      key: { remoteJid: phone.slice(1) + '@s.whatsapp.net', fromMe: false },
+      message: { conversation: 'Please STOP now' },
+    }, '2026-01-05T12:00:00Z');
+    assert.equal((await restarted.getOptOut(phone))?.optedOutAt, '2026-01-05T12:00:00Z');
+    await store.saveOptOutSentences({ en: ['UNSUBSCRIBE'] });
+    assert.deepEqual(await restarted.getOptOutSentences(), { en: ['UNSUBSCRIBE'] });
+    await restarted.saveOptOutSentences({});
+    assert.deepEqual(await store.getOptOutSentences(), {});
+  } finally {
+    await db.$executeRaw`DELETE FROM campaigns.suppressions WHERE phone=${phone}`;
+    await db.$executeRaw`DELETE FROM campaigns.settings WHERE key='opt-out-sentences'`;
+    await Promise.all([db.$disconnect(), second.$disconnect()]);
+  }
+});
+
+test('PostgreSQL workers prioritize the first campaign and serialize a shared cold cap', async () => {
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL;
+  assert.ok(url, 'CAMPAIGNS_TEST_DATABASE_URL is required');
+  const db = new PrismaClient({ datasourceUrl: url });
+  const otherDb = new PrismaClient({ datasourceUrl: url });
+  const firstStore = new PostgresCampaignStorage(db);
+  const secondStore = new PostgresCampaignStorage(otherDb);
+  const suffix = randomUUID();
+  const first: CampaignDefinition = {
+    id: 'z-first-' + suffix, name: 'First', audience: { sources: ['imported'], combine: 'OR' },
+    templates: { en: { text: 'first' } }, variableDefaults: {}, fallbackLanguage: 'en',
+    participatingInstances: 'all', defaultDailyCap: 2, routingRules: [], cooldownDays: 0, optOutKeywords: {},
+  };
+  const second = { ...first, id: 'a-second-' + suffix, templates: { en: { text: 'second' } } };
+  let used = 0;
+  const sent: string[] = [];
+  let entered!: () => void;
+  let release!: () => void;
+  const inTransport = new Promise<void>(resolve => { entered = resolve; });
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const source = {
+    snapshot: async () => ({ recipients: [], contexts: new Map(), senders: [{ id: 'shared', connected: true,
+      campaignsAllowed: true, region: '+1', languages: ['en'], privateDailyCap: 2, usedToday: used }] }),
+    contextFor: async () => ({ region: '+1' }),
+  };
+  const transport = { send: async (_instance: string, _phone: string, template: { text: string }) => {
+    sent.push(template.text);
+    if (sent.length === 1) { entered(); await gate; }
+    used++;
+    return { messageId: 'synthetic-' + used };
+  } };
+  const policy = { startHour: 0, endHour: 24, minimumIntervalMs: 0, jitterMs: 0,
+    failureThreshold: 1, breakerPauseMs: 1000, isShabbat: () => false };
+  const clock = () => new Date('2026-01-05T12:00:00Z');
+  const worker1 = new CampaignDispatchWorker(firstStore, source, transport, policy, clock);
+  const worker2 = new CampaignDispatchWorker(secondStore, source, transport, policy, clock);
+  try {
+    await firstStore.saveCampaign(second);
+    await firstStore.saveCampaign(first);
+    for (const [definition, phones] of [[first, ['+12025550121', '+12025550122']], [second, ['+12025550123']]] as const) {
+      for (const phone of phones) await firstStore.upsertRecipient({ campaignId: definition.id, phone,
+        sources: ['imported'], variables: {}, timezone: 'UTC' });
+    }
+    assert.equal(await firstStore.startIdempotent(first.id, 'first'), 'started');
+    assert.equal(await secondStore.startIdempotent(second.id, 'second'), 'started');
+    await firstStore.transitionLifecycle(first.id, 'running', 'pause');
+    await firstStore.startIdempotent(first.id, 'first');
+    await secondStore.saveCampaign({ ...first, name: 'Edited' });
+    await firstStore.transitionLifecycle(first.id, 'paused', 'resume');
+    assert.deepEqual((await secondStore.listCampaigns()).filter(row => [first.id, second.id].includes(row.id)).map(row => row.id), [first.id, second.id]);
+    const ongoing = runCampaignTickWithLock(db, worker1);
+    await inTransport;
+    await runCampaignTickWithLock(otherDb, worker2);
+    assert.deepEqual(sent, ['first']);
+    release();
+    await ongoing;
+    await runCampaignTickWithLock(otherDb, worker2);
+    await runCampaignTickWithLock(db, worker1);
+    assert.deepEqual(sent, ['first', 'first']);
+    assert.equal(used, 2);
+    assert.equal((await secondStore.listSends(second.id)).length, 0);
+    await assert.rejects(runCampaignTickWithLock(db, { tick: async () => { throw new Error('synthetic'); } }));
+    let runs = 0;
+    await runCampaignTickWithLock(otherDb, { tick: async () => { runs++; } });
+    assert.equal(runs, 1);
+    await db.$executeRaw`UPDATE campaigns.dispatch_fence SET token='synthetic-crashed-worker' WHERE id=1`;
+    await runCampaignTickWithLock(otherDb, { tick: async () => { runs++; } });
+    assert.equal(runs, 1);
+  } finally {
+    release();
+    await db.$executeRaw`UPDATE campaigns.dispatch_fence SET token=NULL WHERE id=1 AND token='synthetic-crashed-worker'`;
+    for (const id of [first.id, second.id]) {
+      await db.$executeRaw`DELETE FROM campaigns.sends WHERE campaign_id=${id}`;
+      await db.$executeRaw`DELETE FROM campaigns.recipients WHERE campaign_id=${id}`;
+      await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${id}`;
+    }
+    await Promise.all([db.$disconnect(), otherDb.$disconnect()]);
+  }
+});
+
+test('campaign PostgreSQL repository persists records and prevents duplicate reservations', async () => {
+  // Explicit test-only connection; never fall back to the application database.
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL;
+  assert.ok(url, 'CAMPAIGNS_TEST_DATABASE_URL is required');
+  const db = new PrismaClient({ datasourceUrl: url });
+  const second = new PrismaClient({ datasourceUrl: url });
+  const store = new PostgresCampaignStorage(db);
+  const restarted = new PostgresCampaignStorage(second);
+  const id = randomUUID();
+  const phone = '+1202555' + String(Math.floor(Math.random() * 10000)).padStart(4, '0');
+  const at = new Date().toISOString();
+  const definition: CampaignDefinition = {
+    id,
+    name: 'Synthetic storage test',
+    audience: { sources: ['imported', 'contacts'], combine: 'OR' },
+    templates: { en: { text: 'Test' } },
+    variableDefaults: {},
+    fallbackLanguage: 'en',
+    participatingInstances: 'all',
+    defaultDailyCap: 10,
+    routingRules: [],
+    cooldownDays: 2,
+    optOutKeywords: { en: ['STOP'] },
+  };
+  const send: CampaignSendRecord = {
+    id: randomUUID(), campaignId: id, phone, instanceId: 'synthetic-a', language: 'en',
+    state: 'reserved', createdAt: at, updatedAt: at,
+  };
+  try {
+    await store.saveCampaign(definition);
+    assert.deepEqual(await restarted.getCampaign(id), definition);
+    await store.upsertRecipient({ campaignId: id, phone, sources: ['imported'], variables: { name: 'Test' } });
+    await restarted.upsertRecipient({ campaignId: id, phone, sources: ['contacts'], variables: {} });
+    const recipients = await store.listRecipients(id);
+    assert.equal(recipients.length, 1);
+    assert.deepEqual([...recipients[0].sources].sort(), ['contacts', 'imported']);
+    assert.equal(recipients[0].variables.name, 'Test');
+    const batch = { campaignId: id, operation: 'import' as const, key: 'batch', requestFingerprint: 'same', result: { imported: 1 } };
+    const batchRows = [{ ...recipients[0], variables: { name: 'Batch' } }];
+    assert.deepEqual(await Promise.all([
+      store.importRecipients(batch, batchRows), restarted.importRecipients(batch, batchRows),
+    ]), ['imported', 'imported']);
+    await store.upsertRecipient({ ...recipients[0], variables: { name: 'Newer' } });
+    assert.equal(await restarted.importRecipients(batch, batchRows), 'imported');
+    assert.equal((await restarted.listRecipients(id))[0].variables.name, 'Newer');
+    assert.equal(await restarted.importRecipients({ ...batch, requestFingerprint: 'different' }, batchRows), 'conflict');
+    const badBatch = { ...batch, key: 'rollback' };
+    await assert.rejects(store.importRecipients(badBatch, [...batchRows, { ...batchRows[0], phone: 'invalid' }]));
+    assert.equal((await restarted.listRecipients(id))[0].variables.name, 'Newer');
+    assert.equal(await restarted.importRecipients(badBatch, batchRows), 'imported');
+    const defaults = await restarted.resolveRecipientDefaults({
+      ...recipients[0], variables: { name: 'Fallback', city: 'Athens' },
+    });
+    assert.equal(defaults.variables.city, 'Athens');
+    const again = await store.resolveRecipientDefaults({ ...recipients[0], variables: { city: 'Changed' } });
+    assert.equal(again.variables.city, 'Athens');
+    assert.equal(again.variables.name, 'Batch');
+    const mark = { id: 'mark-1', campaignId: id, phone, statusId: 'pending', markedBy: 'operator', markedAt: at };
+    await store.appendOutcome(mark);
+    assert.deepEqual(await restarted.listWebhookEvents(id), []);
+    await store.saveCampaign({ ...definition, webhook: {
+      targetUrl: 'https://example.invalid/hooks', signingSecret: 'synthetic-only',
+    } });
+    const change = await restarted.appendOutcome({ ...mark, id: 'mark-2', statusId: 'custom', note: 'Follow up' });
+    assert.equal(change.previousStatusId, 'pending');
+    const outcomeEvent = { id: 'outcome:mark-2', campaignId: id, event: 'recipient.outcome_changed',
+      occurredAt: at, data: change };
+    assert.deepEqual(await store.listWebhookEvents(id), [outcomeEvent]);
+    assert.ok(!JSON.stringify(outcomeEvent).includes('synthetic-only'));
+    const event = { id: 'event-1', campaignId: id, event: 'recipient.outcome_changed',
+      occurredAt: at, data: { phone, statusId: 'custom' } };
+    const enqueued = await Promise.all([store.enqueueWebhook(event), restarted.enqueueWebhook(event)]);
+    assert.equal(enqueued.filter(Boolean).length, 1);
+    assert.deepEqual(await restarted.listWebhookEvents(id), [event, outcomeEvent]);
+    assert.equal(await restarted.enqueueWebhook({ ...event, data: { statusId: 'changed' } }), false);
+    assert.deepEqual(await store.listWebhookEvents(id), [event, outcomeEvent]);
+    assert.deepEqual(await store.listWebhookEvents('missing'), []);
+    const failedAttempt = { id: 'attempt-1', campaignId: id, eventId: event.id,
+      attemptedAt: at, statusCode: 503, error: 'http' as const };
+    const attemptWrites = await Promise.all([
+      store.recordWebhookAttempt(failedAttempt), restarted.recordWebhookAttempt(failedAttempt),
+    ]);
+    assert.equal(attemptWrites.filter(Boolean).length, 1);
+    const successAttempt = { ...failedAttempt, id: 'attempt-2', statusCode: 204, error: null };
+    assert.equal(await restarted.recordWebhookAttempt(successAttempt), true);
+    assert.deepEqual(await store.listWebhookAttempts(id), [failedAttempt, successAttempt]);
+    assert.equal(await store.recordWebhookAttempt({ ...failedAttempt, eventId: 'missing' }), false);
+    assert.deepEqual(await restarted.listWebhookAttempts('missing'), []);
+    const controller = Object.create(WebhookController.prototype);
+    controller.logger = { log() {}, error() {} };
+    let posts = 0;
+    const client = { post: async () => { posts++; return { status: 204 }; } };
+    await controller.deliverStoredCampaignEvent(client, 'synthetic-only', store, id, event.id);
+    assert.equal(posts, 1);
+    const persistedAttempts = await restarted.listWebhookAttempts(id);
+    assert.equal(persistedAttempts.length, 3);
+    const delivered = persistedAttempts.find(row => row.id !== failedAttempt.id && row.id !== successAttempt.id);
+    assert.equal(delivered?.eventId, event.id);
+    assert.equal(delivered?.statusCode, 204);
+    assert.equal(delivered?.error, null);
+    await assert.rejects(controller.deliverStoredCampaignEvent(client, 'synthetic-only', store, id, 'missing'),
+      /event not found/);
+    assert.equal(posts, 1);
+    const attempts = await Promise.all([
+      store.reserve(send),
+      restarted.reserve({ ...send, id: randomUUID(), instanceId: 'synthetic-b' }),
+    ]);
+    assert.equal(attempts.filter(Boolean).length, 1);
+    const [winner] = await restarted.listSends(id);
+    assert.equal(await store.transition(winner.id, 'reserved', 'dispatching', at), true);
+    assert.equal(await restarted.transition(winner.id, 'dispatching', 'uncertain', at), true);
+    assert.equal(await store.reserve({ ...send, id: randomUUID() }), false);
+    assert.equal(await restarted.transition(winner.id, 'uncertain', 'released', at), false);
+    assert.deepEqual(await store.listWebhookEvents(id), [event, outcomeEvent]);
+    const confirmations = await Promise.all([
+      store.transition(winner.id, 'uncertain', 'sent', at, 'confirmed-message'),
+      restarted.transition(winner.id, 'uncertain', 'sent', at, 'confirmed-message'),
+    ]);
+    assert.equal(confirmations.filter(Boolean).length, 1);
+    assert.equal(await restarted.transition(winner.id, 'sent', 'delivered', at), true);
+    assert.equal(await store.transition(winner.id, 'sent', 'delivered', at), false);
+    const sendEvents = (await restarted.listWebhookEvents(id)).filter(row => row.id.startsWith('send:'));
+    assert.deepEqual(sendEvents.map(row => row.event).sort(), ['recipient.delivered', 'recipient.sent']);
+    for (const row of sendEvents) {
+      assert.equal(row.campaignId, id);
+      assert.equal(row.occurredAt, at);
+      assert.equal((row.data as CampaignSendRecord).phone, phone);
+      assert.equal((row.data as CampaignSendRecord).instanceId, winner.instanceId);
+      assert.equal((row.data as CampaignSendRecord).messageId, 'confirmed-message');
+    }
+    assert.equal((await store.listSends(id))[0].deliveredAt, at);
+    assert.equal(await store.transition(winner.id, 'delivered', 'read', '2026-01-06T12:00:00Z'), true);
+    assert.equal(await restarted.transition(winner.id, 'read', 'replied', '2026-01-07T12:00:00Z'), true);
+    assert.equal((await store.listSends(id))[0].deliveredAt, at);
+    assert.equal((await store.listSends(id))[0].readAt, '2026-01-06T12:00:00Z');
+    const request = { campaignId: id, operation: 'import' as const, key: 'test', requestFingerprint: 'a', result: 1 };
+    await store.recordIdempotency(request);
+    assert.deepEqual(await restarted.recordIdempotency({ ...request, result: 2 }), request);
+    await assert.rejects(restarted.recordIdempotency({ ...request, requestFingerprint: 'b' }), /Idempotency key reused/);
+    const reply = { id: randomUUID(), campaignId: id, phone, instanceId: winner.instanceId,
+      messageId: randomUUID(), direction: 'inbound' as const, text: 'STOP', createdAt: at };
+    const replyWrites = await Promise.all([store.saveReply(reply), restarted.saveReply(reply)]);
+    assert.equal(replyWrites.filter(Boolean).length, 1);
+    assert.deepEqual(await restarted.listReplies(id), [reply]);
+    const replyEvents = (await restarted.listWebhookEvents(id)).filter(row => row.event === 'recipient.reply_received');
+    assert.equal(replyEvents.length, 1);
+    assert.equal(replyEvents[0].occurredAt, at);
+    assert.deepEqual(replyEvents[0].data, { ...reply, language: 'en' });
+    assert.equal(await store.saveReply({ ...reply, id: randomUUID(), messageId: randomUUID(), direction: 'outbound' }), true);
+    assert.equal((await restarted.listWebhookEvents(id)).filter(row => row.event === 'recipient.reply_received').length, 1);
+    const suppression = { phone, optedOutAt: at, sourceCampaignId: id };
+    await Promise.all([store.optOut(suppression), restarted.optOut(suppression)]);
+    assert.equal((await restarted.getOptOut(phone))?.sourceCampaignId, id);
+    const optOutEvents = (await restarted.listWebhookEvents(id)).filter(row => row.event === 'recipient.opt_out');
+    assert.equal(optOutEvents.length, 1);
+    assert.deepEqual(optOutEvents[0], {
+      id: 'opt-out:' + phone, campaignId: id, event: 'recipient.opt_out', occurredAt: at,
+      data: { ...suppression, instanceId: winner.instanceId, language: winner.language },
+    });
+    await restarted.optOut({ ...suppression, optedOutAt: '2027-01-01T00:00:00Z' });
+    assert.deepEqual((await store.listWebhookEvents(id)).filter(row => row.event === 'recipient.opt_out'), optOutEvents);
+  } finally {
+    try {
+      await db.$executeRaw`DELETE FROM campaigns.suppressions WHERE phone=${phone} AND payload->>'sourceCampaignId'=${id}`;
+      await db.$executeRaw`DELETE FROM campaigns.requests WHERE campaign_id=${id}`;
+      await db.$executeRaw`DELETE FROM campaigns.replies WHERE campaign_id=${id}`;
+      await db.$executeRaw`DELETE FROM campaigns.sends WHERE campaign_id=${id}`;
+      await db.$executeRaw`DELETE FROM campaigns.recipients WHERE campaign_id=${id}`;
+      await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${id}`;
+    } finally {
+      await Promise.all([db.$disconnect(), second.$disconnect()]);
+    }
+  }
+});
+
+test('durable lifecycle transitions reject stale commands and preserve terminal cancellation', async () => {
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL;
+  assert.ok(url, 'CAMPAIGNS_TEST_DATABASE_URL is required');
+  const db = new PrismaClient({ datasourceUrl: url });
+  const second = new PrismaClient({ datasourceUrl: url });
+  const store = new PostgresCampaignStorage(db);
+  const restarted = new PostgresCampaignStorage(second);
+  const id = randomUUID();
+  const definition: CampaignDefinition = {
+    id,
+    name: 'Synthetic lifecycle test',
+    audience: { sources: ['imported'], combine: 'OR' },
+    templates: { en: { text: 'Test' } },
+    variableDefaults: {},
+    fallbackLanguage: 'en',
+    participatingInstances: 'all',
+    defaultDailyCap: 10,
+    routingRules: [],
+    cooldownDays: 2,
+    optOutKeywords: { en: ['STOP'] },
+  };
+  try {
+    assert.equal(await store.getLifecycle(id), undefined);
+    await store.saveCampaign(definition);
+    assert.equal(await restarted.getLifecycle(id), 'draft');
+    const starts = await Promise.all([
+      store.transitionLifecycle(id, 'draft', 'start'),
+      restarted.transitionLifecycle(id, 'draft', 'start'),
+    ]);
+    assert.equal(starts.filter(Boolean).length, 1);
+    assert.equal(await restarted.getLifecycle(id), 'running');
+    assert.equal(await store.transitionLifecycle(id, 'draft', 'cancel'), false);
+    assert.equal(await restarted.transitionLifecycle(id, 'running', 'pause'), true);
+    assert.equal(await store.getLifecycle(id), 'paused');
+    assert.equal(await store.transitionLifecycle(id, 'paused', 'resume'), true);
+    assert.equal(await restarted.transitionLifecycle(id, 'running', 'cancel'), true);
+    await store.saveCampaign({ ...definition, name: 'Updated definition' });
+    assert.equal(await restarted.getLifecycle(id), 'cancelled');
+    for (const command of ['start', 'pause', 'resume', 'cancel'] as const) {
+      assert.equal(await store.transitionLifecycle(id, 'cancelled', command), false);
+    }
+    assert.equal(await restarted.getLifecycle(id), 'cancelled');
+  } finally {
+    try {
+      await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${id}`;
+    } finally {
+      await Promise.all([db.$disconnect(), second.$disconnect()]);
+    }
+  }
+});
+
+test('PostgreSQL start keys are durable and replay never reactivates a campaign', async () => {
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL;
+  assert.ok(url, 'CAMPAIGNS_TEST_DATABASE_URL is required');
+  const db = new PrismaClient({ datasourceUrl: url });
+  const second = new PrismaClient({ datasourceUrl: url });
+  const store = new PostgresCampaignStorage(db);
+  const restarted = new PostgresCampaignStorage(second);
+  const id = randomUUID();
+  const definition: CampaignDefinition = {
+    id,
+    name: 'Synthetic start idempotency test',
+    audience: { sources: ['imported'], combine: 'OR' },
+    templates: { en: { text: 'Test' } },
+    variableDefaults: {},
+    fallbackLanguage: 'en',
+    participatingInstances: 'all',
+    defaultDailyCap: 10,
+    routingRules: [],
+    cooldownDays: 2,
+    optOutKeywords: { en: ['STOP'] },
+  };
+  try {
+    assert.equal(await store.startIdempotent(id, 'request-1'), 'missing');
+    await store.saveCampaign({ ...definition, webhook: {
+      targetUrl: 'https://example.invalid/hooks', signingSecret: 'synthetic-only',
+    } });
+    const results = await Promise.all([
+      store.startIdempotent(id, 'request-1'),
+      restarted.startIdempotent(id, 'request-1'),
+    ]);
+    assert.deepEqual(results, ['started', 'started']);
+    assert.equal(await restarted.getLifecycle(id), 'running');
+    assert.equal(await restarted.startIdempotent(id, 'request-2'), 'conflict');
+    assert.equal(await store.transitionLifecycle(id, 'running', 'pause'), true);
+    assert.equal(await restarted.startIdempotent(id, 'request-1'), 'started');
+    assert.equal(await store.getLifecycle(id), 'paused');
+    assert.equal(await restarted.transitionLifecycle(id, 'paused', 'cancel'), true);
+    await store.saveCampaign({ ...definition, name: 'Updated definition' });
+    assert.equal(await restarted.startIdempotent(id, 'request-1'), 'started');
+    assert.equal(await restarted.startIdempotent(id, 'request-2'), 'conflict');
+    assert.equal(await store.getLifecycle(id), 'cancelled');
+    const events = await restarted.listWebhookEvents(id);
+    assert.deepEqual(events.map(event => event.event).sort(), ['campaign.paused', 'campaign.started']);
+    assert.equal(new Set(events.map(event => event.id)).size, 2);
+    assert.deepEqual(events.find(event => event.event === 'campaign.started')?.data,
+      { previousState: 'draft', state: 'running' });
+    assert.ok(!JSON.stringify(events).includes('synthetic-only'));
+    assert.deepEqual(await restarted.listSends(id), []);
+  } finally {
+    try {
+      await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${id}`;
+    } finally {
+      await Promise.all([db.$disconnect(), second.$disconnect()]);
+    }
+  }
+});
+
+test('webhook claim is exclusive, recoverable and fenced against stale workers', async () => {
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL;
+  assert.ok(url);
+  const db = new PrismaClient({ datasourceUrl: url });
+  const second = new PrismaClient({ datasourceUrl: url });
+  const store = new PostgresCampaignStorage(db);
+  const restarted = new PostgresCampaignStorage(second);
+  const id = randomUUID();
+  const event = { id: 'claim-test', campaignId: id, event: 'campaign.started',
+    occurredAt: '2026-01-01T00:00:00Z', data: {} };
+  try {
+    await store.saveCampaign({
+      id, name: 'Claim test', audience: { sources: ['imported'], combine: 'OR' },
+      templates: { en: { text: 'Test' } }, variableDefaults: {}, fallbackLanguage: 'en',
+      participatingInstances: 'all', defaultDailyCap: 1, routingRules: [], cooldownDays: 2,
+      optOutKeywords: {}, webhook: { targetUrl: 'https://example.invalid/hooks', signingSecret: 'synthetic-only' },
+    });
+    await store.enqueueWebhook(event);
+    const claims = await Promise.all([store.claimWebhook(60000), restarted.claimWebhook(60000)]);
+    assert.equal(claims.filter(Boolean).length, 1);
+    const first = claims.find(Boolean)!;
+    assert.deepEqual(first.event, event);
+    assert.equal(await store.renewWebhook(first, 120000), true);
+    assert.equal(await restarted.claimWebhook(60000), undefined);
+    await db.$executeRaw`UPDATE campaigns.webhook_events SET lease_until=now()-interval '1 second' WHERE campaign_id=${id}`;
+    const recovered = await restarted.claimWebhook(60000);
+    assert.ok(recovered);
+    assert.notEqual(recovered.token, first.token);
+    assert.equal(await store.renewWebhook(first, 60000), false);
+    assert.equal(await restarted.renewWebhook(recovered, 60000), true);
+    assert.equal(await store.finishWebhook(first, 'failed'), false);
+    assert.equal(await restarted.finishWebhook(recovered, 'delivered'), true);
+    assert.equal(await store.claimWebhook(60000), undefined);
+  } finally {
+    try {
+      await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${id}`;
+    } finally {
+      await Promise.all([db.$disconnect(), second.$disconnect()]);
+    }
+  }
+});
+
+test('configured outcome success transitions emit the specified webhook atomically', async () => {
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL;
+  assert.ok(url);
+  const db = new PrismaClient({ datasourceUrl: url });
+  const store = new PostgresCampaignStorage(db);
+  const id = randomUUID();
+  const at = new Date().toISOString();
+  try {
+    await store.saveCampaign({
+      id, name: 'Outcome test', audience: { sources: ['imported'], combine: 'OR' },
+      templates: { en: { text: 'Test' } }, variableDefaults: {}, fallbackLanguage: 'en',
+      participatingInstances: 'all', defaultDailyCap: 1, routingRules: [], cooldownDays: 2,
+      optOutKeywords: {}, webhook: { targetUrl: 'https://example.invalid/hooks', signingSecret: 'synthetic-only' },
+      outcomeStatuses: [
+        { id: 'won', name: 'Won', color: '#000000', countsAsSuccess: true },
+        { id: 'open', name: 'Open', color: '#ffffff', countsAsSuccess: false },
+      ],
+    });
+    const mark = { campaignId: id, phone: '+12025550123', markedBy: 'operator', markedAt: at };
+    for (const [id, statusId] of [['1', 'won'], ['2', 'won'], ['3', 'open']]) {
+      await store.appendOutcome({ ...mark, id, statusId });
+    }
+    const events = (await store.listWebhookEvents(id)).filter(e => e.event === 'recipient.case_marked_success');
+    assert.deepEqual(events.map(e => e.data), [
+      { ...mark, id: '1', statusId: 'won', previousStatusId: null, success: true, previousSuccess: false },
+      { ...mark, id: '3', statusId: 'open', previousStatusId: 'won', success: false, previousSuccess: true },
+    ]);
+  } finally {
+    try {
+      await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${id}`;
+    } finally {
+      await db.$disconnect();
+    }
+  }
+});
+
+test('retro-match persists a previously unknown recipient and never duplicates the historical send', async () => {
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL;
+  assert.ok(url);
+  const db = new PrismaClient({ datasourceUrl: url });
+  const second = new PrismaClient({ datasourceUrl: url });
+  const store = new PostgresCampaignStorage(db);
+  const restarted = new PostgresCampaignStorage(second);
+  const id = randomUUID();
+  const phone = '+12025550199';
+  const at = new Date().toISOString();
+  try {
+    await store.saveCampaign({
+      id, name: 'Retro test', audience: { sources: ['imported'], combine: 'OR' },
+      templates: { en: { text: 'Test' } }, variableDefaults: {}, fallbackLanguage: 'en',
+      participatingInstances: 'all', defaultDailyCap: 1, routingRules: [], cooldownDays: 2,
+      optOutKeywords: {},
+    });
+    const send: CampaignSendRecord = {
+      id: randomUUID(), campaignId: id, phone, instanceId: 'historical', language: 'en',
+      state: 'sent', source: 'retro-matched', messageId: 'historical-message', createdAt: at, updatedAt: at,
+    };
+    const results = await Promise.all([
+      store.recordRetroMatch(send), restarted.recordRetroMatch({ ...send, id: randomUUID() }),
+    ]);
+    assert.equal(results.filter(Boolean).length, 1);
+    assert.equal((await restarted.listSends(id)).length, 1);
+    assert.equal((await restarted.listSends(id))[0].messageId, send.messageId);
+    assert.deepEqual(await restarted.listRecipients(id), [
+      { campaignId: id, phone, sources: ['imported'], variables: {} },
+    ]);
+    await store.upsertRecipient({ campaignId: id, phone, sources: ['contacts'], variables: { name: 'Existing' } });
+    assert.equal(await restarted.recordRetroMatch({ ...send, id: randomUUID() }), false);
+    assert.equal((await restarted.listRecipients(id))[0].variables.name, 'Existing');
+  } finally {
+    try {
+      await db.$executeRaw`DELETE FROM campaigns.sends WHERE campaign_id=${id}`;
+      await db.$executeRaw`DELETE FROM campaigns.recipients WHERE campaign_id=${id}`;
+      await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${id}`;
+    } finally {
+      await Promise.all([db.$disconnect(), second.$disconnect()]);
+    }
+  }
+});
+
+test('queue correlation survives restart and cannot be overwritten by a stale admission', async () => {
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL;
+  assert.ok(url);
+  const db = new PrismaClient({ datasourceUrl: url });
+  const second = new PrismaClient({ datasourceUrl: url });
+  const store = new PostgresCampaignStorage(db);
+  const restarted = new PostgresCampaignStorage(second);
+  const id = randomUUID();
+  const phone = '+12025550198';
+  const at = new Date().toISOString();
+  try {
+    await store.saveCampaign({
+      id, name: 'Queue correlation', audience: { sources: ['imported'], combine: 'OR' },
+      templates: { en: { text: 'Test' } }, variableDefaults: {}, fallbackLanguage: 'en',
+      participatingInstances: 'all', defaultDailyCap: 1, routingRules: [], cooldownDays: 2,
+      optOutKeywords: {},
+    });
+    await store.upsertRecipient({ campaignId: id, phone, sources: ['imported'], variables: {} });
+    const send: CampaignSendRecord = {
+      id: randomUUID(), campaignId: id, phone, instanceId: 'synthetic', language: 'en',
+      state: 'reserved', createdAt: at, updatedAt: at,
+    };
+    assert.equal(await store.reserve(send), true);
+    assert.equal(await store.transition(send.id, 'reserved', 'dispatching', at), true);
+    assert.equal(await store.recordQueueAdmission(send.id, 'core-queue-id', at), true);
+    assert.equal(await restarted.recordQueueAdmission(send.id, 'other-id', at), false);
+    const persisted = (await restarted.listSends(id))[0];
+    assert.equal(persisted.queueId, 'core-queue-id');
+    assert.equal(persisted.state, 'uncertain');
+    assert.equal(persisted.messageId, undefined);
+    await assert.rejects(db.$transaction(async (tx) => {
+      assert.equal(await reconcileCampaignQueue(new PostgresCampaignStorage(tx), 'synthetic', 'core-queue-id', { kind: 'sent', messageId: 'ack' }, at), true);
+      throw new Error('forced rollback');
+    }), /forced rollback/);
+    assert.equal((await restarted.listSends(id))[0].state, 'uncertain');
+    assert.equal(await db.$transaction(tx => reconcileCampaignQueue(new PostgresCampaignStorage(tx), 'synthetic', 'core-queue-id', { kind: 'sent', messageId: 'ack' }, at)), true);
+    assert.equal((await restarted.listSends(id))[0].messageId, 'ack');
+  } finally {
+    try {
+      await db.$executeRaw`DELETE FROM campaigns.sends WHERE campaign_id=${id}`;
+      await db.$executeRaw`DELETE FROM campaigns.recipients WHERE campaign_id=${id}`;
+      await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${id}`;
+    } finally {
+      await Promise.all([db.$disconnect(), second.$disconnect()]);
+    }
+  }
+});

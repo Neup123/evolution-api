@@ -273,6 +273,11 @@ import sharp from 'sharp';
 import { PassThrough, Readable } from 'stream';
 import { v4 } from 'uuid';
 
+import { queuedCampaignOptOut } from '../../../../campaigns/opt-out';
+import { PostgresCampaignStorage } from '../../../../campaigns/postgres-storage';
+import { campaignQueueAdmission } from '../../../../campaigns/queue-admission';
+import { QueueOutcome, reconcileCampaignQueue } from '../../../../campaigns/queue-reconciliation';
+import { queuedCampaignLimit, queuedCampaignWindowBlocked } from '../../../../campaigns/queue-window';
 import { BAILEYS_VERSION, BaileysApiMethod, isBaileysApiMethod } from './baileys.methods';
 import { BaileysMessageProcessor } from './baileysMessage.processor';
 import { useVoiceCallsBaileys } from './voiceCalls/useVoiceCallsBaileys';
@@ -3039,6 +3044,7 @@ export class BaileysStartupService extends ChannelStartupService {
     options?: Options,
     isIntegration = false,
     settingsTemplateId?: string,
+    campaignDailyCap?: number,
   ) {
     const identifierValidation = validateOutboundIdentifier(number);
     if (identifierValidation.valid === false) {
@@ -3058,7 +3064,13 @@ export class BaileysStartupService extends ChannelStartupService {
     const effectiveMistakes = templateSettings?.mistakesGenerator ?? this.localSettings.mistakesGenerator;
     const preflightBlockCode = this.outboundSafety.preflightBlockCode(requestedRecipient, effectiveSafety);
     if (preflightBlockCode) {
-      const preflight = await this.outboundSafety.begin(this.instanceId, requestedRecipient, message, effectiveSafety);
+      const preflight = await this.outboundSafety.begin(
+        this.instanceId,
+        requestedRecipient,
+        message,
+        effectiveSafety,
+        campaignDailyCap,
+      );
       if (preflight.allowed === false) {
         throw new TooManyRequestsException({
           code: preflight.code,
@@ -3076,7 +3088,7 @@ export class BaileysStartupService extends ChannelStartupService {
 
     const sender = isWA.jid.toLowerCase();
 
-    const safety = await this.outboundSafety.begin(this.instanceId, sender, message, effectiveSafety);
+    const safety = await this.outboundSafety.begin(this.instanceId, sender, message, effectiveSafety, campaignDailyCap);
     if (safety.allowed === false) {
       throw new TooManyRequestsException({
         code: safety.code,
@@ -3084,14 +3096,15 @@ export class BaileysStartupService extends ChannelStartupService {
         message: 'Outbound message blocked by the instance automation safety policy.',
       });
     }
-    message = applyMistakesToMessage(message, effectiveMistakes);
     const pacingDelay = Math.max(options?.delay ?? 0, safety.delayMs);
     const pacingPresence = options?.presence ?? safety.presence;
     let deliveryRecorded = false;
+    let transportStarted = false;
 
     this.logger.verbose(`Sending message to ${sender}`);
 
     try {
+      message = applyMistakesToMessage(message, effectiveMistakes);
       await this.applyOutboundPresence(sender, pacingDelay, pacingPresence as WAPresence);
 
       const linkPreview = options?.linkPreview != false ? undefined : false;
@@ -3140,6 +3153,7 @@ export class BaileysStartupService extends ChannelStartupService {
           });
         }
 
+        transportStarted = true;
         messageSent = await this.sendMessage(
           sender,
           message,
@@ -3162,6 +3176,7 @@ export class BaileysStartupService extends ChannelStartupService {
           },
           disappearingMode: { initiator: 0 },
         };
+        transportStarted = true;
         messageSent = await this.sendMessage(
           sender,
           message,
@@ -3322,9 +3337,15 @@ export class BaileysStartupService extends ChannelStartupService {
     } catch (error) {
       if (!deliveryRecorded) {
         try {
-          if (error instanceof DeliveryUnknownError)
+          if (error instanceof DeliveryUnknownError || transportStarted)
             await this.outboundSafety.uncertain(this.instanceId, safety.auditId);
-          else await this.outboundSafety.failed(this.instanceId, safety.auditId, error?.message ?? error?.toString());
+          else
+            await this.outboundSafety.failed(
+              this.instanceId,
+              safety.auditId,
+              error?.message ?? error?.toString(),
+              true,
+            );
         } catch (auditError) {
           this.logger.warn(['Could not update failed outbound delivery audit', auditError?.message]);
         }
@@ -3337,8 +3358,12 @@ export class BaileysStartupService extends ChannelStartupService {
           retryable: false,
         });
       }
-      if (error instanceof DeliveryUnknownError)
-        throw new BadRequestException({ code: DELIVERY_UNKNOWN, message: error.message, retryable: false });
+      if (error instanceof DeliveryUnknownError || transportStarted)
+        throw new BadRequestException({
+          code: DELIVERY_UNKNOWN,
+          message: new DeliveryUnknownError().message,
+          retryable: false,
+        });
       if (error instanceof SendBusyError)
         throw new TooManyRequestsException({ code: error.code, retryAfterSeconds: 1, message: error.message });
       this.logger.error(error);
@@ -3538,6 +3563,7 @@ export class BaileysStartupService extends ChannelStartupService {
     }
 
     let delivered = false;
+    let transportStarted = false;
     let claim: LinkedMediaClaim | undefined;
     let pendingParent: ReturnType<PendingLinkedParentAcks['begin']> | undefined;
     const ledger = part ? linkedMediaLedger(this.prismaRepository) : undefined;
@@ -3555,6 +3581,7 @@ export class BaileysStartupService extends ChannelStartupService {
       if (linked && !(message as any).association && options?.messageId) {
         pendingParent = this.pendingLinkedParentAcks.begin(socket, recipient, options.messageId);
       }
+      transportStarted = true;
       const result = await this.sendBaileysMessage(
         recipient,
         message,
@@ -3629,14 +3656,21 @@ export class BaileysStartupService extends ChannelStartupService {
       }
       if (!delivered) {
         try {
-          if (failure instanceof DeliveryUnknownError)
+          if (failure instanceof DeliveryUnknownError || transportStarted)
             await this.outboundSafety.uncertain(this.instanceId, safety.auditId);
           else
-            await this.outboundSafety.failed(this.instanceId, safety.auditId, failure?.message ?? failure?.toString());
+            await this.outboundSafety.failed(
+              this.instanceId,
+              safety.auditId,
+              failure?.message ?? failure?.toString(),
+              true,
+            );
         } catch (auditError) {
           this.logger.warn(['Could not update failed raw Baileys delivery audit', auditError?.message]);
         }
       }
+      if (!delivered && transportStarted && !(failure instanceof DeliveryUnknownError))
+        throw new DeliveryUnknownError();
       throw failure;
     } finally {
       if (pendingParent) this.pendingLinkedParentAcks.finish(pendingParent);
@@ -3707,8 +3741,50 @@ export class BaileysStartupService extends ChannelStartupService {
     }
   }
 
+  /** Campaign transport retains core safety checks and correlates queued text atomically. */
+  public async sendCampaignMessage(
+    phone: string,
+    template: import('../../../../campaigns/model').CampaignTemplate,
+    sendId: string,
+    campaignDailyCap: number,
+  ) {
+    if (template.buttons?.length) {
+      const result = await this.buttonMessage(
+        {
+          number: phone.slice(1),
+          title: template.text,
+          buttons: template.buttons.map((button) => ({ type: 'reply', id: button.id, displayText: button.label })),
+        },
+        campaignDailyCap,
+      );
+      const messageId = result?.key?.id;
+      if (!messageId) throw new Error('Campaign button acknowledgement missing');
+      return { messageId };
+    }
+    const result = await this.textMessage(
+      { number: phone.slice(1), text: template.text },
+      false,
+      false,
+      sendId,
+      campaignDailyCap,
+    );
+    if ('queued' in result && result.queued === true) {
+      if (!result.queueId) throw new Error('Campaign queue ID missing');
+      return { queued: true as const, correlated: true as const, queueId: result.queueId };
+    }
+    const messageId = result?.key?.id;
+    if (!messageId) throw new Error('Campaign message acknowledgement missing');
+    return { messageId };
+  }
+
   // Send Message Controller
-  public async textMessage(data: SendTextDto, isIntegration = false, fromQueue = false) {
+  public async textMessage(
+    data: SendTextDto,
+    isIntegration = false,
+    fromQueue = false,
+    campaignSendId?: string,
+    campaignDailyCap?: number,
+  ) {
     const text = data.text;
 
     if (!text || text.trim().length === 0) {
@@ -3730,6 +3806,7 @@ export class BaileysStartupService extends ChannelStartupService {
         },
         isIntegration,
         data.settingsTemplateId,
+        campaignDailyCap,
       );
     } catch (error) {
       const safetyError = this.parseOutboundSafetyError(error);
@@ -3751,6 +3828,8 @@ export class BaileysStartupService extends ChannelStartupService {
           safetyError.retryAfterSeconds,
           effectiveSafety,
           isIntegration,
+          campaignSendId ? campaignQueueAdmission(campaignSendId) : undefined,
+          campaignDailyCap,
         );
         this.startOutboundQueueWorker();
         return queued;
@@ -3811,6 +3890,19 @@ export class BaileysStartupService extends ChannelStartupService {
     this.outboundQueueTimer.unref?.();
   }
 
+  private campaignQueueFinalizer(queueId: string, outcome: QueueOutcome) {
+    if ((process.env.DATABASE_PROVIDER ?? 'postgresql') !== 'postgresql') return undefined;
+    return async (tx: import('@prisma/client').Prisma.TransactionClient) => {
+      await reconcileCampaignQueue(
+        new PostgresCampaignStorage(tx),
+        this.instanceId,
+        queueId,
+        outcome,
+        new Date().toISOString(),
+      );
+    };
+  }
+
   private async processOutboundQueue() {
     if (this.outboundQueueProcessing || this.stateConnection.state !== 'open') return;
     this.outboundQueueProcessing = true;
@@ -3823,7 +3915,46 @@ export class BaileysStartupService extends ChannelStartupService {
           kind?: string;
           data?: SendTextDto;
           isIntegration?: boolean;
+          campaignDailyCap?: number;
         } & SendTextDto;
+        if (
+          (process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql' &&
+          (await queuedCampaignOptOut(new PostgresCampaignStorage(this.prismaRepository), this.instanceId, queued.id))
+        ) {
+          await this.outboundMessageQueue.fail(
+            queued.id,
+            'Campaign recipient opted out',
+            'recipient_suppressed',
+            queued,
+            this.campaignQueueFinalizer(queued.id, { kind: 'rejected' }),
+          );
+          return;
+        }
+        if (
+          (process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql' &&
+          (await queuedCampaignWindowBlocked(
+            new PostgresCampaignStorage(this.prismaRepository),
+            this.instanceId,
+            queued.id,
+          ))
+        ) {
+          await this.outboundMessageQueue.defer(queued.id, queued, 60000);
+          return;
+        }
+        const cap =
+          (process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql'
+            ? await queuedCampaignLimit(
+                new PostgresCampaignStorage(this.prismaRepository),
+                this.instanceId,
+                queued.id,
+                payload.campaignDailyCap,
+              )
+            : { kind: 'ordinary' as const };
+        if (cap.kind === 'hold') {
+          await this.outboundMessageQueue.defer(queued.id, queued, 60000);
+          return;
+        }
+        let messageId: string | undefined;
         if (payload?.kind === 'linked-publication') {
           const owner = this.client?.user?.id ? jidNormalizedUser(this.client.user.id) : '';
           const linked = readLinkedQueuePayload(payload, {
@@ -3844,11 +3975,24 @@ export class BaileysStartupService extends ChannelStartupService {
             },
           );
         } else {
-          await this.textMessage(payload.data ?? payload, payload.isIntegration ?? false, true);
+          const result = await this.textMessage(
+            payload.data ?? payload,
+            payload.isIntegration ?? false,
+            true,
+            undefined,
+            payload.campaignDailyCap,
+          );
+          messageId = result?.key?.id;
         }
-        const completed = await this.outboundMessageQueue.complete(queued.id, queued);
-        if (completed) this.logger.info(`Accepted outbound queue item ${queued.id}`);
-        else this.logger.warn(`Outbound queue item ${queued.id} lost its claim before completion; no automatic replay`);
+        const completed = await this.outboundMessageQueue.complete(
+          queued.id,
+          queued,
+          messageId ? this.campaignQueueFinalizer(queued.id, { kind: 'sent', messageId }) : undefined,
+        );
+        if (completed) {
+          this.logger.info(`Accepted outbound queue item ${queued.id}`);
+        } else
+          this.logger.warn(`Outbound queue item ${queued.id} lost its claim before completion; no automatic replay`);
       } catch (error) {
         const safetyError = this.parseOutboundSafetyError(error);
         if (safetyError && QUEUEABLE_OUTBOUND_SAFETY_CODES.has(safetyError.code)) {
@@ -3858,6 +4002,7 @@ export class BaileysStartupService extends ChannelStartupService {
             safetyError.retryAfterSeconds,
             JSON.stringify(error),
             queued,
+            this.campaignQueueFinalizer(queued.id, { kind: 'rejected' }),
           );
           if (retry.rescheduled) {
             this.logger.info(
@@ -4637,19 +4782,26 @@ export class BaileysStartupService extends ChannelStartupService {
     ['random', 'EVP'],
   ]);
 
-  public async buttonMessage(data: SendButtonsDto) {
+  public async buttonMessage(data: SendButtonsDto, campaignDailyCap?: number) {
     if (
       process.env.EVOLUTION_NATIVE_INTERACTIVE === 'true' ||
       (!data.thumbnailUrl && !data.buttons?.some((button) => button.type === 'pix'))
     ) {
-      return this.sendMessageWithTyping(data.number, nativeButtons(data) as any, {
-        delay: data.delay,
-        presence: 'composing',
-        quoted: data.quoted,
-        mentioned: data.mentioned,
-        mentionsEveryOne: data.mentionsEveryOne,
-        settingsTemplateId: data.settingsTemplateId,
-      });
+      return this.sendMessageWithTyping(
+        data.number,
+        nativeButtons(data) as any,
+        {
+          delay: data.delay,
+          presence: 'composing',
+          quoted: data.quoted,
+          mentioned: data.mentioned,
+          mentionsEveryOne: data.mentionsEveryOne,
+          settingsTemplateId: data.settingsTemplateId,
+        },
+        false,
+        data.settingsTemplateId,
+        campaignDailyCap,
+      );
     }
     if (data.buttons.length === 0) {
       throw new BadRequestException('At least one button is required');
@@ -4688,14 +4840,21 @@ export class BaileysStartupService extends ChannelStartupService {
         },
       };
 
-      return await this.sendMessageWithTyping(data.number, message, {
-        delay: data?.delay,
-        presence: 'composing',
-        quoted: data?.quoted,
-        mentionsEveryOne: data?.mentionsEveryOne,
-        mentioned: data?.mentioned,
-        settingsTemplateId: data?.settingsTemplateId,
-      });
+      return await this.sendMessageWithTyping(
+        data.number,
+        message,
+        {
+          delay: data?.delay,
+          presence: 'composing',
+          quoted: data?.quoted,
+          mentionsEveryOne: data?.mentionsEveryOne,
+          mentioned: data?.mentioned,
+          settingsTemplateId: data?.settingsTemplateId,
+        },
+        false,
+        data.settingsTemplateId,
+        campaignDailyCap,
+      );
     }
 
     const generate = await (async () => {
@@ -4738,14 +4897,21 @@ export class BaileysStartupService extends ChannelStartupService {
       },
     };
 
-    return await this.sendMessageWithTyping(data.number, message, {
-      delay: data?.delay,
-      presence: 'composing',
-      quoted: data?.quoted,
-      mentionsEveryOne: data?.mentionsEveryOne,
-      mentioned: data?.mentioned,
-      settingsTemplateId: data?.settingsTemplateId,
-    });
+    return await this.sendMessageWithTyping(
+      data.number,
+      message,
+      {
+        delay: data?.delay,
+        presence: 'composing',
+        quoted: data?.quoted,
+        mentionsEveryOne: data?.mentionsEveryOne,
+        mentioned: data?.mentioned,
+        settingsTemplateId: data?.settingsTemplateId,
+      },
+      false,
+      data.settingsTemplateId,
+      campaignDailyCap,
+    );
   }
 
   public async locationMessage(data: SendLocationDto) {

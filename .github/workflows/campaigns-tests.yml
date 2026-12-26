@@ -1,0 +1,58 @@
+name: Campaigns tests
+on:
+  pull_request:
+    paths:
+      - 'src/campaigns/**'
+      - 'src/api/routes/index.router.ts'
+      - 'src/api/services/archive.service.ts'
+      - 'src/api/integrations/event/webhook/webhook.controller.ts'
+      - 'test/campaigns-*.test.ts'
+      - 'prisma/postgresql-migrations/**'
+      - '.github/workflows/campaigns-tests.yml'
+      - 'package*.json'
+permissions:
+  contents: read
+jobs:
+  campaigns:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: campaigns_test
+          POSTGRES_PASSWORD: campaigns_test
+          POSTGRES_DB: campaigns_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U campaigns_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_CONNECTION_URI: postgresql://campaigns_test:campaigns_test@localhost:5432/campaigns_test
+      CAMPAIGNS_TEST_DATABASE_URL: postgresql://campaigns_test:campaigns_test@localhost:5432/campaigns_test
+      DATABASE_PROVIDER: postgresql
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npm run db:generate
+      - name: Apply isolated campaign migration
+        run: npx prisma db execute --schema prisma/postgresql-schema.prisma --file prisma/postgresql-migrations/20261224020000_campaigns_storage/migration.sql
+      - name: Apply campaign settings migration
+        run: npx prisma db execute --schema prisma/postgresql-schema.prisma --file prisma/postgresql-migrations/20261224030000_campaign_opt_out_settings/migration.sql
+      - name: Apply campaign webhook events migration
+        run: npx prisma db execute --schema prisma/postgresql-schema.prisma --file prisma/postgresql-migrations/20261224040000_campaign_webhook_events/migration.sql
+      - name: Apply campaign webhook attempts migration
+        run: npx prisma db execute --schema prisma/postgresql-schema.prisma --file prisma/postgresql-migrations/20261224050000_campaign_webhook_attempts/migration.sql
+      - name: Apply campaign webhook claims migration
+        run: npx prisma db execute --schema prisma/postgresql-schema.prisma --file prisma/postgresql-migrations/20261224060000_campaign_webhook_claims/migration.sql
+      - name: Apply campaign start priority migration
+        run: npx prisma db execute --schema prisma/postgresql-schema.prisma --file prisma/postgresql-migrations/20261226050000_campaign_start_priority/migration.sql
+      - name: Campaign unit tests
+        run: npx tsx --test test/campaigns-storage.test.ts test/campaigns-distribution.test.ts test/campaigns-dispatch.test.ts test/campaigns-production-dispatch.test.ts test/campaigns-api.test.ts test/campaigns-archive.test.ts test/campaigns-webhook.test.ts
+      - name: Campaign PostgreSQL integration tests
+        run: npx tsx --test test/campaigns-storage.postgres.test.ts

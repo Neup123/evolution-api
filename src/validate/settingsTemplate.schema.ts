@@ -7,6 +7,17 @@ const templateSettings: JSONSchema7 = {
   type: 'object',
   additionalProperties: false,
   properties: {
+    campaigns: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        allowed: { type: 'boolean' },
+        region: { type: 'string' },
+        languages: { type: 'array', items: { type: 'string' } },
+        dailyCap: { type: 'integer', minimum: 0 },
+      },
+      required: ['allowed', 'region', 'languages'],
+    },
     localReadTtlSeconds: settingsSchema.properties.localReadTtlSeconds,
     localReadTtlOverrides: settingsSchema.properties.localReadTtlOverrides,
     automationSafety: settingsSchema.properties.automationSafety,

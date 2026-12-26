@@ -1,0 +1,195 @@
+import { randomUUID } from 'node:crypto';
+
+import {
+  assignRecipient,
+  RecipientContext,
+  resolveVariableDefaults,
+  selectAudience,
+  SenderSnapshot,
+} from './distribution';
+import { CampaignState } from './lifecycle';
+import { CampaignDefinition, CampaignRecipient, CampaignTemplate } from './model';
+import { CampaignStorage } from './storage';
+
+export interface DispatchPolicy {
+  startHour: number;
+  endHour: number;
+  minimumIntervalMs: number;
+  jitterMs: number;
+  failureThreshold: number;
+  breakerPauseMs: number;
+  isShabbat: (at: Date, timezone: string, recipient?: CampaignRecipient) => boolean;
+}
+
+export type DispatchReceipt = { messageId: string } | { queued: true; queueId: string; correlated: true };
+
+export interface DispatchTransport {
+  send(
+    instanceId: string,
+    phone: string,
+    template: CampaignTemplate,
+    sendId: string,
+    campaignDailyCap: number,
+  ): Promise<DispatchReceipt>;
+}
+
+/** Fail closed on missing timezone or calendar errors. Hours are local, end exclusive. */
+export function withinSendingWindow(
+  at: Date,
+  timezone: string | undefined,
+  policy: DispatchPolicy,
+  recipient?: CampaignRecipient,
+): boolean {
+  if (!timezone) return false;
+  try {
+    const hour = Number(
+      new Intl.DateTimeFormat('en-GB', { timeZone: timezone, hour: 'numeric', hourCycle: 'h23' }).format(at),
+    );
+    const { startHour, endHour } = policy;
+    if (startHour < 0 || startHour >= 24 || endHour < 0 || endHour > 24 || startHour === endHour) return false;
+    const inWindow = startHour < endHour ? hour >= startHour && hour < endHour : hour >= startHour || hour < endHour;
+    return inWindow && !policy.isShabbat(at, timezone, recipient);
+  } catch {
+    return false;
+  }
+}
+
+/** Process-local pacing/breaker state. One dispatcher must own a sender at a time. */
+export class CampaignDispatcher {
+  private readonly nextAt = new Map<string, number>();
+  private readonly failures = new Map<string, number>();
+  private readonly pausedUntil = new Map<string, number>();
+  private busy = false;
+
+  constructor(
+    private readonly storage: CampaignStorage & { getLifecycle?(id: string): Promise<CampaignState | undefined> },
+    private readonly transport: DispatchTransport,
+    private readonly policy: DispatchPolicy,
+    private readonly clock = () => new Date(),
+    private readonly random = Math.random,
+  ) {
+    if (
+      !Number.isFinite(policy.minimumIntervalMs) ||
+      policy.minimumIntervalMs < 0 ||
+      !Number.isFinite(policy.jitterMs) ||
+      policy.jitterMs < 0 ||
+      !Number.isInteger(policy.failureThreshold) ||
+      policy.failureThreshold < 1 ||
+      !Number.isFinite(policy.breakerPauseMs) ||
+      policy.breakerPauseMs <= 0
+    )
+      throw new Error('Invalid dispatch policy');
+  }
+
+  /** Only a fully materialized audience can be completed; live contact audiences need a scheduler snapshot. */
+  async completeIfFinished(campaign: CampaignDefinition): Promise<boolean> {
+    if ((await this.storage.getLifecycle(campaign.id)) !== 'running') return false;
+    if (campaign.audience.sources.includes('contacts')) return false;
+    const recipients = selectAudience(campaign, await this.storage.listRecipients(campaign.id));
+    if (!recipients.length) return false;
+    const sends = await this.storage.listSends(campaign.id);
+    // Released attempts are pending, and ambiguous deliveries are not confirmed terminal outcomes.
+    const finished = new Set(
+      sends
+        .filter((row) => ['sent', 'delivered', 'read', 'replied', 'failed'].includes(row.state))
+        .map((row) => row.phone),
+    );
+    if (!recipients.every((recipient) => finished.has(recipient.phone))) return false;
+    return this.storage.transitionLifecycle(campaign.id, 'running', 'complete');
+  }
+
+  async dispatch(
+    campaign: CampaignDefinition,
+    recipient: CampaignRecipient,
+    context: RecipientContext,
+    senders: readonly SenderSnapshot[],
+  ): Promise<string> {
+    if (this.busy) return 'worker_busy';
+    this.busy = true;
+    try {
+      if (!this.storage.getLifecycle || (await this.storage.getLifecycle(campaign.id)) !== 'running') {
+        return 'campaign_inactive';
+      }
+      const now = this.clock();
+      if (!withinSendingWindow(now, recipient.timezone, this.policy, recipient)) return 'outside_window';
+      if (await this.storage.getOptOut(recipient.phone)) return 'opted_out';
+      const available = senders.filter((sender) => (this.pausedUntil.get(sender.id) ?? 0) <= now.getTime());
+      const planned = assignRecipient(campaign, recipient, context, available, now);
+      if ('excluded' in planned) return planned.excluded;
+      const persisted = await this.storage.resolveRecipientDefaults({
+        ...recipient,
+        variables: { ...recipient.variables, ...resolveVariableDefaults(campaign, recipient) },
+      });
+      const assignment = assignRecipient(campaign, persisted, context, available, now);
+      if ('excluded' in assignment) return assignment.excluded;
+      const sender = assignment.instanceId;
+      if ((this.nextAt.get(sender) ?? 0) > now.getTime()) return 'paced';
+      const id = randomUUID();
+      const at = now.toISOString();
+      const reserved = await this.storage.reserve({
+        id,
+        campaignId: campaign.id,
+        phone: recipient.phone,
+        instanceId: sender,
+        language: assignment.language,
+        state: 'reserved',
+        createdAt: at,
+        updatedAt: at,
+      });
+      if (!reserved) {
+        await this.completeIfFinished(campaign);
+        return 'not_reserved';
+      }
+      if ((await this.storage.getLifecycle(campaign.id)) !== 'running') {
+        if (!(await this.storage.transition(id, 'reserved', 'released', this.clock().toISOString()))) {
+          throw new Error('Inactive campaign reservation could not be released');
+        }
+        return 'campaign_inactive';
+      }
+      if (!(await this.storage.transition(id, 'reserved', 'dispatching', at))) return 'reservation_lost';
+      // Recheck after the asynchronous reservation transition, immediately before transport.
+      // The repository cannot atomically fence an external transport invocation.
+      if ((await this.storage.getLifecycle(campaign.id)) !== 'running') {
+        if (!(await this.storage.transition(id, 'dispatching', 'released', this.clock().toISOString()))) {
+          throw new Error('Inactive campaign dispatch could not be released');
+        }
+        return 'campaign_inactive';
+      }
+      if (await this.storage.getOptOut(recipient.phone)) {
+        if (!(await this.storage.transition(id, 'dispatching', 'released', this.clock().toISOString())))
+          throw new Error('Opted-out campaign dispatch could not be released');
+        return 'opted_out';
+      }
+      this.nextAt.set(sender, now.getTime() + this.policy.minimumIntervalMs + this.random() * this.policy.jitterMs);
+      let result: DispatchReceipt;
+      try {
+        result = await this.transport.send(sender, recipient.phone, assignment.template, id, campaign.defaultDailyCap);
+      } catch {
+        const failures = (this.failures.get(sender) ?? 0) + 1;
+        this.failures.set(sender, failures);
+        if (failures >= this.policy.failureThreshold) {
+          this.pausedUntil.set(sender, this.clock().getTime() + this.policy.breakerPauseMs);
+          this.failures.set(sender, 0);
+        }
+        // Transport exceptions are ambiguous; never release or retry this reservation.
+        if (!(await this.storage.transition(id, 'dispatching', 'uncertain', this.clock().toISOString()))) {
+          const current = (await this.storage.listSends(campaign.id)).find((send) => send.id === id);
+          if (!current?.queueId) throw new Error('Campaign delivery state could not be recorded');
+        }
+        return 'uncertain';
+      }
+      this.failures.set(sender, 0);
+      if ('queued' in result) {
+        // The transport commits correlation with queue admission, before a worker can claim it.
+        if (!result.correlated || !result.queueId) throw new Error('Campaign queue admission was not correlated');
+        return 'queued';
+      }
+      if (!(await this.storage.transition(id, 'dispatching', 'sent', this.clock().toISOString(), result.messageId)))
+        throw new Error('Campaign acknowledgement could not be recorded');
+      await this.completeIfFinished(campaign);
+      return 'sent';
+    } finally {
+      this.busy = false;
+    }
+  }
+}

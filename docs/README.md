@@ -15,6 +15,8 @@ npx @asyncapi/cli generate fromTemplate docs/asyncapi.yaml @asyncapi/html-templa
 - [Baileys 7.2.4 upgrade and acceptance](./baileys-7.2.4-upgrade.md)
 - [Baileys 7.2.2 upgrade and acceptance](./baileys-7.2.2-upgrade.md)
 
+See the [campaign dispatch guide](./campaign-dispatch.md) for scheduling, location requirements, verification and current limits.
+
 ## Start here
 
 1. Create and connect an Evolution API instance.

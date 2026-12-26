@@ -1,0 +1,44 @@
+import { CampaignStorage } from './storage';
+
+const words = (value: string) =>
+  value
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ')
+    .trim();
+
+export async function suppressInboundOptOut(storage: CampaignStorage, event: string, data: unknown, at: string) {
+  if (event.toLowerCase().replace(/_/g, '.') !== 'messages.upsert' || !storage.getOptOutSentences) return;
+  const messages = Array.isArray(data) ? data : [data];
+  const phrases = Object.values(await storage.getOptOutSentences())
+    .flat()
+    .map(words)
+    .filter(Boolean);
+  if (!phrases.length) return;
+  for (const raw of messages) {
+    const row = raw as {
+      key?: { fromMe?: boolean; remoteJid?: string; remoteJidAlt?: string };
+      message?: { conversation?: string; extendedTextMessage?: { text?: string } };
+    } | null;
+    if (row?.key?.fromMe !== false) continue;
+    const jid = [row.key.remoteJid, row.key.remoteJidAlt].find(
+      (value) => typeof value === 'string' && /^[1-9][0-9]{1,14}@s\.whatsapp\.net$/.test(value),
+    );
+    const message = row.message?.conversation ?? row.message?.extendedTextMessage?.text;
+    if (!jid || typeof message !== 'string') continue;
+    const normalized = ' ' + words(message) + ' ';
+    if (phrases.some((phrase) => normalized.includes(' ' + phrase + ' '))) {
+      await storage.optOut({ phone: '+' + jid.split('@')[0], optedOutAt: at });
+    }
+  }
+}
+
+/** Recheck durable campaign suppression at the existing queue's delivery boundary. */
+export async function queuedCampaignOptOut(
+  storage: Pick<CampaignStorage, 'findQueuedSend' | 'getOptOut'>,
+  instanceId: string,
+  queueId: string,
+): Promise<boolean> {
+  const send = await storage.findQueuedSend(instanceId, queueId);
+  return Boolean(send && (await storage.getOptOut(send.phone)));
+}

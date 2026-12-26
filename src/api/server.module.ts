@@ -3,6 +3,8 @@ import { Chatwoot, configService, ProviderSession } from '@config/env.config';
 import { eventEmitter } from '@config/event.config';
 import { Logger } from '@config/logger.config';
 
+import { suppressInboundOptOut } from '../campaigns/opt-out';
+import { PostgresCampaignStorage } from '../campaigns/postgres-storage';
 import { BusinessController } from './controllers/business.controller';
 import { CallController } from './controllers/call.controller';
 import { ChatController } from './controllers/chat.controller';
@@ -116,7 +118,15 @@ export const businessController = new BusinessController(waMonitor);
 export const groupController = new GroupController(waMonitor, localReadService);
 export const labelController = new LabelController(waMonitor);
 
-export const eventManager = new EventManager(prismaRepository, waMonitor, archiveService);
+const campaignOptOutStorage = new PostgresCampaignStorage(prismaRepository);
+export const eventManager = new EventManager(
+  prismaRepository,
+  waMonitor,
+  archiveService,
+  (process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql'
+    ? (event, data, at) => suppressInboundOptOut(campaignOptOutStorage, event, data, at)
+    : undefined,
+);
 export const chatbotController = new ChatbotController(prismaRepository, waMonitor);
 export const channelController = new ChannelController(prismaRepository, waMonitor);
 

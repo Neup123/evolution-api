@@ -1,5 +1,6 @@
 import { AutomationSafetySettings } from '@api/dto/settings.dto';
 import { PrismaRepository } from '@api/repository/repository.service';
+import { classifyOutreachRecipient } from '@utils/outreach-classification';
 import { createHash } from 'crypto';
 
 export const DEFAULT_AUTOMATION_SAFETY: Required<AutomationSafetySettings> = {
@@ -58,6 +59,101 @@ export function normalizeAutomationSafety(value?: AutomationSafetySettings | nul
     },
     failurePause: { ...DEFAULT_AUTOMATION_SAFETY.failurePause, ...(value?.failurePause ?? {}) },
     audit: { ...DEFAULT_AUTOMATION_SAFETY.audit, ...(value?.audit ?? {}) },
+  };
+}
+
+/** Number-level outreach limits cannot be weakened by request or campaign settings. */
+export function applyNumberOutreachLimit(
+  scoped: AutomationSafetySettings | null | undefined,
+  numberSafety: AutomationSafetySettings | null | undefined,
+  privateCap: unknown,
+  campaignCap?: number,
+): AutomationSafetySettings | null | undefined {
+  const hard = normalizeAutomationSafety(numberSafety);
+  const selected = normalizeAutomationSafety(scoped);
+  if (
+    privateCap !== undefined &&
+    (typeof privateCap !== 'number' || !Number.isSafeInteger(privateCap) || privateCap < 0)
+  )
+    throw new Error('Invalid number outreach cap');
+  if (campaignCap !== undefined && (!Number.isSafeInteger(campaignCap) || campaignCap < 0))
+    throw new Error('Invalid campaign outreach cap');
+  const hasHard = hard.enabled && hard.outreach.enabled;
+  if (!hard.enabled && privateCap === undefined && campaignCap === undefined) return scoped;
+  const base = selected.enabled ? selected : hard.enabled ? hard : selected;
+  const limits = [
+    privateCap as number | undefined,
+    campaignCap,
+    hasHard ? hard.outreach.newOrDormantRecipientsPerDay : undefined,
+    selected.enabled && selected.outreach.enabled ? selected.outreach.newOrDormantRecipientsPerDay : undefined,
+  ].filter((value): value is number => value !== undefined);
+  const days = [
+    hasHard ? hard.outreach.dormantAfterDays : undefined,
+    selected.enabled && selected.outreach.enabled ? selected.outreach.dormantAfterDays : undefined,
+  ].filter((value): value is number => value !== undefined);
+  if (!days.length) days.push(hard.outreach.dormantAfterDays);
+  if (
+    !limits.every((value) => Number.isSafeInteger(value) && value >= 0) ||
+    !days.every((value) => Number.isSafeInteger(value) && value >= 0)
+  )
+    throw new Error('Invalid outreach policy');
+  const both = hard.enabled && selected.enabled;
+  const limit = (
+    field: 'instancePerMinute' | 'instancePerDay' | 'recipientPerMinute' | 'recipientPerDay' | 'maxConcurrentSends',
+  ) => (both ? Math.min(hard.rateLimit[field], selected.rateLimit[field]) : base.rateLimit[field]);
+  return {
+    ...base,
+    enabled: true,
+    rateLimit: {
+      instancePerMinute: limit('instancePerMinute'),
+      instancePerDay: limit('instancePerDay'),
+      recipientPerMinute: limit('recipientPerMinute'),
+      recipientPerDay: limit('recipientPerDay'),
+      maxConcurrentSends: limit('maxConcurrentSends'),
+      minimumIntervalMs: both
+        ? Math.max(hard.rateLimit.minimumIntervalMs, selected.rateLimit.minimumIntervalMs)
+        : base.rateLimit.minimumIntervalMs,
+    },
+    duplicate: both
+      ? {
+          enabled: hard.duplicate.enabled || selected.duplicate.enabled,
+          windowSeconds:
+            hard.duplicate.enabled && selected.duplicate.enabled
+              ? Math.max(hard.duplicate.windowSeconds, selected.duplicate.windowSeconds)
+              : hard.duplicate.enabled
+                ? hard.duplicate.windowSeconds
+                : selected.duplicate.windowSeconds,
+          similarityThresholdPercent:
+            hard.duplicate.enabled && selected.duplicate.enabled
+              ? Math.min(hard.duplicate.similarityThresholdPercent, selected.duplicate.similarityThresholdPercent)
+              : hard.duplicate.enabled
+                ? hard.duplicate.similarityThresholdPercent
+                : selected.duplicate.similarityThresholdPercent,
+        }
+      : base.duplicate,
+    failurePause: both
+      ? {
+          enabled: hard.failurePause.enabled || selected.failurePause.enabled,
+          threshold:
+            hard.failurePause.enabled && selected.failurePause.enabled
+              ? Math.min(hard.failurePause.threshold, selected.failurePause.threshold)
+              : hard.failurePause.enabled
+                ? hard.failurePause.threshold
+                : selected.failurePause.threshold,
+          pauseSeconds:
+            hard.failurePause.enabled && selected.failurePause.enabled
+              ? Math.max(hard.failurePause.pauseSeconds, selected.failurePause.pauseSeconds)
+              : hard.failurePause.enabled
+                ? hard.failurePause.pauseSeconds
+                : selected.failurePause.pauseSeconds,
+        }
+      : base.failurePause,
+    outreach: {
+      ...base.outreach,
+      enabled: limits.length > 0,
+      newOrDormantRecipientsPerDay: limits.length ? Math.min(...limits) : base.outreach.newOrDormantRecipientsPerDay,
+      dormantAfterDays: Math.min(...days),
+    },
   };
 }
 
@@ -206,6 +302,7 @@ export class OutboundSafetyService {
     recipient: string,
     message: unknown,
     rawPolicy?: AutomationSafetySettings | null,
+    campaignCap?: number,
   ): Promise<OutboundSafetyDecision> {
     const previous = beginLocksByInstance.get(instanceId) ?? Promise.resolve();
     let unlock: () => void;
@@ -216,7 +313,55 @@ export class OutboundSafetyService {
     beginLocksByInstance.set(instanceId, queued);
     await previous;
     try {
-      return await this.evaluate(instanceId, recipient, message, rawPolicy);
+      const binding =
+        typeof this.repository.settingsTemplateBinding?.findUnique === 'function'
+          ? await this.repository.settingsTemplateBinding.findUnique({
+              where: { instanceId_scope_target: { instanceId, scope: 'instance', target: '' } },
+              include: { Template: true },
+            })
+          : undefined;
+      const numberSettings = binding?.Template?.settings as
+        | {
+            automationSafety?: AutomationSafetySettings;
+            campaigns?: { dailyCap?: unknown };
+          }
+        | null
+        | undefined;
+      const effectivePolicy = applyNumberOutreachLimit(
+        rawPolicy,
+        numberSettings?.automationSafety,
+        numberSettings?.campaigns?.dailyCap,
+        campaignCap,
+      );
+      if (
+        !normalizeAutomationSafety(effectivePolicy).enabled ||
+        (process.env.DATABASE_PROVIDER ?? 'postgresql') !== 'postgresql' ||
+        typeof this.repository.$transaction !== 'function'
+      ) {
+        return await this.evaluate(instanceId, recipient, message, effectivePolicy, numberSettings?.automationSafety);
+      }
+      let pendingAudit = false;
+      try {
+        return await this.repository.$transaction(
+          async (tx) => {
+            // Serialize core and campaign admissions for this instance across processes.
+            await tx.$queryRawUnsafe('SELECT pg_advisory_xact_lock(hashtextextended($1, 1689002))::text', instanceId);
+            const decision = await new OutboundSafetyService(tx as unknown as PrismaRepository).evaluate(
+              instanceId,
+              recipient,
+              message,
+              effectivePolicy,
+              numberSettings?.automationSafety,
+            );
+            pendingAudit = decision.allowed && Boolean(decision.auditId);
+            return decision;
+          },
+          { timeout: 15000 },
+        );
+      } catch (error) {
+        if (pendingAudit) this.release(instanceId);
+        throw error;
+      }
     } finally {
       unlock();
       if (beginLocksByInstance.get(instanceId) === queued) beginLocksByInstance.delete(instanceId);
@@ -253,6 +398,7 @@ export class OutboundSafetyService {
     recipient: string,
     message: unknown,
     rawPolicy?: AutomationSafetySettings | null,
+    numberPolicy?: AutomationSafetySettings | null,
   ): Promise<OutboundSafetyDecision> {
     const policy = normalizeAutomationSafety(rawPolicy);
     const normalizedRecipient = normalizeRecipient(recipient);
@@ -267,7 +413,9 @@ export class OutboundSafetyService {
 
     await this.cleanup(instanceId, policy);
 
-    const preflightBlockCode = this.preflightBlockCode(normalizedRecipient, policy);
+    const preflightBlockCode =
+      this.preflightBlockCode(normalizedRecipient, policy) ??
+      this.preflightBlockCode(normalizedRecipient, numberPolicy);
     if (preflightBlockCode) {
       return this.block(instanceId, normalizedRecipient, messageHash, messageType, preflightBlockCode);
     }
@@ -286,14 +434,12 @@ export class OutboundSafetyService {
           where: { instanceId_recipient: { instanceId, recipient: normalizedRecipient } },
         })
       : null;
-    const activeSince = new Date(now.getTime() - policy.outreach.dormantAfterDays * 86_400_000);
-    const recipientCategory = !isDirectRecipient(normalizedRecipient)
-      ? 'NON_DIRECT'
-      : engagement?.lastInboundAt && engagement.lastInboundAt >= activeSince
-        ? 'ENGAGED'
-        : engagement?.lastInboundAt
-          ? 'DORMANT'
-          : 'NEW';
+    const recipientCategory = classifyOutreachRecipient(
+      isDirectRecipient(normalizedRecipient),
+      engagement?.lastInboundAt,
+      now,
+      policy.outreach.dormantAfterDays,
+    );
 
     const [instanceMinute, instanceDay, recipientMinute, recipientDay, lastSent, duplicateCandidates, recentFailures] =
       await Promise.all([
@@ -460,6 +606,7 @@ export class OutboundSafetyService {
       );
     }
 
+    let outreachClaim: { claimedAt: Date; previousAt: Date | null } | undefined;
     if (policy.outreach.enabled && (recipientCategory === 'NEW' || recipientCategory === 'DORMANT')) {
       const alreadyCounted = engagement?.lastOutreachAt && engagement.lastOutreachAt >= dayAgo;
       if (!alreadyCounted) {
@@ -487,6 +634,7 @@ export class OutboundSafetyService {
           create: { instanceId, recipient: normalizedRecipient, lastOutreachAt: now },
           update: { lastOutreachAt: now },
         });
+        outreachClaim = { claimedAt: now, previousAt: engagement?.lastOutreachAt ?? null };
       }
     }
 
@@ -505,6 +653,20 @@ export class OutboundSafetyService {
         delayMs,
       },
     });
+    if (
+      outreachClaim &&
+      (process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql' &&
+      typeof this.repository.$executeRawUnsafe === 'function'
+    ) {
+      await this.repository.$executeRawUnsafe(
+        'INSERT INTO "OutboundOutreachClaim" ("auditId", "instanceId", "recipient", "claimedAt", "previousAt") VALUES ($1, $2, $3, $4, $5)',
+        audit.id,
+        instanceId,
+        normalizedRecipient,
+        outreachClaim.claimedAt,
+        outreachClaim.previousAt,
+      );
+    }
     inFlightByInstance.set(instanceId, active + 1);
     return { allowed: true, auditId: audit.id, delayMs, presence: policy.typing.presence };
   }
@@ -522,15 +684,81 @@ export class OutboundSafetyService {
     }
   }
 
-  public async failed(instanceId: string, auditId: string, reason?: string): Promise<void> {
+  public async failed(instanceId: string, auditId: string, reason?: string, knownNotSent = false): Promise<void> {
     void reason;
     try {
-      if (auditId) {
+      if (!auditId) return;
+      if (!knownNotSent) {
+        await this.repository.outboundMessageAudit.update({
+          where: { id: auditId },
+          data: { status: 'FAILED', reason: 'delivery_unknown' },
+        });
+        return;
+      }
+      if (
+        (process.env.DATABASE_PROVIDER ?? 'postgresql') !== 'postgresql' ||
+        typeof this.repository.$transaction !== 'function'
+      ) {
         await this.repository.outboundMessageAudit.update({
           where: { id: auditId },
           data: { status: 'FAILED', reason: 'send_failed' },
         });
+        return;
       }
+      await this.repository.$transaction(
+        async (tx) => {
+          await tx.$queryRawUnsafe('SELECT pg_advisory_xact_lock(hashtextextended($1, 1689002))::text', instanceId);
+          const audit = await tx.outboundMessageAudit.findUnique({ where: { id: auditId } });
+          if (!audit || audit.instanceId !== instanceId || audit.status !== 'PENDING') return;
+          await tx.outboundMessageAudit.update({
+            where: { id: auditId },
+            data: { status: 'FAILED', reason: 'send_failed' },
+          });
+          const [claim] = await tx.$queryRawUnsafe<
+            Array<{ recipient: string; claimedAt: Date; previousAt: Date | null }>
+          >(
+            'SELECT "recipient", "claimedAt", "previousAt" FROM "OutboundOutreachClaim" WHERE "auditId"=$1 AND "instanceId"=$2',
+            auditId,
+            instanceId,
+          );
+          if (!claim) return;
+          const other = await tx.outboundMessageAudit.findFirst({
+            where: {
+              instanceId,
+              recipient: claim.recipient,
+              id: { not: auditId },
+              OR: [
+                { status: 'PENDING' },
+                { status: 'SENT', requestedAt: { gte: audit.requestedAt } },
+                { status: 'FAILED', reason: 'delivery_unknown', requestedAt: { gte: audit.requestedAt } },
+              ],
+            },
+            orderBy: { requestedAt: 'asc' },
+          });
+          if (other?.status === 'PENDING') {
+            const existing = await tx.$queryRawUnsafe<Array<{ auditId: string }>>(
+              'SELECT "auditId" FROM "OutboundOutreachClaim" WHERE "auditId"=$1',
+              other.id,
+            );
+            if (!existing.length) {
+              await tx.$executeRawUnsafe(
+                'UPDATE "OutboundOutreachClaim" SET "auditId"=$1 WHERE "auditId"=$2',
+                other.id,
+                auditId,
+              );
+              return;
+            }
+          }
+          if (!other) {
+            await tx.recipientEngagement.updateMany({
+              where: { instanceId, recipient: claim.recipient, lastOutreachAt: claim.claimedAt },
+              data: { lastOutreachAt: claim.previousAt },
+            });
+          }
+          await tx.$executeRawUnsafe('DELETE FROM "OutboundOutreachClaim" WHERE "auditId"=$1', auditId);
+        },
+        { timeout: 15000 },
+      );
     } finally {
       if (auditId) this.release(instanceId);
     }

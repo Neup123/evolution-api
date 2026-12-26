@@ -1,6 +1,7 @@
 import { SendTextDto } from '@api/dto/sendMessage.dto';
 import { AutomationSafetySettings } from '@api/dto/settings.dto';
 import { PrismaRepository } from '@api/repository/repository.service';
+import type { Prisma } from '@prisma/client';
 import { linkedQueueId, QueuedLinkedPublication } from '@utils/linked-publication-queue';
 import { DELIVERY_UNKNOWN } from '@utils/native-send-gate';
 
@@ -34,6 +35,9 @@ export type OutboundQueueSnapshot = {
     lastError: string | null;
   }>;
 };
+
+type QueueFinalizer = (tx: Prisma.TransactionClient) => Promise<void>;
+type QueueAdmission = (tx: Prisma.TransactionClient, queueId: string) => Promise<void>;
 
 type QueueClaim = {
   instanceId: string;
@@ -130,15 +134,19 @@ export class OutboundMessageQueueService {
     retryAfterSeconds: number,
     rawPolicy?: AutomationSafetySettings | null,
     isIntegration = false,
+    admission?: QueueAdmission,
+    campaignDailyCap?: number,
   ) {
     return this.enqueue(
       instanceId,
       recipient,
-      { data: payload, isIntegration },
+      { data: payload, isIntegration, ...(campaignDailyCap !== undefined ? { campaignDailyCap } : {}) },
       payload.settingsTemplateId,
       reason,
       retryAfterSeconds,
       rawPolicy,
+      undefined,
+      admission,
     );
   }
 
@@ -178,6 +186,7 @@ export class OutboundMessageQueueService {
     retryAfterSeconds: number,
     rawPolicy?: AutomationSafetySettings | null,
     id?: string,
+    admission?: QueueAdmission,
   ) {
     const policy = normalizeAutomationSafety(rawPolicy);
     const now = new Date();
@@ -343,7 +352,15 @@ export class OutboundMessageQueueService {
       reason,
       scheduledAt,
     };
-    const item = await this.repository.outboundMessageQueue.create({ data }).catch((error: unknown) => {
+    const item = await (
+      admission
+        ? this.repository.$transaction(async (tx) => {
+            const created = await tx.outboundMessageQueue.create({ data });
+            await admission(tx, created.id);
+            return created;
+          })
+        : this.repository.outboundMessageQueue.create({ data })
+    ).catch((error: unknown) => {
       // The primary key is the final guard against concurrent queue inserts.
       if (id && (error as { code?: string })?.code === 'P2002') throw new OutboundQueueDuplicateError(id);
       throw error;
@@ -476,9 +493,24 @@ export class OutboundMessageQueueService {
     return row?.status === 'PROCESSING' && matchesClaim(row, expectedClaim) ? row : null;
   }
 
-  public async complete(id: string, claim?: QueueClaim): Promise<boolean> {
-    const result = await this.repository.outboundMessageQueue.deleteMany({ where: processingClaimWhere(id, claim) });
+  /** Keep a claimed item pending when campaign delivery is temporarily fenced. */
+  public async defer(id: string, claim: QueueClaim, delayMs: number): Promise<boolean> {
+    const result = await this.repository.outboundMessageQueue.updateMany({
+      where: processingClaimWhere(id, claim),
+      data: { status: 'PENDING', lockedAt: null, scheduledAt: new Date(Date.now() + delayMs) },
+    });
     return result.count === 1;
+  }
+
+  public async complete(id: string, claim?: QueueClaim, finalize?: QueueFinalizer): Promise<boolean> {
+    const where = processingClaimWhere(id, claim);
+    if (!finalize) return (await this.repository.outboundMessageQueue.deleteMany({ where })).count === 1;
+    return this.repository.$transaction(async (tx) => {
+      const result = await tx.outboundMessageQueue.deleteMany({ where });
+      if (result.count !== 1) return false;
+      await finalize(tx);
+      return true;
+    });
   }
 
   public async rescheduleOrReject(
@@ -487,6 +519,7 @@ export class OutboundMessageQueueService {
     retryAfterSeconds: number,
     lastError?: string,
     claim?: QueueClaim,
+    finalize?: QueueFinalizer,
   ): Promise<{
     rescheduled: boolean;
     scheduledAt?: Date;
@@ -527,6 +560,7 @@ export class OutboundMessageQueueService {
         }),
         rejection.code,
         claim,
+        finalize,
       );
       return failed ? { rescheduled: false, rejection } : { rescheduled: false, claimLost: true };
     }
@@ -546,11 +580,21 @@ export class OutboundMessageQueueService {
       : { rescheduled: false, claimLost: true };
   }
 
-  public async fail(id: string, error: string, reason?: string, claim?: QueueClaim): Promise<boolean> {
-    const result = await this.repository.outboundMessageQueue.updateMany({
-      where: processingClaimWhere(id, claim),
-      data: { status: 'FAILED', reason, lockedAt: null, lastError: error.slice(0, 4000) },
+  public async fail(
+    id: string,
+    error: string,
+    reason?: string,
+    claim?: QueueClaim,
+    finalize?: QueueFinalizer,
+  ): Promise<boolean> {
+    const where = processingClaimWhere(id, claim);
+    const data = { status: 'FAILED', reason, lockedAt: null, lastError: error.slice(0, 4000) };
+    if (!finalize) return (await this.repository.outboundMessageQueue.updateMany({ where, data })).count === 1;
+    return this.repository.$transaction(async (tx) => {
+      const result = await tx.outboundMessageQueue.updateMany({ where, data });
+      if (result.count !== 1) return false;
+      await finalize(tx);
+      return true;
     });
-    return result.count === 1;
   }
 }
