@@ -50,6 +50,22 @@ test('campaign HTTP routes validate, authorize, persist and preview without rese
     const post = (body: unknown, authorized = true) => fetch(base + '/create', {
       method: 'POST', headers: authorized ? headers : { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     });
+    const settingsUrl = base + '/opt-out-sentences';
+    const putSentences = (body: unknown, authorized = true) => fetch(settingsUrl, {
+      method: 'PUT', headers: authorized ? headers : { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const validSentences = { en: ['stop'], el: ['μην στέλνετε'] };
+    assert.equal((await putSentences(validSentences, false)).status, 401);
+    assert.equal((await putSentences(validSentences)).status, 200);
+    for (const invalid of [null, [], { en: 'stop' }, { en: [42] }, { en: ['stop', null] },
+      { en: ['  '] }, { en: { phrase: 'stop' } }, { en: ['stop'], el: false }]) {
+      assert.equal((await putSentences(invalid)).status, 400);
+      assert.deepEqual(await storage.getOptOutSentences(), validSentences);
+    }
+    assert.deepEqual(await (await fetch(settingsUrl, { headers })).json(), validSentences);
+    assert.equal((await putSentences({})).status, 200);
+    assert.deepEqual(await storage.getOptOutSentences(), {});
     assert.equal((await post(definition, false)).status, 401);
     assert.equal((await post({ ...definition, defaultDailyCap: -1 })).status, 400);
     assert.equal((await fetch(base + '/missing/preview', { headers })).status, 404);
