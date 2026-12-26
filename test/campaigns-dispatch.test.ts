@@ -246,6 +246,33 @@ test('editable multilingual opt-out phrases suppress future sends across campaig
   assert.equal((await store.listSends(other.id)).length, 0);
 });
 
+test('default opt-out phrases work across languages and saved edits replace defaults', async () => {
+  const store = new MemoryCampaignStorage();
+  const defaults = await store.getOptOutSentences();
+  assert.deepEqual(defaults, { en: ['STOP'], he: ['הסר'], el: ['παύση'] });
+  defaults.en.push('MUTATED');
+  assert.deepEqual((await store.getOptOutSentences()).en, ['STOP']);
+  const at = new Date(noon).toISOString();
+  const inbound = (phone: string, text: string, fromMe = false) => ({
+    key: { remoteJid: phone.slice(1) + '@s.whatsapp.net', fromMe }, message: { conversation: text },
+  });
+  const phones = ['+12025550131', '+12025550132', '+12025550133', '+12025550134'];
+  for (const [index, text] of ['Please stop now', 'בבקשה הסר אותי', 'Παρακαλώ ΠΑΎΣΗ τώρα'].entries()) {
+    await suppressInboundOptOut(store, 'messages.upsert', inbound(phones[index], text), at);
+    assert.equal((await store.getOptOut(phones[index]))?.optedOutAt, at);
+  }
+  await suppressInboundOptOut(store, 'messages.upsert', inbound(phones[3], 'unstoppable'), at);
+  await suppressInboundOptOut(store, 'messages.upsert', inbound(phones[3], 'STOP', true), at);
+  assert.equal(await store.getOptOut(phones[3]), undefined);
+  await store.saveOptOutSentences({ en: ['unsubscribe'] });
+  await suppressInboundOptOut(store, 'messages.upsert', inbound(phones[3], 'STOP'), at);
+  assert.equal(await store.getOptOut(phones[3]), undefined);
+  await suppressInboundOptOut(store, 'messages.upsert', inbound(phones[3], 'please unsubscribe'), at);
+  assert.equal((await store.getOptOut(phones[3]))?.optedOutAt, at);
+  await store.saveOptOutSentences({});
+  assert.deepEqual(await store.getOptOutSentences(), {});
+});
+
 test('dispatch persists configured variable defaults before transport and preserves explicit values', async () => {
   const store = new MemoryCampaignStorage();
   const definition = { ...campaign, templates: { en: { text: '{{name}} {{custom}}' } },

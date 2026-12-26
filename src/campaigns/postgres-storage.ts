@@ -18,7 +18,7 @@ import {
   sendTransitions,
   sendWebhookEvents,
 } from './model';
-import { CampaignStorage, mergeImportRows } from './storage';
+import { CampaignStorage, defaultOptOutSentences, mergeImportRows } from './storage';
 
 /** Inject a PostgreSQL-backed Prisma client; no dependency on core models. */
 export interface CampaignDatabase {
@@ -489,7 +489,7 @@ export class PostgresCampaignStorage implements CampaignStorage {
     const rows = await this.rows<Record<string, string[]>>(
       "SELECT payload FROM campaigns.settings WHERE key='opt-out-sentences'",
     );
-    return rows[0] ?? {};
+    return rows[0] ?? defaultOptOutSentences();
   }
 
   async saveOptOutSentences(value: Record<string, string[]>) {

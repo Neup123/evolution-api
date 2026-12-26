@@ -6,9 +6,37 @@ import { PrismaClient } from '@prisma/client';
 
 import { WebhookController } from '../src/api/integrations/event/webhook/webhook.controller';
 import { CampaignDefinition, CampaignSendRecord } from '../src/campaigns/model';
+import { suppressInboundOptOut } from '../src/campaigns/opt-out';
 import { PostgresCampaignStorage } from '../src/campaigns/postgres-storage';
 import { CampaignDispatchWorker, runCampaignTickWithLock } from '../src/campaigns/production-dispatch';
 import { reconcileCampaignQueue } from '../src/campaigns/queue-reconciliation';
+
+test('PostgreSQL preserves editable opt-out defaults and explicit empty configuration', async () => {
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL;
+  assert.ok(url, 'CAMPAIGNS_TEST_DATABASE_URL is required');
+  const db = new PrismaClient({ datasourceUrl: url });
+  const second = new PrismaClient({ datasourceUrl: url });
+  const store = new PostgresCampaignStorage(db);
+  const restarted = new PostgresCampaignStorage(second);
+  const phone = '+12025550991';
+  try {
+    await db.$executeRaw`DELETE FROM campaigns.settings WHERE key='opt-out-sentences'`;
+    assert.deepEqual(await store.getOptOutSentences(), { en: ['STOP'], he: ['הסר'], el: ['παύση'] });
+    await suppressInboundOptOut(store, 'messages.upsert', {
+      key: { remoteJid: phone.slice(1) + '@s.whatsapp.net', fromMe: false },
+      message: { conversation: 'Please STOP now' },
+    }, '2026-01-05T12:00:00Z');
+    assert.equal((await restarted.getOptOut(phone))?.optedOutAt, '2026-01-05T12:00:00Z');
+    await store.saveOptOutSentences({ en: ['UNSUBSCRIBE'] });
+    assert.deepEqual(await restarted.getOptOutSentences(), { en: ['UNSUBSCRIBE'] });
+    await restarted.saveOptOutSentences({});
+    assert.deepEqual(await store.getOptOutSentences(), {});
+  } finally {
+    await db.$executeRaw`DELETE FROM campaigns.suppressions WHERE phone=${phone}`;
+    await db.$executeRaw`DELETE FROM campaigns.settings WHERE key='opt-out-sentences'`;
+    await Promise.all([db.$disconnect(), second.$disconnect()]);
+  }
+});
 
 test('PostgreSQL workers prioritize the first campaign and serialize a shared cold cap', async () => {
   const url = process.env.CAMPAIGNS_TEST_DATABASE_URL;
