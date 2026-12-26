@@ -10,7 +10,10 @@ const words = (value: string) =>
 export async function suppressInboundOptOut(storage: CampaignStorage, event: string, data: unknown, at: string) {
   if (event.toLowerCase().replace(/_/g, '.') !== 'messages.upsert' || !storage.getOptOutSentences) return;
   const messages = Array.isArray(data) ? data : [data];
-  const phrases = Object.values(await storage.getOptOutSentences()).flat().map(words).filter(Boolean);
+  const phrases = Object.values(await storage.getOptOutSentences())
+    .flat()
+    .map(words)
+    .filter(Boolean);
   if (!phrases.length) return;
   for (const raw of messages) {
     const row = raw as {
