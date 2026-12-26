@@ -192,9 +192,18 @@ test('cancellation is available from every nonterminal state and cannot be rever
 });
 
 test('HTTP lifecycle commands authorize and enforce valid transitions', async () => {
-  const states = new Map<string, CampaignState>([['target', 'draft']]);
+  const states = new Map<string, CampaignState>([['target', 'draft'], ['keyed', 'draft']]);
+  const receipts = new Map<string, string>();
   const storage = Object.assign(new MemoryCampaignStorage(), {
     getLifecycle: async (id: string) => states.get(id),
+    startIdempotent: async (id: string, key: string): Promise<'started' | 'missing' | 'conflict'> => {
+      if (!states.has(id)) return 'missing';
+      if (receipts.get(id) === key) return 'started';
+      if (states.get(id) !== 'draft') return 'conflict';
+      states.set(id, 'running');
+      receipts.set(id, key);
+      return 'started';
+    },
     transitionLifecycle: async (id: string, expected: CampaignState, command: CampaignCommand) => {
       if (states.get(id) !== expected) return false;
       const next = nextCampaignState(expected, command);
@@ -246,6 +255,22 @@ test('HTTP lifecycle commands authorize and enforce valid transitions', async ()
       assert.deepEqual(await response.json(), { message: 'Invalid lifecycle transition', state: 'cancelled' });
     }
     assert.equal(states.get('target'), 'cancelled');
+    const keyedStart = (key: string) => fetch(base + 'keyed/start', {
+      method: 'POST', headers: { apikey: 'synthetic-test-key', 'Idempotency-Key': key },
+    });
+    assert.equal((await keyedStart('')).status, 400);
+    const first = await keyedStart('request-1');
+    assert.equal(first.status, 200);
+    assert.deepEqual(await first.json(), { campaignId: 'keyed', state: 'running' });
+    assert.equal((await post('pause', 'keyed')).status, 200);
+    const replay = await keyedStart('request-1');
+    assert.equal(replay.status, 200);
+    assert.deepEqual(await replay.json(), { campaignId: 'keyed', state: 'running' });
+    assert.equal(states.get('keyed'), 'paused');
+    assert.equal((await keyedStart('request-2')).status, 409);
+    assert.equal((await post('cancel', 'keyed')).status, 200);
+    assert.equal((await keyedStart('request-1')).status, 200);
+    assert.equal(states.get('keyed'), 'cancelled');
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
