@@ -7,6 +7,7 @@ import {
   CampaignRecipient,
   CampaignReply,
   CampaignSendRecord,
+  CampaignWebhookEvent,
   SendState,
   sendTransitions,
 } from './model';
@@ -24,6 +25,24 @@ export class PostgresCampaignStorage implements CampaignStorage {
   private async rows<T>(sql: string, ...args: unknown[]): Promise<T[]> {
     const rows = await this.db.$queryRawUnsafe<{ payload: T }[]>(sql, ...args);
     return rows.map((row) => row.payload);
+  }
+
+  async enqueueWebhook(event: CampaignWebhookEvent): Promise<boolean> {
+    return (
+      (await this.db.$executeRawUnsafe(
+        'INSERT INTO campaigns.webhook_events(campaign_id,id,payload) VALUES ($1,$2,$3::jsonb) ON CONFLICT DO NOTHING',
+        event.campaignId,
+        event.id,
+        JSON.stringify(event),
+      )) === 1
+    );
+  }
+
+  async listWebhookEvents(campaignId: string) {
+    return this.rows<CampaignWebhookEvent>(
+      'SELECT payload FROM campaigns.webhook_events WHERE campaign_id=$1 ORDER BY id',
+      campaignId,
+    );
   }
 
   async appendOutcome(value: Omit<CampaignOutcomeChange, 'previousStatusId'>): Promise<CampaignOutcomeChange> {

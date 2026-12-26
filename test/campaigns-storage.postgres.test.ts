@@ -64,6 +64,14 @@ test('campaign PostgreSQL repository persists records and prevents duplicate res
     const again = await store.resolveRecipientDefaults({ ...recipients[0], variables: { city: 'Changed' } });
     assert.equal(again.variables.city, 'Athens');
     assert.equal(again.variables.name, 'Batch');
+    const event = { id: 'event-1', campaignId: id, event: 'recipient.outcome_changed',
+      occurredAt: at, data: { phone, statusId: 'custom' } };
+    const enqueued = await Promise.all([store.enqueueWebhook(event), restarted.enqueueWebhook(event)]);
+    assert.equal(enqueued.filter(Boolean).length, 1);
+    assert.deepEqual(await restarted.listWebhookEvents(id), [event]);
+    assert.equal(await restarted.enqueueWebhook({ ...event, data: { statusId: 'changed' } }), false);
+    assert.deepEqual(await store.listWebhookEvents(id), [event]);
+    assert.deepEqual(await store.listWebhookEvents('missing'), []);
     const attempts = await Promise.all([
       store.reserve(send),
       restarted.reserve({ ...send, id: randomUUID(), instanceId: 'synthetic-b' }),

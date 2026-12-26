@@ -7,12 +7,15 @@ import {
   CampaignRecipient,
   CampaignReply,
   CampaignSendRecord,
+  CampaignWebhookEvent,
   SendState,
   sendTransitions,
 } from './model';
 
 /** Implementations must make reservation, transition and idempotency writes atomic. */
 export interface CampaignStorage {
+  enqueueWebhook?(event: CampaignWebhookEvent): Promise<boolean>;
+  listWebhookEvents?(campaignId: string): Promise<CampaignWebhookEvent[]>;
   appendOutcome?(value: Omit<CampaignOutcomeChange, 'previousStatusId'>): Promise<CampaignOutcomeChange>;
   listOutcomes?(campaignId: string, phone: string): Promise<CampaignOutcomeChange[]>;
   listCampaigns?(): Promise<CampaignDefinition[]>;
@@ -52,6 +55,19 @@ const copy = <T>(value: T): T => structuredClone(value);
 
 /** Reference adapter for isolated unit tests only; not durable across restarts. */
 export class MemoryCampaignStorage implements CampaignStorage {
+  private webhookEvents = new Map<string, CampaignWebhookEvent>();
+
+  async enqueueWebhook(event: CampaignWebhookEvent): Promise<boolean> {
+    const id = key(event.campaignId, event.id);
+    if (this.webhookEvents.has(id)) return false;
+    this.webhookEvents.set(id, copy(event));
+    return true;
+  }
+
+  async listWebhookEvents(campaignId: string) {
+    return copy([...this.webhookEvents.values()].filter((event) => event.campaignId === campaignId));
+  }
+
   private outcomes = new Map<string, CampaignOutcomeChange[]>();
   private campaigns = new Map<string, CampaignDefinition>();
   private lifecycle = new Map<string, CampaignState>();
