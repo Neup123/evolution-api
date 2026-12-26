@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import * as distribution from '../src/campaigns/distribution';
 import { test } from 'node:test';
 import { CampaignDispatcher } from '../src/campaigns/dispatch';
 import { planCampaign } from '../src/campaigns/distribution';
@@ -33,10 +34,12 @@ test('168 mandatory region and language must both match one eligible sender, inc
   const sticky = { region: '+1', previousInstanceId: 'A' };
   const plain = { region: '+1' };
   assert.deepEqual(planCampaign(campaign, [rows[0]], new Map([[rows[0].phone, sticky]]), [a, b, c], now),
-    [{ phone: rows[0].phone, excluded: 'sticky_sender_unavailable' }]);
+    [{ phone: rows[0].phone, excluded: 'sticky_sender_unavailable',
+      ...('planCampaignWithQuota' in distribution ? { capBlocks: [] } : {}) }]);
   assert.equal(await dispatcher.dispatch(campaign, rows[0], sticky, [a, b, c]), 'sticky_sender_unavailable');
   assert.deepEqual(planCampaign(campaign, [rows[1]], new Map([[rows[1].phone, plain]]), [a, c], now),
-    [{ phone: rows[1].phone, excluded: 'no_eligible_sender' }]);
+    [{ phone: rows[1].phone, excluded: 'no_eligible_sender',
+      ...('planCampaignWithQuota' in distribution ? { capBlocks: [] } : {}) }]);
   assert.equal(await dispatcher.dispatch(campaign, rows[1], plain, [a, c]), 'no_eligible_sender');
   assert.deepEqual(await store.listSends(campaign.id), []); assert.deepEqual(calls, []);
   const plan = planCampaign(campaign, [rows[2]], new Map([[rows[2].phone, plain]]), [a, b, c], now);

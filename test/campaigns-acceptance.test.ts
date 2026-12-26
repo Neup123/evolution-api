@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import * as distribution from '../src/campaigns/distribution';
 import { test } from 'node:test';
 
 import { CampaignDispatcher } from '../src/campaigns/dispatch';
@@ -101,7 +102,10 @@ test('168.4 mandatory plus-one never falls back; preferred falls back only if ma
       assert.equal(plan.length, 1);
       const expected = enforcement === 'mandatory' ? 'no_eligible_sender' : 'sent';
       assert.equal(await dispatcher.dispatch(definition, row, context, [a, unavailable]), expected);
-      if (enforcement === 'mandatory') assert.deepEqual(plan[0], { phone: row.phone, excluded: expected });
+      if (enforcement === 'mandatory') assert.deepEqual(plan[0], { phone: row.phone, excluded: expected,
+        ...('planCampaignWithQuota' in distribution ? { capBlocks:
+          unavailable.connected && unavailable.campaignsAllowed && unavailable.usedToday >= campaign.defaultDailyCap
+            ? [{ instanceId: 'B', category: 'NEW', tiers: ['campaign'] }] : [] } : {}) });
       else {
         assert.ok('instanceId' in plan[0]);
         assert.equal(plan[0].instanceId, 'A');

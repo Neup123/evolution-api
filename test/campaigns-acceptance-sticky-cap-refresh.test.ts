@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import * as distribution from '../src/campaigns/distribution';
 import { test } from 'node:test';
 import { CampaignDispatcher } from '../src/campaigns/dispatch';
 import { planCampaign } from '../src/campaigns/distribution';
@@ -31,7 +32,9 @@ test('168 sticky sender at its private cap waits for capacity rather than switch
   const plan = (senders: typeof original[]) => planCampaign(campaign, [row], new Map([[row.phone, context]]),
     senders, new Date('2026-01-05T12:00:00Z'))[0];
   const capped = [original, alternate];
-  assert.deepEqual(plan(capped), { phone: row.phone, excluded: 'sticky_sender_unavailable' });
+  assert.deepEqual(plan(capped), { phone: row.phone, excluded: 'sticky_sender_unavailable',
+    ...('planCampaignWithQuota' in distribution
+      ? { capBlocks: [{ instanceId: 'A', category: 'NEW', tiers: ['number'] }] } : {}) });
   assert.equal(await dispatcher.dispatch(campaign, row, context, capped), 'sticky_sender_unavailable');
   assert.deepEqual(calls, []); assert.deepEqual(await store.listSends(campaign.id), []);
   const refreshed = [{ ...original, usedToday: 0 }, alternate];
