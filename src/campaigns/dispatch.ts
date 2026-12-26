@@ -84,7 +84,7 @@ export class CampaignDispatcher {
   /** Only a fully materialized audience can be completed; live contact audiences need a scheduler snapshot. */
   async completeIfFinished(campaign: CampaignDefinition): Promise<boolean> {
     if ((await this.storage.getLifecycle(campaign.id)) !== 'running') return false;
-    if (campaign.audience.sources.includes('contacts')) return false;
+    if (campaign.inboundTrigger || campaign.audience.sources.includes('contacts')) return false;
     const recipients = selectAudience(campaign, await this.storage.listRecipients(campaign.id));
     if (!recipients.length) return false;
     const sends = await this.storage.listSends(campaign.id);
@@ -103,6 +103,7 @@ export class CampaignDispatcher {
     recipient: CampaignRecipient,
     context: RecipientContext,
     senders: readonly SenderSnapshot[],
+    source?: 'inbound-trigger',
   ): Promise<string> {
     if (this.busy) return 'worker_busy';
     this.busy = true;
@@ -132,6 +133,7 @@ export class CampaignDispatcher {
         phone: recipient.phone,
         instanceId: sender,
         language: assignment.language,
+        ...(source ? { source } : {}),
         state: 'reserved',
         createdAt: at,
         updatedAt: at,

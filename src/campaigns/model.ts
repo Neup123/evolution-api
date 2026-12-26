@@ -3,7 +3,7 @@ export type CampaignId = string;
 export type InstanceId = string;
 export type NormalizedPhone = string;
 
-export type AudienceSource = 'imported' | 'contacts';
+export type AudienceSource = 'imported' | 'contacts' | 'inbound-trigger';
 export type AudienceSelection = {
   sources: readonly AudienceSource[];
   combine: 'AND' | 'OR';
@@ -65,6 +65,7 @@ export interface CampaignDefinition {
   name: string;
   outcomeStatuses?: readonly CampaignOutcomeStatus[];
   webhook?: CampaignWebhookConfiguration;
+  inboundTrigger?: { delayMinutes: number; existing: boolean; newRecipients: boolean };
   audience: AudienceSelection;
   templates: Readonly<Record<string, CampaignTemplate>>;
   variableDefaults: Readonly<Record<string, string>>;
@@ -123,7 +124,7 @@ export interface CampaignSendRecord {
   state: SendState;
   messageId?: string;
   queueId?: string;
-  source?: 'retro-matched';
+  source?: 'retro-matched' | 'inbound-trigger';
   deliveredAt?: string;
   readAt?: string;
   createdAt: string;

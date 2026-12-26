@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
+import type { InboundTrigger } from './inbound-trigger';
 import { CampaignCommand, CampaignState, lifecycleWebhookEvents, nextCampaignState } from './lifecycle';
 import {
   CampaignDefinition,
@@ -33,6 +34,40 @@ export class PostgresCampaignStorage implements CampaignStorage {
   private async rows<T>(sql: string, ...args: unknown[]): Promise<T[]> {
     const rows = await this.db.$queryRawUnsafe<{ payload: T }[]>(sql, ...args);
     return rows.map((row) => row.payload);
+  }
+
+  async scheduleInboundTrigger(event: Omit<InboundTrigger, 'campaignId' | 'dueAt'>): Promise<void> {
+    await this.db.$executeRawUnsafe(
+      `INSERT INTO campaigns.inbound_triggers(campaign_id,phone,instance_id,message_id,received_at,due_at)
+       SELECT id,$1,$2,$3,$4::timestamptz,$4::timestamptz +
+         ((payload->'inboundTrigger'->>'delayMinutes')::integer * interval '1 minute')
+       FROM campaigns.definitions WHERE payload->>'lifecycle'='running'
+         AND jsonb_typeof(payload->'inboundTrigger')='object'
+       ON CONFLICT(campaign_id,phone) DO NOTHING`,
+      event.phone,
+      event.instanceId,
+      event.messageId,
+      event.receivedAt,
+    );
+  }
+
+  async pendingInboundTriggers(campaignId: string): Promise<InboundTrigger[]> {
+    return this.db.$queryRawUnsafe<InboundTrigger[]>(
+      `SELECT campaign_id AS "campaignId", phone, instance_id AS "instanceId", message_id AS "messageId",
+       to_char(received_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "receivedAt",
+       to_char(due_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "dueAt"
+       FROM campaigns.inbound_triggers WHERE campaign_id=$1 AND completed_at IS NULL ORDER BY due_at`,
+      campaignId,
+    );
+  }
+
+  async finishInboundTrigger(campaignId: string, phone: string): Promise<void> {
+    const changed = await this.db.$executeRawUnsafe(
+      'UPDATE campaigns.inbound_triggers SET completed_at=now() WHERE campaign_id=$1 AND phone=$2 AND completed_at IS NULL',
+      campaignId,
+      phone,
+    );
+    if (changed !== 1) throw new Error('Inbound trigger completion could not be recorded');
   }
 
   /** Retain only receipts that could belong to an existing or in-flight campaign send. */

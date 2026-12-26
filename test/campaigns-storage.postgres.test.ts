@@ -664,3 +664,37 @@ test('queue correlation survives restart and cannot be overwritten by a stale ad
     }
   }
 });
+
+test('inbound trigger is durable, deduplicated and retains original sender and due time', async () => {
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL;
+  assert.ok(url);
+  const db = new PrismaClient({ datasourceUrl: url });
+  const otherDb = new PrismaClient({ datasourceUrl: url });
+  const store = new PostgresCampaignStorage(db);
+  const other = new PostgresCampaignStorage(otherDb);
+  const id = 'inbound-' + randomUUID();
+  const def: CampaignDefinition = { id, name: 'Inbound test', audience: { sources: ['imported'], combine: 'OR' },
+    templates: { en: { text: 'Synthetic' } }, variableDefaults: {}, fallbackLanguage: 'en',
+    participatingInstances: 'all', defaultDailyCap: 1, routingRules: [], cooldownDays: 0, optOutKeywords: {},
+    inboundTrigger: { delayMinutes: 5, existing: true, newRecipients: true } };
+  const event = { phone: '+12025550991', instanceId: 'original', messageId: 'synthetic', receivedAt: '2026-01-05T12:00:00.000Z' };
+  try {
+    await store.saveCampaign(def);
+    await store.scheduleInboundTrigger(event);
+    assert.equal((await store.pendingInboundTriggers(id)).length, 0);
+    await store.startIdempotent(id, 'synthetic-start');
+    await Promise.all([store.scheduleInboundTrigger(event), other.scheduleInboundTrigger({ ...event, instanceId: 'different' })]);
+    const pending = await other.pendingInboundTriggers(id);
+    assert.equal(pending.length, 1);
+    assert.equal(pending[0].dueAt, '2026-01-05T12:05:00.000Z');
+    assert.ok(['original', 'different'].includes(pending[0].instanceId));
+    await other.finishInboundTrigger(id, event.phone);
+    await store.scheduleInboundTrigger(event);
+    assert.equal((await store.pendingInboundTriggers(id)).length, 0);
+  } finally {
+    await db.$executeRaw`DELETE FROM campaigns.inbound_triggers WHERE campaign_id=${id}`;
+    await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${id}`;
+    await db.$disconnect();
+    await otherDb.$disconnect();
+  }
+});

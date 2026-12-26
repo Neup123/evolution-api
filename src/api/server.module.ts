@@ -3,6 +3,7 @@ import { Chatwoot, configService, ProviderSession } from '@config/env.config';
 import { eventEmitter } from '@config/event.config';
 import { Logger } from '@config/logger.config';
 
+import { captureInboundTriggers } from '../campaigns/inbound-trigger';
 import { suppressInboundOptOut } from '../campaigns/opt-out';
 import { PostgresCampaignStorage } from '../campaigns/postgres-storage';
 import { captureCampaignReceipts, reconcileCampaignReceipts } from '../campaigns/receipt-correlation';
@@ -138,6 +139,19 @@ export const eventManager = new EventManager(
   (process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql'
     ? async (event, data, at, instanceName) => {
         await suppressInboundOptOut(campaignOptOutStorage, event, data, at);
+        if (
+          process.env.CAMPAIGN_DISPATCH_ENABLED === 'true' &&
+          event.toLowerCase().replace(/_/g, '.') === 'messages.upsert'
+        ) {
+          try {
+            const instanceId =
+              waMonitor.waInstances[instanceName]?.instanceId ??
+              (await prismaRepository.instance.findUnique({ where: { name: instanceName }, select: { id: true } }))?.id;
+            if (instanceId) await captureInboundTriggers(campaignOptOutStorage, instanceId, event, data, new Date());
+          } catch {
+            logger.warn('Campaign inbound trigger capture failed');
+          }
+        }
         const eventName = event
           .toLowerCase()
           .replace(/_/g, '.')

@@ -192,3 +192,59 @@ test('instance template schema accepts a campaign policy and rejects invalid cap
   assert.equal(validate({ name: 'Synthetic', settings }), true);
   assert.equal(validate({ name: 'Synthetic', settings: { campaigns: { ...settings.campaigns, dailyCap: -1 } } }), false);
 });
+
+test('inbound trigger schedules once, waits five minutes, rechecks safety, and dispatches on receiving number', async () => {
+  const { captureInboundTriggers } = await import('../src/campaigns/inbound-trigger');
+  const start = Date.parse('2026-01-05T12:00:00Z');
+  let now = start;
+  const triggers: any[] = [];
+  const store = new MemoryCampaignStorage() as MemoryCampaignStorage & any;
+  store.scheduleInboundTrigger = async (event: any) => {
+    if (!triggers.some(row => row.phone === event.phone)) triggers.push({ ...event, campaignId: campaign.id,
+      dueAt: new Date(Date.parse(event.receivedAt) + 300000).toISOString() });
+  };
+  store.pendingInboundTriggers = async () => triggers.filter(row => !row.done);
+  store.finishInboundTrigger = async (_id: string, phone: string) => { triggers.find(row => row.phone === phone).done = true; };
+  const configured = { ...campaign, cooldownDays: 1, inboundTrigger: { delayMinutes: 5, existing: true, newRecipients: false } };
+  await store.saveCampaign(configured);
+  await store.saveCampaign({ ...campaign, id: 'earlier' });
+  await store.upsertRecipient({ ...recipient, campaignId: 'earlier' });
+  await store.reserve({ id: 'earlier-send', campaignId: 'earlier', phone: recipient.phone, instanceId: 'original',
+    language: 'en', state: 'reserved', createdAt: new Date(start).toISOString(), updatedAt: new Date(start).toISOString() });
+  await store.transition('earlier-send', 'reserved', 'dispatching', new Date(start).toISOString());
+  await store.transition('earlier-send', 'dispatching', 'sent', new Date(start).toISOString(), 'earlier-message');
+  await store.upsertRecipient(recipient);
+  await store.startIdempotent(campaign.id, 'start');
+  const msg = { key: { id: 'm1', fromMe: false, remoteJid: recipient.phone.slice(1) + '@s.whatsapp.net' },
+    messageTimestamp: start / 1000, message: { conversation: 'Hello' } };
+  await captureInboundTriggers(store, 'original', 'messages.upsert', msg, new Date(now));
+  await captureInboundTriggers(store, 'original', 'messages.upsert', msg, new Date(now));
+  await captureInboundTriggers(store, 'original', 'messages.upsert', { ...msg, key: { ...msg.key, fromMe: true } }, new Date(now));
+  await captureInboundTriggers(store, 'original', 'messages.upsert', { ...msg, messageTimestamp: start / 1000 - 120 }, new Date(now));
+  await captureInboundTriggers(store, 'original', 'messages.upsert', { ...msg, key: { ...msg.key, remoteJid: 'group@g.us', remoteJidAlt: msg.key.remoteJid } }, new Date(now));
+  await captureInboundTriggers(store, 'original', 'messages.upsert', { ...msg, message: { protocolMessage: {} } }, new Date(now));
+  assert.equal(triggers.length, 1);
+  let eligible = false;
+  let count = 0;
+  const sender = { id: 'original', connected: true, campaignsAllowed: true, region: '+1', languages: ['en'], usedToday: 10, privateDailyCap: 10 };
+  const source = { snapshot: async () => ({ recipients: [], contexts: new Map(), senders: [sender] }),
+    contextFor: async () => ({ region: '+1', optedOut: !eligible,
+      engagementByInstance: { original: { lastInboundAt: new Date(start).toISOString() } } }) };
+  const worker = new CampaignDispatchWorker(store, source, { send: async (id) => {
+    assert.equal(id, 'original'); count++; return { messageId: 'ack' };
+  } }, { startHour: 0, endHour: 24, minimumIntervalMs: 0, jitterMs: 0,
+    failureThreshold: 1, breakerPauseMs: 1000, isShabbat: () => false }, () => new Date(now));
+  now += 299999; await worker.tick(); assert.equal(count, 0);
+  now++;
+  await store.transitionLifecycle(campaign.id, 'running', 'pause');
+  eligible = true; await worker.tick(); assert.equal(count, 0);
+  await store.transitionLifecycle(campaign.id, 'paused', 'resume');
+  eligible = false; await worker.tick(); assert.equal(count, 0);
+  eligible = true; await worker.tick(); assert.equal(count, 0); // prior campaign cooldown
+  await store.saveCampaign({ ...configured, cooldownDays: 0 });
+  await worker.tick(); await worker.tick(); assert.equal(count, 1);
+  const [send] = await store.listSends(campaign.id);
+  assert.equal(send.source, 'inbound-trigger');
+  assert.equal(send.instanceId, 'original');
+  assert.equal(send.state, 'sent');
+});

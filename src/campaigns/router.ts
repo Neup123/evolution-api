@@ -89,6 +89,20 @@ export function validDefinition(value: unknown): value is Omit<CampaignDefinitio
       return false;
     if (new Set(value.outcomeStatuses.map((status) => status.id)).size !== value.outcomeStatuses.length) return false;
   }
+  if (value.inboundTrigger !== undefined) {
+    const trigger = value.inboundTrigger;
+    if (
+      !object(trigger) ||
+      typeof trigger.delayMinutes !== 'number' ||
+      !nonnegative(trigger.delayMinutes) ||
+      trigger.delayMinutes < 5 ||
+      trigger.delayMinutes > 10080 ||
+      typeof trigger.existing !== 'boolean' ||
+      typeof trigger.newRecipients !== 'boolean' ||
+      (!trigger.existing && !trigger.newRecipients)
+    )
+      return false;
+  }
   if (value.webhook !== undefined) {
     if (!object(value.webhook) || !string(value.webhook.targetUrl) || !string(value.webhook.signingSecret))
       return false;

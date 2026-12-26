@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 
 import { CampaignDispatcher, DispatchPolicy, DispatchTransport } from './dispatch';
-import { latestPriorCampaignTimes, selectAudience } from './distribution';
+import { latestPriorCampaignTimes, outreachCategory, selectAudience } from './distribution';
+import type { InboundTrigger } from './inbound-trigger';
 import type { CampaignPlanningSource } from './router';
 import { isShabbatBlocked } from './shabbat-calendar';
 import type { CampaignStorage } from './storage';
@@ -12,13 +13,16 @@ export class CampaignDispatchWorker {
   private readonly dispatcher: CampaignDispatcher;
 
   constructor(
-    private readonly storage: CampaignStorage,
+    private readonly storage: CampaignStorage & {
+      pendingInboundTriggers?(campaignId: string): Promise<InboundTrigger[]>;
+      finishInboundTrigger?(campaignId: string, phone: string): Promise<void>;
+    },
     private readonly source: CampaignPlanningSource,
     transport: DispatchTransport,
     policy: DispatchPolicy,
-    clock?: () => Date,
+    private readonly clock: () => Date = () => new Date(),
   ) {
-    this.dispatcher = new CampaignDispatcher(storage, transport, policy, clock);
+    this.dispatcher = new CampaignDispatcher(storage, transport, policy, this.clock);
   }
 
   async tick(): Promise<void> {
@@ -31,12 +35,68 @@ export class CampaignDispatchWorker {
       for (const campaign of campaigns) {
         if ((await this.storage.getLifecycle(campaign.id)) !== 'running') continue;
         const snapshot = await this.source.snapshot(campaign);
-        const recipients = selectAudience(campaign, [
-          ...(await this.storage.listRecipients(campaign.id)),
-          ...snapshot.recipients,
-        ]);
+        const allRecipients = [...(await this.storage.listRecipients(campaign.id)), ...snapshot.recipients];
+        const recipients = selectAudience(campaign, allRecipients);
         const currentSends = await this.storage.listSends(campaign.id);
+        const triggers =
+          campaign.inboundTrigger && this.storage.pendingInboundTriggers
+            ? await this.storage.pendingInboundTriggers(campaign.id)
+            : [];
+        for (const trigger of triggers) {
+          if (currentSends.some((row) => row.phone === trigger.phone && row.state !== 'released')) {
+            await this.storage.finishInboundTrigger?.(campaign.id, trigger.phone);
+            continue;
+          }
+          if (Date.parse(trigger.dueAt) > this.clock().getTime()) continue;
+          const existing = recipients.find((row) => row.phone === trigger.phone);
+          // Known but filtered-out people are not treated as new recipients.
+          if (!existing && allRecipients.some((row) => row.phone === trigger.phone)) continue;
+          if (existing ? !campaign.inboundTrigger?.existing : !campaign.inboundTrigger?.newRecipients) continue;
+          const context = await this.source.contextFor(trigger.phone);
+          const sender = snapshot.senders.find((row) => row.id === trigger.instanceId);
+          const lastInbound = context.engagementByInstance?.[trigger.instanceId]?.lastInboundAt;
+          // Trust only the existing engagement record, on the number that received the event.
+          if (
+            !sender ||
+            !lastInbound ||
+            Date.parse(lastInbound) < Date.parse(trigger.receivedAt) - 60000 ||
+            outreachCategory(sender, context, this.clock()) !== 'ENGAGED'
+          )
+            continue;
+          context.previousInstanceId = trigger.instanceId;
+          context.lastCampaignAt = latestPriorCampaignTimes(
+            campaign.id,
+            (
+              await Promise.all(
+                campaigns.filter((row) => row.id !== campaign.id).map((row) => this.storage.listSends(row.id)),
+              )
+            ).flat(),
+          ).get(trigger.phone);
+          const person = existing ?? { campaignId: campaign.id, phone: trigger.phone, sources: [], variables: {} };
+          const triggered = { ...person, sources: [...new Set([...person.sources, 'inbound-trigger' as const])] };
+          const result = await this.dispatcher.dispatch(
+            campaign,
+            triggered,
+            context,
+            snapshot.senders,
+            'inbound-trigger',
+          );
+          if (['sent', 'queued', 'uncertain'].includes(result)) {
+            await this.storage.finishInboundTrigger?.(campaign.id, trigger.phone);
+            return;
+          }
+          if (result === 'not_reserved') {
+            const sends = await this.storage.listSends(campaign.id);
+            if (sends.some((row) => row.phone === trigger.phone && row.state !== 'released')) {
+              await this.storage.finishInboundTrigger?.(campaign.id, trigger.phone);
+            }
+            continue;
+          }
+          if (['paced', 'worker_busy'].includes(result)) return;
+        }
+        const waiting = new Set(triggers.map((row) => row.phone));
         for (const recipient of recipients) {
+          if (waiting.has(recipient.phone)) continue;
           if (currentSends.some((row) => row.phone === recipient.phone && row.state !== 'released')) continue;
           // Fetch even for imported-only recipients; a missing lookup must never mean no prior conversation.
           const context = await this.source.contextFor(recipient.phone);
