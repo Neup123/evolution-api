@@ -1,3 +1,4 @@
+import { CampaignCommand, CampaignState, nextCampaignState } from './lifecycle';
 import {
   CampaignDefinition,
   CampaignIdempotencyRecord,
@@ -26,7 +27,7 @@ export class PostgresCampaignStorage implements CampaignStorage {
 
   async saveCampaign(value: CampaignDefinition) {
     await this.db.$executeRawUnsafe(
-      'INSERT INTO campaigns.definitions(id,payload) VALUES ($1,$2::jsonb) ON CONFLICT(id) DO UPDATE SET payload=EXCLUDED.payload',
+      'INSERT INTO campaigns.definitions(id,payload) VALUES ($1,$2::jsonb) ON CONFLICT(id) DO UPDATE SET payload=EXCLUDED.payload || jsonb_build_object(\'lifecycle\', COALESCE(campaigns.definitions.payload->>\'lifecycle\', \'draft\'))',
       value.id,
       JSON.stringify(value),
     );
@@ -34,6 +35,31 @@ export class PostgresCampaignStorage implements CampaignStorage {
 
   async getCampaign(id: string) {
     return (await this.rows<CampaignDefinition>('SELECT payload FROM campaigns.definitions WHERE id=$1', id))[0];
+  }
+
+  /** Existing definitions without a lifecycle field are drafts. No schema change is required. */
+  async getLifecycle(id: string): Promise<CampaignState | undefined> {
+    const rows = await this.db.$queryRawUnsafe<{ state: CampaignState }[]>(
+      "SELECT COALESCE(payload->>'lifecycle', 'draft') AS state FROM campaigns.definitions WHERE id=$1",
+      id,
+    );
+    return rows[0]?.state;
+  }
+
+  /** Compare-and-set: concurrent commands cannot both advance the same state. */
+  async transitionLifecycle(id: string, expected: CampaignState, command: CampaignCommand): Promise<boolean> {
+    const next = nextCampaignState(expected, command);
+    if (!next) return false;
+    return (
+      (await this.db.$executeRawUnsafe(
+        `UPDATE campaigns.definitions
+         SET payload = jsonb_set(payload, '{lifecycle}', to_jsonb($3::text))
+         WHERE id=$1 AND COALESCE(payload->>'lifecycle', 'draft')=$2`,
+        id,
+        expected,
+        next,
+      )) === 1
+    );
   }
 
   async upsertRecipient(value: CampaignRecipient) {
