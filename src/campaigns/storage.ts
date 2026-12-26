@@ -107,7 +107,9 @@ export class MemoryCampaignStorage implements CampaignStorage {
     if (campaign?.webhook) {
       const statuses = campaign.outcomeStatuses ?? defaultOutcomeStatuses;
       const success = statuses.some((status) => status.id === change.statusId && status.countsAsSuccess);
-      const previousSuccess = statuses.some((status) => status.id === change.previousStatusId && status.countsAsSuccess);
+      const previousSuccess = statuses.some(
+        (status) => status.id === change.previousStatusId && status.countsAsSuccess,
+      );
       const event: CampaignWebhookEvent = {
         id: 'outcome:' + change.id,
         campaignId: change.campaignId,
