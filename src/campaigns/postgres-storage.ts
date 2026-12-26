@@ -27,7 +27,7 @@ export class PostgresCampaignStorage implements CampaignStorage {
 
   async saveCampaign(value: CampaignDefinition) {
     await this.db.$executeRawUnsafe(
-      "INSERT INTO campaigns.definitions(id,payload) VALUES ($1,$2::jsonb) ON CONFLICT(id) DO UPDATE SET payload=EXCLUDED.payload || jsonb_build_object('lifecycle', COALESCE(campaigns.definitions.payload->>'lifecycle', 'draft'))",
+      "INSERT INTO campaigns.definitions(id,payload) VALUES ($1,$2::jsonb) ON CONFLICT(id) DO UPDATE SET payload=EXCLUDED.payload || jsonb_build_object('lifecycle', COALESCE(campaigns.definitions.payload->>'lifecycle', 'draft'), 'startKey', campaigns.definitions.payload->>'startKey')",
       value.id,
       JSON.stringify(value),
     );
@@ -60,6 +60,25 @@ export class PostgresCampaignStorage implements CampaignStorage {
         next,
       )) === 1
     );
+  }
+
+  /** Atomically persist the start receipt alongside the state in the same locked row. */
+  async startIdempotent(id: string, key: string): Promise<'started' | 'missing' | 'conflict'> {
+    const changed = await this.db.$executeRawUnsafe(
+      `UPDATE campaigns.definitions
+       SET payload = payload || jsonb_build_object('lifecycle', 'running', 'startKey', $2::text)
+       WHERE id=$1 AND COALESCE(payload->>'lifecycle', 'draft')='draft'`,
+      id,
+      key,
+    );
+    if (changed === 1) return 'started';
+    const rows = await this.db.$queryRawUnsafe<{ matches: boolean }[]>(
+      "SELECT COALESCE(payload->>'startKey'=$2, false) AS matches FROM campaigns.definitions WHERE id=$1",
+      id,
+      key,
+    );
+    if (!rows.length) return 'missing';
+    return rows[0].matches ? 'started' : 'conflict';
   }
 
   async upsertRecipient(value: CampaignRecipient) {
