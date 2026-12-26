@@ -387,3 +387,90 @@ test('campaign reply HTTP endpoints enforce scope, original sender and transport
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
 });
+
+test('preview reports deduplicated AND and OR counts and stickiness without writes', async () => {
+  const storage = new MemoryCampaignStorage();
+  const definition: CampaignDefinition = {
+    id: 'target', name: 'Preview reporting', audience: { sources: ['imported', 'contacts'], combine: 'OR' },
+    templates: { en: { text: 'Test' } }, variableDefaults: {}, fallbackLanguage: 'en',
+    participatingInstances: 'all', defaultDailyCap: 10, routingRules: [], cooldownDays: 2, optOutKeywords: {},
+  };
+  const sticky = '+12025550123';
+  const unavailable = '+12025550124';
+  const imported = '+12025550125';
+  const contact = '+12025550126';
+  const person = (phone: string, source: 'imported' | 'contacts'): CampaignRecipient => ({
+    campaignId: definition.id, phone, sources: [source], variables: {},
+  });
+  await storage.saveCampaign(definition);
+  for (const phone of [sticky, unavailable, imported]) await storage.upsertRecipient(person(phone, 'imported'));
+  const contacts = [sticky, unavailable, contact, sticky].map((phone) => person(phone, 'contacts'));
+  const contexts = new Map([
+    [sticky, { region: '+1', previousInstanceId: 'original' }],
+    [unavailable, { region: '+1', previousInstanceId: 'offline' }],
+  ]);
+  const senders = [
+    { id: 'original', connected: true, campaignsAllowed: true, region: '+44', languages: ['en'], usedToday: 0 },
+    { id: 'alternative', connected: true, campaignsAllowed: true, region: '+1', languages: ['en'], usedToday: 0 },
+    { id: 'offline', connected: false, campaignsAllowed: true, region: '+1', languages: ['en'], usedToday: 0 },
+  ];
+  const app = express();
+  app.use('/campaigns', createCampaignRouter(storage, {
+    snapshot: async () => ({ recipients: contacts, contexts, senders }),
+  }, (req, res, next) => {
+    if (req.get('apikey') !== 'synthetic-test-key') {
+      res.sendStatus(401);
+      return;
+    }
+    next();
+  }));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const url = 'http://127.0.0.1:' + address.port + '/campaigns/target/preview';
+    const headers = { apikey: 'synthetic-test-key' };
+    const savedRecipients = await storage.listRecipients(definition.id);
+    for (const combine of ['OR', 'AND'] as const) {
+      const current: CampaignDefinition = { ...definition, audience: { ...definition.audience, combine } };
+      await storage.saveCampaign(current);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const response = await fetch(url, { headers });
+        assert.equal(response.status, 200);
+        const result = await response.json();
+        assert.equal(result.recipientCount, combine === 'OR' ? 4 : 2);
+        assert.equal(result.assignedCount, combine === 'OR' ? 3 : 1);
+        assert.equal(result.assignments.length, result.recipientCount);
+        const rows = new Map<string, Record<string, unknown>>(
+          result.assignments.map((row: { phone: string }) => [row.phone, row]),
+        );
+        assert.equal(rows.size, result.recipientCount);
+        assert.equal(rows.get(sticky)?.instanceId, 'original');
+        assert.equal(rows.get(sticky)?.previousInstanceId, 'original');
+        assert.equal(rows.get(sticky)?.sticky, true);
+        assert.equal(rows.get(sticky)?.stickinessSatisfied, true);
+        assert.equal(rows.get(unavailable)?.previousInstanceId, 'offline');
+        assert.equal(rows.get(unavailable)?.sticky, true);
+        assert.equal(rows.get(unavailable)?.stickinessSatisfied, false);
+        assert.equal(rows.get(unavailable)?.excluded, 'sticky_sender_unavailable');
+        assert.equal(rows.get(unavailable)?.instanceId, undefined);
+        for (const phone of [imported, contact]) {
+          assert.equal(rows.has(phone), combine === 'OR');
+          if (combine === 'OR') {
+            assert.equal(rows.get(phone)?.previousInstanceId, null);
+            assert.equal(rows.get(phone)?.sticky, false);
+            assert.equal(rows.get(phone)?.stickinessSatisfied, false);
+          }
+        }
+        assert.deepEqual(await storage.getCampaign(definition.id), current);
+        assert.equal(await storage.getLifecycle(definition.id), 'draft');
+        assert.deepEqual(await storage.listRecipients(definition.id), savedRecipients);
+        assert.deepEqual(await storage.listSends(definition.id), []);
+        assert.ok(senders.every((sender) => sender.usedToday === 0));
+      }
+    }
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
