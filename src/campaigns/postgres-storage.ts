@@ -18,6 +18,7 @@ import {
   sendTransitions,
   sendWebhookEvents,
 } from './model';
+import type { CampaignReceipt, PendingCampaignReceipt } from './receipt-correlation';
 import { CampaignStorage, defaultOptOutSentences, mergeImportRows } from './storage';
 
 /** Inject a PostgreSQL-backed Prisma client; no dependency on core models. */
@@ -32,6 +33,74 @@ export class PostgresCampaignStorage implements CampaignStorage {
   private async rows<T>(sql: string, ...args: unknown[]): Promise<T[]> {
     const rows = await this.db.$queryRawUnsafe<{ payload: T }[]>(sql, ...args);
     return rows.map((row) => row.payload);
+  }
+
+  /** Retain only receipts that could belong to an existing or in-flight campaign send. */
+  async recordCampaignReceipt(value: CampaignReceipt): Promise<void> {
+    await this.db.$executeRawUnsafe(
+      `INSERT INTO campaigns.receipt_inbox(instance_id,jid,message_id,kind,occurred_at)
+       SELECT $1,$2,$3,$4,$5::timestamptz WHERE EXISTS (
+         SELECT 1 FROM campaigns.sends s WHERE s.payload->>'instanceId'=$1
+         AND (s.payload->>'messageId'=$3 OR (s.payload->>'state' IN ('dispatching','uncertain') AND s.payload->>'messageId' IS NULL))
+         AND $5::timestamptz + interval '1 second' >= (s.payload->>'createdAt')::timestamptz
+         AND (CASE WHEN $2 LIKE '%@s.whatsapp.net' THEN s.phone='+' || split_part($2,'@',1) ELSE true END)
+       ) ON CONFLICT(instance_id,jid,message_id,kind) DO NOTHING`,
+      value.instanceId,
+      value.jid,
+      value.messageId,
+      value.kind,
+      value.occurredAt,
+    );
+  }
+
+  async listPendingCampaignReceipts(limit: number): Promise<PendingCampaignReceipt[]> {
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000) throw new Error('Invalid receipt batch size');
+    return this.db.$queryRawUnsafe<PendingCampaignReceipt[]>(
+      `SELECT id::text AS id, instance_id AS "instanceId", jid, message_id AS "messageId", kind,
+       to_char(occurred_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "occurredAt"
+       FROM campaigns.receipt_inbox WHERE processed_at IS NULL AND next_attempt_at<=now() ORDER BY id LIMIT $1`,
+      limit,
+    );
+  }
+
+  /** Match all exact campaign references and atomically update state, outbox, and inbox. */
+  async applyCampaignReceipt(id: string, phone?: string): Promise<boolean> {
+    const rows = await this.db.$queryRawUnsafe<{ applied: boolean }[]>(
+      `WITH evidence AS MATERIALIZED (
+         SELECT * FROM campaigns.receipt_inbox WHERE id=$1::bigint AND processed_at IS NULL FOR UPDATE SKIP LOCKED
+       ), matched AS MATERIALIZED (
+         SELECT s.id,s.campaign_id,s.payload AS old,e.kind,e.occurred_at
+         FROM campaigns.sends s CROSS JOIN evidence e
+         WHERE s.phone=$2 AND s.payload->>'instanceId'=e.instance_id AND s.payload->>'messageId'=e.message_id
+           AND s.payload->>'state' IN ('sent','delivered','read','replied')
+           AND e.occurred_at + interval '1 second' >= (s.payload->>'createdAt')::timestamptz FOR UPDATE OF s
+       ), changed AS (
+         UPDATE campaigns.sends s SET payload=s.payload || jsonb_build_object(
+           'state', CASE WHEN s.payload->>'state'='replied' THEN 'replied'
+             WHEN m.kind='read' THEN 'read'
+             WHEN s.payload->>'state'='sent' THEN 'delivered' ELSE s.payload->>'state' END,
+           'updatedAt', to_char(GREATEST((s.payload->>'updatedAt')::timestamptz,m.occurred_at) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')) ||
+           CASE WHEN m.kind='read' AND s.payload->>'readAt' IS NULL THEN jsonb_build_object('readAt',to_char(m.occurred_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
+                WHEN m.kind='delivered' AND s.payload->>'deliveredAt' IS NULL THEN jsonb_build_object('deliveredAt',to_char(m.occurred_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
+                ELSE '{}'::jsonb END
+         FROM matched m WHERE s.id=m.id RETURNING s.id,s.campaign_id,s.payload,m.old,m.kind,m.occurred_at
+       ), queued AS (
+         INSERT INTO campaigns.webhook_events(campaign_id,id,payload)
+         SELECT c.campaign_id, 'send:'||c.id||':'||c.kind, jsonb_build_object(
+           'id','send:'||c.id||':'||c.kind,'campaignId',c.campaign_id,'event','recipient.'||c.kind,
+           'occurredAt',to_char(c.occurred_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'data',c.payload)
+         FROM changed c JOIN campaigns.definitions d ON d.id=c.campaign_id
+         WHERE jsonb_typeof(d.payload->'webhook')='object'
+           AND CASE WHEN c.kind='read' THEN c.old->>'readAt' IS NULL ELSE c.old->>'deliveredAt' IS NULL END
+         ON CONFLICT DO NOTHING
+       ), done AS (
+         UPDATE campaigns.receipt_inbox i SET processed_at=CASE WHEN EXISTS(SELECT 1 FROM matched) THEN now() ELSE NULL END,
+           next_attempt_at=now()+interval '60 seconds' FROM evidence e WHERE i.id=e.id RETURNING i.processed_at IS NOT NULL AS applied
+       ) SELECT applied FROM done`,
+      id,
+      phone ?? null,
+    );
+    return rows[0]?.applied ?? false;
   }
 
   /** Database-clock leases fence concurrent workers; expired claims are recoverable. */

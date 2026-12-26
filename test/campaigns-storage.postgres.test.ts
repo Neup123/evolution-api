@@ -10,6 +10,88 @@ import { suppressInboundOptOut } from '../src/campaigns/opt-out';
 import { PostgresCampaignStorage } from '../src/campaigns/postgres-storage';
 import { CampaignDispatchWorker, runCampaignTickWithLock } from '../src/campaigns/production-dispatch';
 import { reconcileCampaignQueue } from '../src/campaigns/queue-reconciliation';
+import { captureCampaignReceipts } from '../src/campaigns/receipt-correlation';
+
+test('PostgreSQL correlates early and out-of-order receipts without crossing instance boundaries', async () => {
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL;
+  assert.ok(url, 'CAMPAIGNS_TEST_DATABASE_URL is required');
+  const db = new PrismaClient({ datasourceUrl: url });
+  const second = new PrismaClient({ datasourceUrl: url });
+  const store = new PostgresCampaignStorage(db);
+  const restarted = new PostgresCampaignStorage(second);
+  const suffix = randomUUID();
+  const instance = 'receipt-a-' + suffix;
+  const otherInstance = 'receipt-b-' + suffix;
+  const phone = '+12025550992';
+  const id = 'receipt-campaign-' + suffix;
+  const otherId = 'receipt-other-' + suffix;
+  const sendId = 'receipt-send-' + suffix;
+  const otherSendId = 'receipt-other-send-' + suffix;
+  const at = '2026-01-05T12:00:00.000Z';
+  const readAt = '2026-01-05T12:02:00.000Z';
+  const deliveredAt = '2026-01-05T12:01:00.000Z';
+  const definition: CampaignDefinition = { id, name: 'Receipt test', audience: { sources: ['imported'], combine: 'OR' },
+    templates: { en: { text: 'Synthetic' } }, variableDefaults: {}, fallbackLanguage: 'en',
+    participatingInstances: 'all', defaultDailyCap: 10, routingRules: [], cooldownDays: 0, optOutKeywords: {},
+    webhook: { targetUrl: 'https://example.invalid/hooks', signingSecret: 'synthetic-only' } };
+  try {
+    await store.saveCampaign(definition);
+    await store.saveCampaign({ ...definition, id: otherId, webhook: undefined });
+    for (const [campaignId, send, sender] of [[id, sendId, instance], [otherId, otherSendId, otherInstance]]) {
+      await store.upsertRecipient({ campaignId, phone, sources: ['imported'], variables: {} });
+      assert.equal(await store.reserve({ id: send, campaignId, phone, instanceId: sender, language: 'en',
+        state: 'reserved', createdAt: at, updatedAt: at }), true);
+      assert.equal(await store.transition(send, 'reserved', 'dispatching', at), true);
+    }
+    assert.equal(await store.recordQueueAdmission(sendId, 'queue-' + suffix, at), true);
+    assert.equal(await store.transition(otherSendId, 'dispatching', 'sent', at, 'same-message'), true);
+    const update = { keyId: 'same-message', remoteJid: phone.slice(1) + '@s.whatsapp.net', fromMe: true,
+      instanceId: instance, status: 'READ' };
+    await captureCampaignReceipts(store, instance, 'messages.update', update, readAt);
+    await captureCampaignReceipts(restarted, instance, 'messages.update', update, readAt);
+    let pending = await store.listPendingCampaignReceipts(100);
+    assert.equal(pending.filter(row => row.instanceId === instance).length, 1);
+    const read = pending.find(row => row.instanceId === instance)!;
+    assert.equal(await restarted.applyCampaignReceipt(read.id, phone), false);
+    assert.equal(await reconcileCampaignQueue(store, instance, 'queue-' + suffix,
+      { kind: 'sent', messageId: 'same-message' }, at), true);
+    const applied = await Promise.all([store.applyCampaignReceipt(read.id, phone), restarted.applyCampaignReceipt(read.id, phone)]);
+    assert.equal(applied.filter(Boolean).length, 1);
+    assert.equal((await store.listSends(id))[0].state, 'read');
+    assert.equal((await store.listSends(otherId))[0].state, 'sent');
+    await captureCampaignReceipts(store, instance, 'messages.update', { ...update, status: 'DELIVERY_ACK' }, deliveredAt);
+    pending = await store.listPendingCampaignReceipts(100);
+    const delivery = pending.find(row => row.instanceId === instance && row.kind === 'delivered')!;
+    assert.equal(await store.applyCampaignReceipt(delivery.id, phone), true);
+    const [updated] = await restarted.listSends(id);
+    assert.equal(updated.state, 'read');
+    assert.equal(updated.readAt, readAt);
+    assert.equal(updated.deliveredAt, deliveredAt);
+    const events = await restarted.listWebhookEvents(id);
+    assert.equal(events.filter(event => event.event === 'recipient.read').length, 1);
+    assert.equal(events.filter(event => event.event === 'recipient.delivered').length, 1);
+    assert.equal((await restarted.listSends(otherId))[0].readAt, undefined);
+    assert.equal(await store.applyCampaignReceipt(delivery.id, phone), false);
+    await captureCampaignReceipts(store, instance, 'message-receipt.update', [{
+      key: { id: 'same-message', remoteJid: '55512345@lid', fromMe: true },
+      receipt: { readTimestamp: Date.parse(readAt) / 1000 },
+    }], readAt);
+    const alias = (await store.listPendingCampaignReceipts(100)).find(row => row.instanceId === instance && row.jid.endsWith('@lid'))!;
+    assert.ok(alias);
+    assert.equal(await store.applyCampaignReceipt(alias.id, '+12025550993'), false);
+    assert.equal(await restarted.applyCampaignReceipt(alias.id, phone), true);
+    assert.equal((await store.listWebhookEvents(id)).filter(event => event.event === 'recipient.read').length, 1);
+  } finally {
+    for (const campaignId of [id, otherId]) {
+      await db.$executeRaw`DELETE FROM campaigns.webhook_events WHERE campaign_id=${campaignId}`;
+      await db.$executeRaw`DELETE FROM campaigns.sends WHERE campaign_id=${campaignId}`;
+      await db.$executeRaw`DELETE FROM campaigns.recipients WHERE campaign_id=${campaignId}`;
+      await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${campaignId}`;
+    }
+    await db.$executeRaw`DELETE FROM campaigns.receipt_inbox WHERE instance_id=${instance}`;
+    await Promise.all([db.$disconnect(), second.$disconnect()]);
+  }
+});
 
 test('PostgreSQL preserves editable opt-out defaults and explicit empty configuration', async () => {
   const url = process.env.CAMPAIGNS_TEST_DATABASE_URL;
