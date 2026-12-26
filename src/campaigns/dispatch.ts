@@ -130,6 +130,11 @@ export class CampaignDispatcher {
         }
         return 'campaign_inactive';
       }
+      if (await this.storage.getOptOut(recipient.phone)) {
+        if (!(await this.storage.transition(id, 'dispatching', 'released', this.clock().toISOString())))
+          throw new Error('Opted-out campaign dispatch could not be released');
+        return 'opted_out';
+      }
       this.nextAt.set(sender, now.getTime() + this.policy.minimumIntervalMs + this.random() * this.policy.jitterMs);
       let result: { messageId: string };
       try {

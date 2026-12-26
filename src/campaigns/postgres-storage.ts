@@ -196,6 +196,20 @@ export class PostgresCampaignStorage implements CampaignStorage {
     return this.rows<CampaignReply>('SELECT payload FROM campaigns.replies WHERE campaign_id=$1', campaignId);
   }
 
+  async getOptOutSentences() {
+    const rows = await this.rows<Record<string, string[]>>(
+      "SELECT payload FROM campaigns.settings WHERE key='opt-out-sentences'",
+    );
+    return rows[0] ?? {};
+  }
+
+  async saveOptOutSentences(value: Record<string, string[]>) {
+    await this.db.$executeRawUnsafe(
+      "INSERT INTO campaigns.settings(key,payload) VALUES ('opt-out-sentences',$1::jsonb) ON CONFLICT(key) DO UPDATE SET payload=EXCLUDED.payload",
+      JSON.stringify(value),
+    );
+  }
+
   async optOut(value: CampaignOptOut) {
     await this.db.$executeRawUnsafe(
       'INSERT INTO campaigns.suppressions(phone,payload) VALUES ($1,$2::jsonb) ON CONFLICT DO NOTHING',

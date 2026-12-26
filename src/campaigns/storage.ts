@@ -29,6 +29,8 @@ export interface CampaignStorage {
   listSends(campaignId: string): Promise<CampaignSendRecord[]>;
   saveReply(value: CampaignReply): Promise<boolean>;
   listReplies(campaignId: string): Promise<CampaignReply[]>;
+  getOptOutSentences?(): Promise<Record<string, string[]>>;
+  saveOptOutSentences?(value: Record<string, string[]>): Promise<void>;
   optOut(value: CampaignOptOut): Promise<void>;
   getOptOut(phone: string): Promise<CampaignOptOut | undefined>;
   recordIdempotency(value: CampaignIdempotencyRecord): Promise<CampaignIdempotencyRecord>;
@@ -46,6 +48,7 @@ export class MemoryCampaignStorage implements CampaignStorage {
   private recipients = new Map<string, CampaignRecipient>();
   private sends = new Map<string, CampaignSendRecord>();
   private replies = new Map<string, CampaignReply>();
+  private optOutSentences: Record<string, string[]> = {};
   private suppressions = new Map<string, CampaignOptOut>();
   private requests = new Map<string, CampaignIdempotencyRecord>();
 
@@ -161,6 +164,14 @@ export class MemoryCampaignStorage implements CampaignStorage {
 
   async listReplies(campaignId: string) {
     return copy([...this.replies.values()].filter((row) => row.campaignId === campaignId));
+  }
+
+  async getOptOutSentences() {
+    return copy(this.optOutSentences);
+  }
+
+  async saveOptOutSentences(value: Record<string, string[]>) {
+    this.optOutSentences = copy(value);
   }
 
   async optOut(value: CampaignOptOut) {
