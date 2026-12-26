@@ -199,6 +199,41 @@ export function createCampaignRouter(
       next(error);
     }
   });
+  router.post('/:id/recipients/import', async (req, res, next) => {
+    try {
+      const campaign = await storage.getCampaign(req.params.id);
+      if (!campaign) return res.sendStatus(404);
+      const body: unknown = req.body;
+      if (!object(body) || !Array.isArray(body.recipients) || !body.recipients.length) return res.sendStatus(400);
+      const rows: CampaignRecipient[] = [];
+      for (const item of body.recipients) {
+        if (
+          !object(item) ||
+          typeof item.phone !== 'string' ||
+          !/^\+[1-9][0-9]{1,14}$/.test(item.phone) ||
+          (item.explicitLanguage !== undefined && !string(item.explicitLanguage)) ||
+          (item.variables !== undefined && !dictionary(item.variables))
+        )
+          return res.sendStatus(400);
+        const variables: Record<string, string> = {};
+        for (const [name, value] of Object.entries(item.variables ?? {})) {
+          if (typeof value !== 'string') return res.sendStatus(400);
+          variables[name] = value;
+        }
+        rows.push({
+          campaignId: campaign.id,
+          phone: item.phone,
+          sources: ['imported'],
+          variables,
+          ...(typeof item.explicitLanguage === 'string' ? { explicitLanguage: item.explicitLanguage } : {}),
+        });
+      }
+      for (const row of rows) await storage.upsertRecipient(row);
+      return res.json({ imported: new Set(rows.map((row) => row.phone)).size });
+    } catch (error) {
+      next(error);
+    }
+  });
   router.get('/:id/status', async (req, res, next) => {
     try {
       const campaign = await storage.getCampaign(req.params.id);

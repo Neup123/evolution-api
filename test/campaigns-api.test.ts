@@ -74,19 +74,34 @@ test('campaign HTTP routes validate, authorize, persist and preview without rese
     const campaign = await created.json() as CampaignDefinition;
     assert.ok(campaign.id);
     assert.deepEqual(await storage.getCampaign(campaign.id), campaign);
+    const importUrl = base + '/' + campaign.id + '/recipients/import';
+    const importRows = (body: unknown) => fetch(importUrl, {
+      method: 'POST', headers, body: JSON.stringify(body),
+    });
+    const importedPhone = '+12025550999';
+    const row = { phone: importedPhone, variables: { name: 'Custom' }, explicitLanguage: 'en' };
+    assert.equal((await importRows({ recipients: [row, { phone: 'invalid' }] })).status, 400);
+    assert.deepEqual(await storage.listRecipients(campaign.id), []);
+    assert.equal((await importRows({ recipients: [{ ...row, variables: { name: 7 } }] })).status, 400);
+    assert.equal((await importRows({ recipients: [row, row] })).status, 200);
+    assert.equal((await importRows({ recipients: [row] })).status, 200);
+    assert.deepEqual(await storage.listRecipients(campaign.id), [{
+      campaignId: campaign.id, phone: importedPhone, sources: ['imported'],
+      variables: { name: 'Custom' }, explicitLanguage: 'en',
+    }]);
     const preview = async () => {
       const response = await fetch(base + '/' + campaign.id + '/preview', { headers });
       assert.equal(response.status, 200);
       return (await response.json()).assignments;
     };
-    assert.deepEqual(await preview(), []);
+    assert.equal((await preview()).length, 1);
     const person: CampaignRecipient = {
       campaignId: campaign.id, phone: '+12025550123', sources: ['imported'], variables: {},
     };
     await storage.upsertRecipient(person);
-    assert.equal((await preview())[0].instanceId, 'a');
+    assert.equal((await preview()).find((row: { phone: string }) => row.phone === importedPhone).instanceId, 'a');
     recipients.push({ ...person, phone: '+12025550124', sources: ['contacts'] });
-    assert.equal((await preview()).length, 2);
+    assert.equal((await preview()).length, 3);
     await storage.optOut({ phone: person.phone, sourceCampaignId: campaign.id, optedOutAt: new Date().toISOString() });
     assert.equal((await preview()).find((row: { phone: string }) => row.phone === person.phone).excluded, 'opted_out');
     assert.deepEqual(await storage.listSends(campaign.id), []);
