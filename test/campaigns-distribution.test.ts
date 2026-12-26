@@ -3,6 +3,7 @@ import { test } from 'node:test';
 
 import { assignRecipient, planCampaign, selectAudience, SenderSnapshot } from '../src/campaigns/distribution';
 import { CampaignDefinition, CampaignRecipient } from '../src/campaigns/model';
+import { readOutreachSnapshot } from '../src/campaigns/outreach-adapter';
 
 const campaign: CampaignDefinition = {
   id: 'c', name: 'Test', audience: { sources: ['imported', 'contacts'], combine: 'OR' },
@@ -64,4 +65,56 @@ test('preview never mutates counters and includes additions on recomputation', (
 test('global opt-out and cooldown exclude recipients', () => {
   assert.deepEqual(route(campaign, { region: '+1', optedOut: true }), { excluded: 'opted_out' });
   assert.deepEqual(route(campaign, { region: '+1', lastCampaignAt: '2026-01-02T00:00:00Z' }), { excluded: 'cooldown' });
+});
+
+test('cold-opening caps exempt engaged replies and recipients already counted in the rolling day', () => {
+  const full = { ...b, privateDailyCap: 1, usedToday: 1, dormantAfterDays: 180 };
+  const engaged = { region: '+1', previousInstanceId: 'b', engagementByInstance: {
+    b: { lastInboundAt: '2026-01-02T00:00:00Z' },
+  } };
+  const dormant = { region: '+1', previousInstanceId: 'b', engagementByInstance: {
+    b: { lastInboundAt: '2025-01-01T00:00:00Z' },
+  } };
+  assert.equal('instanceId' in route(campaign, engaged, [full]), true);
+  assert.equal('excluded' in route(campaign, dormant, [full]), true);
+  assert.equal('excluded' in route(campaign, { region: '+1', previousInstanceId: 'b' }, [full]), true);
+  const alreadyCounted = { ...dormant, engagementByInstance: { b: {
+    ...dormant.engagementByInstance.b, lastOutreachAt: '2026-01-02T12:00:00Z',
+  } } };
+  assert.equal('instanceId' in route(campaign, alreadyCounted, [full]), true);
+  const alreadyQueued = { ...dormant, engagementByInstance: { b: { ...dormant.engagementByInstance.b, pendingCold: true } } };
+  assert.equal('instanceId' in route(campaign, alreadyQueued, [full]), true);
+  assert.equal('excluded' in route(campaign, engaged, [{ ...full, campaignsAllowed: false }]), true);
+});
+
+test('preview does not spend a cold slot on an engaged reply', () => {
+  const active = { ...recipient, phone: '+12025550124' };
+  const contexts = new Map([[active.phone, { region: '+1', engagementByInstance: {
+    b: { lastInboundAt: '2026-01-02T00:00:00Z' },
+  } }]]);
+  const result = planCampaign(campaign, [active, recipient], contexts, [b], now);
+  assert.equal(result.filter(row => 'instanceId' in row).length, 2);
+  assert.equal(b.usedToday, 0);
+});
+
+const adapterNow = new Date('2026-01-03T12:00:00Z');
+const queued = ['counted', 'cold', 'active', '123@g.us'].map(recipient => ({ recipient }));
+const engagement = [
+  { recipient: 'counted', lastOutreachAt: new Date('2026-01-03T01:00:00Z'), lastInboundAt: null },
+  { recipient: 'active', lastOutreachAt: null, lastInboundAt: new Date('2026-01-03T10:00:00Z') },
+].map(row => ({ ...row, recipient: row.recipient.includes('@') ? row.recipient : row.recipient + '@s.whatsapp.net' }));
+const prisma = {
+  outboundMessageQueue: { findMany: async () => queued.map(row => ({ recipient: row.recipient.includes('@') ? row.recipient : row.recipient + '@s.whatsapp.net' })) },
+  recipientEngagement: { findMany: async () => engagement },
+} as any;
+
+test('outreach snapshot counts unique cold private and queued recipients, not active replies', async () => {
+  const result = await readOutreachSnapshot(prisma, 'synthetic', {
+    enabled: true, outreach: { enabled: true, newOrDormantRecipientsPerDay: 4, dormantAfterDays: 180 },
+  }, 8, adapterNow);
+  assert.deepEqual(result, { usedToday: 2, privateDailyCap: 4, dormantAfterDays: 180 });
+  assert.deepEqual(await readOutreachSnapshot(prisma, 'synthetic', {
+    enabled: true, outreach: { enabled: true, newOrDormantRecipientsPerDay: 4, dormantAfterDays: 180 },
+  }, 2, adapterNow), { usedToday: 2, privateDailyCap: 2, dormantAfterDays: 180 });
+  assert.equal(await readOutreachSnapshot(prisma, 'synthetic', { enabled: false }, 4, adapterNow), undefined);
 });

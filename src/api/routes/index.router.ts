@@ -22,6 +22,7 @@ import path from 'path';
 import swaggerUi from 'swagger-ui-express';
 import YAML from 'yaml';
 
+import { readOutreachSnapshot } from '../../campaigns/outreach-adapter';
 import { CoreCampaignPlanningSource } from '../../campaigns/planning-source';
 import { PostgresCampaignStorage } from '../../campaigns/postgres-storage';
 import {
@@ -297,6 +298,7 @@ if ((process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql') {
       });
       const settings = binding?.Template.settings as {
         campaigns?: { allowed?: boolean; region?: string; languages?: string[]; dailyCap?: number };
+        automationSafety?: import('@api/dto/settings.dto').AutomationSafetySettings;
       } | null;
       const policy = settings?.campaigns;
       // Until campaign-specific settings are provisioned, do not assume sending permission.
@@ -309,22 +311,14 @@ if ((process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql') {
         (policy.dailyCap !== undefined && (!Number.isSafeInteger(policy.dailyCap) || policy.dailyCap < 0))
       )
         return undefined;
-      const start = new Date();
-      start.setUTCHours(0, 0, 0, 0);
-      const [sentToday, queued] = await Promise.all([
-        prismaRepository.outboundMessageAudit.count({ where: { instanceId, sentAt: { gte: start } } }),
-        prismaRepository.outboundMessageQueue.count({
-          where: { instanceId, status: { in: ['PENDING', 'PROCESSING'] } },
-        }),
-      ]);
-      const usedToday = sentToday + queued;
-      return {
-        campaignsAllowed: policy.allowed,
-        region: policy.region,
-        languages: policy.languages,
-        privateDailyCap: policy.dailyCap,
-        usedToday,
-      };
+      const outreach = await readOutreachSnapshot(
+        prismaRepository,
+        instanceId,
+        settings?.automationSafety,
+        policy.dailyCap,
+      );
+      if (!outreach) return undefined;
+      return { campaignsAllowed: policy.allowed, region: policy.region, languages: policy.languages, ...outreach };
     },
     async (phone) => {
       const jid = phone.slice(1) + '@s.whatsapp.net';
@@ -333,7 +327,32 @@ if ((process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql') {
         orderBy: [{ messageTimestamp: 'desc' }, { id: 'asc' }],
         select: { instanceId: true },
       });
-      return { region: '', previousInstanceId: previous?.instanceId };
+      const [engagements, queued] = await Promise.all([
+        prismaRepository.recipientEngagement.findMany({
+          where: { recipient: jid },
+          select: { instanceId: true, lastInboundAt: true, lastOutreachAt: true },
+        }),
+        prismaRepository.outboundMessageQueue.findMany({
+          where: { recipient: jid, status: { in: ['PENDING', 'PROCESSING'] } },
+          distinct: ['instanceId'],
+          select: { instanceId: true },
+        }),
+      ]);
+      const engagementByInstance: Record<
+        string,
+        { lastInboundAt?: string; lastOutreachAt?: string; pendingCold?: boolean }
+      > = {};
+      for (const row of engagements)
+        engagementByInstance[row.instanceId] = {
+          lastInboundAt: row.lastInboundAt?.toISOString(),
+          lastOutreachAt: row.lastOutreachAt?.toISOString(),
+        };
+      for (const row of queued)
+        engagementByInstance[row.instanceId] = {
+          ...engagementByInstance[row.instanceId],
+          pendingCold: true,
+        };
+      return { region: '', previousInstanceId: previous?.instanceId, engagementByInstance };
     },
   );
   if (process.env.CAMPAIGN_DISPATCH_ENABLED === 'true') {

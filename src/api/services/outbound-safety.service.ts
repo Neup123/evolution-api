@@ -1,5 +1,6 @@
 import { AutomationSafetySettings } from '@api/dto/settings.dto';
 import { PrismaRepository } from '@api/repository/repository.service';
+import { classifyOutreachRecipient } from '@utils/outreach-classification';
 import { createHash } from 'crypto';
 
 export const DEFAULT_AUTOMATION_SAFETY: Required<AutomationSafetySettings> = {
@@ -216,7 +217,34 @@ export class OutboundSafetyService {
     beginLocksByInstance.set(instanceId, queued);
     await previous;
     try {
-      return await this.evaluate(instanceId, recipient, message, rawPolicy);
+      if (
+        !normalizeAutomationSafety(rawPolicy).enabled ||
+        (process.env.DATABASE_PROVIDER ?? 'postgresql') !== 'postgresql' ||
+        typeof this.repository.$transaction !== 'function'
+      ) {
+        return await this.evaluate(instanceId, recipient, message, rawPolicy);
+      }
+      let pendingAudit = false;
+      try {
+        return await this.repository.$transaction(
+          async (tx) => {
+            // Serialize core and campaign admissions for this instance across processes.
+            await tx.$queryRawUnsafe('SELECT pg_advisory_xact_lock(hashtextextended($1, 1689002))::text', instanceId);
+            const decision = await new OutboundSafetyService(tx as unknown as PrismaRepository).evaluate(
+              instanceId,
+              recipient,
+              message,
+              rawPolicy,
+            );
+            pendingAudit = decision.allowed && Boolean(decision.auditId);
+            return decision;
+          },
+          { timeout: 15000 },
+        );
+      } catch (error) {
+        if (pendingAudit) this.release(instanceId);
+        throw error;
+      }
     } finally {
       unlock();
       if (beginLocksByInstance.get(instanceId) === queued) beginLocksByInstance.delete(instanceId);
@@ -286,14 +314,12 @@ export class OutboundSafetyService {
           where: { instanceId_recipient: { instanceId, recipient: normalizedRecipient } },
         })
       : null;
-    const activeSince = new Date(now.getTime() - policy.outreach.dormantAfterDays * 86_400_000);
-    const recipientCategory = !isDirectRecipient(normalizedRecipient)
-      ? 'NON_DIRECT'
-      : engagement?.lastInboundAt && engagement.lastInboundAt >= activeSince
-        ? 'ENGAGED'
-        : engagement?.lastInboundAt
-          ? 'DORMANT'
-          : 'NEW';
+    const recipientCategory = classifyOutreachRecipient(
+      isDirectRecipient(normalizedRecipient),
+      engagement?.lastInboundAt,
+      now,
+      policy.outreach.dormantAfterDays,
+    );
 
     const [instanceMinute, instanceDay, recipientMinute, recipientDay, lastSent, duplicateCandidates, recentFailures] =
       await Promise.all([
