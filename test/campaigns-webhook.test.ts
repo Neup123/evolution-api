@@ -8,6 +8,46 @@ import { WebhookController } from '../src/api/integrations/event/webhook/webhook
 import { deliverConfiguredWebhook } from '../src/campaigns/webhook-delivery';
 import { CampaignWebhookWorker, webhookWorkerOptions } from '../src/campaigns/webhook-worker';
 import { createCampaignWebhookClient } from '../src/campaigns/webhook-destination';
+import { MemoryCampaignStorage } from '../src/campaigns/storage';
+
+test('recorded read produces one scoped outbox event with stable delivery id', async () => {
+  const store = new MemoryCampaignStorage();
+  const campaign = { id: 'read-webhook', name: 'Synthetic', audience: { sources: ['imported'] as const, combine: 'OR' as const },
+    templates: { en: { text: 'Hello' } }, variableDefaults: {}, fallbackLanguage: 'en',
+    participatingInstances: 'all' as const, defaultDailyCap: 10, routingRules: [], cooldownDays: 0, optOutKeywords: {},
+    webhook: { targetUrl: 'https://example.invalid/hooks', signingSecret: 'synthetic-only' } };
+  const at = '2026-01-05T12:00:00Z';
+  const readAt = '2026-01-05T12:10:00Z';
+  await store.saveCampaign(campaign);
+  const send = { id: 'read-send', campaignId: campaign.id, phone: '+12025550123', instanceId: 'original',
+    language: 'en', state: 'reserved' as const, createdAt: at, updatedAt: at };
+  assert.equal(await store.reserve(send), true);
+  assert.equal(await store.transition(send.id, 'reserved', 'dispatching', at), true);
+  assert.equal(await store.transition(send.id, 'dispatching', 'sent', at, 'message-1'), true);
+  assert.equal(await store.transition(send.id, 'sent', 'read', readAt), true);
+  assert.equal(await store.transition(send.id, 'sent', 'read', readAt), false);
+  const events = (await store.listWebhookEvents(campaign.id)).filter(event => event.event === 'recipient.read');
+  assert.equal(events.length, 1);
+  assert.equal(events[0].id, 'send:read-send:read');
+  assert.equal(events[0].campaignId, campaign.id);
+  assert.equal(events[0].occurredAt, readAt);
+  assert.deepEqual(events[0].data, { ...send, state: 'read', updatedAt: readAt, readAt, messageId: 'message-1' });
+  assert.ok(!JSON.stringify(events).includes('synthetic-only'));
+  const calls: unknown[][] = [];
+  const controller = Object.create(WebhookController.prototype);
+  controller.retryWebhookRequest = async (...args: unknown[]) => { calls.push(args); };
+  await controller.deliverCampaignEvent({} as AxiosInstance, 'synthetic-only', events[0]);
+  await controller.deliverCampaignEvent({} as AxiosInstance, 'synthetic-only', events[0]);
+  assert.equal((calls[0][7] as Record<string, string>)['Idempotency-Key'], events[0].id);
+  assert.equal(calls[0][1], calls[1][1]);
+  assert.deepEqual(calls[0][7], calls[1][7]);
+  await store.saveCampaign({ ...campaign, id: 'no-webhook', webhook: undefined });
+  assert.equal(await store.reserve({ ...send, id: 'no-webhook-send', campaignId: 'no-webhook' }), true);
+  assert.equal(await store.transition('no-webhook-send', 'reserved', 'dispatching', at), true);
+  assert.equal(await store.transition('no-webhook-send', 'dispatching', 'sent', at, 'message-2'), true);
+  assert.equal(await store.transition('no-webhook-send', 'sent', 'read', readAt), true);
+  assert.deepEqual(await store.listWebhookEvents('no-webhook'), []);
+});
 
 test('campaign webhook signs exact body and uses stable event ID through existing retry boundary', async () => {
   const calls: unknown[][] = [];

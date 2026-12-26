@@ -111,6 +111,7 @@ export const sendWebhookEvents: Partial<Record<SendState, string>> = {
   sent: 'recipient.sent',
   failed: 'recipient.failed',
   delivered: 'recipient.delivered',
+  read: 'recipient.read',
 };
 
 export interface CampaignSendRecord {
