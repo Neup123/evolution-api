@@ -3883,8 +3883,7 @@ export class BaileysStartupService extends ChannelStartupService {
         if (completed) {
           if (messageId) await this.reconcileCampaignQueueOutcome(queued.id, { kind: 'sent', messageId });
           this.logger.info(`Accepted outbound queue item ${queued.id}`);
-        }
-        else this.logger.warn(`Outbound queue item ${queued.id} lost its claim before completion; no automatic replay`);
+        } else this.logger.warn(`Outbound queue item ${queued.id} lost its claim before completion; no automatic replay`);
       } catch (error) {
         const safetyError = this.parseOutboundSafetyError(error);
         if (safetyError && QUEUEABLE_OUTBOUND_SAFETY_CODES.has(safetyError.code)) {
