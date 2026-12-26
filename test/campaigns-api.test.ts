@@ -605,6 +605,9 @@ test('campaign discovery, exports and statistics share recipient data and UTC bu
     state: 'reserved', createdAt: at, updatedAt: at });
   await storage.transition('send', 'reserved', 'dispatching', at);
   await storage.transition('send', 'dispatching', 'sent', at, 'message');
+  await storage.transition('send', 'sent', 'delivered', '2026-01-07T12:00:00Z');
+  await storage.saveReply({ id: 'reply', campaignId: definition.id, phone, instanceId: 'original',
+    messageId: 'reply-message', direction: 'inbound', text: 'Reply', createdAt: '2026-01-08T12:00:00Z' });
   await storage.appendOutcome({ id: 'mark', campaignId: definition.id, phone, statusId: 'successful',
     markedBy: 'operator', markedAt: at });
   const app = express();
@@ -613,6 +616,11 @@ test('campaign discovery, exports and statistics share recipient data and UTC bu
   }, (req, res, next) => {
     if (req.get('apikey') !== 'synthetic-test-key') { res.sendStatus(401); return; }
     next();
+  }, undefined, undefined, async (instanceId, recipient, messageId, fromMe) => {
+    assert.equal(instanceId, 'original');
+    assert.equal(recipient, phone);
+    assert.equal(messageId, fromMe ? 'message' : 'reply-message');
+    return fromMe ? '2026-01-04T12:00:00Z' : '2026-01-06T12:00:00Z';
   }));
   const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -630,13 +638,19 @@ test('campaign discovery, exports and statistics share recipient data and UTC bu
     assert.equal(json.rows.length, 1);
     assert.equal(json.rows[0].phone, phone);
     assert.equal(json.rows[0].outcomeStatusId, 'successful');
+    assert.equal(json.rows[0].sentAt, '2026-01-04T12:00:00Z');
+    assert.equal(json.rows[0].firstReplyAt, '2026-01-06T12:00:00Z');
     const csv = await (await fetch(base + '/results/results?format=csv', { headers })).text();
     assert.equal(csv.split('\r\n').length, 2);
     assert.ok(csv.includes(phone));
     const stats = await (await fetch(base + '/results/stats', { headers })).json();
     assert.equal(stats.totals.recipients, json.rows.length);
     assert.equal(stats.totals.successes, 1);
-    assert.deepEqual(stats.timeSeries, [{ date: '2026-01-05', sent: 1, replied: 0, optOuts: 0, successes: 1 }]);
+    assert.deepEqual(stats.timeSeries, [
+      { date: '2026-01-04', sent: 1, replied: 0, optOuts: 0, successes: 0 },
+      { date: '2026-01-05', sent: 0, replied: 0, optOuts: 0, successes: 1 },
+      { date: '2026-01-06', sent: 0, replied: 1, optOuts: 0, successes: 0 },
+    ]);
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
