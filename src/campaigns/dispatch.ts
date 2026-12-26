@@ -21,10 +21,10 @@ export interface DispatchPolicy {
   isShabbat: (at: Date, timezone: string) => boolean;
 }
 
-export type DispatchReceipt = { messageId: string } | { queued: true; queueId: string };
+export type DispatchReceipt = { messageId: string } | { queued: true; queueId: string; correlated: true };
 
 export interface DispatchTransport {
-  send(instanceId: string, phone: string, template: CampaignTemplate): Promise<DispatchReceipt>;
+  send(instanceId: string, phone: string, template: CampaignTemplate, sendId: string): Promise<DispatchReceipt>;
 }
 
 /** Fail closed on missing timezone or calendar errors. Hours are local, end exclusive. */
@@ -152,7 +152,7 @@ export class CampaignDispatcher {
       this.nextAt.set(sender, now.getTime() + this.policy.minimumIntervalMs + this.random() * this.policy.jitterMs);
       let result: DispatchReceipt;
       try {
-        result = await this.transport.send(sender, recipient.phone, assignment.template);
+        result = await this.transport.send(sender, recipient.phone, assignment.template, id);
       } catch {
         const failures = (this.failures.get(sender) ?? 0) + 1;
         this.failures.set(sender, failures);
@@ -161,15 +161,16 @@ export class CampaignDispatcher {
           this.failures.set(sender, 0);
         }
         // Transport exceptions are ambiguous; never release or retry this reservation.
-        if (!(await this.storage.transition(id, 'dispatching', 'uncertain', this.clock().toISOString())))
-          throw new Error('Campaign delivery state could not be recorded');
+        if (!(await this.storage.transition(id, 'dispatching', 'uncertain', this.clock().toISOString()))) {
+          const current = (await this.storage.listSends(campaign.id)).find((send) => send.id === id);
+          if (!current?.queueId) throw new Error('Campaign delivery state could not be recorded');
+        }
         return 'uncertain';
       }
       this.failures.set(sender, 0);
       if ('queued' in result) {
-        // Queue admission is not delivery. Keep the reservation fenced until reconciliation.
-        if (!(await this.storage.recordQueueAdmission(id, result.queueId, this.clock().toISOString())))
-          throw new Error('Campaign queue admission could not be recorded');
+        // The transport commits correlation with queue admission, before a worker can claim it.
+        if (!result.correlated || !result.queueId) throw new Error('Campaign queue admission was not correlated');
         return 'queued';
       }
       if (!(await this.storage.transition(id, 'dispatching', 'sent', this.clock().toISOString(), result.messageId)))
