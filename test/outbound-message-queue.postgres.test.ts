@@ -1,8 +1,14 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 
 import { PrismaClient } from '@prisma/client';
 
 import { OutboundMessageQueueService } from '../src/api/services/outbound-message-queue.service';
+import { CampaignDispatcher } from '../src/campaigns/dispatch';
+import { CampaignDefinition, CampaignRecipient } from '../src/campaigns/model';
+import { PostgresCampaignStorage } from '../src/campaigns/postgres-storage';
+import { campaignQueueAdmission } from '../src/campaigns/queue-admission';
+import { reconcileCampaignQueue } from '../src/campaigns/queue-reconciliation';
 
 async function main() {
   if (!process.env.DATABASE_CONNECTION_URI) throw new Error('DATABASE_CONNECTION_URI is required');
@@ -71,6 +77,119 @@ async function main() {
     const cleared = await service.clear(instance.id);
     assert.equal(cleared.deletedCount, 1);
     assert.equal(await prisma.outboundMessageQueue.count({ where: { instanceId: instance.id } }), 0);
+
+    // Exercise the real dispatcher, admission callback, queue and reconciliation against
+    // separate PostgreSQL connections. The transport is synthetic and never contacts WhatsApp.
+    const observer = new PrismaClient();
+    const campaignId = randomUUID();
+    const store = new PostgresCampaignStorage(prisma);
+    const observedStore = new PostgresCampaignStorage(observer);
+    const worker = new OutboundMessageQueueService(observer as any);
+    const phone = '+12025550123';
+    const definition: CampaignDefinition = {
+      id: campaignId, name: 'Synthetic queue race', audience: { sources: ['imported'], combine: 'OR' },
+      templates: { en: { text: 'Synthetic' } }, variableDefaults: {}, fallbackLanguage: 'en',
+      participatingInstances: 'all', defaultDailyCap: 10, routingRules: [], cooldownDays: 0, optOutKeywords: {},
+    };
+    const target: CampaignRecipient = {
+      campaignId, phone, sources: ['imported'], variables: {}, timezone: 'UTC',
+    };
+    let admissionEntered!: (id: string) => void;
+    const entered = new Promise<string>(resolve => { admissionEntered = resolve; });
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let activeDispatch: Promise<string> | undefined;
+    try {
+      await store.saveCampaign(definition);
+      await store.upsertRecipient(target);
+      assert.equal(await store.transitionLifecycle(campaignId, 'draft', 'start'), true);
+      const dispatcher = new CampaignDispatcher(store, {
+        send: async (instanceId, recipientPhone, template, sendId) => {
+          const receipt = await service.enqueueText(
+            instanceId, recipientPhone.slice(1) + '@s.whatsapp.net',
+            { number: recipientPhone.slice(1), text: template.text }, 'minimum_interval', 1,
+            undefined, false, async (tx, queueId) => {
+              await campaignQueueAdmission(sendId)(tx, queueId);
+              await tx.outboundMessageQueue.update({
+                where: { id: queueId }, data: { scheduledAt: new Date(Date.now() - 1000) },
+              });
+              admissionEntered(queueId);
+              await gate;
+            },
+          );
+          // Reconcile before returning the admission receipt to exercise the original race.
+          const claim = await worker.claimNext(instanceId);
+          assert.ok(claim);
+          assert.equal(claim.id, receipt.queueId);
+          assert.equal(await worker.complete(claim.id, claim, async tx => {
+            assert.equal(await reconcileCampaignQueue(
+              new PostgresCampaignStorage(tx), instanceId, claim.id,
+              { kind: 'sent', messageId: 'synthetic-ack' }, new Date().toISOString(),
+            ), true);
+          }), true);
+          return { queued: true, queueId: receipt.queueId, correlated: true };
+        },
+      }, {
+        startHour: 0, endHour: 24, minimumIntervalMs: 0, jitterMs: 0,
+        failureThreshold: 1, breakerPauseMs: 1000, isShabbat: () => false,
+      });
+      const dispatch = dispatcher.dispatch(definition, target, { region: '+1' }, [{
+        id: instance.id, connected: true, campaignsAllowed: true, region: '+1', languages: ['en'], usedToday: 0,
+      }]);
+      activeDispatch = dispatch;
+      const queueId = await Promise.race([
+        entered,
+        dispatch.then(() => { throw new Error('Dispatcher returned before queue admission'); }),
+      ]);
+      try {
+        assert.equal(await observer.outboundMessageQueue.findUnique({ where: { id: queueId } }), null);
+        assert.equal(await observedStore.findQueuedSend(instance.id, queueId), undefined);
+        assert.equal(await worker.claimNext(instance.id), null);
+      } finally {
+        release();
+      }
+      assert.equal(await dispatch, 'queued');
+      const [send] = await observedStore.listSends(campaignId);
+      assert.equal(send.state, 'sent');
+      assert.equal(send.queueId, queueId);
+      assert.equal(send.messageId, 'synthetic-ack');
+      assert.equal(await observer.outboundMessageQueue.findUnique({ where: { id: queueId } }), null);
+      assert.equal(await dispatcher.dispatch(definition, target, { region: '+1' }, [{
+        id: instance.id, connected: true, campaignsAllowed: true, region: '+1', languages: ['en'], usedToday: 0,
+      }]), 'not_reserved');
+
+      const rollbackPhone = '+12025550124';
+      const rollbackId = randomUUID();
+      const at = new Date().toISOString();
+      await store.upsertRecipient({ ...target, phone: rollbackPhone });
+      assert.equal(await store.reserve({
+        id: rollbackId, campaignId, phone: rollbackPhone, instanceId: instance.id,
+        language: 'en', state: 'reserved', createdAt: at, updatedAt: at,
+      }), true);
+      assert.equal(await store.transition(rollbackId, 'reserved', 'dispatching', at), true);
+      let abortedQueueId = '';
+      await assert.rejects(service.enqueueText(
+        instance.id, rollbackPhone.slice(1) + '@s.whatsapp.net',
+        { number: rollbackPhone.slice(1), text: 'Synthetic rollback' }, 'minimum_interval', 1,
+        undefined, false, async (tx, queueId) => {
+          abortedQueueId = queueId;
+          await campaignQueueAdmission(rollbackId)(tx, queueId);
+          throw new Error('forced admission rollback');
+        },
+      ), /forced admission rollback/);
+      assert.ok(abortedQueueId);
+      assert.equal(await observer.outboundMessageQueue.findUnique({ where: { id: abortedQueueId } }), null);
+      assert.equal(await observedStore.findQueuedSend(instance.id, abortedQueueId), undefined);
+      assert.equal((await observedStore.listSends(campaignId)).find(row => row.id === rollbackId)?.state, 'dispatching');
+      console.log('campaign-queue-postgres-race-tests-pass');
+    } finally {
+      release();
+      await activeDispatch?.catch(() => undefined);
+      await prisma.$executeRaw`DELETE FROM campaigns.sends WHERE campaign_id = ${campaignId}`;
+      await prisma.$executeRaw`DELETE FROM campaigns.recipients WHERE campaign_id = ${campaignId}`;
+      await prisma.$executeRaw`DELETE FROM campaigns.definitions WHERE id = ${campaignId}`;
+      await observer.$disconnect();
+    }
   } finally {
     await prisma.instance.delete({ where: { id: instance.id } });
     assert.equal(await prisma.outboundMessageQueue.count({ where: { instanceId: instance.id } }), 0);
