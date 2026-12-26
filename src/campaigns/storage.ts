@@ -1,5 +1,13 @@
-import { sendTransitions } from './model';
-import type { CampaignDefinition, CampaignRecipient, CampaignSendRecord, CampaignReply, CampaignOptOut, CampaignIdempotencyRecord, SendState } from './model';
+import {
+  CampaignDefinition,
+  CampaignIdempotencyRecord,
+  CampaignOptOut,
+  CampaignRecipient,
+  CampaignReply,
+  CampaignSendRecord,
+  SendState,
+  sendTransitions,
+} from './model';
 
 /** Implementations must make reservation, transition and idempotency writes atomic. */
 export interface CampaignStorage {
@@ -40,12 +48,15 @@ export class MemoryCampaignStorage implements CampaignStorage {
   async upsertRecipient(value: CampaignRecipient) {
     const id = key(value.campaignId, value.phone);
     const previous = this.recipients.get(id);
-    this.recipients.set(id, copy({
-      ...previous,
-      ...value,
-      sources: [...new Set([...(previous?.sources ?? []), ...value.sources])],
-      variables: { ...previous?.variables, ...value.variables },
-    }));
+    this.recipients.set(
+      id,
+      copy({
+        ...previous,
+        ...value,
+        sources: [...new Set([...(previous?.sources ?? []), ...value.sources])],
+        variables: { ...previous?.variables, ...value.variables },
+      }),
+    );
   }
 
   async listRecipients(campaignId: string) {
@@ -55,15 +66,20 @@ export class MemoryCampaignStorage implements CampaignStorage {
   async reserve(value: CampaignSendRecord) {
     if (value.state !== 'reserved' || this.sends.has(value.id)) return false;
     if (this.suppressions.has(value.phone)) return false;
-    if ([...this.sends.values()].some((row) =>
-      row.campaignId === value.campaignId && row.phone === value.phone && row.state !== 'released')) return false;
+    if (
+      [...this.sends.values()].some(
+        (row) => row.campaignId === value.campaignId && row.phone === value.phone && row.state !== 'released',
+      )
+    )
+      return false;
     this.sends.set(value.id, copy(value));
     return true;
   }
 
   async transition(id: string, expected: SendState, next: SendState, at: string, messageId?: string) {
     const row = this.sends.get(id);
-    if (!row || row.state !== expected || !(sendTransitions[expected] as readonly SendState[]).includes(next)) return false;
+    if (!row || row.state !== expected || !(sendTransitions[expected] as readonly SendState[]).includes(next))
+      return false;
     if (row.messageId && messageId && row.messageId !== messageId) return false;
     this.sends.set(id, { ...row, state: next, updatedAt: at, messageId: row.messageId ?? messageId });
     return true;
