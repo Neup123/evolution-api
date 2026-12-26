@@ -7,6 +7,7 @@ import { PrismaClient } from '@prisma/client';
 import { WebhookController } from '../src/api/integrations/event/webhook/webhook.controller';
 import { CampaignDefinition, CampaignSendRecord } from '../src/campaigns/model';
 import { PostgresCampaignStorage } from '../src/campaigns/postgres-storage';
+import { reconcileCampaignQueue } from '../src/campaigns/queue-reconciliation';
 
 test('campaign PostgreSQL repository persists records and prevents duplicate reservations', async () => {
   // Explicit test-only connection; never fall back to the application database.
@@ -438,6 +439,13 @@ test('queue correlation survives restart and cannot be overwritten by a stale ad
     assert.equal(persisted.queueId, 'core-queue-id');
     assert.equal(persisted.state, 'uncertain');
     assert.equal(persisted.messageId, undefined);
+    await assert.rejects(db.$transaction(async (tx) => {
+      assert.equal(await reconcileCampaignQueue(new PostgresCampaignStorage(tx), 'synthetic', 'core-queue-id', { kind: 'sent', messageId: 'ack' }, at), true);
+      throw new Error('forced rollback');
+    }), /forced rollback/);
+    assert.equal((await restarted.listSends(id))[0].state, 'uncertain');
+    assert.equal(await db.$transaction(tx => reconcileCampaignQueue(new PostgresCampaignStorage(tx), 'synthetic', 'core-queue-id', { kind: 'sent', messageId: 'ack' }, at)), true);
+    assert.equal((await restarted.listSends(id))[0].messageId, 'ack');
   } finally {
     try {
       await db.$executeRaw`DELETE FROM campaigns.sends WHERE campaign_id=${id}`;

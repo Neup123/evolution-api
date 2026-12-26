@@ -3814,19 +3814,17 @@ export class BaileysStartupService extends ChannelStartupService {
     this.outboundQueueTimer.unref?.();
   }
 
-  private async reconcileCampaignQueueOutcome(queueId: string, outcome: QueueOutcome) {
-    if ((process.env.DATABASE_PROVIDER ?? 'postgresql') !== 'postgresql') return;
-    try {
+  private campaignQueueFinalizer(queueId: string, outcome: QueueOutcome) {
+    if ((process.env.DATABASE_PROVIDER ?? 'postgresql') !== 'postgresql') return undefined;
+    return async (tx: import('@prisma/client').Prisma.TransactionClient) => {
       await reconcileCampaignQueue(
-        new PostgresCampaignStorage(this.prismaRepository),
+        new PostgresCampaignStorage(tx),
         this.instanceId,
         queueId,
         outcome,
         new Date().toISOString(),
       );
-    } catch {
-      this.logger.error('Campaign queue outcome reconciliation failed');
-    }
+    };
   }
 
   private async processOutboundQueue() {
@@ -3846,13 +3844,13 @@ export class BaileysStartupService extends ChannelStartupService {
           (process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql' &&
           (await queuedCampaignOptOut(new PostgresCampaignStorage(this.prismaRepository), this.instanceId, queued.id))
         ) {
-          const failed = await this.outboundMessageQueue.fail(
+          await this.outboundMessageQueue.fail(
             queued.id,
             'Campaign recipient opted out',
             'recipient_suppressed',
             queued,
+            this.campaignQueueFinalizer(queued.id, { kind: 'rejected' }),
           );
-          if (failed) await this.reconcileCampaignQueueOutcome(queued.id, { kind: 'rejected' });
           return;
         }
         let messageId: string | undefined;
@@ -3879,9 +3877,12 @@ export class BaileysStartupService extends ChannelStartupService {
           const result = await this.textMessage(payload.data ?? payload, payload.isIntegration ?? false, true);
           messageId = result?.key?.id;
         }
-        const completed = await this.outboundMessageQueue.complete(queued.id, queued);
+        const completed = await this.outboundMessageQueue.complete(
+          queued.id,
+          queued,
+          messageId ? this.campaignQueueFinalizer(queued.id, { kind: 'sent', messageId }) : undefined,
+        );
         if (completed) {
-          if (messageId) await this.reconcileCampaignQueueOutcome(queued.id, { kind: 'sent', messageId });
           this.logger.info(`Accepted outbound queue item ${queued.id}`);
         } else
           this.logger.warn(`Outbound queue item ${queued.id} lost its claim before completion; no automatic replay`);
@@ -3894,6 +3895,7 @@ export class BaileysStartupService extends ChannelStartupService {
             safetyError.retryAfterSeconds,
             JSON.stringify(error),
             queued,
+            this.campaignQueueFinalizer(queued.id, { kind: 'rejected' }),
           );
           if (retry.rescheduled) {
             this.logger.info(
@@ -3902,7 +3904,6 @@ export class BaileysStartupService extends ChannelStartupService {
           } else if (retry.claimLost) {
             this.logger.warn(`Outbound queue item ${queued.id} lost its claim; no automatic replay`);
           } else {
-            await this.reconcileCampaignQueueOutcome(queued.id, { kind: 'rejected' });
             this.logger.warn(
               `Rejected outbound queue item ${queued.id} after policy recheck: ${retry.rejection?.message}`,
             );
