@@ -190,6 +190,12 @@ test('instance template schema accepts a campaign policy and rejects invalid cap
   const validate = new Ajv({ strict: false }).compile(settingsTemplateCreateSchema);
   const settings = { campaigns: { allowed: true, region: '+1', languages: ['en'], dailyCap: 20 } };
   assert.equal(validate({ name: 'Synthetic', settings }), true);
+  const warmup = { startedAt: '2026-01-05T00:00:00Z', dailyCaps: [1, 2, 4] };
+  assert.equal(validate({ name: 'Synthetic', settings: { campaigns: { ...settings.campaigns, warmup } } }), true);
+  assert.equal(validate({ name: 'Synthetic', settings: { campaigns: { ...settings.campaigns, warmup: { ...warmup, dailyCaps: [] } } } }), false);
+  const { SettingsTemplateService } = await import('../src/api/services/settings-template.service');
+  const templates = new SettingsTemplateService({ settingsTemplate: { create: async ({ data }: any) => data } } as any);
+  await assert.rejects(templates.create('Synthetic', { campaigns: { ...settings.campaigns, warmup: { ...warmup, dailyCaps: [2, 1] } } }), (error: any) => error.status === 400 && error.message?.[0]?.includes('nondecreasing'));
   assert.equal(validate({ name: 'Synthetic', settings: { campaigns: { ...settings.campaigns, dailyCap: -1 } } }), false);
 });
 

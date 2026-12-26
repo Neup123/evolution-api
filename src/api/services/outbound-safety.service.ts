@@ -3,6 +3,8 @@ import { PrismaRepository } from '@api/repository/repository.service';
 import { classifyOutreachRecipient } from '@utils/outreach-classification';
 import { createHash } from 'crypto';
 
+import { numberCapWithWarmup } from '../../utils/outreach-warmup';
+
 export const DEFAULT_AUTOMATION_SAFETY: Required<AutomationSafetySettings> = {
   enabled: false,
   typing: {
@@ -323,14 +325,14 @@ export class OutboundSafetyService {
       const numberSettings = binding?.Template?.settings as
         | {
             automationSafety?: AutomationSafetySettings;
-            campaigns?: { dailyCap?: unknown };
+            campaigns?: { dailyCap?: number; warmup?: unknown };
           }
         | null
         | undefined;
       const effectivePolicy = applyNumberOutreachLimit(
         rawPolicy,
         numberSettings?.automationSafety,
-        numberSettings?.campaigns?.dailyCap,
+        numberCapWithWarmup(numberSettings?.campaigns?.dailyCap, numberSettings?.campaigns?.warmup, new Date()),
         campaignCap,
       );
       if (

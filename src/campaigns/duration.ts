@@ -1,3 +1,4 @@
+import { warmupCap } from '../utils/outreach-warmup';
 import { assignRecipient, consumesColdOpening, RecipientContext, selectAudience, SenderSnapshot } from './distribution';
 import { CampaignDefinition, CampaignRecipient } from './model';
 
@@ -55,7 +56,7 @@ export function forecastCampaignDuration(
     }
     const context = contexts.get(row.phone) ?? { region: '' };
     const candidate = assignRecipient(campaign, recipient, context, emptySenders, future);
-    if ('instanceId' in candidate) pending.push(recipient);
+    if ('instanceId' in candidate || senders.some((sender) => sender.warmup !== undefined)) pending.push(recipient);
     else excludedRecipients++;
   }
 
@@ -81,7 +82,8 @@ export function forecastCampaignDuration(
         next.push(recipient);
       }
     }
-    if (!assignedThisDay && !waitingForCooldown) {
+    const waitingForWarmup = senders.some((sender) => warmupCap(sender.warmup, at) !== undefined);
+    if (!assignedThisDay && !waitingForCooldown && !waitingForWarmup) {
       excludedRecipients += next.length;
       pending = [];
       break;

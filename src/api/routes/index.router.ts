@@ -34,6 +34,7 @@ import {
   startCampaignDispatchWorker,
 } from '../../campaigns/production-dispatch';
 import { createCampaignRouter, RetroMatchCandidate } from '../../campaigns/router';
+import { validateOutreachWarmup } from '../../utils/outreach-warmup';
 import { BusinessRouter } from './business.router';
 import { CallRouter } from './call.router';
 import { ChatRouter } from './chat.router';
@@ -299,7 +300,7 @@ if ((process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql') {
         include: { Template: true },
       });
       const settings = binding?.Template.settings as {
-        campaigns?: { allowed?: boolean; region?: string; languages?: string[]; dailyCap?: number };
+        campaigns?: { allowed?: boolean; region?: string; languages?: string[]; dailyCap?: number; warmup?: unknown };
         automationSafety?: import('@api/dto/settings.dto').AutomationSafetySettings;
       } | null;
       const policy = settings?.campaigns;
@@ -313,6 +314,8 @@ if ((process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql') {
         (policy.dailyCap !== undefined && (!Number.isSafeInteger(policy.dailyCap) || policy.dailyCap < 0))
       )
         return undefined;
+      const warmup = validateOutreachWarmup(policy.warmup) ? policy.warmup : undefined;
+      if (policy.warmup !== undefined && !warmup) return undefined;
       const outreach = await readOutreachSnapshot(
         prismaRepository,
         instanceId,
@@ -320,7 +323,13 @@ if ((process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql') {
         policy.dailyCap,
       );
       if (!outreach) return undefined;
-      return { campaignsAllowed: policy.allowed, region: policy.region, languages: policy.languages, ...outreach };
+      return {
+        campaignsAllowed: policy.allowed,
+        region: policy.region,
+        languages: policy.languages,
+        ...outreach,
+        ...(warmup ? { warmup } : {}),
+      };
     },
     async (phone) => {
       const jid = phone.slice(1) + '@s.whatsapp.net';

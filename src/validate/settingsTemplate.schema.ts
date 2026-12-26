@@ -1,6 +1,7 @@
 import { JSONSchema7 } from 'json-schema';
 import { v4 } from 'uuid';
 
+import { WARMUP_START_PATTERN } from '../utils/outreach-warmup';
 import { settingsSchema } from './settings.schema';
 
 const templateSettings: JSONSchema7 = {
@@ -15,6 +16,20 @@ const templateSettings: JSONSchema7 = {
         region: { type: 'string' },
         languages: { type: 'array', items: { type: 'string' } },
         dailyCap: { type: 'integer', minimum: 0 },
+        warmup: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['startedAt', 'dailyCaps'],
+          properties: {
+            startedAt: { type: 'string', pattern: WARMUP_START_PATTERN.source },
+            dailyCaps: {
+              type: 'array',
+              minItems: 1,
+              maxItems: 366,
+              items: { type: 'integer', minimum: 0, maximum: 100000 },
+            },
+          },
+        },
       },
       required: ['allowed', 'region', 'languages'],
     },

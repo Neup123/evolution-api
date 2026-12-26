@@ -291,3 +291,72 @@ test('duration waits for campaign cooldown without mutating preview or reserving
   assert.equal(bounded.status, 'limit');
   assert.equal(bounded.unresolvedRecipients, 1);
 });
+
+test('warm-up shares number caps, respects active replies and projects increasing daily capacity', async () => {
+  const { warmupCap, numberCapWithWarmup, validateOutreachWarmup } = await import('../src/utils/outreach-warmup');
+  const { OutboundSafetyService } = await import('../src/api/services/outbound-safety.service');
+  const ramp = { startedAt: now.toISOString(), dailyCaps: [0, 1, 2] };
+  assert.equal(validateOutreachWarmup(ramp), true);
+  assert.equal(validateOutreachWarmup({ ...ramp, startedAt: '2026-02-30T00:00:00Z' }), false);
+  assert.equal(validateOutreachWarmup({ ...ramp, dailyCaps: [2, 1] }), false);
+  assert.equal(warmupCap(ramp, new Date(now.getTime() - 1)), 0);
+  assert.equal(warmupCap(ramp, now), 0);
+  assert.equal(warmupCap(ramp, new Date(now.getTime() + 86400000)), 1);
+  assert.equal(warmupCap(ramp, new Date(now.getTime() + 3 * 86400000)), undefined);
+  assert.equal(numberCapWithWarmup(1, ramp, new Date(now.getTime() + 2 * 86400000)), 1);
+  assert.throws(() => warmupCap({ ...ramp, dailyCaps: [2, 1] }, now), /Invalid outreach warm-up/);
+  const definition = { ...campaign, defaultDailyCap: 10 };
+  const sender = { ...b, privateDailyCap: 5, warmup: ramp };
+  const rows = Array.from({ length: 3 }, (_, i) => ({ ...recipient, phone: '+1202555000' + i }));
+  const preview = planCampaignWithQuota(definition, rows, new Map(), [sender], now);
+  assert.equal(preview.numbers[0].warmupDailyCap, 0);
+  assert.equal(preview.numbers[0].effectiveCap, 0);
+  assert.equal(preview.assignments.filter(row => 'instanceId' in row).length, 0);
+  assert.deepEqual(preview.assignments[0].capBlocks[0].tiers, ['number']);
+  assert.equal(forecastCampaignDuration(definition, rows, new Map(), [sender], preview.assignments, now).estimatedDays, 3);
+  const active = { region: '+1', previousInstanceId: 'b', engagementByInstance: { b: { lastInboundAt: now.toISOString() } } };
+  assert.equal('instanceId' in assignRecipient(definition, recipient, active, [sender], now), true);
+
+  // Exercise the real shared admission path with a synthetic engagement repository.
+  const binding: any = { Template: { settings: { campaigns: { dailyCap: 3,
+    warmup: { startedAt: new Date(Date.now() - 1000).toISOString(), dailyCaps: [1, 2, 4] } },
+    automationSafety: { enabled: true, typing: { enabled: false }, duplicate: { enabled: false },
+      failurePause: { enabled: false }, rateLimit: { minimumIntervalMs: 0 },
+      outreach: { enabled: true, newOrDormantRecipientsPerDay: 9 } } } } };
+  const engagements = new Map<string, any>();
+  const audits: any[] = [];
+  const repository: any = {
+    settingsTemplateBinding: { findUnique: async () => binding },
+    outboundMessageAudit: {
+      deleteMany: async () => ({ count: 0 }), count: async () => 0, findFirst: async () => null,
+      findMany: async () => [], create: async ({ data }: any) => { const row = { ...data, id: String(audits.length + 1) }; audits.push(row); return row; },
+      update: async () => ({}),
+    },
+    recipientEngagement: {
+      findUnique: async ({ where }: any) => engagements.get(where.instanceId_recipient.recipient) ?? null,
+      count: async () => [...engagements.values()].filter(row => row.lastOutreachAt).length,
+      findFirst: async () => [...engagements.values()].find(row => row.lastOutreachAt) ?? null,
+      upsert: async ({ where, create, update }: any) => {
+        const key = where.instanceId_recipient.recipient;
+        engagements.set(key, { ...(engagements.get(key) ?? create), ...update });
+      },
+    },
+  };
+  const service = new OutboundSafetyService(repository);
+  const first = await service.begin('number', '15550000001@s.whatsapp.net', {});
+  assert.equal(first.allowed, true);
+  if (first.allowed) await service.sent('number', first.auditId);
+  const second = await service.begin('number', '15550000002@s.whatsapp.net', {}, undefined, 2);
+  assert.equal(second.allowed, false);
+  if (!second.allowed) assert.equal(second.code, 'outreach_recipient_limit');
+  engagements.set('15550000003@s.whatsapp.net', { lastInboundAt: new Date() });
+  const reply = await service.begin('number', '15550000003@s.whatsapp.net', {}, undefined, 2);
+  assert.equal(reply.allowed, true);
+  if (reply.allowed) await service.sent('number', reply.auditId);
+  binding.Template.settings.campaigns.warmup.startedAt = new Date(Date.now() - 86401000).toISOString();
+  const retry = await service.begin('number', '15550000002@s.whatsapp.net', {}, undefined, 2);
+  assert.equal(retry.allowed, true);
+  if (retry.allowed) await service.sent('number', retry.auditId);
+  binding.Template.settings.campaigns.warmup.dailyCaps = [3, 1];
+  await assert.rejects(service.begin('number', '15550000004@s.whatsapp.net', {}), /Invalid outreach warm-up/);
+});

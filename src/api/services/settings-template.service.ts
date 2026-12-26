@@ -2,12 +2,15 @@ import { TemplateSettings } from '@api/dto/settingsTemplate.dto';
 import { PrismaRepository } from '@api/repository/repository.service';
 import { BadRequestException, NotFoundException } from '@exceptions';
 
+import { validateOutreachWarmup } from '../../utils/outreach-warmup';
 import { resolveSettingsTemplate } from './settings-template-resolution';
 
 export class SettingsTemplateService {
   constructor(private readonly prisma: PrismaRepository) {}
 
   private validate(settings?: TemplateSettings) {
+    if (settings?.campaigns?.warmup !== undefined && !validateOutreachWarmup(settings.campaigns.warmup))
+      throw new BadRequestException('campaigns.warmup must contain a UTC start and nondecreasing daily caps.');
     if (settings?.mistakesGenerator && settings.mistakesGenerator.minLetters > settings.mistakesGenerator.maxLetters)
       throw new BadRequestException('mistakesGenerator.minLetters must not exceed maxLetters.');
   }

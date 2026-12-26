@@ -1,6 +1,7 @@
 import type { PrismaRepository } from '@api/repository/repository.service';
 import { parsePhoneNumberFromString } from 'libphonenumber-js';
 
+import type { OutreachWarmup } from '../utils/outreach-warmup';
 import { RecipientContext, SenderSnapshot } from './distribution';
 import { CampaignDefinition, CampaignRecipient } from './model';
 import type { CampaignPlanningSource } from './router';
@@ -12,6 +13,7 @@ export interface CampaignSenderPolicy {
   privateDailyCap?: number;
   usedToday: number;
   dormantAfterDays?: number;
+  warmup?: OutreachWarmup;
 }
 
 /** Only canonical individual phone JIDs are accepted; groups and LIDs are not phone numbers. */

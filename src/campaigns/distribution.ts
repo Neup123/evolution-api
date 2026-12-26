@@ -1,4 +1,5 @@
 import { classifyOutreachRecipient } from '../utils/outreach-classification';
+import { numberCapWithWarmup, OutreachWarmup, warmupCap } from '../utils/outreach-warmup';
 import { CampaignDefinition, CampaignRecipient, CampaignSendRecord, CampaignTemplate } from './model';
 
 export interface SenderSnapshot {
@@ -10,6 +11,7 @@ export interface SenderSnapshot {
   privateDailyCap?: number;
   usedToday: number;
   dormantAfterDays?: number;
+  warmup?: OutreachWarmup;
 }
 
 export interface RecipientContext {
@@ -51,8 +53,9 @@ export function latestPriorCampaignTimes(campaignId: string, sends: readonly Cam
   return latest;
 }
 
-export function effectiveColdCap(campaign: CampaignDefinition, sender: SenderSnapshot): number {
-  return Math.min(sender.privateDailyCap ?? campaign.defaultDailyCap, campaign.defaultDailyCap);
+export function effectiveColdCap(campaign: CampaignDefinition, sender: SenderSnapshot, now: Date): number {
+  const numberCap = numberCapWithWarmup(sender.privateDailyCap, sender.warmup, now);
+  return Math.min(numberCap ?? campaign.defaultDailyCap, campaign.defaultDailyCap);
 }
 
 type PreviewBlocker = {
@@ -87,8 +90,8 @@ function senderBlockers(
   if (campaign.participatingInstances !== 'all' && !campaign.participatingInstances.includes(sender.id))
     add('campaign', 'number_not_selected');
   if (consumesColdOpening(sender, context, now)) {
-    if (sender.privateDailyCap !== undefined && sender.usedToday >= sender.privateDailyCap)
-      add('number', 'cold_opening_cap');
+    const numberCap = numberCapWithWarmup(sender.privateDailyCap, sender.warmup, now);
+    if (numberCap !== undefined && sender.usedToday >= numberCap) add('number', 'cold_opening_cap');
     if (sender.usedToday >= campaign.defaultDailyCap) add('campaign', 'cold_opening_cap');
   }
   for (const rule of campaign.routingRules) {
@@ -145,7 +148,7 @@ export function assignRecipient(
     return { excluded: 'cooldown' };
   const language = recipientLanguage(campaign, recipient, context);
   if (!language) return { excluded: 'missing_template' };
-  const cap = (sender: SenderSnapshot) => effectiveColdCap(campaign, sender);
+  const cap = (sender: SenderSnapshot) => effectiveColdCap(campaign, sender, now);
   const rules = campaign.routingRules.filter(
     (rule) => rule.recipientValue === (rule.dimension === 'region' ? context.region : language),
   );
@@ -243,13 +246,14 @@ export function planCampaignWithQuota(
                 (campaign.participatingInstances === 'all' || campaign.participatingInstances.includes(sender.id)) &&
                 (!context.previousInstanceId || context.previousInstanceId === sender.id) &&
                 consumesColdOpening(sender, context, now) &&
-                sender.usedToday >= effectiveColdCap(campaign, sender),
+                sender.usedToday >= effectiveColdCap(campaign, sender, now),
             )
             .map((sender) => ({
               instanceId: sender.id,
               category: outreachCategory(sender, context, now),
               tiers: [
-                ...(sender.privateDailyCap !== undefined && sender.usedToday >= sender.privateDailyCap
+                ...(numberCapWithWarmup(sender.privateDailyCap, sender.warmup, now) !== undefined &&
+                sender.usedToday >= numberCapWithWarmup(sender.privateDailyCap, sender.warmup, now)!
                   ? ['number']
                   : []),
                 ...(sender.usedToday >= campaign.defaultDailyCap ? ['campaign'] : []),
@@ -292,7 +296,7 @@ export function planCampaignWithQuota(
     assignments,
     numbers: snapshot.map((sender, index) => {
       const used = senders[index].usedToday;
-      const effectiveCap = effectiveColdCap(campaign, sender);
+      const effectiveCap = effectiveColdCap(campaign, sender, now);
       const breakdown = [...(breakdowns.get(sender.id)?.values() ?? [])].sort(
         (a, b) => a.language.localeCompare(b.language) || (a.region ?? '').localeCompare(b.region ?? ''),
       );
@@ -301,6 +305,7 @@ export function planCampaignWithQuota(
         plannedRecipients: breakdown.reduce((count, row) => count + row.recipients, 0),
         breakdown,
         privateDailyCap: sender.privateDailyCap ?? null,
+        ...(sender.warmup ? { warmupDailyCap: warmupCap(sender.warmup, now) ?? null } : {}),
         campaignDailyCap: campaign.defaultDailyCap,
         effectiveCap,
         coldOpeningsUsed: used,
