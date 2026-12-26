@@ -59,9 +59,10 @@ test('168 opt-out after preview prevents dispatch and appears in a fresh preview
     assert.deepEqual(calls, [control]);
     assert.deepEqual((await store.listSends(campaign.id)).map(row => row.phone), [control]);
     const after = await preview();
-    assert.equal(after.recipientCount, 2); assert.equal(after.assignedCount, 1);
+    assert.equal(after.recipientCount, 2); assert.equal(after.assignedCount, 0);
     assert.equal(after.assignments.find((row: any) => row.phone === stopped)?.excluded, 'opted_out');
-    assert.equal(after.assignments.find((row: any) => row.phone === control)?.instanceId, 'A');
+    assert.equal(after.assignments.find((row: any) => row.phone === control)?.excluded, 'already_processed');
+    assert.equal(after.assignments.find((row: any) => row.phone === control)?.instanceId, undefined);
     assert.deepEqual((await store.listSends(campaign.id)).map(row => row.phone), [control]);
   } finally { await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
 });
