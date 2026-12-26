@@ -26,9 +26,37 @@ export interface CampaignTemplate {
   buttons?: readonly CampaignButton[];
 }
 
+/** Stable IDs are persisted in markings; labels and colors are display configuration. */
+export interface CampaignOutcomeStatus {
+  id: string;
+  name: string;
+  color: string;
+  countsAsSuccess: boolean;
+}
+
+export const defaultOutcomeStatuses: readonly CampaignOutcomeStatus[] = [
+  { id: 'successful', name: 'Successful', color: '#15803d', countsAsSuccess: true },
+  { id: 'not-successful', name: 'Not successful', color: '#b91c1c', countsAsSuccess: false },
+  { id: 'needs-follow-up', name: 'Needs follow-up', color: '#b45309', countsAsSuccess: false },
+  { id: 'pending', name: 'Pending', color: '#64748b', countsAsSuccess: false },
+  { id: 'not-relevant', name: 'Not relevant', color: '#475569', countsAsSuccess: false },
+];
+
+export interface CampaignOutcomeChange {
+  id: string;
+  campaignId: CampaignId;
+  phone: NormalizedPhone;
+  previousStatusId: string | null;
+  statusId: string;
+  note?: string;
+  markedBy: string;
+  markedAt: string;
+}
+
 export interface CampaignDefinition {
   id: CampaignId;
   name: string;
+  outcomeStatuses?: readonly CampaignOutcomeStatus[];
   audience: AudienceSelection;
   templates: Readonly<Record<string, CampaignTemplate>>;
   variableDefaults: Readonly<Record<string, string>>;
