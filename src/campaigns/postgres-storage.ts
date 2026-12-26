@@ -10,7 +10,7 @@ import {
   SendState,
   sendTransitions,
 } from './model';
-import { CampaignStorage } from './storage';
+import { CampaignStorage, mergeImportRows } from './storage';
 
 /** Inject a PostgreSQL-backed Prisma client; no dependency on core models. */
 export interface CampaignDatabase {
@@ -113,6 +113,38 @@ export class PostgresCampaignStorage implements CampaignStorage {
     );
     if (!rows.length) return 'missing';
     return rows[0].matches ? 'started' : 'conflict';
+  }
+
+  async importRecipients(
+    request: CampaignIdempotencyRecord,
+    rows: CampaignRecipient[],
+  ): Promise<'imported' | 'conflict'> {
+    // The receipt and all recipient writes share a single atomic PostgreSQL statement.
+    await this.db.$executeRawUnsafe(
+      `WITH claimed AS (
+         INSERT INTO campaigns.requests(campaign_id,operation,key,payload)
+         VALUES ($1,'import',$2,$3::jsonb) ON CONFLICT DO NOTHING RETURNING campaign_id
+       )
+       INSERT INTO campaigns.recipients AS r(campaign_id,phone,payload)
+       SELECT claimed.campaign_id, row->>'phone', row
+       FROM claimed CROSS JOIN jsonb_array_elements($4::jsonb) AS items(row)
+       ON CONFLICT(campaign_id,phone) DO UPDATE SET payload =
+         r.payload || EXCLUDED.payload || jsonb_build_object(
+           'sources', (SELECT jsonb_agg(DISTINCT s) FROM jsonb_array_elements(
+             (r.payload->'sources') || (EXCLUDED.payload->'sources')) AS t(s)),
+           'variables', (r.payload->'variables') || (EXCLUDED.payload->'variables'))`,
+      request.campaignId,
+      request.key,
+      JSON.stringify(request),
+      JSON.stringify(mergeImportRows(rows)),
+    );
+    // A separate statement sees the committed winner even after a concurrent insert conflict.
+    const [existing] = await this.rows<CampaignIdempotencyRecord>(
+      "SELECT payload FROM campaigns.requests WHERE campaign_id=$1 AND operation='import' AND key=$2",
+      request.campaignId,
+      request.key,
+    );
+    return existing?.requestFingerprint === request.requestFingerprint ? 'imported' : 'conflict';
   }
 
   async upsertRecipient(value: CampaignRecipient) {

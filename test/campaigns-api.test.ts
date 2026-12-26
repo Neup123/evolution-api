@@ -78,13 +78,18 @@ test('campaign HTTP routes validate, authorize, persist and preview without rese
     const importRows = (body: unknown) => fetch(importUrl, {
       method: 'POST', headers, body: JSON.stringify(body),
     });
+    const keyedImport = (body: unknown, key: string) => fetch(importUrl, {
+      method: 'POST', headers: { ...headers, 'Idempotency-Key': key }, body: JSON.stringify(body),
+    });
     const importedPhone = '+12025550999';
     const row = { phone: importedPhone, variables: { name: 'Custom' }, explicitLanguage: 'en' };
     assert.equal((await importRows({ recipients: [row, { phone: 'invalid' }] })).status, 400);
     assert.deepEqual(await storage.listRecipients(campaign.id), []);
     assert.equal((await importRows({ recipients: [{ ...row, variables: { name: 7 } }] })).status, 400);
     assert.equal((await importRows({ recipients: [row, row] })).status, 200);
-    assert.equal((await importRows({ recipients: [row] })).status, 200);
+    assert.equal((await keyedImport({ recipients: [row] }, 'batch-1')).status, 200);
+    assert.equal((await keyedImport({ recipients: [row] }, 'batch-1')).status, 200);
+    assert.equal((await keyedImport({ recipients: [{ ...row, variables: { name: 'changed' } }] }, 'batch-1')).status, 409);
     assert.deepEqual(await storage.listRecipients(campaign.id), [{
       campaignId: campaign.id, phone: importedPhone, sources: ['imported'],
       variables: { name: 'Custom' }, explicitLanguage: 'en',

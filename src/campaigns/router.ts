@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 import { RequestHandler, Router } from 'express';
 
@@ -228,8 +228,31 @@ export function createCampaignRouter(
           ...(typeof item.explicitLanguage === 'string' ? { explicitLanguage: item.explicitLanguage } : {}),
         });
       }
-      for (const row of rows) await storage.upsertRecipient(row);
-      return res.json({ imported: new Set(rows.map((row) => row.phone)).size });
+      if (!storage.importRecipients) return res.sendStatus(503);
+      const suppliedKey = req.get('Idempotency-Key');
+      if (suppliedKey !== undefined && !string(suppliedKey)) return res.sendStatus(400);
+      const result = { imported: new Set(rows.map((row) => row.phone)).size };
+      const fingerprint = createHash('sha256')
+        .update(
+          JSON.stringify(
+            rows.map((row) => ({
+              ...row,
+              variables: Object.fromEntries(Object.entries(row.variables).sort(([a], [b]) => a.localeCompare(b))),
+            })),
+          ),
+        )
+        .digest('hex');
+      const status = await storage.importRecipients(
+        {
+          campaignId: campaign.id,
+          operation: 'import',
+          key: suppliedKey ?? randomUUID(),
+          requestFingerprint: fingerprint,
+          result,
+        },
+        rows,
+      );
+      return status === 'conflict' ? res.sendStatus(409) : res.json(result);
     } catch (error) {
       next(error);
     }
