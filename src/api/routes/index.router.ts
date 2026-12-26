@@ -8,6 +8,7 @@ import { StorageRouter } from '@api/integrations/storage/storage.router';
 import { ArchiveRouter } from '@api/routes/archive.router';
 import { archiveService, prismaRepository, waMonitor } from '@api/server.module';
 import {
+  applyNumberOutreachLimit,
   createSimilarityFingerprint,
   extractOutboundText,
   fingerprintSimilarityPercent,
@@ -314,7 +315,7 @@ if ((process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql') {
       const outreach = await readOutreachSnapshot(
         prismaRepository,
         instanceId,
-        settings?.automationSafety,
+        applyNumberOutreachLimit(settings?.automationSafety, settings?.automationSafety, policy.dailyCap),
         policy.dailyCap,
       );
       if (!outreach) return undefined;
@@ -365,7 +366,8 @@ if ((process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql') {
       if (!service || typeof service.sendCampaignMessage !== 'function') return undefined;
       return {
         connected: service.connectionStatus?.state === 'open',
-        sendCampaignMessage: (phone, template, sendId) => service.sendCampaignMessage(phone, template, sendId),
+        sendCampaignMessage: (phone, template, sendId, campaignDailyCap) =>
+          service.sendCampaignMessage(phone, template, sendId, campaignDailyCap),
       };
     });
     const worker = new CampaignDispatchWorker(campaignStorage, campaignSource, transport, productionCampaignPolicy());

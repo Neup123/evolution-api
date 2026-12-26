@@ -135,11 +135,12 @@ export class OutboundMessageQueueService {
     rawPolicy?: AutomationSafetySettings | null,
     isIntegration = false,
     admission?: QueueAdmission,
+    campaignDailyCap?: number,
   ) {
     return this.enqueue(
       instanceId,
       recipient,
-      { data: payload, isIntegration },
+      { data: payload, isIntegration, ...(campaignDailyCap !== undefined ? { campaignDailyCap } : {}) },
       payload.settingsTemplateId,
       reason,
       retryAfterSeconds,

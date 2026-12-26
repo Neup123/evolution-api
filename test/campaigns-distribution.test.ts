@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { assignRecipient, planCampaign, selectAudience, SenderSnapshot } from '../src/campaigns/distribution';
 import { CampaignDefinition, CampaignRecipient } from '../src/campaigns/model';
 import { readOutreachSnapshot } from '../src/campaigns/outreach-adapter';
+import { applyNumberOutreachLimit, normalizeAutomationSafety } from '../src/api/services/outbound-safety.service';
 
 const campaign: CampaignDefinition = {
   id: 'c', name: 'Test', audience: { sources: ['imported', 'contacts'], combine: 'OR' },
@@ -117,4 +118,24 @@ test('outreach snapshot counts unique cold private and queued recipients, not ac
     enabled: true, outreach: { enabled: true, newOrDormantRecipientsPerDay: 4, dormantAfterDays: 180 },
   }, 2, adapterNow), { usedToday: 2, privateDailyCap: 2, dormantAfterDays: 180 });
   assert.equal(await readOutreachSnapshot(prisma, 'synthetic', { enabled: false }, 4, adapterNow), undefined);
+});
+
+
+test('scoped and campaign settings cannot disable or raise a number cold-opening limit', () => {
+  const hard = { enabled: true, outreach: { enabled: true, newOrDormantRecipientsPerDay: 4, dormantAfterDays: 180 } };
+  const disabled = normalizeAutomationSafety(applyNumberOutreachLimit({ enabled: false }, hard, 3));
+  assert.equal(disabled.enabled, true);
+  assert.equal(disabled.outreach.enabled, true);
+  assert.equal(disabled.outreach.newOrDormantRecipientsPerDay, 3);
+  const tighter = normalizeAutomationSafety(applyNumberOutreachLimit({ enabled: true, outreach: {
+    enabled: true, newOrDormantRecipientsPerDay: 2, dormantAfterDays: 90,
+  } }, hard, 3));
+  assert.equal(tighter.outreach.newOrDormantRecipientsPerDay, 2);
+  assert.equal(tighter.outreach.dormantAfterDays, 90);
+  const campaign = normalizeAutomationSafety(applyNumberOutreachLimit({ enabled: true, outreach: {
+    enabled: true, newOrDormantRecipientsPerDay: 20, dormantAfterDays: 365,
+  } }, undefined, undefined, 1));
+  assert.equal(campaign.outreach.newOrDormantRecipientsPerDay, 1);
+  assert.equal(campaign.outreach.dormantAfterDays, 365);
+  assert.throws(() => applyNumberOutreachLimit(undefined, hard, -1), /Invalid number outreach cap/);
 });
