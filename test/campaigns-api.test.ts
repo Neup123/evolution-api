@@ -7,7 +7,7 @@ import express from 'express';
 import { CampaignCommand, CampaignState, nextCampaignState } from '../src/campaigns/lifecycle';
 import { CampaignDefinition, CampaignRecipient } from '../src/campaigns/model';
 import { phoneFromJid, resolveRecipientHints } from '../src/campaigns/planning-source';
-import { createCampaignRouter } from '../src/campaigns/router';
+import { CampaignReplyTransport, createCampaignRouter } from '../src/campaigns/router';
 import { MemoryCampaignStorage } from '../src/campaigns/storage';
 
 test('campaign HTTP routes validate, authorize, persist and preview without reservations', async () => {
@@ -271,6 +271,118 @@ test('HTTP lifecycle commands authorize and enforce valid transitions', async ()
     assert.equal((await post('cancel', 'keyed')).status, 200);
     assert.equal((await keyedStart('request-1')).status, 200);
     assert.equal(states.get('keyed'), 'cancelled');
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
+test('campaign reply HTTP endpoints enforce scope, original sender and transport acknowledgement', async () => {
+  const storage = new MemoryCampaignStorage();
+  const definition: CampaignDefinition = {
+    id: 'target',
+    name: 'Synthetic reply fixture',
+    audience: { sources: ['imported'], combine: 'OR' },
+    templates: { en: { text: 'Test' } },
+    variableDefaults: {},
+    fallbackLanguage: 'en',
+    participatingInstances: 'all',
+    defaultDailyCap: 10,
+    routingRules: [],
+    cooldownDays: 2,
+    optOutKeywords: { en: ['STOP'] },
+  };
+  await storage.saveCampaign(definition);
+  await storage.saveCampaign({ ...definition, id: 'other' });
+  const at = '2026-01-05T12:00:00Z';
+  const phone = '+12025550123';
+  const suppressed = '+12025550124';
+  const unrelated = '+12025550125';
+  const pending = '+12025550126';
+  for (const [id, campaignId, recipient, instanceId] of [
+    ['first', 'target', phone, 'original'],
+    ['second', 'target', suppressed, 'original'],
+    ['third', 'other', unrelated, 'alternative'],
+    ['fourth', 'target', pending, 'original'],
+  ]) {
+    assert.equal(await storage.reserve({
+      id, campaignId, phone: recipient, instanceId, language: 'en', state: 'reserved', createdAt: at, updatedAt: at,
+    }), true);
+    if (id !== 'fourth') {
+      assert.equal(await storage.transition(id, 'reserved', 'dispatching', at), true);
+      assert.equal(await storage.transition(id, 'dispatching', 'sent', at, 'initial-' + id), true);
+    }
+  }
+  await storage.optOut({ phone: suppressed, sourceCampaignId: 'target', optedOutAt: at });
+  const inbound = {
+    id: 'inbound', campaignId: 'target', phone, instanceId: 'original', messageId: 'incoming',
+    direction: 'inbound' as const, text: 'Hello', createdAt: at,
+  };
+  await storage.saveReply(inbound);
+  await storage.saveReply({ ...inbound, id: 'wrong-sender', instanceId: 'alternative', messageId: 'wrong-sender' });
+  await storage.saveReply({ ...inbound, id: 'wrong-campaign', campaignId: 'other', messageId: 'wrong-campaign' });
+  const calls: string[][] = [];
+  let connected = true;
+  const transport: CampaignReplyTransport = {
+    send: async (instanceId, recipient, text) => {
+      calls.push([instanceId, recipient, text]);
+      if (!connected) throw new Error('Original campaign sending instance unavailable');
+      return { messageId: 'reply-ack' };
+    },
+  };
+  const makeRouter = (sender?: CampaignReplyTransport) => createCampaignRouter(storage, {
+    snapshot: async () => { throw new Error('Reply endpoints must not invoke planning'); },
+  }, (req, res, next) => {
+    if (req.get('apikey') !== 'synthetic-test-key') {
+      res.sendStatus(401);
+      return;
+    }
+    next();
+  }, sender);
+  const app = express();
+  app.use(express.json());
+  app.use('/campaigns', makeRouter(transport));
+  app.use('/unmounted', makeRouter());
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const base = 'http://127.0.0.1:' + address.port;
+    const headers = { apikey: 'synthetic-test-key', 'Content-Type': 'application/json' };
+    const route = '/campaigns/target/replies';
+    const post = (body: unknown, path = route, authorized = true) => fetch(base + path, {
+      method: 'POST', headers: authorized ? headers : { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    assert.equal((await fetch(base + route)).status, 401);
+    assert.equal((await post({ phone, text: 'Reply' }, route, false)).status, 401);
+    assert.equal((await fetch(base + '/campaigns/missing/replies', { headers })).status, 404);
+    const list = await fetch(base + route, { headers });
+    assert.equal(list.status, 200);
+    const { conversations } = await list.json();
+    assert.equal(conversations.length, 2);
+    assert.deepEqual(conversations.find((row: { phone: string }) => row.phone === phone), {
+      campaignId: 'target', phone, instanceId: 'original', language: 'en', optedOut: false, replies: [inbound],
+    });
+    assert.equal(conversations.find((row: { phone: string }) => row.phone === suppressed).optedOut, true);
+    assert.equal((await post({ phone: unrelated, text: 'Reply' })).status, 404);
+    assert.equal((await post({ phone: pending, text: 'Reply' })).status, 404);
+    assert.equal((await post({ phone: suppressed, text: 'Reply' })).status, 409);
+    assert.equal((await post({ phone, text: 'Reply', instanceId: 'alternative' })).status, 403);
+    assert.equal((await post({ phone, text: 'Reply' }, '/unmounted/target/replies')).status, 503);
+    assert.deepEqual(calls, []);
+    connected = false;
+    assert.equal((await post({ phone, text: 'Disconnected' })).status, 500);
+    assert.deepEqual(calls, [['original', phone, 'Disconnected']]);
+    assert.equal((await storage.listReplies('target')).filter((row) => row.direction === 'outbound').length, 0);
+    connected = true;
+    const response = await post({ phone, text: 'Reply' });
+    assert.equal(response.status, 201);
+    const reply = await response.json();
+    assert.equal(reply.instanceId, 'original');
+    assert.equal(reply.messageId, 'reply-ack');
+    assert.equal(reply.direction, 'outbound');
+    assert.deepEqual(calls, [['original', phone, 'Disconnected'], ['original', phone, 'Reply']]);
+    assert.deepEqual((await storage.listReplies('target')).filter((row) => row.direction === 'outbound'), [reply]);
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
