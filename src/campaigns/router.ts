@@ -170,7 +170,19 @@ export function createCampaignRouter(
   router.post('/create', async (req, res, next) => {
     try {
       const input = object(req.body)
-        ? { ...req.body, cooldownDays: req.body.cooldownDays === undefined ? 14 : req.body.cooldownDays }
+        ? {
+            ...req.body,
+            cooldownDays: req.body.cooldownDays === undefined ? 14 : req.body.cooldownDays,
+            ...(object(req.body.inboundTrigger)
+              ? {
+                  inboundTrigger: {
+                    ...req.body.inboundTrigger,
+                    delayMinutes:
+                      req.body.inboundTrigger.delayMinutes === undefined ? 5 : req.body.inboundTrigger.delayMinutes,
+                  },
+                }
+              : {}),
+          }
         : req.body;
       if (!validDefinition(input)) return res.status(400).json({ message: 'Invalid campaign definition' });
       const definition: CampaignDefinition = { ...input, id: randomUUID() };
@@ -226,6 +238,59 @@ export function createCampaignRouter(
       const campaign = await storage.getCampaign(req.params.id);
       if (!campaign) return res.status(404).json({ message: 'Campaign not found' });
       return res.json(publicCampaign(campaign));
+    } catch (error) {
+      next(error);
+    }
+  });
+  router.get('/:id/inbound-trigger/pending', async (req, res, next) => {
+    try {
+      if (!(await storage.getCampaign(req.params.id))) return res.sendStatus(404);
+      if (!storage.pendingInboundTriggers) return res.sendStatus(503);
+      return res.json({ pending: await storage.pendingInboundTriggers(req.params.id) });
+    } catch (error) {
+      next(error);
+    }
+  });
+  // Attach verified location to a pending inbound-only person without adding them to the imported audience.
+  router.put('/:id/inbound-trigger/recipient', async (req, res, next) => {
+    try {
+      const campaign = await storage.getCampaign(req.params.id);
+      if (!campaign) return res.sendStatus(404);
+      if (!storage.pendingInboundTriggers) return res.sendStatus(503);
+      const body: unknown = req.body;
+      if (
+        !object(body) ||
+        typeof body.phone !== 'string' ||
+        !/^\+[1-9][0-9]{1,14}$/.test(body.phone) ||
+        !string(body.timezone) ||
+        !object(body.location) ||
+        typeof body.location.latitude !== 'number' ||
+        !Number.isFinite(body.location.latitude) ||
+        Math.abs(body.location.latitude) >= 60 ||
+        typeof body.location.longitude !== 'number' ||
+        !Number.isFinite(body.location.longitude) ||
+        Math.abs(body.location.longitude) > 180 ||
+        (body.explicitLanguage !== undefined && !string(body.explicitLanguage)) ||
+        (body.variables !== undefined && !dictionary(body.variables))
+      )
+        return res.sendStatus(400);
+      try {
+        new Intl.DateTimeFormat('en', { timeZone: body.timezone });
+      } catch {
+        return res.sendStatus(400);
+      }
+      if (!(await storage.pendingInboundTriggers(campaign.id)).some((row) => row.phone === body.phone))
+        return res.sendStatus(404);
+      await storage.upsertRecipient({
+        campaignId: campaign.id,
+        phone: body.phone,
+        sources: ['inbound-trigger'],
+        variables: (body.variables ?? {}) as Record<string, string>,
+        timezone: body.timezone,
+        location: { latitude: body.location.latitude, longitude: body.location.longitude },
+        ...(typeof body.explicitLanguage === 'string' ? { explicitLanguage: body.explicitLanguage } : {}),
+      });
+      return res.sendStatus(204);
     } catch (error) {
       next(error);
     }

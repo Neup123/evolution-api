@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
+import type { InboundTrigger } from './inbound-trigger';
 import { CampaignCommand, CampaignState, lifecycleWebhookEvents, nextCampaignState } from './lifecycle';
 import {
   CampaignDefinition,
@@ -26,6 +27,8 @@ export interface CampaignStorage {
   appendOutcome?(value: Omit<CampaignOutcomeChange, 'previousStatusId'>): Promise<CampaignOutcomeChange>;
   listOutcomes?(campaignId: string, phone: string): Promise<CampaignOutcomeChange[]>;
   listCampaigns?(): Promise<CampaignDefinition[]>;
+  pendingInboundTriggers?(campaignId: string): Promise<InboundTrigger[]>;
+  finishInboundTrigger?(campaignId: string, phone: string): Promise<void>;
   saveCampaign(value: CampaignDefinition): Promise<void>;
   getCampaign(id: string): Promise<CampaignDefinition | undefined>;
   getLifecycle(id: string): Promise<CampaignState | undefined>;

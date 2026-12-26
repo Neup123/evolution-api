@@ -38,6 +38,8 @@ export class CampaignDispatchWorker {
         const allRecipients = [...(await this.storage.listRecipients(campaign.id)), ...snapshot.recipients];
         const recipients = selectAudience(campaign, allRecipients);
         const currentSends = await this.storage.listSends(campaign.id);
+        if (campaign.inboundTrigger && (!this.storage.pendingInboundTriggers || !this.storage.finishInboundTrigger))
+          throw new Error('Inbound trigger storage unavailable');
         const triggers =
           campaign.inboundTrigger && this.storage.pendingInboundTriggers
             ? await this.storage.pendingInboundTriggers(campaign.id)
@@ -50,7 +52,13 @@ export class CampaignDispatchWorker {
           if (Date.parse(trigger.dueAt) > this.clock().getTime()) continue;
           const existing = recipients.find((row) => row.phone === trigger.phone);
           // Known but filtered-out people are not treated as new recipients.
-          if (!existing && allRecipients.some((row) => row.phone === trigger.phone)) continue;
+          if (
+            !existing &&
+            allRecipients.some(
+              (row) => row.phone === trigger.phone && row.sources.some((source) => source !== 'inbound-trigger'),
+            )
+          )
+            continue;
           if (existing ? !campaign.inboundTrigger?.existing : !campaign.inboundTrigger?.newRecipients) continue;
           const context = await this.source.contextFor(trigger.phone);
           const sender = snapshot.senders.find((row) => row.id === trigger.instanceId);
@@ -72,7 +80,11 @@ export class CampaignDispatchWorker {
               )
             ).flat(),
           ).get(trigger.phone);
-          const person = existing ?? { campaignId: campaign.id, phone: trigger.phone, sources: [], variables: {} };
+          const supplied = allRecipients.find(
+            (row) => row.phone === trigger.phone && row.sources.includes('inbound-trigger'),
+          );
+          const person = existing ??
+            supplied ?? { campaignId: campaign.id, phone: trigger.phone, sources: [], variables: {} };
           const triggered = { ...person, sources: [...new Set([...person.sources, 'inbound-trigger' as const])] };
           const result = await this.dispatcher.dispatch(
             campaign,

@@ -248,3 +248,51 @@ test('inbound trigger schedules once, waits five minutes, rechecks safety, and d
   assert.equal(send.instanceId, 'original');
   assert.equal(send.state, 'sent');
 });
+
+test('new inbound person stays outside the audience until location is supplied and uses the original sender', async () => {
+  const express = (await import('express')).default;
+  const { once } = await import('node:events');
+  const { createCampaignRouter } = await import('../src/campaigns/router');
+  const now = new Date('2026-01-05T12:05:00Z');
+  const trigger = { campaignId: campaign.id, phone: recipient.phone, instanceId: 'original', messageId: 'msg',
+    receivedAt: '2026-01-05T12:00:00.000Z', dueAt: now.toISOString() };
+  const store = new MemoryCampaignStorage() as MemoryCampaignStorage & any;
+  let done = false;
+  store.pendingInboundTriggers = async () => done ? [] : [trigger];
+  store.finishInboundTrigger = async () => { done = true; };
+  await store.saveCampaign({ ...campaign, inboundTrigger: { delayMinutes: 5, existing: false, newRecipients: true } });
+  await store.startIdempotent(campaign.id, 'start');
+  const sender = { id: 'original', connected: true, campaignsAllowed: true, region: '+1', languages: ['en'], usedToday: 0 };
+  const source = { snapshot: async () => ({ recipients: [], contexts: new Map(), senders: [sender] }),
+    contextFor: async () => ({ region: '+1', engagementByInstance: { original: { lastInboundAt: trigger.receivedAt } } }) };
+  let sends = 0;
+  const worker = new CampaignDispatchWorker(store, source, { send: async (id) => {
+    assert.equal(id, 'original'); sends++; return { messageId: 'ack' };
+  } }, { startHour: 0, endHour: 24, minimumIntervalMs: 0, jitterMs: 0,
+    failureThreshold: 1, breakerPauseMs: 1000, isShabbat: (_at, _tz, r) => !r?.location }, () => now);
+  await worker.tick(); assert.equal(sends, 0);
+  const app = express(); app.use(express.json());
+  app.use('/campaigns', createCampaignRouter(store, source, (req, res, next) => {
+    if (req.get('apikey') !== 'synthetic') { res.sendStatus(401); return; } next();
+  }));
+  const server = app.listen(0, '127.0.0.1'); await once(server, 'listening');
+  try {
+    const address = server.address(); assert.ok(address && typeof address !== 'string');
+    const url = `http://127.0.0.1:${address.port}/campaigns/${campaign.id}/inbound-trigger/recipient`;
+    const put = (body: unknown, key = 'synthetic') => fetch(url, { method: 'PUT',
+      headers: { apikey: key, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const pendingUrl = `http://127.0.0.1:${address.port}/campaigns/${campaign.id}/inbound-trigger/pending`;
+    assert.equal((await fetch(pendingUrl)).status, 401);
+    assert.equal((await (await fetch(pendingUrl, { headers: { apikey: 'synthetic' } })).json()).pending.length, 1);
+    const info = { phone: recipient.phone, timezone: 'Asia/Jerusalem', location: { latitude: 31.8, longitude: 35.2 } };
+    assert.equal((await put(info, 'wrong')).status, 401);
+    assert.equal((await put({ ...info, timezone: 'invalid' })).status, 400);
+    assert.equal((await put({ ...info, phone: '+12025550999' })).status, 404);
+    assert.equal((await put(info)).status, 204);
+    const [stored] = await store.listRecipients(campaign.id);
+    assert.deepEqual(stored.sources, ['inbound-trigger']);
+    await worker.tick(); await worker.tick(); assert.equal(sends, 1);
+    const [sent] = await store.listSends(campaign.id);
+    assert.equal(sent.source, 'inbound-trigger');
+  } finally { server.close(); }
+});

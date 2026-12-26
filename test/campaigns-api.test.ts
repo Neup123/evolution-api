@@ -86,6 +86,10 @@ test('campaign HTTP routes validate, authorize, persist and preview without rese
     const custom = await post({ ...definition, cooldownDays: 0 });
     assert.equal(custom.status, 201);
     assert.equal((await custom.json()).cooldownDays, 0);
+    const triggered = await post({ ...definition, inboundTrigger: { existing: true, newRecipients: false } });
+    assert.equal(triggered.status, 201);
+    assert.equal((await triggered.json()).inboundTrigger.delayMinutes, 5);
+    assert.equal((await post({ ...definition, inboundTrigger: { existing: true, newRecipients: false, delayMinutes: 4 } })).status, 400);
     assert.equal((await post({ ...definition, cooldownDays: null })).status, 400);
     assert.equal((await post({ ...definition, cooldownDays: -1 })).status, 400);
     assert.equal((await fetch(base + '/missing/preview', { headers })).status, 404);
