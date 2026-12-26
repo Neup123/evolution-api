@@ -106,6 +106,12 @@ export const sendTransitions = {
 
 export type SendState = keyof typeof sendTransitions;
 
+export const sendWebhookEvents: Partial<Record<SendState, string>> = {
+  sent: 'recipient.sent',
+  failed: 'recipient.failed',
+  delivered: 'recipient.delivered',
+};
+
 export interface CampaignSendRecord {
   id: string;
   campaignId: CampaignId;

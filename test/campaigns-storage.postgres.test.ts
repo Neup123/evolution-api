@@ -94,6 +94,23 @@ test('campaign PostgreSQL repository persists records and prevents duplicate res
     assert.equal(await restarted.transition(winner.id, 'dispatching', 'uncertain', at), true);
     assert.equal(await store.reserve({ ...send, id: randomUUID() }), false);
     assert.equal(await restarted.transition(winner.id, 'uncertain', 'released', at), false);
+    assert.deepEqual(await store.listWebhookEvents(id), [event, outcomeEvent]);
+    const confirmations = await Promise.all([
+      store.transition(winner.id, 'uncertain', 'sent', at, 'confirmed-message'),
+      restarted.transition(winner.id, 'uncertain', 'sent', at, 'confirmed-message'),
+    ]);
+    assert.equal(confirmations.filter(Boolean).length, 1);
+    assert.equal(await restarted.transition(winner.id, 'sent', 'delivered', at), true);
+    assert.equal(await store.transition(winner.id, 'sent', 'delivered', at), false);
+    const sendEvents = (await restarted.listWebhookEvents(id)).filter(row => row.id.startsWith('send:'));
+    assert.deepEqual(sendEvents.map(row => row.event).sort(), ['recipient.delivered', 'recipient.sent']);
+    for (const row of sendEvents) {
+      assert.equal(row.campaignId, id);
+      assert.equal(row.occurredAt, at);
+      assert.equal((row.data as CampaignSendRecord).phone, phone);
+      assert.equal((row.data as CampaignSendRecord).instanceId, winner.instanceId);
+      assert.equal((row.data as CampaignSendRecord).messageId, 'confirmed-message');
+    }
     const request = { campaignId: id, operation: 'import' as const, key: 'test', requestFingerprint: 'a', result: 1 };
     await store.recordIdempotency(request);
     assert.deepEqual(await restarted.recordIdempotency({ ...request, result: 2 }), request);

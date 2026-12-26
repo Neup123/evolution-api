@@ -12,6 +12,7 @@ import {
   CampaignWebhookEvent,
   SendState,
   sendTransitions,
+  sendWebhookEvents,
 } from './model';
 
 /** Implementations must make reservation, transition and idempotency writes atomic. */
@@ -245,7 +246,19 @@ export class MemoryCampaignStorage implements CampaignStorage {
     if (!row || row.state !== expected || !(sendTransitions[expected] as readonly SendState[]).includes(next))
       return false;
     if (row.messageId && messageId && row.messageId !== messageId) return false;
-    this.sends.set(id, { ...row, state: next, updatedAt: at, messageId: row.messageId ?? messageId });
+    const updated = { ...row, state: next, updatedAt: at, messageId: row.messageId ?? messageId };
+    this.sends.set(id, updated);
+    const name = sendWebhookEvents[next];
+    if (name && this.campaigns.get(row.campaignId)?.webhook) {
+      const event: CampaignWebhookEvent = {
+        id: 'send:' + id + ':' + next,
+        campaignId: row.campaignId,
+        event: name,
+        occurredAt: at,
+        data: updated,
+      };
+      this.webhookEvents.set(key(event.campaignId, event.id), copy(event));
+    }
     return true;
   }
 
