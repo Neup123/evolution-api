@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 
 import { RequestHandler, Router } from 'express';
 
-import { planCampaign, RecipientContext, selectAudience, SenderSnapshot } from './distribution';
+import { planCampaignWithQuota, RecipientContext, selectAudience, SenderSnapshot } from './distribution';
 import { CampaignCommand, CampaignState, nextCampaignState } from './lifecycle';
 import {
   CampaignDefinition,
@@ -702,7 +702,8 @@ export function createCampaignRouter(
         contexts.set(recipient.phone, context);
       }
       const now = new Date();
-      const assignments = planCampaign(campaign, recipients, contexts, snapshot.senders, now).map((assignment) => {
+      const plan = planCampaignWithQuota(campaign, recipients, contexts, snapshot.senders, now);
+      const assignments = plan.assignments.map((assignment) => {
         const previousInstanceId = contexts.get(assignment.phone)?.previousInstanceId ?? null;
         return {
           ...assignment,
@@ -716,6 +717,7 @@ export function createCampaignRouter(
         asOf: now.toISOString(),
         recipientCount: assignments.length,
         assignedCount: assignments.filter((assignment) => 'instanceId' in assignment).length,
+        numbers: plan.numbers,
         assignments,
       });
     } catch (error) {
