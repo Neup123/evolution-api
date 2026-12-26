@@ -6,12 +6,12 @@ import { ChatbotRouter } from '@api/integrations/chatbot/chatbot.router';
 import { EventRouter } from '@api/integrations/event/event.router';
 import { StorageRouter } from '@api/integrations/storage/storage.router';
 import { ArchiveRouter } from '@api/routes/archive.router';
+import { archiveService, prismaRepository, waMonitor } from '@api/server.module';
 import {
   createSimilarityFingerprint,
   extractOutboundText,
   fingerprintSimilarityPercent,
 } from '@api/services/outbound-safety.service';
-import { archiveService, prismaRepository, waMonitor } from '@api/server.module';
 import { configService, Database, Facebook } from '@config/env.config';
 import { fetchConfiguredWaWebVersion } from '@utils/fetchLatestWaWebVersion';
 import { metricsPeerAllowed } from '@utils/metrics-peer-allowed';
@@ -380,14 +380,20 @@ if ((process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql') {
               ? {}
               : { instanceId: { in: [...campaign.participatingInstances] } }),
           },
-          select: { instanceId: true, waMessageId: true, remoteJid: true, remoteJidAlt: true,
-            messageTimestamp: true, message: true },
+          select: {
+            instanceId: true,
+            waMessageId: true,
+            remoteJid: true,
+            remoteJidAlt: true,
+            messageTimestamp: true,
+            message: true,
+          },
           orderBy: { messageTimestamp: 'desc' },
         });
         const candidates: RetroMatchCandidate[] = [];
         for (const message of messages) {
-          const jid = [message.remoteJid, message.remoteJidAlt].find((value) =>
-            value && /^[1-9][0-9]{1,14}@s\.whatsapp\.net$/.test(value),
+          const jid = [message.remoteJid, message.remoteJidAlt].find(
+            (value) => value && /^[1-9][0-9]{1,14}@s\.whatsapp\.net$/.test(value),
           );
           if (!jid || !message.waMessageId) continue;
           const fingerprint = createSimilarityFingerprint(extractOutboundText(message.message));
@@ -395,14 +401,15 @@ if ((process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql') {
           for (const template of templates) {
             if (!template.fingerprint) continue;
             const similarity = fingerprintSimilarityPercent(fingerprint, template.fingerprint);
-            if (similarity >= threshold) candidates.push({
-              phone: '+' + jid.split('@')[0],
-              instanceId: message.instanceId,
-              messageId: message.waMessageId,
-              language: template.language,
-              sentAt: new Date(message.messageTimestamp * 1000).toISOString(),
-              similarity,
-            });
+            if (similarity >= threshold)
+              candidates.push({
+                phone: '+' + jid.split('@')[0],
+                instanceId: message.instanceId,
+                messageId: message.waMessageId,
+                language: template.language,
+                sentAt: new Date(message.messageTimestamp * 1000).toISOString(),
+                similarity,
+              });
           }
         }
         return candidates;

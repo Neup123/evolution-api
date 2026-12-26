@@ -116,9 +116,12 @@ export class MemoryCampaignStorage implements CampaignStorage {
   async recordRetroMatch(value: CampaignSendRecord) {
     if (value.state !== 'sent' || value.source !== 'retro-matched' || !value.messageId) return false;
     if (this.sends.has(value.id)) return false;
-    if ([...this.sends.values()].some(
-      (row) => row.campaignId === value.campaignId && row.phone === value.phone && row.state !== 'released',
-    )) return false;
+    if (
+      [...this.sends.values()].some(
+        (row) => row.campaignId === value.campaignId && row.phone === value.phone && row.state !== 'released',
+      )
+    )
+      return false;
     this.sends.set(value.id, copy(value));
     return true;
   }

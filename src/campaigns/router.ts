@@ -418,21 +418,31 @@ export function createCampaignRouter(
         if (action === 'preview') return res.json({ candidates: unique });
         let added = 0;
         for (const row of unique) {
-          if (!approved.some((item: unknown) =>
-            object(item) && item.phone === row.phone && item.instanceId === row.instanceId && item.messageId === row.messageId,
-          )) continue;
-          if (await storage.recordRetroMatch({
-            id: randomUUID(),
-            campaignId: campaign.id,
-            phone: row.phone,
-            instanceId: row.instanceId,
-            language: row.language,
-            state: 'sent',
-            source: 'retro-matched',
-            messageId: row.messageId,
-            createdAt: row.sentAt,
-            updatedAt: row.sentAt,
-          })) added++;
+          if (
+            !approved.some(
+              (item: unknown) =>
+                object(item) &&
+                item.phone === row.phone &&
+                item.instanceId === row.instanceId &&
+                item.messageId === row.messageId,
+            )
+          )
+            continue;
+          if (
+            await storage.recordRetroMatch({
+              id: randomUUID(),
+              campaignId: campaign.id,
+              phone: row.phone,
+              instanceId: row.instanceId,
+              language: row.language,
+              state: 'sent',
+              source: 'retro-matched',
+              messageId: row.messageId,
+              createdAt: row.sentAt,
+              updatedAt: row.sentAt,
+            })
+          )
+            added++;
         }
         return res.json({ added });
       } catch (error) {
