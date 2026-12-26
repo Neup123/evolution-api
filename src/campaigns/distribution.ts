@@ -19,9 +19,7 @@ export interface RecipientContext {
   lastCampaignAt?: string;
 }
 
-export type Assignment =
-  | { instanceId: string; language: string; template: CampaignTemplate }
-  | { excluded: string };
+export type Assignment = { instanceId: string; language: string; template: CampaignTemplate } | { excluded: string };
 
 export function selectAudience(campaign: CampaignDefinition, recipients: readonly CampaignRecipient[]) {
   const sources = [...new Set(campaign.audience.sources)];
@@ -51,10 +49,7 @@ export function assignRecipient(
   now: Date,
 ): Assignment {
   if (context.optedOut) return { excluded: 'opted_out' };
-  if (
-    context.lastCampaignAt &&
-    now.getTime() - Date.parse(context.lastCampaignAt) < campaign.cooldownDays * 86400000
-  )
+  if (context.lastCampaignAt && now.getTime() - Date.parse(context.lastCampaignAt) < campaign.cooldownDays * 86400000)
     return { excluded: 'cooldown' };
   const language = [
     recipient.explicitLanguage,
@@ -94,14 +89,20 @@ export function assignRecipient(
   const render = (text: string) =>
     text.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (_, name: string) => {
       const value = Object.hasOwn(recipient.variables, name) ? recipient.variables[name] : '';
-      return value?.trim() ? value : Object.hasOwn(campaign.variableDefaults, name) ? campaign.variableDefaults[name] : '';
+      return value?.trim()
+        ? value
+        : Object.hasOwn(campaign.variableDefaults, name)
+          ? campaign.variableDefaults[name]
+          : '';
     });
   return {
     instanceId: selected.id,
     language,
     template: {
       text: render(template.text),
-      ...(template.buttons ? { buttons: template.buttons.map((button) => ({ ...button, label: render(button.label) })) } : {}),
+      ...(template.buttons
+        ? { buttons: template.buttons.map((button) => ({ ...button, label: render(button.label) })) }
+        : {}),
     },
   };
 }
@@ -116,7 +117,13 @@ export function planCampaign(
 ) {
   const snapshot = senders.map((sender) => ({ ...sender }));
   return selectAudience(campaign, recipients).map((recipient) => {
-    const assignment = assignRecipient(campaign, recipient, contexts.get(recipient.phone) ?? { region: '' }, snapshot, now);
+    const assignment = assignRecipient(
+      campaign,
+      recipient,
+      contexts.get(recipient.phone) ?? { region: '' },
+      snapshot,
+      now,
+    );
     if ('instanceId' in assignment) {
       const sender = snapshot.find((candidate) => candidate.id === assignment.instanceId);
       if (sender) sender.usedToday++;
