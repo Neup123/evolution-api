@@ -4,6 +4,7 @@ import { RequestHandler, Router } from 'express';
 
 import { planCampaign, RecipientContext, SenderSnapshot } from './distribution';
 import { CampaignDefinition, CampaignRecipient } from './model';
+import { resolveRecipientHints } from './planning-source';
 import { CampaignStorage } from './storage';
 
 export interface CampaignPlanningSource {
@@ -71,6 +72,27 @@ export function createCampaignRouter(storage: CampaignStorage, source: CampaignP
       next(error);
     }
   });
+  router.get('/:id', async (req, res, next) => {
+    try {
+      const campaign = await storage.getCampaign(req.params.id);
+      if (!campaign) return res.status(404).json({ message: 'Campaign not found' });
+      return res.json(campaign);
+    } catch (error) {
+      next(error);
+    }
+  });
+  router.get('/:id/status', async (req, res, next) => {
+    try {
+      const campaign = await storage.getCampaign(req.params.id);
+      if (!campaign) return res.status(404).json({ message: 'Campaign not found' });
+      const sends = await storage.listSends(campaign.id);
+      const counts: Record<string, number> = {};
+      for (const send of sends) counts[send.state] = (counts[send.state] ?? 0) + 1;
+      return res.json({ campaignId: campaign.id, sendCounts: counts, totalAttempts: sends.length });
+    } catch (error) {
+      next(error);
+    }
+  });
   router.get('/:id/preview', async (req, res, next) => {
     try {
       const campaign = await storage.getCampaign(req.params.id);
@@ -79,9 +101,9 @@ export function createCampaignRouter(storage: CampaignStorage, source: CampaignP
       const recipients = [...(await storage.listRecipients(campaign.id)), ...snapshot.recipients];
       const contexts = new Map(snapshot.contexts);
       for (const recipient of recipients) {
-        if (await storage.getOptOut(recipient.phone)) {
-          contexts.set(recipient.phone, { ...(contexts.get(recipient.phone) ?? { region: '' }), optedOut: true });
-        }
+        const context = resolveRecipientHints(recipient.phone, contexts.get(recipient.phone) ?? { region: '' });
+        if (await storage.getOptOut(recipient.phone)) context.optedOut = true;
+        contexts.set(recipient.phone, context);
       }
       const now = new Date();
       return res.json({
