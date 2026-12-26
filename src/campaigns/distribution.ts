@@ -1,5 +1,5 @@
 import { classifyOutreachRecipient } from '../utils/outreach-classification';
-import { CampaignDefinition, CampaignRecipient, CampaignTemplate } from './model';
+import { CampaignDefinition, CampaignRecipient, CampaignSendRecord, CampaignTemplate } from './model';
 
 export interface SenderSnapshot {
   id: string;
@@ -41,8 +41,64 @@ export function consumesColdOpening(sender: SenderSnapshot, context: RecipientCo
 
 export type Assignment = { instanceId: string; language: string; template: CampaignTemplate } | { excluded: string };
 
+/** Match dispatch cooldown semantics: other campaigns' non-released, non-failed attempts count. */
+export function latestPriorCampaignTimes(campaignId: string, sends: readonly CampaignSendRecord[]) {
+  const latest = new Map<string, string>();
+  for (const send of sends) {
+    if (send.campaignId === campaignId || send.state === 'released' || send.state === 'failed') continue;
+    if (!latest.has(send.phone) || send.updatedAt > latest.get(send.phone)!) latest.set(send.phone, send.updatedAt);
+  }
+  return latest;
+}
+
 export function effectiveColdCap(campaign: CampaignDefinition, sender: SenderSnapshot): number {
   return Math.min(sender.privateDailyCap ?? campaign.defaultDailyCap, campaign.defaultDailyCap);
+}
+
+type PreviewBlocker = {
+  tier: 'global' | 'campaign' | 'number' | 'availability';
+  reason: string;
+  instanceId?: string;
+  dimension?: 'region' | 'language';
+};
+
+function recipientLanguage(campaign: CampaignDefinition, recipient: CampaignRecipient, context: RecipientContext) {
+  return [
+    recipient.explicitLanguage,
+    context.previousLanguage,
+    context.countryLanguage,
+    campaign.fallbackLanguage,
+  ].find((candidate) => candidate && Object.prototype.hasOwnProperty.call(campaign.templates, candidate));
+}
+
+/** Use the same hard eligibility checks for selection and preview explanations. */
+function senderBlockers(
+  campaign: CampaignDefinition,
+  context: RecipientContext,
+  sender: SenderSnapshot,
+  language: string,
+  now: Date,
+): PreviewBlocker[] {
+  const blockers: PreviewBlocker[] = [];
+  const add = (tier: PreviewBlocker['tier'], reason: string, dimension?: PreviewBlocker['dimension']) =>
+    blockers.push({ tier, reason, instanceId: sender.id, ...(dimension ? { dimension } : {}) });
+  if (!sender.connected) add('availability', 'disconnected');
+  if (!sender.campaignsAllowed) add('number', 'campaigns_forbidden');
+  if (campaign.participatingInstances !== 'all' && !campaign.participatingInstances.includes(sender.id))
+    add('campaign', 'number_not_selected');
+  if (consumesColdOpening(sender, context, now)) {
+    if (sender.privateDailyCap !== undefined && sender.usedToday >= sender.privateDailyCap)
+      add('number', 'cold_opening_cap');
+    if (sender.usedToday >= campaign.defaultDailyCap) add('campaign', 'cold_opening_cap');
+  }
+  for (const rule of campaign.routingRules) {
+    const recipientValue = rule.dimension === 'region' ? context.region : language;
+    const matches =
+      rule.dimension === 'region' ? sender.region === rule.senderValue : sender.languages.includes(rule.senderValue);
+    if (rule.enforcement === 'mandatory' && rule.recipientValue === recipientValue && !matches)
+      add('campaign', 'mandatory_routing', rule.dimension);
+  }
+  return blockers;
 }
 
 export function selectAudience(campaign: CampaignDefinition, recipients: readonly CampaignRecipient[]) {
@@ -87,12 +143,7 @@ export function assignRecipient(
   if (context.optedOut) return { excluded: 'opted_out' };
   if (context.lastCampaignAt && now.getTime() - Date.parse(context.lastCampaignAt) < campaign.cooldownDays * 86400000)
     return { excluded: 'cooldown' };
-  const language = [
-    recipient.explicitLanguage,
-    context.previousLanguage,
-    context.countryLanguage,
-    campaign.fallbackLanguage,
-  ].find((candidate) => candidate && Object.prototype.hasOwnProperty.call(campaign.templates, candidate));
+  const language = recipientLanguage(campaign, recipient, context);
   if (!language) return { excluded: 'missing_template' };
   const cap = (sender: SenderSnapshot) => effectiveColdCap(campaign, sender);
   const rules = campaign.routingRules.filter(
@@ -100,14 +151,7 @@ export function assignRecipient(
   );
   const matches = (sender: SenderSnapshot, rule: (typeof rules)[number]) =>
     rule.dimension === 'region' ? sender.region === rule.senderValue : sender.languages.includes(rule.senderValue);
-  const eligible = senders.filter(
-    (sender) =>
-      sender.connected &&
-      sender.campaignsAllowed &&
-      (campaign.participatingInstances === 'all' || campaign.participatingInstances.includes(sender.id)) &&
-      (!consumesColdOpening(sender, context, now) || sender.usedToday < cap(sender)) &&
-      rules.every((rule) => rule.enforcement !== 'mandatory' || matches(sender, rule)),
-  );
+  const eligible = senders.filter((sender) => senderBlockers(campaign, context, sender, language, now).length === 0);
   const score = (sender: SenderSnapshot) =>
     rules.filter((rule) => rule.enforcement === 'prefer' && matches(sender, rule)).length;
   const selected = context.previousInstanceId
@@ -167,7 +211,12 @@ export function planCampaignWithQuota(
   const breakdowns = new Map<string, Map<string, { language: string; region: string | null; recipients: number }>>();
   const assignments = selectAudience(campaign, recipients).map((recipient) => {
     if (processedPhones.has(recipient.phone))
-      return { phone: recipient.phone, excluded: 'already_processed', capBlocks: [] };
+      return {
+        phone: recipient.phone,
+        excluded: 'already_processed',
+        capBlocks: [],
+        blockers: [{ tier: 'campaign', reason: 'already_processed' }],
+      };
     const context = contexts.get(recipient.phone) ?? { region: '' };
     const assignment = assignRecipient(campaign, recipient, context, snapshot, now);
     const assignedSender =
@@ -207,7 +256,37 @@ export function planCampaignWithQuota(
               ],
             }))
         : [];
-    return { phone: recipient.phone, ...assignment, ...(category ? { outreachCategory: category } : {}), capBlocks };
+    let blockers: PreviewBlocker[] = [];
+    if ('excluded' in assignment) {
+      const { excluded } = assignment;
+      if (excluded === 'opted_out') blockers = [{ tier: 'global', reason: excluded }];
+      else if (excluded === 'cooldown' || excluded === 'missing_template')
+        blockers = [{ tier: 'campaign', reason: excluded }];
+      else {
+        const candidates = context.previousInstanceId
+          ? snapshot.filter((sender) => sender.id === context.previousInstanceId)
+          : snapshot;
+        const language = recipientLanguage(campaign, recipient, context);
+        blockers = language
+          ? candidates.flatMap((sender) => senderBlockers(campaign, context, sender, language, now))
+          : [];
+        if (!candidates.length)
+          blockers = [
+            {
+              tier: 'availability',
+              reason: context.previousInstanceId ? 'sticky_sender_unavailable' : 'no_senders',
+              ...(context.previousInstanceId ? { instanceId: context.previousInstanceId } : {}),
+            },
+          ];
+      }
+    }
+    return {
+      phone: recipient.phone,
+      ...assignment,
+      ...(category ? { outreachCategory: category } : {}),
+      capBlocks,
+      ...('excluded' in assignment ? { blockers } : {}),
+    };
   });
   return {
     assignments,

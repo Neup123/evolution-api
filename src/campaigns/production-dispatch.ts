@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { CampaignDispatcher, DispatchPolicy, DispatchTransport } from './dispatch';
-import { selectAudience } from './distribution';
+import { latestPriorCampaignTimes, selectAudience } from './distribution';
 import type { CampaignPlanningSource } from './router';
 import { isShabbatBlocked } from './shabbat-calendar';
 import type { CampaignStorage } from './storage';
@@ -40,16 +40,14 @@ export class CampaignDispatchWorker {
           if (currentSends.some((row) => row.phone === recipient.phone && row.state !== 'released')) continue;
           // Fetch even for imported-only recipients; a missing lookup must never mean no prior conversation.
           const context = await this.source.contextFor(recipient.phone);
-          const prior = (
-            await Promise.all(
-              campaigns.filter((row) => row.id !== campaign.id).map((row) => this.storage.listSends(row.id)),
-            )
-          )
-            .flat()
-            .filter((row) => row.phone === recipient.phone && !['released', 'failed'].includes(row.state))
-            .map((row) => row.updatedAt)
-            .sort()
-            .slice(-1)[0];
+          const prior = latestPriorCampaignTimes(
+            campaign.id,
+            (
+              await Promise.all(
+                campaigns.filter((row) => row.id !== campaign.id).map((row) => this.storage.listSends(row.id)),
+              )
+            ).flat(),
+          ).get(recipient.phone);
           if (prior) context.lastCampaignAt = prior;
           const result = await this.dispatcher.dispatch(campaign, recipient, context, snapshot.senders);
           if (['sent', 'queued', 'uncertain', 'paced', 'worker_busy'].includes(result)) return;
