@@ -164,6 +164,13 @@ export function createCampaignRouter(
     fromMe: boolean,
   ) => Promise<string | undefined>,
   retroMatchSource?: RetroMatchSource,
+  threadReader?: (
+    instanceId: string,
+    phone: string,
+    messageId: string,
+    limit: number,
+    cursor?: string,
+  ) => Promise<unknown>,
 ) {
   const router = Router();
   router.use(auth);
@@ -736,6 +743,7 @@ export function createCampaignRouter(
           campaignId: id,
           phone: send.phone,
           instanceId: send.instanceId,
+          historyUrl: `/campaigns/${encodeURIComponent(id)}/replies/${encodeURIComponent(send.phone)}/history`,
           language: send.language,
           optedOut: Boolean(await storage.getOptOut(send.phone)),
           replies: replies
@@ -744,6 +752,41 @@ export function createCampaignRouter(
         })),
       );
       return res.json({ conversations });
+    } catch (error) {
+      next(error);
+    }
+  });
+  router.get('/:id/replies/:phone/history', async (req, res, next) => {
+    try {
+      if (!(await storage.getCampaign(req.params.id))) return res.status(404).json({ message: 'Campaign not found' });
+      const phone = req.params.phone;
+      if (!/^\+[1-9][0-9]{1,14}$/.test(phone)) return res.status(400).json({ message: 'Invalid phone' });
+      const sends = (await storage.listSends(req.params.id)).filter((row) => row.phone === phone && confirmedSend(row));
+      if (sends.length !== 1) return res.status(404).json({ message: 'Campaign conversation not found' });
+      if (!threadReader) return res.status(503).json({ message: 'Campaign history unavailable' });
+      const limit = req.query.limit === undefined ? 50 : Number(req.query.limit);
+      if (
+        !Number.isInteger(limit) ||
+        limit < 1 ||
+        limit > 100 ||
+        (req.query.cursor !== undefined && (typeof req.query.cursor !== 'string' || req.query.cursor.length > 1024))
+      )
+        return res.status(400).json({ message: 'Invalid pagination' });
+      try {
+        return res.json(
+          await threadReader(
+            sends[0].instanceId,
+            phone,
+            sends[0].messageId!,
+            limit,
+            req.query.cursor as string | undefined,
+          ),
+        );
+      } catch (error) {
+        if (error instanceof Error && error.message === 'Invalid thread cursor')
+          return res.status(400).json({ message: error.message });
+        throw error;
+      }
     } catch (error) {
       next(error);
     }

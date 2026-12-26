@@ -34,6 +34,7 @@ import {
   startCampaignDispatchWorker,
 } from '../../campaigns/production-dispatch';
 import { createCampaignRouter, RetroMatchCandidate } from '../../campaigns/router';
+import { readCampaignThread } from '../../campaigns/thread-history';
 import { validateOutreachWarmup } from '../../utils/outreach-warmup';
 import { BusinessRouter } from './business.router';
 import { CallRouter } from './call.router';
@@ -474,6 +475,14 @@ if ((process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql') {
           }
         }
         return candidates;
+      },
+      async (instanceId, phone, messageId, limit, cursor) => {
+        const instance = await prismaRepository.instance.findUnique({
+          where: { id: instanceId },
+          select: { name: true },
+        });
+        if (!instance) throw new Error('Campaign sender unavailable');
+        return readCampaignThread(prismaRepository, instance.name, phone, messageId, limit, cursor);
       },
     ),
   );
