@@ -71,7 +71,7 @@ export class CampaignDispatcher {
     if (this.busy) return 'worker_busy';
     this.busy = true;
     try {
-      if (this.storage.getLifecycle && (await this.storage.getLifecycle(campaign.id)) !== 'running') {
+      if (!this.storage.getLifecycle || (await this.storage.getLifecycle(campaign.id)) !== 'running') {
         return 'campaign_inactive';
       }
       const now = this.clock();
@@ -95,13 +95,21 @@ export class CampaignDispatcher {
         updatedAt: at,
       });
       if (!reserved) return 'not_reserved';
-      if (this.storage.getLifecycle && (await this.storage.getLifecycle(campaign.id)) !== 'running') {
+      if ((await this.storage.getLifecycle(campaign.id)) !== 'running') {
         if (!(await this.storage.transition(id, 'reserved', 'released', this.clock().toISOString()))) {
           throw new Error('Inactive campaign reservation could not be released');
         }
         return 'campaign_inactive';
       }
       if (!(await this.storage.transition(id, 'reserved', 'dispatching', at))) return 'reservation_lost';
+      // Recheck after the asynchronous reservation transition, immediately before transport.
+      // The repository cannot atomically fence an external transport invocation.
+      if ((await this.storage.getLifecycle(campaign.id)) !== 'running') {
+        if (!(await this.storage.transition(id, 'dispatching', 'failed', this.clock().toISOString()))) {
+          throw new Error('Inactive campaign dispatch could not be recorded');
+        }
+        return 'campaign_inactive';
+      }
       this.nextAt.set(sender, now.getTime() + this.policy.minimumIntervalMs + this.random() * this.policy.jitterMs);
       let result: { messageId: string };
       try {
