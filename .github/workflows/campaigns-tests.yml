@@ -20,7 +20,7 @@ jobs:
         image: postgres:16
         env:
           POSTGRES_USER: campaigns_test
-          POSTGRES_PASSWORD: campaigns_test
+          POSTGRES_HOST_AUTH_METHOD: trust
           POSTGRES_DB: campaigns_test
         ports:
           - 5432:5432
@@ -30,8 +30,8 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
-      DATABASE_CONNECTION_URI: postgresql://campaigns_test:campaigns_test@localhost:5432/campaigns_test
-      CAMPAIGNS_TEST_DATABASE_URL: postgresql://campaigns_test:campaigns_test@localhost:5432/campaigns_test
+      DATABASE_CONNECTION_URI: postgresql://campaigns_test@localhost:5432/campaigns_test
+      CAMPAIGNS_TEST_DATABASE_URL: postgresql://campaigns_test@localhost:5432/campaigns_test
       DATABASE_PROVIDER: postgresql
     steps:
       - uses: actions/checkout@v5
@@ -52,6 +52,8 @@ jobs:
         run: npx prisma db execute --schema prisma/postgresql-schema.prisma --file prisma/postgresql-migrations/20261224060000_campaign_webhook_claims/migration.sql
       - name: Apply campaign start priority migration
         run: npx prisma db execute --schema prisma/postgresql-schema.prisma --file prisma/postgresql-migrations/20261226050000_campaign_start_priority/migration.sql
+      - name: Apply campaign receipt correlation migration
+        run: npx prisma db execute --schema prisma/postgresql-schema.prisma --file prisma/postgresql-migrations/20261226150000_campaign_receipt_correlation/migration.sql
       - name: Campaign unit tests
         run: npx tsx --test test/campaigns-storage.test.ts test/campaigns-distribution.test.ts test/campaigns-dispatch.test.ts test/campaigns-production-dispatch.test.ts test/campaigns-api.test.ts test/campaigns-archive.test.ts test/campaigns-webhook.test.ts
       - name: Campaign PostgreSQL integration tests

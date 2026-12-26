@@ -6,6 +6,88 @@ import { CoreCampaignPlanningSource } from '../src/campaigns/planning-source';
 import { CampaignDispatchWorker, createCoreCampaignTransport } from '../src/campaigns/production-dispatch';
 import { isShabbatBlocked } from '../src/campaigns/shabbat-calendar';
 import { MemoryCampaignStorage } from '../src/campaigns/storage';
+import { captureCampaignReceipts, extractCampaignReceipts, reconcileCampaignReceipts } from '../src/campaigns/receipt-correlation';
+import { EventManager } from '../src/api/integrations/event/event.manager';
+import { resolveCampaignReceiptLid } from '../src/api/services/campaign-receipt-identity';
+
+test('receipt adapter accepts only scoped outbound direct evidence and retries unresolved identities', async () => {
+  const at = '2026-01-05T12:00:00Z';
+  const base = { keyId: 'message-1', remoteJid: '12025550123@s.whatsapp.net', fromMe: true, instanceId: 'one' };
+  assert.deepEqual(extractCampaignReceipts('one', 'MESSAGES_UPDATE', { ...base, status: 'READ' }, at), [
+    { instanceId: 'one', jid: base.remoteJid, messageId: base.keyId, kind: 'read', occurredAt: '2026-01-05T12:00:00.000Z' },
+  ]);
+  for (const bad of [
+    { ...base, fromMe: false, status: 'READ' }, { ...base, remoteJid: '12025550123@g.us', status: 'READ' },
+    { ...base, instanceId: 'two', status: 'READ' }, { ...base, keyId: '', status: 'READ' },
+    { ...base, status: 'SERVER_ACK' },
+  ]) assert.deepEqual(extractCampaignReceipts('one', 'messages.update', bad, at), []);
+  const seconds = Date.parse(at) / 1000;
+  const direct = { key: { id: 'message-2', remoteJid: '55512345@lid', fromMe: true },
+    receipt: { receiptTimestamp: seconds, readTimestamp: String(seconds + 10) } };
+  const extracted = extractCampaignReceipts('one', 'MESSAGE_RECEIPT_UPDATE', [direct], at);
+  assert.deepEqual(extracted.map(row => row.kind), ['delivered', 'read']);
+  assert.equal(extracted[1].occurredAt, '2026-01-05T12:00:10.000Z');
+  const stored: any[] = [];
+  const applied: any[] = [];
+  const store = {
+    recordCampaignReceipt: async (value: any) => { stored.push(value); },
+    listPendingCampaignReceipts: async () => stored.map((value, index) => ({ ...value, id: String(index) })),
+    applyCampaignReceipt: async (id: string, phone?: string) => { applied.push([id, phone]); return Boolean(phone); },
+  };
+  await captureCampaignReceipts(store, 'one', 'message-receipt.update', [direct], at);
+  assert.equal(stored.length, 2);
+  await reconcileCampaignReceipts(store, async () => undefined);
+  assert.deepEqual(applied, [['0', undefined], ['1', undefined]]);
+  await reconcileCampaignReceipts(store, async (instanceId, jid, messageId) => {
+    assert.deepEqual([instanceId, jid, messageId], ['one', '55512345@lid', 'message-2']);
+    return '+12025550123';
+  });
+  assert.deepEqual(applied.slice(-2), [['0', '+12025550123'], ['1', '+12025550123']]);
+});
+
+test('existing event manager supplies the instance name to receipt capture', async () => {
+  const recorded: any[] = [];
+  const store = { recordCampaignReceipt: async (value: any) => recorded.push(value) } as any;
+  const manager = Object.create(EventManager.prototype);
+  manager.campaignInbound = async (event: string, data: unknown, at: string, name: string) => {
+    assert.equal(name, 'synthetic-instance');
+    await captureCampaignReceipts(store, 'resolved-instance-id', event, data, at);
+  };
+  manager.archiveService = { capture: async () => undefined };
+  for (const name of ['websocketController', 'rabbitmqController', 'natsController', 'sqsController',
+    'webhookController', 'pusherController', 'kafkaController']) manager[name] = { emit: async () => undefined };
+  await manager.emit({ instanceName: 'synthetic-instance', origin: 'synthetic', event: 'messages.update',
+    data: { keyId: 'message', fromMe: true, remoteJid: '12025550123@s.whatsapp.net', status: 'READ' },
+    serverUrl: 'https://example.invalid', dateTime: '2026-01-05T12:00:00Z', sender: 'synthetic' });
+  assert.equal(recorded.length, 1);
+  assert.equal(recorded[0].instanceId, 'resolved-instance-id');
+  assert.equal(recorded[0].kind, 'read');
+});
+
+test('receipt LID resolution uses instance-scoped archive and rejects ambiguous cache aliases', async () => {
+  let archiveRows: any[] = [{ key: { fromMe: true }, remoteJid: '55512345@lid', remoteJidAlt: '12025550123@s.whatsapp.net' }];
+  let mappings: any[] = [];
+  const prisma = {
+    message: { findMany: async (query: any) => {
+      assert.equal(query.where.instanceId, 'one');
+      assert.equal(query.where.waMessageId, 'message-1');
+      return archiveRows;
+    } },
+    isOnWhatsapp: { findMany: async (query: any) => {
+      assert.deepEqual(query.where, { instanceId: 'one', lid: '55512345@lid', exists: true });
+      return mappings;
+    } },
+  } as any;
+  const resolve = () => resolveCampaignReceiptLid(prisma, 'one', '55512345@lid', 'message-1');
+  assert.equal(await resolve(), '+12025550123');
+  archiveRows = [{ ...archiveRows[0], key: { fromMe: false } }];
+  mappings = [{ remoteJid: '12025550124@s.whatsapp.net', jidOptions: '55512345@lid,12025550124@s.whatsapp.net' }];
+  assert.equal(await resolve(), '+12025550124');
+  mappings.push({ remoteJid: '12025550125@s.whatsapp.net', jidOptions: '55512345@lid' });
+  assert.equal(await resolve(), undefined);
+  mappings = [];
+  assert.equal(await resolve(), undefined);
+});
 
 const campaign: CampaignDefinition = {
   id: 'synthetic', name: 'Synthetic', audience: { sources: ['imported'], combine: 'OR' },
