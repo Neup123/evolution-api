@@ -62,6 +62,9 @@ test('campaign HTTP routes validate, authorize, persist and preview without rese
       body: JSON.stringify(body),
     });
     const validSentences = { en: ['stop'], el: ['μην στέλνετε'] };
+    assert.deepEqual(await (await fetch(settingsUrl, { headers })).json(), {
+      en: ['STOP'], he: ['הסר'], el: ['παύση'],
+    });
     assert.equal((await putSentences(validSentences, false)).status, 401);
     assert.equal((await putSentences(validSentences)).status, 200);
     for (const invalid of [null, [], { en: 'stop' }, { en: [42] }, { en: ['stop', null] },

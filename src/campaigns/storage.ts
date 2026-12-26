@@ -63,6 +63,13 @@ export function mergeImportRows(rows: CampaignRecipient[]): CampaignRecipient[] 
 const key = (...parts: string[]) => JSON.stringify(parts);
 const copy = <T>(value: T): T => structuredClone(value);
 
+/** Defaults apply only when no global opt-out settings have been saved. */
+export const defaultOptOutSentences = (): Record<string, string[]> => ({
+  en: ['STOP'],
+  he: ['הסר'],
+  el: ['παύση'],
+});
+
 /** Reference adapter for isolated unit tests only; not durable across restarts. */
 export class MemoryCampaignStorage implements CampaignStorage {
   private webhookEvents = new Map<string, CampaignWebhookEvent>();
@@ -99,7 +106,7 @@ export class MemoryCampaignStorage implements CampaignStorage {
   private recipients = new Map<string, CampaignRecipient>();
   private sends = new Map<string, CampaignSendRecord>();
   private replies = new Map<string, CampaignReply>();
-  private optOutSentences: Record<string, string[]> = {};
+  private optOutSentences: Record<string, string[]> | undefined;
   private suppressions = new Map<string, CampaignOptOut>();
   private requests = new Map<string, CampaignIdempotencyRecord>();
 
@@ -374,7 +381,7 @@ export class MemoryCampaignStorage implements CampaignStorage {
   }
 
   async getOptOutSentences() {
-    return copy(this.optOutSentences);
+    return copy(this.optOutSentences ?? defaultOptOutSentences());
   }
 
   async saveOptOutSentences(value: Record<string, string[]>) {
