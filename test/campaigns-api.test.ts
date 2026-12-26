@@ -138,6 +138,9 @@ test('campaign HTTP routes validate, authorize, persist and preview without rese
     const report = await (await fetch(base + '/' + campaign.id + '/preview', { headers })).json();
     assert.equal(report.assignments.find((entry: { phone: string }) => entry.phone === importedPhone).excluded, 'already_processed');
     assert.equal(report.assignedCount, 1);
+    assert.equal(report.duration.status, 'estimated');
+    assert.equal(report.duration.estimatedDays, 1);
+    assert.equal(report.duration.forecastedRecipients, 1);
     assert.deepEqual(report.numbers[0].breakdown, [{ language: 'en', region: '+1', recipients: 1 }]);
     assert.equal(report.numbers[0].plannedRecipients, 1);
     assert.deepEqual(await storage.listSends(campaign.id), saved);

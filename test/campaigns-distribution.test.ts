@@ -3,6 +3,7 @@ import { test } from 'node:test';
 
 import { assignRecipient, planCampaign, planCampaignWithQuota, selectAudience, SenderSnapshot } from '../src/campaigns/distribution';
 import { CampaignDefinition, CampaignRecipient } from '../src/campaigns/model';
+import { forecastCampaignDuration } from '../src/campaigns/duration';
 import { readOutreachSnapshot } from '../src/campaigns/outreach-adapter';
 import { applyNumberOutreachLimit, normalizeAutomationSafety } from '../src/api/services/outbound-safety.service';
 
@@ -238,4 +239,37 @@ test('scoped and campaign settings cannot disable or raise a number cold-opening
   assert.equal(campaign.outreach.newOrDormantRecipientsPerDay, 1);
   assert.equal(campaign.outreach.dormantAfterDays, 365);
   assert.throws(() => applyNumberOutreachLimit(undefined, hard, -1), /Invalid number outreach cap/);
+});
+
+
+test('capacity duration includes later rolling days without reservations or switching sticky senders', () => {
+  const definition = { ...campaign, defaultDailyCap: 2 };
+  const rows = Array.from({ length: 5 }, (_, i) => ({ ...recipient, phone: '+1202555000' + i }));
+  const blocked = { ...recipient, phone: '+12025550199' };
+  const contexts = new Map([[blocked.phone, { region: '+1', previousInstanceId: 'offline' }]]);
+  const senders = [{ ...b, privateDailyCap: 2, usedToday: 1 }];
+  const selected = [...rows, blocked];
+  const plan = planCampaignWithQuota(definition, selected, contexts, senders, now);
+  const before = structuredClone({ senders, selected });
+  const duration = forecastCampaignDuration(definition, selected, contexts, senders, plan.assignments, now);
+  assert.deepEqual(duration, { status: 'estimated', estimatedDays: 3, forecastedRecipients: 5, excludedRecipients: 1, unresolvedRecipients: 0, horizonDays: 366 });
+  assert.deepEqual({ senders, selected }, before);
+  assert.equal(plan.assignments.filter(row => 'instanceId' in row).length, 1);
+  const active = { ...recipient, phone: '+12025550198' };
+  const activeContexts = new Map([[active.phone, { region: '+1', engagementByInstance: { b: { lastInboundAt: '2026-01-02T00:00:00Z' } } }]]);
+  const full = [{ ...b, privateDailyCap: 1, usedToday: 1 }];
+  const activePlan = planCampaignWithQuota(campaign, [active], activeContexts, full, now);
+  assert.equal(forecastCampaignDuration(campaign, [active], activeContexts, full, activePlan.assignments, now).estimatedDays, 1);
+  const processed = planCampaignWithQuota(campaign, [active], activeContexts, full, now, new Set([active.phone]));
+  assert.equal(forecastCampaignDuration(campaign, [active], activeContexts, full, processed.assignments, now).estimatedDays, 0);
+  const blockedPlan = planCampaignWithQuota(campaign, [blocked], contexts, senders, now);
+  const blockedDuration = forecastCampaignDuration(campaign, [blocked], contexts, senders, blockedPlan.assignments, now);
+  assert.equal(blockedDuration.status, 'blocked');
+  assert.equal(blockedDuration.estimatedDays, null);
+  const longRows = Array.from({ length: 367 }, (_, i) => ({ ...recipient, phone: '+1202' + String(i).padStart(7, '0') }));
+  const longPlan = planCampaignWithQuota(campaign, longRows, new Map(), [b], now);
+  const bounded = forecastCampaignDuration(campaign, longRows, new Map(), [b], longPlan.assignments, now);
+  assert.equal(bounded.status, 'limit');
+  assert.equal(bounded.estimatedDays, null);
+  assert.equal(bounded.forecastedRecipients + bounded.excludedRecipients + bounded.unresolvedRecipients, 367);
 });

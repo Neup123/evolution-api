@@ -9,6 +9,7 @@ import {
   selectAudience,
   SenderSnapshot,
 } from './distribution';
+import { forecastCampaignDuration } from './duration';
 import { CampaignCommand, CampaignState, nextCampaignState } from './lifecycle';
 import {
   CampaignDefinition,
@@ -751,6 +752,7 @@ export function createCampaignRouter(
         recipientCount: assignments.length,
         assignedCount: assignments.filter((assignment) => 'instanceId' in assignment).length,
         numbers: plan.numbers,
+        duration: forecastCampaignDuration(campaign, recipients, contexts, snapshot.senders, assignments, now),
         assignments,
       });
     } catch (error) {
