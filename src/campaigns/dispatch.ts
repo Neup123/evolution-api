@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { assignRecipient, RecipientContext, selectAudience, SenderSnapshot } from './distribution';
+import { assignRecipient, RecipientContext, resolveVariableDefaults, selectAudience, SenderSnapshot } from './distribution';
 import { CampaignState } from './lifecycle';
 import { CampaignDefinition, CampaignRecipient, CampaignTemplate } from './model';
 import { CampaignStorage } from './storage';
@@ -95,7 +95,13 @@ export class CampaignDispatcher {
       if (!withinSendingWindow(now, recipient.timezone, this.policy)) return 'outside_window';
       if (await this.storage.getOptOut(recipient.phone)) return 'opted_out';
       const available = senders.filter((sender) => (this.pausedUntil.get(sender.id) ?? 0) <= now.getTime());
-      const assignment = assignRecipient(campaign, recipient, context, available, now);
+      const planned = assignRecipient(campaign, recipient, context, available, now);
+      if ('excluded' in planned) return planned.excluded;
+      const persisted = await this.storage.resolveRecipientDefaults({
+        ...recipient,
+        variables: { ...recipient.variables, ...resolveVariableDefaults(campaign, recipient) },
+      });
+      const assignment = assignRecipient(campaign, persisted, context, available, now);
       if ('excluded' in assignment) return assignment.excluded;
       const sender = assignment.instanceId;
       if ((this.nextAt.get(sender) ?? 0) > now.getTime()) return 'paced';

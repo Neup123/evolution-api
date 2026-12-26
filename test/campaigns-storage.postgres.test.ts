@@ -57,6 +57,13 @@ test('campaign PostgreSQL repository persists records and prevents duplicate res
     await assert.rejects(store.importRecipients(badBatch, [...batchRows, { ...batchRows[0], phone: 'invalid' }]));
     assert.equal((await restarted.listRecipients(id))[0].variables.name, 'Newer');
     assert.equal(await restarted.importRecipients(badBatch, batchRows), 'imported');
+    const defaults = await restarted.resolveRecipientDefaults({
+      ...recipients[0], variables: { name: 'Fallback', city: 'Athens' },
+    });
+    assert.equal(defaults.variables.city, 'Athens');
+    const again = await store.resolveRecipientDefaults({ ...recipients[0], variables: { city: 'Changed' } });
+    assert.equal(again.variables.city, 'Athens');
+    assert.equal(again.variables.name, 'Batch');
     const attempts = await Promise.all([
       store.reserve(send),
       restarted.reserve({ ...send, id: randomUUID(), instanceId: 'synthetic-b' }),

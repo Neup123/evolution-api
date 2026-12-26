@@ -147,6 +147,24 @@ export class PostgresCampaignStorage implements CampaignStorage {
     return existing?.requestFingerprint === request.requestFingerprint ? 'imported' : 'conflict';
   }
 
+  async resolveRecipientDefaults(value: CampaignRecipient): Promise<CampaignRecipient> {
+    const [resolved] = await this.rows<CampaignRecipient>(
+      `INSERT INTO campaigns.recipients AS r(campaign_id,phone,payload) VALUES ($1,$2,$3::jsonb)
+       ON CONFLICT(campaign_id,phone) DO UPDATE SET payload =
+         EXCLUDED.payload || r.payload || jsonb_build_object(
+           'sources', (SELECT jsonb_agg(DISTINCT s) FROM jsonb_array_elements(
+             (r.payload->'sources') || (EXCLUDED.payload->'sources')) AS t(s)),
+           'variables', (EXCLUDED.payload->'variables') || COALESCE((
+             SELECT jsonb_object_agg(k,v) FROM jsonb_each_text(r.payload->'variables') AS entries(k,v)
+             WHERE v ~ '[^[:space:]]'), '{}'::jsonb))
+       RETURNING payload`,
+      value.campaignId,
+      value.phone,
+      JSON.stringify(value),
+    );
+    return resolved;
+  }
+
   async upsertRecipient(value: CampaignRecipient) {
     await this.db.$executeRawUnsafe(
       `INSERT INTO campaigns.recipients AS r(campaign_id,phone,payload) VALUES ($1,$2,$3::jsonb)
