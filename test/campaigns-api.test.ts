@@ -485,6 +485,13 @@ test('preview reports deduplicated AND and OR counts and stickiness without writ
         assert.equal(result.recipientCount, combine === 'OR' ? 4 : 2);
         assert.equal(result.assignedCount, combine === 'OR' ? 3 : 1);
         assert.equal(result.assignments.length, result.recipientCount);
+        assert.equal(result.numbers.length, senders.length);
+        const quota = result.numbers.find((row: { instanceId: string }) => row.instanceId === 'original');
+        assert.equal(quota.effectiveCap, 10);
+        assert.equal(quota.coldOpeningsUsed, 0);
+        assert.equal(quota.remaining, 10);
+        assert.ok(quota.projectedColdOpenings >= 1);
+        assert.equal(senders[0].usedToday, 0);
         const rows = new Map<string, Record<string, unknown>>(
           result.assignments.map((row: { phone: string }) => [row.phone, row]),
         );

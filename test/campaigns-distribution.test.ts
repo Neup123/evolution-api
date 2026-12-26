@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { assignRecipient, planCampaign, selectAudience, SenderSnapshot } from '../src/campaigns/distribution';
+import { assignRecipient, planCampaign, planCampaignWithQuota, selectAudience, SenderSnapshot } from '../src/campaigns/distribution';
 import { CampaignDefinition, CampaignRecipient } from '../src/campaigns/model';
 import { readOutreachSnapshot } from '../src/campaigns/outreach-adapter';
 import { applyNumberOutreachLimit, normalizeAutomationSafety } from '../src/api/services/outbound-safety.service';
@@ -96,6 +96,31 @@ test('preview does not spend a cold slot on an engaged reply', () => {
   const result = planCampaign(campaign, [active, recipient], contexts, [b], now);
   assert.equal(result.filter(row => 'instanceId' in row).length, 2);
   assert.equal(b.usedToday, 0);
+});
+
+test('quota preview explains hard and campaign caps and projects cold openings without writes', () => {
+  const active = { ...recipient, phone: '+12025550124' };
+  const cold = { ...recipient, phone: '+12025550125' };
+  const blocked = { ...recipient, phone: '+12025550126' };
+  const contexts = new Map([
+    [active.phone, { region: '+1', previousInstanceId: 'b', engagementByInstance: { b: { lastInboundAt: '2026-01-02T00:00:00Z' } } }],
+    [cold.phone, { region: '+1', previousInstanceId: 'b' }],
+    [blocked.phone, { region: '+1', previousInstanceId: 'b' }],
+  ]);
+  const sender = { ...b, privateDailyCap: 2, usedToday: 1 };
+  const definition = { ...campaign, defaultDailyCap: 3 };
+  const result = planCampaignWithQuota(definition, [active, cold, blocked], contexts, [sender], now);
+  assert.deepEqual(result.numbers, [{ instanceId: 'b', privateDailyCap: 2, campaignDailyCap: 3,
+    effectiveCap: 2, coldOpeningsUsed: 1, remaining: 1, projectedColdOpenings: 1, projectedRemaining: 0 }]);
+  assert.equal('instanceId' in result.assignments[0], true);
+  assert.equal(result.assignments[0].outreachCategory, 'ENGAGED');
+  assert.equal('instanceId' in result.assignments[1], true);
+  assert.equal(result.assignments[1].outreachCategory, 'NEW');
+  assert.deepEqual(result.assignments[2].capBlocks, [{ instanceId: 'b', category: 'NEW', tiers: ['number'] }]);
+  const campaignLimited = planCampaignWithQuota({ ...definition, defaultDailyCap: 1 }, [cold], contexts, [sender], now);
+  assert.deepEqual(campaignLimited.assignments[0].capBlocks, [{ instanceId: 'b', category: 'NEW', tiers: ['campaign'] }]);
+  assert.equal(sender.usedToday, 1);
+  assert.deepEqual(planCampaignWithQuota(definition, [active, cold, blocked], contexts, [sender], now), result);
 });
 
 const adapterNow = new Date('2026-01-03T12:00:00Z');
