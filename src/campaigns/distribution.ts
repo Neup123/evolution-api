@@ -58,7 +58,7 @@ export function assignRecipient(
     campaign.fallbackLanguage,
   ].find((candidate) => candidate && Object.prototype.hasOwnProperty.call(campaign.templates, candidate));
   if (!language) return { excluded: 'missing_template' };
-  const cap = (sender: SenderSnapshot) => sender.privateDailyCap ?? campaign.defaultDailyCap;
+  const cap = (sender: SenderSnapshot) => Math.min(sender.privateDailyCap ?? campaign.defaultDailyCap, campaign.defaultDailyCap);
   const rules = campaign.routingRules.filter(
     (rule) => rule.recipientValue === (rule.dimension === 'region' ? context.region : language),
   );
