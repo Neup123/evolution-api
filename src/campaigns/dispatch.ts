@@ -1,0 +1,121 @@
+import { randomUUID } from 'node:crypto';
+
+import { assignRecipient, RecipientContext, SenderSnapshot } from './distribution';
+import { CampaignDefinition, CampaignRecipient, CampaignTemplate } from './model';
+import { CampaignStorage } from './storage';
+
+export interface DispatchPolicy {
+  startHour: number;
+  endHour: number;
+  minimumIntervalMs: number;
+  jitterMs: number;
+  failureThreshold: number;
+  breakerPauseMs: number;
+  isShabbat: (at: Date, timezone: string) => boolean;
+}
+
+export interface DispatchTransport {
+  send(instanceId: string, phone: string, template: CampaignTemplate): Promise<{ messageId: string }>;
+}
+
+/** Fail closed on missing timezone or calendar errors. Hours are local, end exclusive. */
+export function withinSendingWindow(at: Date, timezone: string | undefined, policy: DispatchPolicy): boolean {
+  if (!timezone) return false;
+  try {
+    const hour = Number(
+      new Intl.DateTimeFormat('en-GB', { timeZone: timezone, hour: 'numeric', hourCycle: 'h23' }).format(at),
+    );
+    const { startHour, endHour } = policy;
+    if (startHour < 0 || startHour >= 24 || endHour < 0 || endHour > 24 || startHour === endHour) return false;
+    const inWindow = startHour < endHour ? hour >= startHour && hour < endHour : hour >= startHour || hour < endHour;
+    return inWindow && !policy.isShabbat(at, timezone);
+  } catch {
+    return false;
+  }
+}
+
+/** Process-local pacing/breaker state. One dispatcher must own a sender at a time. */
+export class CampaignDispatcher {
+  private readonly nextAt = new Map<string, number>();
+  private readonly failures = new Map<string, number>();
+  private readonly pausedUntil = new Map<string, number>();
+  private busy = false;
+
+  constructor(
+    private readonly storage: CampaignStorage,
+    private readonly transport: DispatchTransport,
+    private readonly policy: DispatchPolicy,
+    private readonly clock = () => new Date(),
+    private readonly random = Math.random,
+  ) {
+    if (
+      !Number.isFinite(policy.minimumIntervalMs) ||
+      policy.minimumIntervalMs < 0 ||
+      !Number.isFinite(policy.jitterMs) ||
+      policy.jitterMs < 0 ||
+      !Number.isInteger(policy.failureThreshold) ||
+      policy.failureThreshold < 1 ||
+      !Number.isFinite(policy.breakerPauseMs) ||
+      policy.breakerPauseMs <= 0
+    )
+      throw new Error('Invalid dispatch policy');
+  }
+
+  async dispatch(
+    campaign: CampaignDefinition,
+    recipient: CampaignRecipient,
+    context: RecipientContext,
+    senders: readonly SenderSnapshot[],
+  ): Promise<string> {
+    if (this.busy) return 'worker_busy';
+    this.busy = true;
+    try {
+      const now = this.clock();
+      if (!withinSendingWindow(now, recipient.timezone, this.policy)) return 'outside_window';
+      if (await this.storage.getOptOut(recipient.phone)) return 'opted_out';
+      const available = senders.filter(
+        (sender) => (this.pausedUntil.get(sender.id) ?? 0) <= now.getTime(),
+      );
+      const assignment = assignRecipient(campaign, recipient, context, available, now);
+      if ('excluded' in assignment) return assignment.excluded;
+      const sender = assignment.instanceId;
+      if ((this.nextAt.get(sender) ?? 0) > now.getTime()) return 'paced';
+      const id = randomUUID();
+      const at = now.toISOString();
+      const reserved = await this.storage.reserve({
+        id,
+        campaignId: campaign.id,
+        phone: recipient.phone,
+        instanceId: sender,
+        language: assignment.language,
+        state: 'reserved',
+        createdAt: at,
+        updatedAt: at,
+      });
+      if (!reserved) return 'not_reserved';
+      if (!(await this.storage.transition(id, 'reserved', 'dispatching', at))) return 'reservation_lost';
+      this.nextAt.set(sender, now.getTime() + this.policy.minimumIntervalMs + this.random() * this.policy.jitterMs);
+      let result: { messageId: string };
+      try {
+        result = await this.transport.send(sender, recipient.phone, assignment.template);
+      } catch {
+        const failures = (this.failures.get(sender) ?? 0) + 1;
+        this.failures.set(sender, failures);
+        if (failures >= this.policy.failureThreshold) {
+          this.pausedUntil.set(sender, this.clock().getTime() + this.policy.breakerPauseMs);
+          this.failures.set(sender, 0);
+        }
+        // Transport exceptions are ambiguous; never release or retry this reservation.
+        if (!(await this.storage.transition(id, 'dispatching', 'uncertain', this.clock().toISOString())))
+          throw new Error('Campaign delivery state could not be recorded');
+        return 'uncertain';
+      }
+      this.failures.set(sender, 0);
+      if (!(await this.storage.transition(id, 'dispatching', 'sent', this.clock().toISOString(), result.messageId)))
+        throw new Error('Campaign acknowledgement could not be recorded');
+      return 'sent';
+    } finally {
+      this.busy = false;
+    }
+  }
+}
