@@ -6,7 +6,7 @@ import { ChatbotRouter } from '@api/integrations/chatbot/chatbot.router';
 import { EventRouter } from '@api/integrations/event/event.router';
 import { StorageRouter } from '@api/integrations/storage/storage.router';
 import { ArchiveRouter } from '@api/routes/archive.router';
-import { waMonitor } from '@api/server.module';
+import { prismaRepository, waMonitor } from '@api/server.module';
 import { configService, Database, Facebook } from '@config/env.config';
 import { fetchConfiguredWaWebVersion } from '@utils/fetchLatestWaWebVersion';
 import { metricsPeerAllowed } from '@utils/metrics-peer-allowed';
@@ -17,6 +17,8 @@ import path from 'path';
 import swaggerUi from 'swagger-ui-express';
 import YAML from 'yaml';
 
+import { PostgresCampaignStorage } from '../../campaigns/postgres-storage';
+import { createCampaignRouter } from '../../campaigns/router';
 import { BusinessRouter } from './business.router';
 import { CallRouter } from './call.router';
 import { ChatRouter } from './chat.router';
@@ -269,5 +271,22 @@ router
   .use('', new EventRouter(configService, ...guards).router)
   .use('', new ChatbotRouter(...guards).router)
   .use('', new StorageRouter(...guards).router);
+
+// Campaign storage currently supports PostgreSQL only. Keep other providers unaffected.
+if ((process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql') {
+  router.use(
+    '/campaigns',
+    createCampaignRouter(
+      new PostgresCampaignStorage(prismaRepository),
+      {
+        // Fail closed until the live planning-source adapter is wired.
+        snapshot: async () => {
+          throw new Error('Campaign planning source is not configured');
+        },
+      },
+      authGuard['apikey'],
+    ),
+  );
+}
 
 export { HttpStatus, router };
