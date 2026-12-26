@@ -1,4 +1,6 @@
-import { CampaignCommand, CampaignState, nextCampaignState } from './lifecycle';
+import { randomUUID } from 'node:crypto';
+
+import { CampaignCommand, CampaignState, lifecycleWebhookEvents, nextCampaignState } from './lifecycle';
 import {
   CampaignDefinition,
   CampaignIdempotencyRecord,
@@ -123,6 +125,7 @@ export class MemoryCampaignStorage implements CampaignStorage {
     const next = nextCampaignState(expected, command);
     if (!next) return false;
     this.lifecycle.set(id, next);
+    this.recordLifecycleWebhook(id, expected, next, command);
     return true;
   }
 
@@ -132,7 +135,26 @@ export class MemoryCampaignStorage implements CampaignStorage {
     if (this.lifecycle.get(id) !== 'draft') return 'conflict';
     this.lifecycle.set(id, 'running');
     this.startKeys.set(id, key);
+    this.recordLifecycleWebhook(id, 'draft', 'running', 'start');
     return 'started';
+  }
+
+  private recordLifecycleWebhook(
+    id: string,
+    previousState: CampaignState,
+    state: CampaignState,
+    command: CampaignCommand,
+  ) {
+    const name = lifecycleWebhookEvents[command];
+    if (!name || !this.campaigns.get(id)?.webhook) return;
+    const event: CampaignWebhookEvent = {
+      id: randomUUID(),
+      campaignId: id,
+      event: name,
+      occurredAt: new Date().toISOString(),
+      data: { previousState, state },
+    };
+    this.webhookEvents.set(key(id, event.id), copy(event));
   }
 
   async importRecipients(request: CampaignIdempotencyRecord, rows: CampaignRecipient[]) {

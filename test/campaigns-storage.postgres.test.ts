@@ -193,7 +193,9 @@ test('PostgreSQL start keys are durable and replay never reactivates a campaign'
   };
   try {
     assert.equal(await store.startIdempotent(id, 'request-1'), 'missing');
-    await store.saveCampaign(definition);
+    await store.saveCampaign({ ...definition, webhook: {
+      targetUrl: 'https://example.invalid/hooks', signingSecret: 'synthetic-only',
+    } });
     const results = await Promise.all([
       store.startIdempotent(id, 'request-1'),
       restarted.startIdempotent(id, 'request-1'),
@@ -209,6 +211,12 @@ test('PostgreSQL start keys are durable and replay never reactivates a campaign'
     assert.equal(await restarted.startIdempotent(id, 'request-1'), 'started');
     assert.equal(await restarted.startIdempotent(id, 'request-2'), 'conflict');
     assert.equal(await store.getLifecycle(id), 'cancelled');
+    const events = await restarted.listWebhookEvents(id);
+    assert.deepEqual(events.map(event => event.event).sort(), ['campaign.paused', 'campaign.started']);
+    assert.equal(new Set(events.map(event => event.id)).size, 2);
+    assert.deepEqual(events.find(event => event.event === 'campaign.started')?.data,
+      { previousState: 'draft', state: 'running' });
+    assert.ok(!JSON.stringify(events).includes('synthetic-only'));
     assert.deepEqual(await restarted.listSends(id), []);
   } finally {
     try {

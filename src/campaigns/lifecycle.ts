@@ -16,3 +16,10 @@ export function nextCampaignState(state: CampaignState, command: CampaignCommand
   if (!Object.prototype.hasOwnProperty.call(transitions, command)) return undefined;
   return transitions[command];
 }
+
+/** Only successful lifecycle transitions listed here produce campaign webhook events. */
+export const lifecycleWebhookEvents: Partial<Record<CampaignCommand, string>> = {
+  start: 'campaign.started',
+  pause: 'campaign.paused',
+  complete: 'campaign.completed',
+};
