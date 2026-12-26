@@ -4,7 +4,13 @@ import { RequestHandler, Router } from 'express';
 
 import { planCampaign, RecipientContext, selectAudience, SenderSnapshot } from './distribution';
 import { CampaignCommand, CampaignState, nextCampaignState } from './lifecycle';
-import { CampaignDefinition, CampaignRecipient, CampaignReply, CampaignSendRecord, defaultOutcomeStatuses } from './model';
+import {
+  CampaignDefinition,
+  CampaignRecipient,
+  CampaignReply,
+  CampaignSendRecord,
+  defaultOutcomeStatuses,
+} from './model';
 import { resolveRecipientHints } from './planning-source';
 import { CampaignStorage } from './storage';
 
@@ -42,14 +48,23 @@ export function validDefinition(value: unknown): value is Omit<CampaignDefinitio
   const { audience, templates, variableDefaults, participatingInstances, routingRules, optOutKeywords } = value;
   if (value.outcomeStatuses !== undefined) {
     if (!Array.isArray(value.outcomeStatuses) || !value.outcomeStatuses.length) return false;
-    if (!value.outcomeStatuses.every((status) =>
-      object(status) && string(status.id) && string(status.name) && string(status.color) &&
-      typeof status.countsAsSuccess === 'boolean' && (status.labelId === undefined || string(status.labelId)),
-    )) return false;
+    if (
+      !value.outcomeStatuses.every(
+        (status) =>
+          object(status) &&
+          string(status.id) &&
+          string(status.name) &&
+          string(status.color) &&
+          typeof status.countsAsSuccess === 'boolean' &&
+          (status.labelId === undefined || string(status.labelId)),
+      )
+    )
+      return false;
     if (new Set(value.outcomeStatuses.map((status) => status.id)).size !== value.outcomeStatuses.length) return false;
   }
   if (value.webhook !== undefined) {
-    if (!object(value.webhook) || !string(value.webhook.targetUrl) || !string(value.webhook.signingSecret)) return false;
+    if (!object(value.webhook) || !string(value.webhook.targetUrl) || !string(value.webhook.signingSecret))
+      return false;
     try {
       const url = new URL(value.webhook.targetUrl);
       if (url.protocol !== 'https:' || url.username || url.password) return false;
@@ -187,7 +202,10 @@ export function createCampaignRouter(
   async function resultRows(campaign: CampaignDefinition) {
     if (!storage.listOutcomes) throw new Error('Campaign outcome storage unavailable');
     const snapshot = await source.snapshot(campaign);
-    const recipients = selectAudience(campaign, [...(await storage.listRecipients(campaign.id)), ...snapshot.recipients]);
+    const recipients = selectAudience(campaign, [
+      ...(await storage.listRecipients(campaign.id)),
+      ...snapshot.recipients,
+    ]);
     const sends = await storage.listSends(campaign.id);
     const replies = await storage.listReplies(campaign.id);
     const statuses = campaign.outcomeStatuses ?? defaultOutcomeStatuses;
@@ -236,17 +254,35 @@ export function createCampaignRouter(
       const rows = await resultRows(campaign);
       if (format === 'json') return res.json({ rows });
       const columns = [
-        'phone', 'language', 'instanceId', 'sendStatus', 'assignedAt', 'sentAt', 'replied', 'firstReplyAt',
-        'optedOut', 'optedOutAt', 'outcomeStatusId', 'outcomeStatusName', 'note', 'markedBy', 'markedAt', 'countsAsSuccess',
+        'phone',
+        'language',
+        'instanceId',
+        'sendStatus',
+        'assignedAt',
+        'sentAt',
+        'replied',
+        'firstReplyAt',
+        'optedOut',
+        'optedOutAt',
+        'outcomeStatusId',
+        'outcomeStatusName',
+        'note',
+        'markedBy',
+        'markedAt',
+        'countsAsSuccess',
       ] as const;
       const csvCell = (value: unknown) => {
         const raw = String(value ?? '');
         const safe = typeof value === 'string' && /^[\\s]*[=+@-]/.test(raw) ? "'" + raw : raw;
         return '"' + safe.replace(/"/g, '""') + '"';
       };
-      return res.type('text/csv').send(
-        [columns.join(','), ...rows.map((row) => columns.map((column) => csvCell(row[column])).join(','))].join('\r\n'),
-      );
+      return res
+        .type('text/csv')
+        .send(
+          [columns.join(','), ...rows.map((row) => columns.map((column) => csvCell(row[column])).join(','))].join(
+            '\r\n',
+          ),
+        );
     } catch (error) {
       next(error);
     }
@@ -260,26 +296,41 @@ export function createCampaignRouter(
       const rows = await resultRows(campaign);
       const summarize = (items: typeof rows) => {
         const recipients = items.length;
-        const rate = (count: number) => recipients ? count / recipients : 0;
+        const rate = (count: number) => (recipients ? count / recipients : 0);
         const sent = items.filter((row) => ['sent', 'delivered', 'read', 'replied'].includes(row.sendStatus)).length;
         const failed = items.filter((row) => row.sendStatus === 'failed').length;
         const replied = items.filter((row) => row.replied).length;
         const optOuts = items.filter((row) => row.optedOut).length;
         const successes = items.filter((row) => row.countsAsSuccess).length;
-        return { recipients, sent, failed, replied, optOuts, successes, replyRate: rate(replied),
-          optOutRate: rate(optOuts), successRate: rate(successes) };
+        return {
+          recipients,
+          sent,
+          failed,
+          replied,
+          optOuts,
+          successes,
+          replyRate: rate(replied),
+          optOutRate: rate(optOuts),
+          successRate: rate(successes),
+        };
       };
       const breakdown = (field: 'instanceId' | 'language') =>
         [...new Set(rows.map((row) => row[field]))].map((value) => ({
-          [field]: value, ...summarize(rows.filter((row) => row[field] === value)),
+          [field]: value,
+          ...summarize(rows.filter((row) => row[field] === value)),
         }));
       const statuses = campaign.outcomeStatuses ?? defaultOutcomeStatuses;
-      const outcomes = [...statuses.map((status) => ({ statusId: status.id, name: status.name, color: status.color })),
-        { statusId: null, name: 'Unmarked', color: null }].map((status) => {
+      const outcomes = [
+        ...statuses.map((status) => ({ statusId: status.id, name: status.name, color: status.color })),
+        { statusId: null, name: 'Unmarked', color: null },
+      ].map((status) => {
         const count = rows.filter((row) => row.outcomeStatusId === status.statusId).length;
         return { ...status, count, rate: rows.length ? count / rows.length : 0 };
       });
-      const buckets = new Map<string, { date: string; sent: number; replied: number; optOuts: number; successes: number }>();
+      const buckets = new Map<
+        string,
+        { date: string; sent: number; replied: number; optOuts: number; successes: number }
+      >();
       const add = (at: string | null, metric: 'sent' | 'replied' | 'optOuts' | 'successes') => {
         if (!at || !Number.isFinite(Date.parse(at))) return;
         const date = new Date(at).toISOString().slice(0, 10);
@@ -331,8 +382,13 @@ export function createCampaignRouter(
       if (!storage.appendOutcome || !storage.listOutcomes) return res.sendStatus(503);
       const phone = req.params.phone;
       const body: unknown = req.body;
-      if (!object(body) || !string(body.statusId) || !string(body.markedBy) ||
-          (body.note !== undefined && typeof body.note !== 'string')) return res.sendStatus(400);
+      if (
+        !object(body) ||
+        !string(body.statusId) ||
+        !string(body.markedBy) ||
+        (body.note !== undefined && typeof body.note !== 'string')
+      )
+        return res.sendStatus(400);
       const statuses = campaign.outcomeStatuses ?? defaultOutcomeStatuses;
       const status = statuses.find((item) => item.id === body.statusId);
       if (!status) return res.sendStatus(400);
@@ -348,9 +404,13 @@ export function createCampaignRouter(
         if (previous?.labelId) await outcomeLabel(sender, phone, previous.labelId, 'remove');
       }
       const change = await storage.appendOutcome({
-        id: randomUUID(), campaignId: campaign.id, phone, statusId: status.id,
+        id: randomUUID(),
+        campaignId: campaign.id,
+        phone,
+        statusId: status.id,
         note: typeof body.note === 'string' ? body.note : undefined,
-        markedBy: body.markedBy, markedAt: new Date().toISOString(),
+        markedBy: body.markedBy,
+        markedAt: new Date().toISOString(),
       });
       return res.status(201).json(change);
     } catch (error) {
