@@ -77,6 +77,17 @@ test('campaign HTTP routes validate, authorize, persist and preview without rese
     assert.deepEqual(await storage.getOptOutSentences(), {});
     assert.equal((await post(definition, false)).status, 401);
     assert.equal((await post({ ...definition, defaultDailyCap: -1 })).status, 400);
+    const { cooldownDays: _cooldownDays, ...withoutCooldown } = definition;
+    const defaulted = await post(withoutCooldown);
+    assert.equal(defaulted.status, 201);
+    const defaultCampaign = await defaulted.json() as CampaignDefinition;
+    assert.equal(defaultCampaign.cooldownDays, 14);
+    assert.equal((await storage.getCampaign(defaultCampaign.id))?.cooldownDays, 14);
+    const custom = await post({ ...definition, cooldownDays: 0 });
+    assert.equal(custom.status, 201);
+    assert.equal((await custom.json()).cooldownDays, 0);
+    assert.equal((await post({ ...definition, cooldownDays: null })).status, 400);
+    assert.equal((await post({ ...definition, cooldownDays: -1 })).status, 400);
     assert.equal((await fetch(base + '/missing/preview', { headers })).status, 404);
     const created = await post(definition);
     assert.equal(created.status, 201);

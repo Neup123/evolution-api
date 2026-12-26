@@ -154,8 +154,11 @@ export function createCampaignRouter(
   router.use(auth);
   router.post('/create', async (req, res, next) => {
     try {
-      if (!validDefinition(req.body)) return res.status(400).json({ message: 'Invalid campaign definition' });
-      const definition: CampaignDefinition = { ...req.body, id: randomUUID() };
+      const input = object(req.body)
+        ? { ...req.body, cooldownDays: req.body.cooldownDays === undefined ? 14 : req.body.cooldownDays }
+        : req.body;
+      if (!validDefinition(input)) return res.status(400).json({ message: 'Invalid campaign definition' });
+      const definition: CampaignDefinition = { ...input, id: randomUUID() };
       delete (definition as unknown as Record<string, unknown>).outcomeHistory;
       delete (definition as unknown as Record<string, unknown>).lifecycle;
       delete (definition as unknown as Record<string, unknown>).startKey;
