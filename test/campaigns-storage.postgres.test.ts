@@ -399,6 +399,8 @@ test('retro-match persists a previously unknown recipient and never duplicates t
     assert.equal((await restarted.listRecipients(id))[0].variables.name, 'Existing');
   } finally {
     try {
+      await db.$executeRaw`DELETE FROM campaigns.sends WHERE campaign_id=${id}`;
+      await db.$executeRaw`DELETE FROM campaigns.recipients WHERE campaign_id=${id}`;
       await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${id}`;
     } finally {
       await Promise.all([db.$disconnect(), second.$disconnect()]);
