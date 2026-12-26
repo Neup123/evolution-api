@@ -94,6 +94,8 @@ export class MemoryCampaignStorage implements CampaignStorage {
   private campaigns = new Map<string, CampaignDefinition>();
   private lifecycle = new Map<string, CampaignState>();
   private startKeys = new Map<string, string>();
+  private startOrder = new Map<string, number>();
+  private nextStartOrder = 0;
   private recipients = new Map<string, CampaignRecipient>();
   private sends = new Map<string, CampaignSendRecord>();
   private replies = new Map<string, CampaignReply>();
@@ -139,7 +141,13 @@ export class MemoryCampaignStorage implements CampaignStorage {
   }
 
   async listCampaigns() {
-    return copy([...this.campaigns.values()]);
+    return copy(
+      [...this.campaigns.values()].sort(
+        (a, b) =>
+          (this.startOrder.get(a.id) ?? Number.MAX_SAFE_INTEGER) -
+            (this.startOrder.get(b.id) ?? Number.MAX_SAFE_INTEGER) || a.id.localeCompare(b.id),
+      ),
+    );
   }
 
   async saveCampaign(value: CampaignDefinition) {
@@ -160,6 +168,7 @@ export class MemoryCampaignStorage implements CampaignStorage {
     const next = nextCampaignState(expected, command);
     if (!next) return false;
     this.lifecycle.set(id, next);
+    if (command === 'start') this.startOrder.set(id, ++this.nextStartOrder);
     this.recordLifecycleWebhook(id, expected, next, command);
     return true;
   }
@@ -169,6 +178,7 @@ export class MemoryCampaignStorage implements CampaignStorage {
     if (this.startKeys.get(id) === key) return 'started';
     if (this.lifecycle.get(id) !== 'draft') return 'conflict';
     this.lifecycle.set(id, 'running');
+    this.startOrder.set(id, ++this.nextStartOrder);
     this.startKeys.set(id, key);
     this.recordLifecycleWebhook(id, 'draft', 'running', 'start');
     return 'started';

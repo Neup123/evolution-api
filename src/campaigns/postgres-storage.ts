@@ -184,14 +184,16 @@ export class PostgresCampaignStorage implements CampaignStorage {
 
   async saveCampaign(value: CampaignDefinition) {
     await this.db.$executeRawUnsafe(
-      "INSERT INTO campaigns.definitions(id,payload) VALUES ($1,$2::jsonb) ON CONFLICT(id) DO UPDATE SET payload=EXCLUDED.payload || jsonb_build_object('lifecycle', COALESCE(campaigns.definitions.payload->>'lifecycle', 'draft'), 'startKey', campaigns.definitions.payload->>'startKey', 'outcomeHistory', COALESCE(campaigns.definitions.payload->'outcomeHistory', '[]'::jsonb))",
+      "INSERT INTO campaigns.definitions(id,payload) VALUES ($1,$2::jsonb) ON CONFLICT(id) DO UPDATE SET payload=EXCLUDED.payload || jsonb_build_object('lifecycle', COALESCE(campaigns.definitions.payload->>'lifecycle', 'draft'), 'startKey', campaigns.definitions.payload->>'startKey', 'startOrder', campaigns.definitions.payload->'startOrder', 'outcomeHistory', COALESCE(campaigns.definitions.payload->'outcomeHistory', '[]'::jsonb))",
       value.id,
       JSON.stringify(value),
     );
   }
 
   async listCampaigns() {
-    return this.rows<CampaignDefinition>('SELECT payload FROM campaigns.definitions ORDER BY id');
+    return this.rows<CampaignDefinition>(
+      "SELECT payload FROM campaigns.definitions ORDER BY (payload->>'startOrder')::bigint NULLS LAST, id",
+    );
   }
 
   async getCampaign(id: string) {
@@ -216,7 +218,9 @@ export class PostgresCampaignStorage implements CampaignStorage {
         await this.db.$queryRawUnsafe<{ id: string }[]>(
           `WITH changed AS (
            UPDATE campaigns.definitions
-           SET payload = jsonb_set(payload, '{lifecycle}', to_jsonb($3::text))
+           SET payload = jsonb_set(payload, '{lifecycle}', to_jsonb($3::text)) ||
+             CASE WHEN $7::text = 'start' THEN jsonb_build_object('startOrder', nextval('campaigns.start_order')::text)
+               ELSE '{}'::jsonb END
            WHERE id=$1 AND COALESCE(payload->>'lifecycle', 'draft')=$2
            RETURNING id, payload->'webhook' AS webhook
          ), queued AS (
@@ -233,6 +237,7 @@ export class PostgresCampaignStorage implements CampaignStorage {
           randomUUID(),
           lifecycleWebhookEvents[command] ?? null,
           new Date().toISOString(),
+          command,
         )
       ).length === 1
     );
@@ -243,7 +248,8 @@ export class PostgresCampaignStorage implements CampaignStorage {
     const changed = await this.db.$queryRawUnsafe<{ id: string }[]>(
       `WITH changed AS (
          UPDATE campaigns.definitions
-         SET payload = payload || jsonb_build_object('lifecycle', 'running', 'startKey', $2::text)
+         SET payload = payload || jsonb_build_object('lifecycle', 'running', 'startKey', $2::text,
+           'startOrder', nextval('campaigns.start_order')::text)
          WHERE id=$1 AND COALESCE(payload->>'lifecycle', 'draft')='draft'
          RETURNING id, payload->'webhook' AS webhook
        ), queued AS (

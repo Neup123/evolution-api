@@ -7,7 +7,88 @@ import { PrismaClient } from '@prisma/client';
 import { WebhookController } from '../src/api/integrations/event/webhook/webhook.controller';
 import { CampaignDefinition, CampaignSendRecord } from '../src/campaigns/model';
 import { PostgresCampaignStorage } from '../src/campaigns/postgres-storage';
+import { CampaignDispatchWorker, runCampaignTickWithLock } from '../src/campaigns/production-dispatch';
 import { reconcileCampaignQueue } from '../src/campaigns/queue-reconciliation';
+
+test('PostgreSQL workers prioritize the first campaign and serialize a shared cold cap', async () => {
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL;
+  assert.ok(url, 'CAMPAIGNS_TEST_DATABASE_URL is required');
+  const db = new PrismaClient({ datasourceUrl: url });
+  const otherDb = new PrismaClient({ datasourceUrl: url });
+  const firstStore = new PostgresCampaignStorage(db);
+  const secondStore = new PostgresCampaignStorage(otherDb);
+  const suffix = randomUUID();
+  const first: CampaignDefinition = {
+    id: 'z-first-' + suffix, name: 'First', audience: { sources: ['imported'], combine: 'OR' },
+    templates: { en: { text: 'first' } }, variableDefaults: {}, fallbackLanguage: 'en',
+    participatingInstances: 'all', defaultDailyCap: 2, routingRules: [], cooldownDays: 0, optOutKeywords: {},
+  };
+  const second = { ...first, id: 'a-second-' + suffix, templates: { en: { text: 'second' } } };
+  let used = 0;
+  const sent: string[] = [];
+  let entered!: () => void;
+  let release!: () => void;
+  const inTransport = new Promise<void>(resolve => { entered = resolve; });
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const source = {
+    snapshot: async () => ({ recipients: [], contexts: new Map(), senders: [{ id: 'shared', connected: true,
+      campaignsAllowed: true, region: '+1', languages: ['en'], privateDailyCap: 2, usedToday: used }] }),
+    contextFor: async () => ({ region: '+1' }),
+  };
+  const transport = { send: async (_instance: string, _phone: string, template: { text: string }) => {
+    sent.push(template.text);
+    if (sent.length === 1) { entered(); await gate; }
+    used++;
+    return { messageId: 'synthetic-' + used };
+  } };
+  const policy = { startHour: 0, endHour: 24, minimumIntervalMs: 0, jitterMs: 0,
+    failureThreshold: 1, breakerPauseMs: 1000, isShabbat: () => false };
+  const clock = () => new Date('2026-01-05T12:00:00Z');
+  const worker1 = new CampaignDispatchWorker(firstStore, source, transport, policy, clock);
+  const worker2 = new CampaignDispatchWorker(secondStore, source, transport, policy, clock);
+  try {
+    await firstStore.saveCampaign(second);
+    await firstStore.saveCampaign(first);
+    for (const [definition, phones] of [[first, ['+12025550121', '+12025550122']], [second, ['+12025550123']]] as const) {
+      for (const phone of phones) await firstStore.upsertRecipient({ campaignId: definition.id, phone,
+        sources: ['imported'], variables: {}, timezone: 'UTC' });
+    }
+    assert.equal(await firstStore.startIdempotent(first.id, 'first'), 'started');
+    assert.equal(await secondStore.startIdempotent(second.id, 'second'), 'started');
+    await firstStore.transitionLifecycle(first.id, 'running', 'pause');
+    await firstStore.startIdempotent(first.id, 'first');
+    await secondStore.saveCampaign({ ...first, name: 'Edited' });
+    await firstStore.transitionLifecycle(first.id, 'paused', 'resume');
+    assert.deepEqual((await secondStore.listCampaigns()).filter(row => [first.id, second.id].includes(row.id)).map(row => row.id), [first.id, second.id]);
+    const ongoing = runCampaignTickWithLock(db, worker1);
+    await inTransport;
+    await runCampaignTickWithLock(otherDb, worker2);
+    assert.deepEqual(sent, ['first']);
+    release();
+    await ongoing;
+    await runCampaignTickWithLock(otherDb, worker2);
+    await runCampaignTickWithLock(db, worker1);
+    assert.deepEqual(sent, ['first', 'first']);
+    assert.equal(used, 2);
+    assert.equal((await secondStore.listSends(second.id)).length, 0);
+    await assert.rejects(runCampaignTickWithLock(db, { tick: async () => { throw new Error('synthetic'); } }));
+    let runs = 0;
+    await runCampaignTickWithLock(otherDb, { tick: async () => { runs++; } });
+    assert.equal(runs, 1);
+    await db.$executeRaw`UPDATE campaigns.dispatch_fence SET token='synthetic-crashed-worker' WHERE id=1`;
+    await runCampaignTickWithLock(otherDb, { tick: async () => { runs++; } });
+    assert.equal(runs, 1);
+  } finally {
+    release();
+    await db.$executeRaw`UPDATE campaigns.dispatch_fence SET token=NULL WHERE id=1 AND token='synthetic-crashed-worker'`;
+    for (const id of [first.id, second.id]) {
+      await db.$executeRaw`DELETE FROM campaigns.sends WHERE campaign_id=${id}`;
+      await db.$executeRaw`DELETE FROM campaigns.recipients WHERE campaign_id=${id}`;
+      await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${id}`;
+    }
+    await Promise.all([db.$disconnect(), otherDb.$disconnect()]);
+  }
+});
 
 test('campaign PostgreSQL repository persists records and prevents duplicate reservations', async () => {
   // Explicit test-only connection; never fall back to the application database.

@@ -30,6 +30,7 @@ import {
   CampaignDispatchWorker,
   createCoreCampaignTransport,
   productionCampaignPolicy,
+  runCampaignTickWithLock,
   startCampaignDispatchWorker,
 } from '../../campaigns/production-dispatch';
 import { createCampaignRouter, RetroMatchCandidate } from '../../campaigns/router';
@@ -372,15 +373,7 @@ if ((process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql') {
     });
     const worker = new CampaignDispatchWorker(campaignStorage, campaignSource, transport, productionCampaignPolicy());
     startCampaignDispatchWorker(worker, Number(process.env.CAMPAIGN_DISPATCH_POLL_MS ?? 1000), async () => {
-      await prismaRepository.$transaction(
-        async (tx) => {
-          const [result] = await tx.$queryRaw<
-            { locked: boolean }[]
-          >`SELECT pg_try_advisory_xact_lock(1689001) AS locked`;
-          if (result?.locked) await worker.tick();
-        },
-        { timeout: 120000 },
-      );
+      await runCampaignTickWithLock(prismaRepository, worker);
     });
   }
   router.use(

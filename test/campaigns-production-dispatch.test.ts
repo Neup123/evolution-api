@@ -17,6 +17,21 @@ const recipient: CampaignRecipient = {
   timezone: 'Asia/Jerusalem', location: { latitude: 31.8, longitude: 35.2 },
 };
 
+test('start priority is durable across edits, idempotent replays and pause/resume', async () => {
+  const store = new MemoryCampaignStorage();
+  const first = { ...campaign, id: 'z-first' };
+  const second = { ...campaign, id: 'a-second' };
+  await store.saveCampaign(second);
+  await store.saveCampaign(first);
+  await store.startIdempotent(first.id, 'first');
+  await store.startIdempotent(second.id, 'second');
+  await store.transitionLifecycle(first.id, 'running', 'pause');
+  await store.startIdempotent(first.id, 'first');
+  await store.saveCampaign({ ...first, name: 'Updated' });
+  await store.transitionLifecycle(first.id, 'paused', 'resume');
+  assert.deepEqual((await store.listCampaigns()).map(row => row.id), [first.id, second.id]);
+});
+
 test('Shabbat calendar blocks missing inputs and conservative Jerusalem boundaries', () => {
   const blocked = (iso: string, person = recipient) => isShabbatBlocked(new Date(iso), person.timezone!, person);
   assert.equal(blocked('2026-01-09T14:30:00Z'), false);

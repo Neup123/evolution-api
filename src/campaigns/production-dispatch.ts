@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import { CampaignDispatcher, DispatchPolicy, DispatchTransport } from './dispatch';
 import { selectAudience } from './distribution';
 import type { CampaignPlanningSource } from './router';
@@ -57,6 +59,27 @@ export class CampaignDispatchWorker {
     } finally {
       this.running = false;
     }
+  }
+}
+
+/** A durable fence is not expired automatically while an external send may still be in flight. */
+export async function runCampaignTickWithLock(
+  db: { $queryRawUnsafe<T>(sql: string, ...args: unknown[]): Promise<T> },
+  worker: Pick<CampaignDispatchWorker, 'tick'>,
+): Promise<void> {
+  const token = randomUUID();
+  const rows = await db.$queryRawUnsafe<{ token: string }[]>(
+    'UPDATE campaigns.dispatch_fence SET token=$1 WHERE id=1 AND token IS NULL RETURNING token',
+    token,
+  );
+  if (!rows.length) return;
+  try {
+    await worker.tick();
+  } finally {
+    await db.$queryRawUnsafe(
+      'UPDATE campaigns.dispatch_fence SET token=NULL WHERE id=1 AND token=$1 RETURNING id',
+      token,
+    );
   }
 }
 
