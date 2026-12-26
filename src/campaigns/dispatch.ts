@@ -168,7 +168,7 @@ export class CampaignDispatcher {
       this.failures.set(sender, 0);
       if ('queued' in result) {
         // Queue admission is not delivery. Keep the reservation fenced until reconciliation.
-        if (!(await this.storage.transition(id, 'dispatching', 'uncertain', this.clock().toISOString())))
+        if (!(await this.storage.recordQueueAdmission(id, result.queueId, this.clock().toISOString())))
           throw new Error('Campaign queue admission could not be recorded');
         return 'queued';
       }

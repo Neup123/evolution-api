@@ -120,6 +120,7 @@ export interface CampaignSendRecord {
   language: string;
   state: SendState;
   messageId?: string;
+  queueId?: string;
   source?: 'retro-matched';
   createdAt: string;
   updatedAt: string;

@@ -407,3 +407,44 @@ test('retro-match persists a previously unknown recipient and never duplicates t
     }
   }
 });
+
+test('queue correlation survives restart and cannot be overwritten by a stale admission', async () => {
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL;
+  assert.ok(url);
+  const db = new PrismaClient({ datasourceUrl: url });
+  const second = new PrismaClient({ datasourceUrl: url });
+  const store = new PostgresCampaignStorage(db);
+  const restarted = new PostgresCampaignStorage(second);
+  const id = randomUUID();
+  const phone = '+12025550198';
+  const at = new Date().toISOString();
+  try {
+    await store.saveCampaign({
+      id, name: 'Queue correlation', audience: { sources: ['imported'], combine: 'OR' },
+      templates: { en: { text: 'Test' } }, variableDefaults: {}, fallbackLanguage: 'en',
+      participatingInstances: 'all', defaultDailyCap: 1, routingRules: [], cooldownDays: 2,
+      optOutKeywords: {},
+    });
+    await store.upsertRecipient({ campaignId: id, phone, sources: ['imported'], variables: {} });
+    const send: CampaignSendRecord = {
+      id: randomUUID(), campaignId: id, phone, instanceId: 'synthetic', language: 'en',
+      state: 'reserved', createdAt: at, updatedAt: at,
+    };
+    assert.equal(await store.reserve(send), true);
+    assert.equal(await store.transition(send.id, 'reserved', 'dispatching', at), true);
+    assert.equal(await store.recordQueueAdmission(send.id, 'core-queue-id', at), true);
+    assert.equal(await restarted.recordQueueAdmission(send.id, 'other-id', at), false);
+    const persisted = (await restarted.listSends(id))[0];
+    assert.equal(persisted.queueId, 'core-queue-id');
+    assert.equal(persisted.state, 'uncertain');
+    assert.equal(persisted.messageId, undefined);
+  } finally {
+    try {
+      await db.$executeRaw`DELETE FROM campaigns.sends WHERE campaign_id=${id}`;
+      await db.$executeRaw`DELETE FROM campaigns.recipients WHERE campaign_id=${id}`;
+      await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${id}`;
+    } finally {
+      await Promise.all([db.$disconnect(), second.$disconnect()]);
+    }
+  }
+});
