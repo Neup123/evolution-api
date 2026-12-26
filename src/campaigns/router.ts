@@ -28,22 +28,32 @@ export function validDefinition(value: unknown): value is Omit<CampaignDefinitio
   if (!audience.sources.every((source) => source === 'imported' || source === 'contacts')) return false;
   if (audience.combine !== 'AND' && audience.combine !== 'OR') return false;
   if (!object(templates) || !Object.prototype.hasOwnProperty.call(templates, value.fallbackLanguage)) return false;
-  if (!Object.values(templates).every((template) => {
-    if (!object(template) || !string(template.text)) return false;
-    return template.buttons === undefined || (
-      Array.isArray(template.buttons) && template.buttons.every((button) =>
-        object(button) && string(button.id) && string(button.label),
-      )
-    );
-  })) return false;
+  if (
+    !Object.values(templates).every((template) => {
+      if (!object(template) || !string(template.text)) return false;
+      return (
+        template.buttons === undefined ||
+        (Array.isArray(template.buttons) &&
+          template.buttons.every((button) => object(button) && string(button.id) && string(button.label)))
+      );
+    })
+  )
+    return false;
   if (!dictionary(variableDefaults)) return false;
   if (participatingInstances !== 'all' && !strings(participatingInstances)) return false;
   if (!nonnegative(value.defaultDailyCap) || !nonnegative(value.cooldownDays)) return false;
-  if (!Array.isArray(routingRules) || !routingRules.every((rule) =>
-    object(rule) && (rule.dimension === 'language' || rule.dimension === 'region') &&
-    string(rule.recipientValue) && string(rule.senderValue) &&
-    (rule.enforcement === 'prefer' || rule.enforcement === 'mandatory'),
-  )) return false;
+  if (
+    !Array.isArray(routingRules) ||
+    !routingRules.every(
+      (rule) =>
+        object(rule) &&
+        (rule.dimension === 'language' || rule.dimension === 'region') &&
+        string(rule.recipientValue) &&
+        string(rule.senderValue) &&
+        (rule.enforcement === 'prefer' || rule.enforcement === 'mandatory'),
+    )
+  )
+    return false;
   return object(optOutKeywords) && Object.values(optOutKeywords).every(strings);
 }
 
@@ -66,7 +76,7 @@ export function createCampaignRouter(storage: CampaignStorage, source: CampaignP
       const campaign = await storage.getCampaign(req.params.id);
       if (!campaign) return res.status(404).json({ message: 'Campaign not found' });
       const snapshot = await source.snapshot(campaign);
-      const recipients = [...await storage.listRecipients(campaign.id), ...snapshot.recipients];
+      const recipients = [...(await storage.listRecipients(campaign.id)), ...snapshot.recipients];
       const contexts = new Map(snapshot.contexts);
       for (const recipient of recipients) {
         if (await storage.getOptOut(recipient.phone)) {
@@ -74,7 +84,10 @@ export function createCampaignRouter(storage: CampaignStorage, source: CampaignP
         }
       }
       const now = new Date();
-      return res.json({ asOf: now.toISOString(), assignments: planCampaign(campaign, recipients, contexts, snapshot.senders, now) });
+      return res.json({
+        asOf: now.toISOString(),
+        assignments: planCampaign(campaign, recipients, contexts, snapshot.senders, now),
+      });
     } catch (error) {
       next(error);
     }
