@@ -249,10 +249,22 @@ test('campaign PostgreSQL repository persists records and prevents duplicate res
       assert.equal((row.data as CampaignSendRecord).messageId, 'confirmed-message');
     }
     assert.equal((await store.listSends(id))[0].deliveredAt, at);
-    assert.equal(await store.transition(winner.id, 'delivered', 'read', '2026-01-06T12:00:00Z'), true);
+    const readAt = '2026-01-06T12:00:00Z';
+    const reads = await Promise.all([
+      store.transition(winner.id, 'delivered', 'read', readAt),
+      restarted.transition(winner.id, 'delivered', 'read', readAt),
+    ]);
+    assert.equal(reads.filter(Boolean).length, 1);
+    const readEvents = (await restarted.listWebhookEvents(id)).filter(row => row.event === 'recipient.read');
+    assert.equal(readEvents.length, 1);
+    assert.equal(readEvents[0].id, 'send:' + winner.id + ':read');
+    assert.equal(readEvents[0].occurredAt, readAt);
+    assert.equal((readEvents[0].data as CampaignSendRecord).messageId, 'confirmed-message');
+    assert.equal((readEvents[0].data as CampaignSendRecord).readAt, readAt);
+    assert.ok(!JSON.stringify(readEvents).includes('synthetic-only'));
     assert.equal(await restarted.transition(winner.id, 'read', 'replied', '2026-01-07T12:00:00Z'), true);
     assert.equal((await store.listSends(id))[0].deliveredAt, at);
-    assert.equal((await store.listSends(id))[0].readAt, '2026-01-06T12:00:00Z');
+    assert.equal((await store.listSends(id))[0].readAt, readAt);
     const request = { campaignId: id, operation: 'import' as const, key: 'test', requestFingerprint: 'a', result: 1 };
     await store.recordIdempotency(request);
     assert.deepEqual(await restarted.recordIdempotency({ ...request, result: 2 }), request);
