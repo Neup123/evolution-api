@@ -117,6 +117,22 @@ export function createCampaignRouter(
       next(error);
     }
   });
+  router.get('/', async (_req, res, next) => {
+    try {
+      if (!storage.listCampaigns) return res.sendStatus(503);
+      const campaigns = await storage.listCampaigns();
+      return res.json({
+        campaigns: await Promise.all(
+          campaigns.map(async (campaign) => ({
+            ...publicCampaign(campaign),
+            state: await storage.getLifecycle(campaign.id),
+          })),
+        ),
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
   router.get('/:id', async (req, res, next) => {
     try {
       const campaign = await storage.getCampaign(req.params.id);
@@ -263,7 +279,27 @@ export function createCampaignRouter(
         const count = rows.filter((row) => row.outcomeStatusId === status.statusId).length;
         return { ...status, count, rate: rows.length ? count / rows.length : 0 };
       });
-      return res.json({ totals: summarize(rows), outcomes, byInstance: breakdown('instanceId'), byLanguage: breakdown('language') });
+      const buckets = new Map<string, { date: string; sent: number; replied: number; optOuts: number; successes: number }>();
+      const add = (at: string | null, metric: 'sent' | 'replied' | 'optOuts' | 'successes') => {
+        if (!at || !Number.isFinite(Date.parse(at))) return;
+        const date = new Date(at).toISOString().slice(0, 10);
+        const bucket = buckets.get(date) ?? { date, sent: 0, replied: 0, optOuts: 0, successes: 0 };
+        bucket[metric]++;
+        buckets.set(date, bucket);
+      };
+      for (const row of rows) {
+        add(row.sentAt, 'sent');
+        add(row.firstReplyAt, 'replied');
+        add(row.optedOutAt, 'optOuts');
+        if (row.countsAsSuccess) add(row.markedAt, 'successes');
+      }
+      return res.json({
+        totals: summarize(rows),
+        outcomes,
+        byInstance: breakdown('instanceId'),
+        byLanguage: breakdown('language'),
+        timeSeries: [...buckets.values()].sort((a, b) => a.date.localeCompare(b.date)),
+      });
     } catch (error) {
       next(error);
     }
