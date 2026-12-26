@@ -325,6 +325,24 @@ if ((process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql') {
         },
       ),
       authGuard['apikey'],
+      {
+        send: async (instanceId, phone, text) => {
+          const instance = await prismaRepository.instance.findUnique({
+            where: { id: instanceId },
+            select: { name: true },
+          });
+          const service = instance && waMonitor.waInstances[instance.name];
+          if (!service || service.connectionStatus?.state !== 'open' || typeof service.textMessage !== 'function') {
+            throw new Error('Original campaign sending instance unavailable');
+          }
+          const result = await service.textMessage({ number: phone.slice(1), text });
+          const messageId = result?.key?.id;
+          if (typeof messageId !== 'string' || !messageId) {
+            throw new Error('Campaign reply acknowledgement missing');
+          }
+          return { messageId };
+        },
+      },
     ),
   );
 }
