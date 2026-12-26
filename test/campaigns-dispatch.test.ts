@@ -6,6 +6,7 @@ import { SenderSnapshot } from '../src/campaigns/distribution';
 import { CampaignCommand, CampaignState, nextCampaignState } from '../src/campaigns/lifecycle';
 import { CampaignDefinition, CampaignRecipient } from '../src/campaigns/model';
 import { queuedCampaignOptOut, suppressInboundOptOut } from '../src/campaigns/opt-out';
+import { reconcileCampaignQueue } from '../src/campaigns/queue-reconciliation';
 import { MemoryCampaignStorage } from '../src/campaigns/storage';
 
 const policy: DispatchPolicy = {
@@ -329,4 +330,30 @@ test('queue delivery rechecks multilingual opt-out after campaign queue admissio
   assert.equal(await queuedCampaignOptOut(store, a.id, 'core-queue-id'), true);
   assert.equal(await queuedCampaignOptOut(store, b.id, 'core-queue-id'), false);
   assert.equal(await queuedCampaignOptOut(store, a.id, 'unrelated-queue'), false);
+});
+
+test('queue reconciliation requires a confirmed outcome and never replays an acknowledgement', async () => {
+  const store = new MemoryCampaignStorage();
+  await store.saveCampaign(campaign);
+  for (const n of [1, 2]) await store.upsertRecipient(recipient(n));
+  await store.startIdempotent(campaign.id, 'start');
+  let time = noon;
+  const dispatcher = new CampaignDispatcher(store, {
+    send: async (_, phone) => ({ queued: true, queueId: phone }),
+  }, policy, () => new Date(time), () => 0);
+  assert.equal(await dispatcher.dispatch(campaign, recipient(1), { region: '+1' }, [a]), 'queued');
+  time += 2000;
+  assert.equal(await dispatcher.dispatch(campaign, recipient(2), { region: '+1' }, [a]), 'queued');
+  const at = new Date(time).toISOString();
+  const first = recipient(1).phone;
+  const second = recipient(2).phone;
+  assert.equal(await reconcileCampaignQueue(store, b.id, first, { kind: 'sent', messageId: 'ack' }, at), false);
+  assert.equal(await reconcileCampaignQueue(store, a.id, first, { kind: 'unknown' }, at), false);
+  assert.equal(await reconcileCampaignQueue(store, a.id, first, { kind: 'sent', messageId: 'ack' }, at), true);
+  assert.equal(await reconcileCampaignQueue(store, a.id, first, { kind: 'sent', messageId: 'other' }, at), false);
+  assert.equal(await reconcileCampaignQueue(store, a.id, second, { kind: 'rejected' }, at), true);
+  assert.equal(await reconcileCampaignQueue(store, a.id, second, { kind: 'rejected' }, at), false);
+  assert.deepEqual((await store.listSends(campaign.id)).map(row => [row.state, row.messageId]), [
+    ['sent', 'ack'], ['failed', undefined],
+  ]);
 });

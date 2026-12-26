@@ -400,6 +400,29 @@ export class PostgresCampaignStorage implements CampaignStorage {
     return changed.length === 1;
   }
 
+  async reconcileQueueFailure(id: string, queueId: string, at: string): Promise<boolean> {
+    const rows = await this.db.$queryRawUnsafe<{ id: string }[]>(
+      `WITH changed AS (
+         UPDATE campaigns.sends SET payload=payload || $3::jsonb
+         WHERE id=$1 AND payload->>'queueId'=$2 AND payload->>'state'='uncertain'
+         RETURNING id,campaign_id,payload
+       ), queued AS (
+         INSERT INTO campaigns.webhook_events(campaign_id,id,payload)
+         SELECT c.campaign_id,$4,jsonb_build_object(
+           'id',$4::text,'campaignId',c.campaign_id,'event',$5::text,
+           'occurredAt',c.payload->>'updatedAt','data',c.payload)
+         FROM changed c JOIN campaigns.definitions d ON d.id=c.campaign_id
+         WHERE jsonb_typeof(d.payload->'webhook')='object' ON CONFLICT DO NOTHING
+       ) SELECT id FROM changed`,
+      id,
+      queueId,
+      JSON.stringify({ state: 'failed', updatedAt: at }),
+      'send:' + id + ':failed',
+      sendWebhookEvents.failed,
+    );
+    return rows.length === 1;
+  }
+
   async findQueuedSend(instanceId: string, queueId: string) {
     const rows = await this.rows<CampaignSendRecord>(
       "SELECT payload FROM campaigns.sends WHERE payload->>'instanceId'=$1 AND payload->>'queueId'=$2 LIMIT 1",

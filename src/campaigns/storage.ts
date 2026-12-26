@@ -38,6 +38,7 @@ export interface CampaignStorage {
   recordRetroMatch?(value: CampaignSendRecord): Promise<boolean>;
   reserve(value: CampaignSendRecord): Promise<boolean>;
   transition(id: string, expected: SendState, next: SendState, at: string, messageId?: string): Promise<boolean>;
+  reconcileQueueFailure(id: string, queueId: string, at: string): Promise<boolean>;
   findQueuedSend(instanceId: string, queueId: string): Promise<CampaignSendRecord | undefined>;
   recordQueueAdmission(id: string, queueId: string, at: string): Promise<boolean>;
   listSends(campaignId: string): Promise<CampaignSendRecord[]>;
@@ -296,6 +297,24 @@ export class MemoryCampaignStorage implements CampaignStorage {
         id: 'send:' + id + ':' + next,
         campaignId: row.campaignId,
         event: name,
+        occurredAt: at,
+        data: updated,
+      };
+      this.webhookEvents.set(key(event.campaignId, event.id), copy(event));
+    }
+    return true;
+  }
+
+  async reconcileQueueFailure(id: string, queueId: string, at: string): Promise<boolean> {
+    const row = this.sends.get(id);
+    if (!row || row.state !== 'uncertain' || row.queueId !== queueId) return false;
+    const updated: CampaignSendRecord = { ...row, state: 'failed', updatedAt: at };
+    this.sends.set(id, updated);
+    if (this.campaigns.get(row.campaignId)?.webhook) {
+      const event: CampaignWebhookEvent = {
+        id: 'send:' + id + ':failed',
+        campaignId: row.campaignId,
+        event: sendWebhookEvents.failed!,
         occurredAt: at,
         data: updated,
       };
