@@ -704,7 +704,10 @@ export function createCampaignRouter(
         contexts.set(recipient.phone, context);
       }
       const now = new Date();
-      const plan = planCampaignWithQuota(campaign, recipients, contexts, snapshot.senders, now);
+      const processedPhones = new Set(
+        (await storage.listSends(campaign.id)).filter((send) => send.state !== 'released').map((send) => send.phone),
+      );
+      const plan = planCampaignWithQuota(campaign, recipients, contexts, snapshot.senders, now, processedPhones);
       const assignments = plan.assignments.map((assignment) => {
         const previousInstanceId = contexts.get(assignment.phone)?.previousInstanceId ?? null;
         return {

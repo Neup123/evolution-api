@@ -111,7 +111,8 @@ test('quota preview explains hard and campaign caps and projects cold openings w
   const definition = { ...campaign, defaultDailyCap: 3 };
   const result = planCampaignWithQuota(definition, [active, cold, blocked], contexts, [sender], now);
   assert.deepEqual(result.numbers, [{ instanceId: 'b', privateDailyCap: 2, campaignDailyCap: 3,
-    effectiveCap: 2, coldOpeningsUsed: 1, remaining: 1, projectedColdOpenings: 1, projectedRemaining: 0 }]);
+    effectiveCap: 2, coldOpeningsUsed: 1, remaining: 1, projectedColdOpenings: 1, projectedRemaining: 0,
+    plannedRecipients: 2, breakdown: [{ language: 'en', region: '+1', recipients: 2 }] }]);
   assert.equal('instanceId' in result.assignments[0], true);
   assert.equal(result.assignments[0].outreachCategory, 'ENGAGED');
   assert.equal('instanceId' in result.assignments[1], true);
@@ -121,6 +122,41 @@ test('quota preview explains hard and campaign caps and projects cold openings w
   assert.deepEqual(campaignLimited.assignments[0].capBlocks, [{ instanceId: 'b', category: 'NEW', tiers: ['campaign'] }]);
   assert.equal(sender.usedToday, 1);
   assert.deepEqual(planCampaignWithQuota(definition, [active, cold, blocked], contexts, [sender], now), result);
+});
+
+test('preview breakdown uses actual deduplicated assignments, region hints and resolved languages', () => {
+  const first = { ...recipient, sources: ['imported', 'contacts'] as CampaignRecipient['sources'] };
+  const second = { ...recipient, phone: '+12025550124', explicitLanguage: 'el' };
+  const unknown = { ...recipient, phone: '+12025550125' };
+  const excluded = { ...recipient, phone: '+12025550126' };
+  const processed = { ...recipient, phone: '+12025550127' };
+  const contexts = new Map([
+    [first.phone, { region: '+1', previousInstanceId: 'b' }],
+    [second.phone, { region: '+30', previousInstanceId: 'a' }],
+    [unknown.phone, { region: '', previousInstanceId: 'b' }],
+    [excluded.phone, { region: '+1', optedOut: true }],
+    [processed.phone, { region: '+1', previousInstanceId: 'b' }],
+  ]);
+  const rows: CampaignRecipient[] = [first, { ...first, sources: ['contacts'] }, second, unknown, excluded, processed];
+  const senders = [{ ...a, privateDailyCap: 5 }, { ...b, privateDailyCap: 5 }, { ...a, id: 'offline', connected: false }];
+  const definition = { ...campaign, defaultDailyCap: 5 };
+  const plan = planCampaignWithQuota(definition, rows, contexts, senders, now, new Set([processed.phone]));
+  assert.equal(plan.assignments.length, 5);
+  assert.equal(plan.assignments.find(row => row.phone === processed.phone)?.excluded, 'already_processed');
+  assert.equal(plan.assignments.find(row => row.phone === excluded.phone)?.excluded, 'opted_out');
+  assert.deepEqual(plan.numbers.map(({ instanceId, plannedRecipients, breakdown }) => ({ instanceId, plannedRecipients, breakdown })), [
+    { instanceId: 'a', plannedRecipients: 1, breakdown: [{ language: 'el', region: '+30', recipients: 1 }] },
+    { instanceId: 'b', plannedRecipients: 2, breakdown: [
+      { language: 'en', region: null, recipients: 1 }, { language: 'en', region: '+1', recipients: 1 },
+    ] },
+    { instanceId: 'offline', plannedRecipients: 0, breakdown: [] },
+  ]);
+  assert.equal(plan.numbers.reduce((sum, number) => sum + number.plannedRecipients, 0),
+    plan.assignments.filter(row => 'instanceId' in row).length);
+  assert.ok(senders.every(sender => sender.usedToday === 0));
+  const andPlan = planCampaignWithQuota({ ...definition, audience: { ...definition.audience, combine: 'AND' } }, rows, contexts, senders, now);
+  assert.equal(andPlan.assignments.length, 1);
+  assert.equal(andPlan.numbers.find(number => number.instanceId === 'b')?.plannedRecipients, 1);
 });
 
 const adapterNow = new Date('2026-01-03T12:00:00Z');

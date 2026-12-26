@@ -117,6 +117,20 @@ test('campaign HTTP routes validate, authorize, persist and preview without rese
     await storage.optOut({ phone: person.phone, sourceCampaignId: campaign.id, optedOutAt: new Date().toISOString() });
     assert.equal((await preview()).find((row: { phone: string }) => row.phone === person.phone).excluded, 'opted_out');
     assert.deepEqual(await storage.listSends(campaign.id), []);
+    const at = new Date().toISOString();
+    assert.equal(await storage.reserve({ id: 'existing', campaignId: campaign.id, phone: importedPhone,
+      instanceId: 'a', language: 'en', state: 'reserved', createdAt: at, updatedAt: at }), true);
+    const saved = await storage.listSends(campaign.id);
+    const report = await (await fetch(base + '/' + campaign.id + '/preview', { headers })).json();
+    assert.equal(report.assignments.find((entry: { phone: string }) => entry.phone === importedPhone).excluded, 'already_processed');
+    assert.equal(report.assignedCount, 1);
+    assert.deepEqual(report.numbers[0].breakdown, [{ language: 'en', region: '+1', recipients: 1 }]);
+    assert.equal(report.numbers[0].plannedRecipients, 1);
+    assert.deepEqual(await storage.listSends(campaign.id), saved);
+    assert.equal(await storage.transition('existing', 'reserved', 'released', at), true);
+    const afterRelease = await (await fetch(base + '/' + campaign.id + '/preview', { headers })).json();
+    assert.equal(afterRelease.assignedCount, 2);
+    assert.equal(afterRelease.numbers[0].plannedRecipients, 2);
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
@@ -491,6 +505,8 @@ test('preview reports deduplicated AND and OR counts and stickiness without writ
         assert.equal(quota.coldOpeningsUsed, 0);
         assert.equal(quota.remaining, 10);
         assert.ok(quota.projectedColdOpenings >= 1);
+        assert.equal(result.numbers.reduce((sum: number, number: { plannedRecipients: number }) => sum + number.plannedRecipients, 0), result.assignedCount);
+        assert.deepEqual(quota.breakdown, [{ language: 'en', region: '+1', recipients: 1 }]);
         assert.equal(senders[0].usedToday, 0);
         const rows = new Map<string, Record<string, unknown>>(
           result.assignments.map((row: { phone: string }) => [row.phone, row]),
