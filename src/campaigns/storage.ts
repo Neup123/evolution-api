@@ -14,6 +14,9 @@ import {
 export interface CampaignStorage {
   saveCampaign(value: CampaignDefinition): Promise<void>;
   getCampaign(id: string): Promise<CampaignDefinition | undefined>;
+  getLifecycle(id: string): Promise<CampaignState | undefined>;
+  transitionLifecycle(id: string, expected: CampaignState, command: CampaignCommand): Promise<boolean>;
+  startIdempotent(id: string, key: string): Promise<'started' | 'missing' | 'conflict'>;
   upsertRecipient(value: CampaignRecipient): Promise<void>;
   listRecipients(campaignId: string): Promise<CampaignRecipient[]>;
   reserve(value: CampaignSendRecord): Promise<boolean>;
