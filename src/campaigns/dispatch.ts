@@ -105,8 +105,8 @@ export class CampaignDispatcher {
       // Recheck after the asynchronous reservation transition, immediately before transport.
       // The repository cannot atomically fence an external transport invocation.
       if ((await this.storage.getLifecycle(campaign.id)) !== 'running') {
-        if (!(await this.storage.transition(id, 'dispatching', 'failed', this.clock().toISOString()))) {
-          throw new Error('Inactive campaign dispatch could not be recorded');
+        if (!(await this.storage.transition(id, 'dispatching', 'released', this.clock().toISOString()))) {
+          throw new Error('Inactive campaign dispatch could not be released');
         }
         return 'campaign_inactive';
       }
