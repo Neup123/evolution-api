@@ -116,7 +116,12 @@ export function createCampaignRouter(
   auth: RequestHandler,
   replyTransport?: CampaignReplyTransport,
   outcomeLabel?: (instanceId: string, phone: string, labelId: string, action: 'add' | 'remove') => Promise<void>,
-  messageTimestamp?: (instanceId: string, phone: string, messageId: string, fromMe: boolean) => Promise<string | undefined>,
+  messageTimestamp?: (
+    instanceId: string,
+    phone: string,
+    messageId: string,
+    fromMe: boolean,
+  ) => Promise<string | undefined>,
 ) {
   const router = Router();
   router.use(auth);
@@ -223,7 +228,9 @@ export function createCampaignRouter(
         const replyTimes = await Promise.all(
           replies
             .filter((row) => row.phone === phone && row.direction === 'inbound' && row.instanceId === send?.instanceId)
-            .map(async (row) => (await messageTimestamp?.(row.instanceId, phone, row.messageId, false)) ?? row.createdAt),
+            .map(
+              async (row) => (await messageTimestamp?.(row.instanceId, phone, row.messageId, false)) ?? row.createdAt,
+            ),
         );
         const firstReply = replyTimes.filter((at) => !sentAt || Date.parse(at) >= Date.parse(sentAt)).sort()[0];
         const optOut = await storage.getOptOut(phone);
