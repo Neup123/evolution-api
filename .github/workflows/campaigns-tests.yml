@@ -56,7 +56,9 @@ jobs:
         run: npx prisma db execute --schema prisma/postgresql-schema.prisma --file prisma/postgresql-migrations/20261226150000_campaign_receipt_correlation/migration.sql
       - name: Apply inbound trigger migration
         run: npx prisma db execute --schema prisma/postgresql-schema.prisma --file prisma/postgresql-migrations/20261226230000_campaign_inbound_triggers/migration.sql
+      - name: Apply cumulative mistake streams migration
+        run: npx prisma db execute --schema prisma/postgresql-schema.prisma --file prisma/postgresql-migrations/20261227000000_campaign_mistake_streams/migration.sql
       - name: Campaign unit tests
-        run: npx tsx --test test/campaigns-storage.test.ts test/campaigns-distribution.test.ts test/campaigns-dispatch.test.ts test/campaigns-production-dispatch.test.ts test/campaigns-api.test.ts test/campaigns-archive.test.ts test/campaigns-webhook.test.ts
+        run: npx tsx --test test/campaigns-storage.test.ts test/campaigns-distribution.test.ts test/campaigns-dispatch.test.ts test/campaigns-production-dispatch.test.ts test/campaigns-api.test.ts test/campaigns-archive.test.ts test/campaigns-webhook.test.ts test/campaigns-mistakes.test.ts test/mistakes-generator.test.ts
       - name: Campaign PostgreSQL integration tests
         run: npx tsx --test test/campaigns-storage.postgres.test.ts

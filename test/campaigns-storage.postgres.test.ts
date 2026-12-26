@@ -698,3 +698,56 @@ test('inbound trigger is durable, deduplicated and retains original sender and d
     await otherDb.$disconnect();
   }
 });
+
+test('cumulative mistake streams persist, serialize and fence ambiguous delivery', async () => {
+  const { CumulativeMistakesService } = await import('../src/api/services/cumulative-mistakes.service');
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL;
+  assert.ok(url);
+  const db = new PrismaClient({ datasourceUrl: url });
+  const secondDb = new PrismaClient({ datasourceUrl: url });
+  const first = new CumulativeMistakesService(db as any);
+  const restarted = new CumulativeMistakesService(secondDb as any);
+  const instance = 'mistake-' + randomUUID();
+  const recipient = '12025550991@s.whatsapp.net';
+  try {
+    const one = await first.prepare(instance, recipient, { text: 'a'.repeat(75) }, 100);
+    assert.equal(one.message.text, 'a'.repeat(75));
+    await assert.rejects(restarted.prepare(instance, recipient, { text: 'a' }, 100), /reconciliation/);
+    await first.finish(instance, recipient, one.token, true);
+    const two = await restarted.prepare(instance, recipient, { text: 'a'.repeat(25) }, 100);
+    assert.equal([...two.message.text].filter(value => value !== 'a').length, 1);
+    await restarted.finish(instance, recipient, two.token, false); // known pre-transport failure
+    const retry = await first.prepare(instance, recipient, { text: 'a'.repeat(25) }, 100);
+    assert.equal([...retry.message.text].filter(value => value !== 'a').length, 1);
+    await first.finish(instance, recipient, retry.token, true);
+    const results = await Promise.allSettled([
+      first.prepare(instance, recipient, { text: 'abc' }, 100),
+      restarted.prepare(instance, recipient, { text: 'abc' }, 100),
+    ]);
+    assert.equal(results.filter(row => row.status === 'fulfilled').length, 1);
+    assert.equal(results.filter(row => row.status === 'rejected').length, 1);
+    const winner = results.find(row => row.status === 'fulfilled') as PromiseFulfilledResult<{ token: string }>;
+    await assert.rejects(first.finish(instance, recipient, 'wrong-token', true), /completion failed/);
+    await first.finish(instance, recipient, winner.value.token, true);
+    await assert.rejects(first.prepare(instance, recipient, { text: 'abc' }, 200), /interval cannot change/);
+    const protectedRecipient = '12025550992@s.whatsapp.net';
+    const link = 'https://example.com';
+    const onlyLink = await first.prepare(instance, protectedRecipient, { text: link }, link.length);
+    assert.equal(onlyLink.message.text, link);
+    await first.finish(instance, protectedRecipient, onlyLink.token, true);
+    const deferred = await restarted.prepare(instance, protectedRecipient, { text: 'abc' }, link.length);
+    assert.notEqual(deferred.message.text, 'abc');
+    await restarted.finish(instance, protectedRecipient, deferred.token, true);
+    const isolated = await restarted.prepare(instance + '-other', recipient, { text: 'a'.repeat(25) }, 100);
+    assert.equal(isolated.message.text, 'a'.repeat(25));
+    await restarted.finish(instance + '-other', recipient, isolated.token, true);
+    const rows = await db.$queryRawUnsafe<{ characters: string }[]>(
+      'SELECT characters::text FROM campaigns.mistake_streams WHERE instance_id=$1 AND recipient=$2', instance, recipient,
+    );
+    assert.equal(rows[0].characters, '103');
+  } finally {
+    await db.$executeRawUnsafe('DELETE FROM campaigns.mistake_streams WHERE instance_id IN ($1,$2)', instance, instance + '-other');
+    await db.$disconnect();
+    await secondDb.$disconnect();
+  }
+});

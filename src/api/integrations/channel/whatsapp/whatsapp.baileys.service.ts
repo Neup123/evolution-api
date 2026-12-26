@@ -61,6 +61,7 @@ import { PrismaRepository } from '@api/repository/repository.service';
 import { chatbotController, localReadService, waMonitor } from '@api/server.module';
 import { CacheService } from '@api/services/cache.service';
 import { ChannelStartupService } from '@api/services/channel.service';
+import { CumulativeMistakesService } from '@api/services/cumulative-mistakes.service';
 import { groupHistoryImportLedger } from '@api/services/group-history-import-ledger';
 import { linkedMediaLedger } from '@api/services/linked-media-ledger';
 import {
@@ -3100,11 +3101,26 @@ export class BaileysStartupService extends ChannelStartupService {
     const pacingPresence = options?.presence ?? safety.presence;
     let deliveryRecorded = false;
     let transportStarted = false;
+    let mistakeReservation: { token: string } | undefined;
+    const cumulativeMistakes = new CumulativeMistakesService(this.prismaRepository as any);
 
     this.logger.verbose(`Sending message to ${sender}`);
 
     try {
-      message = applyMistakesToMessage(message, effectiveMistakes);
+      if (effectiveMistakes?.enabled && effectiveMistakes.mode === 'cumulative') {
+        if ((process.env.DATABASE_PROVIDER ?? 'postgresql') !== 'postgresql')
+          throw new Error('Cumulative mistakes require PostgreSQL');
+        const prepared = await cumulativeMistakes.prepare(
+          this.instanceId,
+          sender,
+          message,
+          effectiveMistakes.charactersPerMistake!,
+        );
+        message = prepared.message;
+        mistakeReservation = prepared;
+      } else {
+        message = applyMistakesToMessage(message, effectiveMistakes);
+      }
       await this.applyOutboundPresence(sender, pacingDelay, pacingPresence as WAPresence);
 
       const linkPreview = options?.linkPreview != false ? undefined : false;
@@ -3191,9 +3207,14 @@ export class BaileysStartupService extends ChannelStartupService {
 
       deliveryRecorded = true;
       try {
-        await this.outboundSafety.sent(this.instanceId, safety.auditId);
-      } catch (auditError) {
-        this.logger.warn(['Could not update outbound delivery audit', auditError?.message]);
+        if (mistakeReservation)
+          await cumulativeMistakes.finish(this.instanceId, sender, mistakeReservation.token, true);
+      } finally {
+        try {
+          await this.outboundSafety.sent(this.instanceId, safety.auditId);
+        } catch (auditError) {
+          this.logger.warn(['Could not update outbound delivery audit', auditError?.message]);
+        }
       }
 
       if (Long.isLong(messageSent?.messageTimestamp)) {
@@ -3335,6 +3356,13 @@ export class BaileysStartupService extends ChannelStartupService {
 
       return messageRaw;
     } catch (error) {
+      if (mistakeReservation && !transportStarted) {
+        try {
+          await cumulativeMistakes.finish(this.instanceId, sender, mistakeReservation.token, false);
+        } catch {
+          this.logger.warn('Cumulative mistake stream requires reconciliation');
+        }
+      }
       if (!deliveryRecorded) {
         try {
           if (error instanceof DeliveryUnknownError || transportStarted)

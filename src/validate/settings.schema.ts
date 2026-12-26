@@ -42,11 +42,19 @@ export const settingsSchema: JSONSchema7 = {
       additionalProperties: false,
       properties: {
         enabled: { type: 'boolean' },
+        mode: { type: 'string', enum: ['probability', 'cumulative'] },
+        charactersPerMistake: { type: 'integer', minimum: 1, maximum: 1000000 },
         minLetters: { type: 'integer', minimum: 0, maximum: 1000 },
         maxLetters: { type: 'integer', minimum: 0, maximum: 1000 },
         probability: { type: 'integer', minimum: 0, maximum: 100 },
       },
       required: ['enabled', 'minLetters', 'maxLetters', 'probability'],
+      allOf: [
+        {
+          if: { properties: { mode: { const: 'cumulative' } }, required: ['mode'] },
+          then: { required: ['charactersPerMistake'] },
+        },
+      ],
     },
     automationSafety: {
       type: ['object', 'null'],

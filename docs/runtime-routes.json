@@ -85021,6 +85021,18 @@
                 "enabled": {
                   "type": "boolean"
                 },
+                "mode": {
+                  "type": "string",
+                  "enum": [
+                    "probability",
+                    "cumulative"
+                  ]
+                },
+                "charactersPerMistake": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000000
+                },
                 "minLetters": {
                   "type": "integer",
                   "minimum": 0,
@@ -85042,6 +85054,25 @@
                 "minLetters",
                 "maxLetters",
                 "probability"
+              ],
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "mode": {
+                        "const": "cumulative"
+                      }
+                    },
+                    "required": [
+                      "mode"
+                    ]
+                  },
+                  "then": {
+                    "required": [
+                      "charactersPerMistake"
+                    ]
+                  }
+                }
               ]
             }
           }
@@ -85615,6 +85646,18 @@
                         "enabled": {
                           "type": "boolean"
                         },
+                        "mode": {
+                          "type": "string",
+                          "enum": [
+                            "probability",
+                            "cumulative"
+                          ]
+                        },
+                        "charactersPerMistake": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 1000000
+                        },
                         "minLetters": {
                           "type": "integer",
                           "minimum": 0,
@@ -85636,6 +85679,25 @@
                         "minLetters",
                         "maxLetters",
                         "probability"
+                      ],
+                      "allOf": [
+                        {
+                          "if": {
+                            "properties": {
+                              "mode": {
+                                "const": "cumulative"
+                              }
+                            },
+                            "required": [
+                              "mode"
+                            ]
+                          },
+                          "then": {
+                            "required": [
+                              "charactersPerMistake"
+                            ]
+                          }
+                        }
                       ]
                     }
                   }
@@ -85945,6 +86007,18 @@
                         "enabled": {
                           "type": "boolean"
                         },
+                        "mode": {
+                          "type": "string",
+                          "enum": [
+                            "probability",
+                            "cumulative"
+                          ]
+                        },
+                        "charactersPerMistake": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 1000000
+                        },
                         "minLetters": {
                           "type": "integer",
                           "minimum": 0,
@@ -85966,6 +86040,25 @@
                         "minLetters",
                         "maxLetters",
                         "probability"
+                      ],
+                      "allOf": [
+                        {
+                          "if": {
+                            "properties": {
+                              "mode": {
+                                "const": "cumulative"
+                              }
+                            },
+                            "required": [
+                              "mode"
+                            ]
+                          },
+                          "then": {
+                            "required": [
+                              "charactersPerMistake"
+                            ]
+                          }
+                        }
                       ]
                     }
                   }
@@ -86944,6 +87037,18 @@
                 "enabled": {
                   "type": "boolean"
                 },
+                "mode": {
+                  "type": "string",
+                  "enum": [
+                    "probability",
+                    "cumulative"
+                  ]
+                },
+                "charactersPerMistake": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000000
+                },
                 "minLetters": {
                   "type": "integer",
                   "minimum": 0,
@@ -86965,6 +87070,25 @@
                 "minLetters",
                 "maxLetters",
                 "probability"
+              ],
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "mode": {
+                        "const": "cumulative"
+                      }
+                    },
+                    "required": [
+                      "mode"
+                    ]
+                  },
+                  "then": {
+                    "required": [
+                      "charactersPerMistake"
+                    ]
+                  }
+                }
               ]
             }
           }
@@ -87541,6 +87665,18 @@
                         "enabled": {
                           "type": "boolean"
                         },
+                        "mode": {
+                          "type": "string",
+                          "enum": [
+                            "probability",
+                            "cumulative"
+                          ]
+                        },
+                        "charactersPerMistake": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 1000000
+                        },
                         "minLetters": {
                           "type": "integer",
                           "minimum": 0,
@@ -87562,6 +87698,25 @@
                         "minLetters",
                         "maxLetters",
                         "probability"
+                      ],
+                      "allOf": [
+                        {
+                          "if": {
+                            "properties": {
+                              "mode": {
+                                "const": "cumulative"
+                              }
+                            },
+                            "required": [
+                              "mode"
+                            ]
+                          },
+                          "then": {
+                            "required": [
+                              "charactersPerMistake"
+                            ]
+                          }
+                        }
                       ]
                     }
                   }
@@ -87874,6 +88029,18 @@
                         "enabled": {
                           "type": "boolean"
                         },
+                        "mode": {
+                          "type": "string",
+                          "enum": [
+                            "probability",
+                            "cumulative"
+                          ]
+                        },
+                        "charactersPerMistake": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 1000000
+                        },
                         "minLetters": {
                           "type": "integer",
                           "minimum": 0,
@@ -87895,6 +88062,25 @@
                         "minLetters",
                         "maxLetters",
                         "probability"
+                      ],
+                      "allOf": [
+                        {
+                          "if": {
+                            "properties": {
+                              "mode": {
+                                "const": "cumulative"
+                              }
+                            },
+                            "required": [
+                              "mode"
+                            ]
+                          },
+                          "then": {
+                            "required": [
+                              "charactersPerMistake"
+                            ]
+                          }
+                        }
                       ]
                     }
                   }
@@ -89181,6 +89367,18 @@
             "enabled": {
               "type": "boolean"
             },
+            "mode": {
+              "type": "string",
+              "enum": [
+                "probability",
+                "cumulative"
+              ]
+            },
+            "charactersPerMistake": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000000
+            },
             "minLetters": {
               "type": "integer",
               "minimum": 0,
@@ -89202,6 +89400,25 @@
             "minLetters",
             "maxLetters",
             "probability"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "mode": {
+                    "const": "cumulative"
+                  }
+                },
+                "required": [
+                  "mode"
+                ]
+              },
+              "then": {
+                "required": [
+                  "charactersPerMistake"
+                ]
+              }
+            }
           ]
         },
         "automationSafety": {
@@ -89790,6 +90007,18 @@
                     "enabled": {
                       "type": "boolean"
                     },
+                    "mode": {
+                      "type": "string",
+                      "enum": [
+                        "probability",
+                        "cumulative"
+                      ]
+                    },
+                    "charactersPerMistake": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 1000000
+                    },
                     "minLetters": {
                       "type": "integer",
                       "minimum": 0,
@@ -89811,6 +90040,25 @@
                     "minLetters",
                     "maxLetters",
                     "probability"
+                  ],
+                  "allOf": [
+                    {
+                      "if": {
+                        "properties": {
+                          "mode": {
+                            "const": "cumulative"
+                          }
+                        },
+                        "required": [
+                          "mode"
+                        ]
+                      },
+                      "then": {
+                        "required": [
+                          "charactersPerMistake"
+                        ]
+                      }
+                    }
                   ]
                 },
                 "automationSafety": {
@@ -90125,6 +90373,18 @@
                     "enabled": {
                       "type": "boolean"
                     },
+                    "mode": {
+                      "type": "string",
+                      "enum": [
+                        "probability",
+                        "cumulative"
+                      ]
+                    },
+                    "charactersPerMistake": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 1000000
+                    },
                     "minLetters": {
                       "type": "integer",
                       "minimum": 0,
@@ -90146,6 +90406,25 @@
                     "minLetters",
                     "maxLetters",
                     "probability"
+                  ],
+                  "allOf": [
+                    {
+                      "if": {
+                        "properties": {
+                          "mode": {
+                            "const": "cumulative"
+                          }
+                        },
+                        "required": [
+                          "mode"
+                        ]
+                      },
+                      "then": {
+                        "required": [
+                          "charactersPerMistake"
+                        ]
+                      }
+                    }
                   ]
                 },
                 "automationSafety": {
