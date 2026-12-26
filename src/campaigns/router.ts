@@ -167,7 +167,7 @@ export function createCampaignRouter(
       const id = req.params.id;
       if (!(await storage.getCampaign(id))) return res.status(404).json({ message: 'Campaign not found' });
       const body: unknown = req.body;
-      if (!object(body) || !string(body.phone) || !string(body.text) || !/^\\+[1-9][0-9]{1,14}$/.test(body.phone)) {
+      if (!object(body) || !string(body.phone) || !string(body.text) || !/^\+[1-9][0-9]{1,14}$/.test(body.phone)) {
         return res.status(400).json({ message: 'Invalid reply' });
       }
       const { phone, text } = body;
