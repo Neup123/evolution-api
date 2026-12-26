@@ -4,6 +4,7 @@ import { test } from 'node:test';
 
 import express from 'express';
 
+import { nextCampaignState } from '../src/campaigns/lifecycle';
 import { CampaignDefinition, CampaignRecipient } from '../src/campaigns/model';
 import { phoneFromJid, resolveRecipientHints } from '../src/campaigns/planning-source';
 import { createCampaignRouter } from '../src/campaigns/router';
@@ -166,5 +167,26 @@ test('GET campaign and status enforce authentication, isolate campaigns and repo
     assert.equal((await storage.listSends('other')).length, 1);
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
+test('campaign lifecycle allows start, pause, resume and cancel only from valid states', () => {
+  assert.equal(nextCampaignState('draft', 'start'), 'running');
+  assert.equal(nextCampaignState('running', 'pause'), 'paused');
+  assert.equal(nextCampaignState('paused', 'resume'), 'running');
+  assert.equal(nextCampaignState('draft', 'pause'), undefined);
+  assert.equal(nextCampaignState('draft', 'resume'), undefined);
+  assert.equal(nextCampaignState('running', 'start'), undefined);
+  assert.equal(nextCampaignState('running', 'resume'), undefined);
+  assert.equal(nextCampaignState('paused', 'start'), undefined);
+  assert.equal(nextCampaignState('paused', 'pause'), undefined);
+});
+
+test('cancellation is available from every nonterminal state and cannot be reversed', () => {
+  for (const state of ['draft', 'running', 'paused'] as const) {
+    assert.equal(nextCampaignState(state, 'cancel'), 'cancelled');
+  }
+  for (const command of ['start', 'pause', 'resume', 'cancel'] as const) {
+    assert.equal(nextCampaignState('cancelled', command), undefined);
   }
 });
