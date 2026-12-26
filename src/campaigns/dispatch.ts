@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { assignRecipient, RecipientContext, SenderSnapshot } from './distribution';
+import { assignRecipient, RecipientContext, selectAudience, SenderSnapshot } from './distribution';
 import { CampaignState } from './lifecycle';
 import { CampaignDefinition, CampaignRecipient, CampaignTemplate } from './model';
 import { CampaignStorage } from './storage';
@@ -62,6 +62,23 @@ export class CampaignDispatcher {
       throw new Error('Invalid dispatch policy');
   }
 
+  /** Only a fully materialized audience can be completed; live contact audiences need a scheduler snapshot. */
+  async completeIfFinished(campaign: CampaignDefinition): Promise<boolean> {
+    if ((await this.storage.getLifecycle(campaign.id)) !== 'running') return false;
+    if (campaign.audience.sources.includes('contacts')) return false;
+    const recipients = selectAudience(campaign, await this.storage.listRecipients(campaign.id));
+    if (!recipients.length) return false;
+    const sends = await this.storage.listSends(campaign.id);
+    // Released attempts are pending, and ambiguous deliveries are not confirmed terminal outcomes.
+    const finished = new Set(
+      sends
+        .filter((row) => ['sent', 'delivered', 'read', 'replied', 'failed'].includes(row.state))
+        .map((row) => row.phone),
+    );
+    if (!recipients.every((recipient) => finished.has(recipient.phone))) return false;
+    return this.storage.transitionLifecycle(campaign.id, 'running', 'complete');
+  }
+
   async dispatch(
     campaign: CampaignDefinition,
     recipient: CampaignRecipient,
@@ -94,7 +111,10 @@ export class CampaignDispatcher {
         createdAt: at,
         updatedAt: at,
       });
-      if (!reserved) return 'not_reserved';
+      if (!reserved) {
+        await this.completeIfFinished(campaign);
+        return 'not_reserved';
+      }
       if ((await this.storage.getLifecycle(campaign.id)) !== 'running') {
         if (!(await this.storage.transition(id, 'reserved', 'released', this.clock().toISOString()))) {
           throw new Error('Inactive campaign reservation could not be released');
@@ -129,6 +149,7 @@ export class CampaignDispatcher {
       this.failures.set(sender, 0);
       if (!(await this.storage.transition(id, 'dispatching', 'sent', this.clock().toISOString(), result.messageId)))
         throw new Error('Campaign acknowledgement could not be recorded');
+      await this.completeIfFinished(campaign);
       return 'sent';
     } finally {
       this.busy = false;
