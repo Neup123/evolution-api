@@ -655,3 +655,49 @@ test('campaign discovery, exports and statistics share recipient data and UTC bu
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
 });
+
+test('retro-match preview is read only and approval records historical sends without transport', async () => {
+  const storage = new MemoryCampaignStorage();
+  const definition: CampaignDefinition = {
+    id: 'retro', name: 'Retro', audience: { sources: ['imported'], combine: 'OR' },
+    templates: { en: { text: 'Test' } }, variableDefaults: {}, fallbackLanguage: 'en',
+    participatingInstances: 'all', defaultDailyCap: 10, routingRules: [], cooldownDays: 14, optOutKeywords: {},
+  };
+  await storage.saveCampaign(definition);
+  const candidate = { phone: '+12025550123', instanceId: 'original', messageId: 'old-message',
+    language: 'en', sentAt: new Date(Date.now() - 86400000).toISOString(), similarity: 95 };
+  const app = express();
+  app.use(express.json());
+  app.use('/campaigns', createCampaignRouter(storage, {
+    snapshot: async () => ({ recipients: [], contexts: new Map(), senders: [] }),
+  }, (_req, _res, next) => next(), { send: async () => { throw new Error('must never send'); } },
+  undefined, undefined, async (_campaign, since, threshold) => {
+    assert.ok(Date.parse(candidate.sentAt) >= since.getTime());
+    assert.equal(threshold, 90);
+    return [candidate];
+  }));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const base = 'http://127.0.0.1:' + address.port + '/campaigns/retro/retro-match/';
+    const post = (action: string, body: unknown) => fetch(base + action, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    const preview = await (await post('preview', { days: 7, threshold: 90 })).json();
+    assert.deepEqual(preview.candidates, [candidate]);
+    assert.equal((await storage.listSends('retro')).length, 0);
+    const approved = [candidate];
+    assert.equal((await (await post('approve', { days: 7, threshold: 90, approved })).json()).added, 1);
+    assert.equal((await (await post('approve', { days: 7, threshold: 90, approved })).json()).added, 0);
+    const rows = await storage.listSends('retro');
+    assert.equal(rows[0].source, 'retro-matched');
+    assert.equal(rows[0].state, 'sent');
+    assert.equal(rows[0].messageId, candidate.messageId);
+    assert.equal(rows[0].createdAt, candidate.sentAt);
+    assert.equal(await storage.reserve({ ...rows[0], id: 'new', state: 'reserved' }), false);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});

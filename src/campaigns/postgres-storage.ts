@@ -133,6 +133,19 @@ export class PostgresCampaignStorage implements CampaignStorage {
     return this.rows<CampaignRecipient>('SELECT payload FROM campaigns.recipients WHERE campaign_id=$1', campaignId);
   }
 
+  async recordRetroMatch(value: CampaignSendRecord) {
+    if (value.state !== 'sent' || value.source !== 'retro-matched' || !value.messageId) return false;
+    return (
+      (await this.db.$executeRawUnsafe(
+        'INSERT INTO campaigns.sends(id,campaign_id,phone,payload) VALUES ($1,$2,$3,$4::jsonb) ON CONFLICT DO NOTHING',
+        value.id,
+        value.campaignId,
+        value.phone,
+        JSON.stringify(value),
+      )) === 1
+    );
+  }
+
   async reserve(value: CampaignSendRecord) {
     if (value.state !== 'reserved') return false;
     return (

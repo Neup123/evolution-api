@@ -23,6 +23,7 @@ export interface CampaignStorage {
   startIdempotent(id: string, key: string): Promise<'started' | 'missing' | 'conflict'>;
   upsertRecipient(value: CampaignRecipient): Promise<void>;
   listRecipients(campaignId: string): Promise<CampaignRecipient[]>;
+  recordRetroMatch?(value: CampaignSendRecord): Promise<boolean>;
   reserve(value: CampaignSendRecord): Promise<boolean>;
   transition(id: string, expected: SendState, next: SendState, at: string, messageId?: string): Promise<boolean>;
   listSends(campaignId: string): Promise<CampaignSendRecord[]>;
@@ -110,6 +111,16 @@ export class MemoryCampaignStorage implements CampaignStorage {
 
   async listRecipients(campaignId: string) {
     return copy([...this.recipients.values()].filter((row) => row.campaignId === campaignId));
+  }
+
+  async recordRetroMatch(value: CampaignSendRecord) {
+    if (value.state !== 'sent' || value.source !== 'retro-matched' || !value.messageId) return false;
+    if (this.sends.has(value.id)) return false;
+    if ([...this.sends.values()].some(
+      (row) => row.campaignId === value.campaignId && row.phone === value.phone && row.state !== 'released',
+    )) return false;
+    this.sends.set(value.id, copy(value));
+    return true;
   }
 
   async reserve(value: CampaignSendRecord) {
