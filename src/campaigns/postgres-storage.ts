@@ -9,6 +9,7 @@ import {
   CampaignRecipient,
   CampaignReply,
   CampaignSendRecord,
+  CampaignWebhookAttempt,
   CampaignWebhookEvent,
   SendState,
   sendTransitions,
@@ -28,6 +29,27 @@ export class PostgresCampaignStorage implements CampaignStorage {
   private async rows<T>(sql: string, ...args: unknown[]): Promise<T[]> {
     const rows = await this.db.$queryRawUnsafe<{ payload: T }[]>(sql, ...args);
     return rows.map((row) => row.payload);
+  }
+
+  async recordWebhookAttempt(attempt: CampaignWebhookAttempt): Promise<boolean> {
+    return (
+      (await this.db.$executeRawUnsafe(
+        `INSERT INTO campaigns.webhook_attempts(campaign_id,event_id,id,payload)
+         SELECT campaign_id,id,$3,$4::jsonb FROM campaigns.webhook_events
+         WHERE campaign_id=$1 AND id=$2 ON CONFLICT DO NOTHING`,
+        attempt.campaignId,
+        attempt.eventId,
+        attempt.id,
+        JSON.stringify(attempt),
+      )) === 1
+    );
+  }
+
+  async listWebhookAttempts(campaignId: string) {
+    return this.rows<CampaignWebhookAttempt>(
+      "SELECT payload FROM campaigns.webhook_attempts WHERE campaign_id=$1 ORDER BY payload->>'attemptedAt',id",
+      campaignId,
+    );
   }
 
   async enqueueWebhook(event: CampaignWebhookEvent): Promise<boolean> {

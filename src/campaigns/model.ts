@@ -160,3 +160,13 @@ export interface CampaignWebhookEvent {
   occurredAt: string;
   data: unknown;
 }
+
+/** Sanitized delivery observations; never store HTTP headers, bodies or credentials. */
+export interface CampaignWebhookAttempt {
+  id: string;
+  campaignId: CampaignId;
+  eventId: string;
+  attemptedAt: string;
+  statusCode: number | null;
+  error: 'network' | 'timeout' | 'http' | null;
+}
