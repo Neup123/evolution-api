@@ -166,4 +166,4 @@ test('168.8 explicit preview aggregate counts reconcile with deduplicated and ex
     assert.deepEqual(await store.listSends(campaign.id), []);
   } finally { await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
 });
-test.todo('168.8 remaining preview reporting: explicit per-number counts by language/region, exclusion totals and estimated sending days are not yet exposed');
+test.todo('168.8 remaining preview reporting: exclusion totals and estimated sending days are not yet exposed; per-number language/region counts are tested separately');
