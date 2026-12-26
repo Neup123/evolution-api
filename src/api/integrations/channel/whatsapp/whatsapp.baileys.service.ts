@@ -6395,6 +6395,7 @@ export class BaileysStartupService extends ChannelStartupService {
       const selectedOptions = update.vote.selectedOptions
         .filter((option) => option instanceof Uint8Array && validHashes.has(Buffer.from(option).toString('hex')))
         .map((option) => Buffer.from(option));
+      if (update.vote.selectedOptions.length && !selectedOptions.length) return [];
       // The native aggregate prioritizes alternate identifiers. Use only the
       // validated direction-aware author instead of an unrelated alternate.
       return [
@@ -6410,7 +6411,17 @@ export class BaileysStartupService extends ChannelStartupService {
         },
       ];
     });
-    return getAggregateVotesInPollMessage({ message, pollUpdates: verified }, this.instance.wuid).map((option) => ({
+    const latestByVoter = new Map<string, { update: (typeof verified)[number]; timestamp: number; index: number }>();
+    verified.forEach((update, index) => {
+      const voter = update.pollUpdateMessageKey.participant;
+      const timestamp = Number(update.senderTimestampMs);
+      const time = Number.isFinite(timestamp) ? timestamp : 0;
+      const previous = latestByVoter.get(voter);
+      if (!previous || time > previous.timestamp || (time === previous.timestamp && index > previous.index))
+        latestByVoter.set(voter, { update, timestamp: time, index });
+    });
+    const latest = [...latestByVoter.values()].map(({ update }) => update);
+    return getAggregateVotesInPollMessage({ message, pollUpdates: latest }, this.instance.wuid).map((option) => ({
       ...option,
       voters: [...new Set(option.voters.filter((voter) => this.isPollVoter(voter)))],
     }));

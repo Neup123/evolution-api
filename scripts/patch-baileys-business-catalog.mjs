@@ -103,9 +103,9 @@ export function patchCatalogMedia(source) {
             try { parsed = new URL(url); } catch { throw new Boom('Invalid catalog image URL', {statusCode: 400}); }
             if (!['https:', 'http:'].includes(parsed.protocol) || parsed.username || parsed.password) throw new Boom('Invalid catalog image URL', {statusCode: 400});
             if (parsed.protocol === 'https:' && parsed.hostname.endsWith('.whatsapp.net')) {`);
-  // Upstream starts an upload before the write stream has finished. Use the
-  // existing getStream + upload path but await disk writes and clean on errors.
-  source = replaceOnce(source, `        const encFileWriteStream = createWriteStream(filePath);
+  // Both supported upstream layouts are replaced with an exclusive private
+  // file, complete writes, a checked upload receipt and unconditional cleanup.
+  const classic = `        const encFileWriteStream = createWriteStream(filePath);
         for await (const block of stream) {
             hasher.update(block);
             encFileWriteStream.write(block);
@@ -117,8 +117,31 @@ export function patchCatalogMedia(source) {
             timeoutMs
         });
         await fs.unlink(filePath).catch(err => console.log('Error deleting temp file ', err));
-        return { url: getUrlFromDirectPath(directPath) };`,
-    `        const file = await fs.open(filePath, 'wx', 0o600);
+        return { url: getUrlFromDirectPath(directPath) };`;
+  const current = `        const encFileWriteStream = createWriteStream(filePath);
+        try {
+            await pipeline(stream, async function* (source) {
+                for await (const block of source) {
+                    hasher.update(block);
+                    yield block;
+                }
+            }, encFileWriteStream);
+            const sha = hasher.digest('base64');
+            const { directPath } = await waUploadToServer(filePath, {
+                mediaType: 'product-catalog-image',
+                fileEncSha256B64: sha,
+                timeoutMs
+            });
+            return { url: getUrlFromDirectPath(directPath) };
+        }
+        finally {
+            await fs.unlink(filePath).catch(err => {
+                if (err?.code !== 'ENOENT') {
+                    console.log('Error deleting temp file ', err);
+                }
+            });
+        }`;
+  const hardened = `        const file = await fs.open(filePath, 'wx', 0o600);
         try {
             try {
                 for await (const block of stream) {
@@ -139,14 +162,20 @@ export function patchCatalogMedia(source) {
             });
             if (!directPath) throw new Boom('Catalog image upload returned no direct path', { statusCode: 502 });
             return { url: getUrlFromDirectPath(directPath) };
-        } finally { await fs.unlink(filePath).catch(() => {}); }`);
+        } finally { await fs.unlink(filePath).catch(() => {}); }`;
+  source = replaceOnce(source, source.includes(current) ? current : classic, hardened);
+  const pipelineImport = "import { pipeline } from 'stream/promises';\n";
+  if (source.includes(pipelineImport)) {
+    if (source.split(pipelineImport).length !== 2 || source.includes('pipeline(')) throw new Error('Unexpected catalog pipeline usage');
+    source = source.replace(pipelineImport, '');
+  }
   return replaceOnce(source, "import { createWriteStream, promises as fs } from 'fs';", "import { promises as fs } from 'fs';");
 }
 
 export async function installBusinessCatalogPatch(root = process.cwd()) {
   const base = join(root, 'node_modules/baileys');
   const pkg = JSON.parse(await readFile(join(base,'package.json'),'utf8'));
-  if (pkg.version !== '7.2.4') throw new Error('Review business catalog patch for Baileys ' + pkg.version);
+  if (pkg.version !== '7.3.0') throw new Error('Review business catalog patch for Baileys ' + pkg.version);
   for (const [file, patch] of [['lib/Socket/business-graphql.js',patchBusinessGraphQL], ['lib/Socket/business.js',patchBusinessSocket], ['lib/Utils/business.js',patchCatalogMedia]]) {
     const path = join(base,file);
     const old = await readFile(path,'utf8');

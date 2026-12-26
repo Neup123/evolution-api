@@ -209,7 +209,7 @@ test('legacy thumbnail and PIX adapters relay the native-flow envelope, retain t
     assert.ok(entry.options.messageId);
     assert.equal(entry.message.interactiveMessage.nativeFlowMessage.messageVersion,1);
     assert.ok(entry.message.buttonsMessage == null);
-    assert.deepEqual(entry.options.additionalNodes,[{tag:'biz',attrs:{},content:[{tag:'interactive',attrs:{type:'native_flow',v:'1'},content:[{tag:'native_flow',attrs:{name:'mixed'}}]}]}]);
+    assert.deepEqual(entry.options.additionalNodes,[{tag:'biz',attrs:{},content:[{tag:'interactive',attrs:{type:'native_flow',v:'1'},content:[{tag:'native_flow',attrs:{v:'9',name:'mixed'}}]}]}]);
   }
   assert.deepEqual(f.templates.map(a=>a[2]),['thumb-template','pix-template']);
   assert.equal(f.calls.filter(x=>x==='relay').length,2);

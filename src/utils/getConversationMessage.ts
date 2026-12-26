@@ -16,7 +16,7 @@ const getTypeMessage = (msg: any) => {
     conversation: msg?.message?.conversation,
     extendedTextMessage: msg?.message?.extendedTextMessage?.text,
     contactMessage: msg?.message?.contactMessage?.displayName,
-    locationMessage: msg?.message?.locationMessage?.degreesLatitude.toString(),
+    locationMessage: msg?.message?.locationMessage?.degreesLatitude?.toString(),
     viewOnceMessageV2:
       msg?.message?.viewOnceMessageV2?.message?.imageMessage?.url ||
       msg?.message?.viewOnceMessageV2?.message?.videoMessage?.url ||
@@ -54,13 +54,15 @@ const getTypeMessage = (msg: any) => {
       : undefined,
   };
 
-  const messageType = Object.keys(types).find((key) => types[key] !== undefined) || 'unknown';
+  const messageType = Object.keys(types).find((key) => types[key] !== undefined && types[key] !== null) || 'unknown';
 
   return { ...types, messageType };
 };
 
 const getMessageContent = (types: any) => {
-  const typeKey = Object.keys(types).find((key) => key !== 'externalAdReplyBody' && types[key] !== undefined);
+  const typeKey = Object.keys(types).find(
+    (key) => key !== 'externalAdReplyBody' && key !== 'messageType' && types[key] !== undefined && types[key] !== null,
+  );
 
   let result = typeKey ? types[typeKey] : undefined;
 

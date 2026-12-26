@@ -41,6 +41,17 @@ function creation(variant: string, hidden = false) {
 }
 const received = {key: {id:'vote',remoteJid:group,fromMe:false,participant:user}};
 const updates = [{pollUpdateMessageKey:received.key,vote:{selectedOptions:[selection]}}];
+
+test('poll aggregation keeps the latest valid vote per voter regardless of input order', async () => {
+  const f = fixture(creation('pollCreationMessage'));
+  const choiceB = createHash('sha256').update('B').digest();
+  const results = await f.service.projectPollAggregate(key, [
+    { pollUpdateMessageKey: received.key, vote: { selectedOptions: [choiceB] }, senderTimestampMs: 200 },
+    { pollUpdateMessageKey: received.key, vote: { selectedOptions: [selection] }, senderTimestampMs: 100 },
+    { pollUpdateMessageKey: received.key, vote: { selectedOptions: [Buffer.from('invalid')] }, senderTimestampMs: 300 },
+  ]);
+  assert.deepEqual(results, [{ name: 'A', voters: [] }, { name: 'B', voters: [user] }]);
+});
 for (const variant of variants) {
   test('visible '+variant+' projects both paths without losing option names', async () => {
     const f = fixture(creation(variant)); const raw = f.incoming();
