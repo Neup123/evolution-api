@@ -290,3 +290,22 @@ test('persisting defaults does not complete an imported campaign while a stored 
   assert.equal(await store.getLifecycle(definition.id), 'completed');
   assert.deepEqual(calls, [recipient(1).phone, recipient(2).phone]);
 });
+
+test('existing outbound queue admission is not a campaign delivery acknowledgement', async () => {
+  const store = new MemoryCampaignStorage();
+  await store.saveCampaign(campaign);
+  await store.upsertRecipient(recipient(1));
+  await store.startIdempotent(campaign.id, 'start');
+  let calls = 0;
+  let time = noon;
+  const dispatcher = new CampaignDispatcher(store, {
+    send: async () => { calls++; return { queued: true, queueId: 'core-queue-id' }; },
+  }, policy, () => new Date(time), () => 0);
+  assert.equal(await dispatcher.dispatch(campaign, recipient(1), { region: '+1' }, [a]), 'queued');
+  assert.equal((await store.listSends(campaign.id))[0].state, 'uncertain');
+  assert.equal((await store.listSends(campaign.id))[0].messageId, undefined);
+  assert.equal(await store.getLifecycle(campaign.id), 'running');
+  time += 2000;
+  assert.equal(await dispatcher.dispatch(campaign, recipient(1), { region: '+1' }, [a]), 'not_reserved');
+  assert.equal(calls, 1);
+});

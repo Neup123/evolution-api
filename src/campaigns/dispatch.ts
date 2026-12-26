@@ -21,8 +21,10 @@ export interface DispatchPolicy {
   isShabbat: (at: Date, timezone: string) => boolean;
 }
 
+export type DispatchReceipt = { messageId: string } | { queued: true; queueId: string };
+
 export interface DispatchTransport {
-  send(instanceId: string, phone: string, template: CampaignTemplate): Promise<{ messageId: string }>;
+  send(instanceId: string, phone: string, template: CampaignTemplate): Promise<DispatchReceipt>;
 }
 
 /** Fail closed on missing timezone or calendar errors. Hours are local, end exclusive. */
@@ -148,7 +150,7 @@ export class CampaignDispatcher {
         return 'opted_out';
       }
       this.nextAt.set(sender, now.getTime() + this.policy.minimumIntervalMs + this.random() * this.policy.jitterMs);
-      let result: { messageId: string };
+      let result: DispatchReceipt;
       try {
         result = await this.transport.send(sender, recipient.phone, assignment.template);
       } catch {
@@ -164,6 +166,12 @@ export class CampaignDispatcher {
         return 'uncertain';
       }
       this.failures.set(sender, 0);
+      if ('queued' in result) {
+        // Queue admission is not delivery. Keep the reservation fenced until reconciliation.
+        if (!(await this.storage.transition(id, 'dispatching', 'uncertain', this.clock().toISOString())))
+          throw new Error('Campaign queue admission could not be recorded');
+        return 'queued';
+      }
       if (!(await this.storage.transition(id, 'dispatching', 'sent', this.clock().toISOString(), result.messageId)))
         throw new Error('Campaign acknowledgement could not be recorded');
       await this.completeIfFinished(campaign);
