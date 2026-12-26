@@ -6,7 +6,7 @@ import type { AxiosInstance } from 'axios';
 
 import { WebhookController } from '../src/api/integrations/event/webhook/webhook.controller';
 import { deliverConfiguredWebhook } from '../src/campaigns/webhook-delivery';
-import { CampaignWebhookWorker } from '../src/campaigns/webhook-worker';
+import { CampaignWebhookWorker, webhookWorkerOptions } from '../src/campaigns/webhook-worker';
 import { createCampaignWebhookClient } from '../src/campaigns/webhook-destination';
 
 test('campaign webhook signs exact body and uses stable event ID through existing retry boundary', async () => {
@@ -174,4 +174,26 @@ test('webhook worker renews a live claim and does not finish a lost claim', asyn
   assert.equal(renewals, 1);
   assert.equal(finishes, 0);
   assert.equal(errors, 1);
+});
+
+test('worker runtime configuration and stop prevent further claims', async () => {
+  assert.equal(webhookWorkerOptions({ DATABASE_PROVIDER: 'mysql' }), undefined);
+  assert.equal(webhookWorkerOptions({ CAMPAIGN_WEBHOOK_WORKER_ENABLED: 'false' }), undefined);
+  const options = webhookWorkerOptions({ CAMPAIGN_WEBHOOK_BATCH_SIZE: '2', CAMPAIGN_WEBHOOK_POLL_MS: '50' })!;
+  assert.equal(options.batchSize, 2);
+  assert.equal(options.pollMs, 50);
+  let claims = 0;
+  let finishes = 0;
+  const claim = { event: { id: 'one', campaignId: 'campaign', event: 'campaign.started',
+    occurredAt: '2026-01-01T00:00:00Z', data: {} }, token: 'token' };
+  const storage = {
+    claimWebhook: async () => { claims++; return claim; },
+    finishWebhook: async () => { finishes++; return true; },
+  } as any;
+  const worker = new CampaignWebhookWorker(storage, {} as any, options, () => assert.fail('worker error'),
+    async () => { worker.stop(); return true; });
+  assert.equal(await worker.drain(), 1);
+  assert.equal(await worker.drain(), 0);
+  assert.equal(claims, 1);
+  assert.equal(finishes, 1);
 });
