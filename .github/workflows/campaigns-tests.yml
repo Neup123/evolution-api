@@ -4,6 +4,7 @@ on:
     paths:
       - 'src/campaigns/**'
       - 'src/api/routes/index.router.ts'
+      - 'src/api/services/archive.service.ts'
       - 'test/campaigns-*.test.ts'
       - 'prisma/postgresql-migrations/**'
       - '.github/workflows/campaigns-tests.yml'
@@ -41,6 +42,6 @@ jobs:
       - name: Apply isolated campaign migration
         run: npx prisma db execute --schema prisma/postgresql-schema.prisma --file prisma/postgresql-migrations/20261224020000_campaigns_storage/migration.sql
       - name: Campaign unit tests
-        run: npx tsx --test test/campaigns-storage.test.ts test/campaigns-distribution.test.ts test/campaigns-dispatch.test.ts test/campaigns-api.test.ts
+        run: npx tsx --test test/campaigns-storage.test.ts test/campaigns-distribution.test.ts test/campaigns-dispatch.test.ts test/campaigns-api.test.ts test/campaigns-archive.test.ts
       - name: Campaign PostgreSQL integration tests
         run: npx tsx --test test/campaigns-storage.postgres.test.ts
