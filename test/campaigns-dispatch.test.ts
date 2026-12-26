@@ -41,6 +41,8 @@ test('local sending windows, midnight crossing and fail-closed calendar', () => 
 test('pacing includes deterministic jitter and successful send is not repeated', async () => {
   let time = noon;
   const store = new MemoryCampaignStorage();
+  await store.saveCampaign(campaign);
+  assert.equal(await store.transitionLifecycle(campaign.id, 'draft', 'start'), true);
   const calls: string[] = [];
   const dispatcher = new CampaignDispatcher(store, {
     send: async (_, phone) => { calls.push(phone); return { messageId: phone }; },
@@ -59,6 +61,8 @@ test('pacing includes deterministic jitter and successful send is not repeated',
 test('breaker redistributes pending work but never retries uncertain delivery', async () => {
   let time = noon;
   const store = new MemoryCampaignStorage();
+  await store.saveCampaign(campaign);
+  assert.equal(await store.transitionLifecycle(campaign.id, 'draft', 'start'), true);
   const calls: string[] = [];
   const dispatcher = new CampaignDispatcher(store, {
     send: async (id, phone) => {
@@ -83,6 +87,8 @@ test('breaker redistributes pending work but never retries uncertain delivery', 
 
 test('opt-out and outside-window checks prevent transport calls', async () => {
   const store = new MemoryCampaignStorage();
+  await store.saveCampaign(campaign);
+  assert.equal(await store.transitionLifecycle(campaign.id, 'draft', 'start'), true);
   await store.optOut({ phone: recipient(1).phone, sourceCampaignId: 'other', optedOutAt: new Date(noon).toISOString() });
   const dispatcher = new CampaignDispatcher(store, {
     send: async () => { assert.fail('transport must not run'); },
