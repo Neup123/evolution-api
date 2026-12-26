@@ -129,3 +129,52 @@ test('durable lifecycle transitions reject stale commands and preserve terminal 
     }
   }
 });
+
+test('PostgreSQL start keys are durable and replay never reactivates a campaign', async () => {
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL;
+  assert.ok(url, 'CAMPAIGNS_TEST_DATABASE_URL is required');
+  const db = new PrismaClient({ datasourceUrl: url });
+  const second = new PrismaClient({ datasourceUrl: url });
+  const store = new PostgresCampaignStorage(db);
+  const restarted = new PostgresCampaignStorage(second);
+  const id = randomUUID();
+  const definition: CampaignDefinition = {
+    id,
+    name: 'Synthetic start idempotency test',
+    audience: { sources: ['imported'], combine: 'OR' },
+    templates: { en: { text: 'Test' } },
+    variableDefaults: {},
+    fallbackLanguage: 'en',
+    participatingInstances: 'all',
+    defaultDailyCap: 10,
+    routingRules: [],
+    cooldownDays: 2,
+    optOutKeywords: { en: ['STOP'] },
+  };
+  try {
+    assert.equal(await store.startIdempotent(id, 'request-1'), 'missing');
+    await store.saveCampaign(definition);
+    const results = await Promise.all([
+      store.startIdempotent(id, 'request-1'),
+      restarted.startIdempotent(id, 'request-1'),
+    ]);
+    assert.deepEqual(results, ['started', 'started']);
+    assert.equal(await restarted.getLifecycle(id), 'running');
+    assert.equal(await restarted.startIdempotent(id, 'request-2'), 'conflict');
+    assert.equal(await store.transitionLifecycle(id, 'running', 'pause'), true);
+    assert.equal(await restarted.startIdempotent(id, 'request-1'), 'started');
+    assert.equal(await store.getLifecycle(id), 'paused');
+    assert.equal(await restarted.transitionLifecycle(id, 'paused', 'cancel'), true);
+    await store.saveCampaign({ ...definition, name: 'Updated definition' });
+    assert.equal(await restarted.startIdempotent(id, 'request-1'), 'started');
+    assert.equal(await restarted.startIdempotent(id, 'request-2'), 'conflict');
+    assert.equal(await store.getLifecycle(id), 'cancelled');
+    assert.deepEqual(await restarted.listSends(id), []);
+  } finally {
+    try {
+      await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${id}`;
+    } finally {
+      await Promise.all([db.$disconnect(), second.$disconnect()]);
+    }
+  }
+});
