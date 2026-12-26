@@ -84,6 +84,7 @@ export interface CampaignRecipient {
   explicitLanguage?: string;
   variables: Readonly<Record<string, string>>;
   timezone?: string;
+  location?: { latitude: number; longitude: number };
 }
 
 /**

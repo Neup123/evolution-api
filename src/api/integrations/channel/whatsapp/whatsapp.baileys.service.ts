@@ -277,6 +277,7 @@ import { queuedCampaignOptOut } from '../../../../campaigns/opt-out';
 import { PostgresCampaignStorage } from '../../../../campaigns/postgres-storage';
 import { campaignQueueAdmission } from '../../../../campaigns/queue-admission';
 import { QueueOutcome, reconcileCampaignQueue } from '../../../../campaigns/queue-reconciliation';
+import { queuedCampaignWindowBlocked } from '../../../../campaigns/queue-window';
 import { BAILEYS_VERSION, BaileysApiMethod, isBaileysApiMethod } from './baileys.methods';
 import { BaileysMessageProcessor } from './baileysMessage.processor';
 import { useVoiceCallsBaileys } from './voiceCalls/useVoiceCallsBaileys';
@@ -3711,6 +3712,32 @@ export class BaileysStartupService extends ChannelStartupService {
     }
   }
 
+  /** Campaign transport retains core safety checks and correlates queued text atomically. */
+  public async sendCampaignMessage(
+    phone: string,
+    template: import('../../../../campaigns/model').CampaignTemplate,
+    sendId: string,
+  ) {
+    if (template.buttons?.length) {
+      const result = await this.buttonMessage({
+        number: phone.slice(1),
+        title: template.text,
+        buttons: template.buttons.map((button) => ({ type: 'reply', id: button.id, displayText: button.label })),
+      });
+      const messageId = result?.key?.id;
+      if (!messageId) throw new Error('Campaign button acknowledgement missing');
+      return { messageId };
+    }
+    const result = await this.textMessage({ number: phone.slice(1), text: template.text }, false, false, sendId);
+    if ('queued' in result && result.queued === true) {
+      if (!result.queueId) throw new Error('Campaign queue ID missing');
+      return { queued: true as const, correlated: true as const, queueId: result.queueId };
+    }
+    const messageId = result?.key?.id;
+    if (!messageId) throw new Error('Campaign message acknowledgement missing');
+    return { messageId };
+  }
+
   // Send Message Controller
   public async textMessage(data: SendTextDto, isIntegration = false, fromQueue = false, campaignSendId?: string) {
     const text = data.text;
@@ -3853,6 +3880,17 @@ export class BaileysStartupService extends ChannelStartupService {
             queued,
             this.campaignQueueFinalizer(queued.id, { kind: 'rejected' }),
           );
+          return;
+        }
+        if (
+          (process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql' &&
+          (await queuedCampaignWindowBlocked(
+            new PostgresCampaignStorage(this.prismaRepository),
+            this.instanceId,
+            queued.id,
+          ))
+        ) {
+          await this.outboundMessageQueue.defer(queued.id, queued, 60000);
           return;
         }
         let messageId: string | undefined;

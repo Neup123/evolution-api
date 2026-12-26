@@ -84737,6 +84737,33 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "campaigns": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "allowed": {
+                  "type": "boolean"
+                },
+                "region": {
+                  "type": "string"
+                },
+                "languages": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "dailyCap": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "allowed",
+                "region",
+                "languages"
+              ]
+            },
             "localReadTtlSeconds": {
               "type": [
                 "integer",
@@ -85280,6 +85307,33 @@
                   "type": "object",
                   "additionalProperties": false,
                   "properties": {
+                    "campaigns": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "allowed": {
+                          "type": "boolean"
+                        },
+                        "region": {
+                          "type": "string"
+                        },
+                        "languages": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "dailyCap": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "allowed",
+                        "region",
+                        "languages"
+                      ]
+                    },
                     "localReadTtlSeconds": {
                       "type": [
                         "integer",
@@ -85559,6 +85613,33 @@
                   "type": "object",
                   "additionalProperties": false,
                   "properties": {
+                    "campaigns": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "allowed": {
+                          "type": "boolean"
+                        },
+                        "region": {
+                          "type": "string"
+                        },
+                        "languages": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "dailyCap": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "allowed",
+                        "region",
+                        "languages"
+                      ]
+                    },
                     "localReadTtlSeconds": {
                       "type": [
                         "integer",
@@ -86507,6 +86588,33 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "campaigns": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "allowed": {
+                  "type": "boolean"
+                },
+                "region": {
+                  "type": "string"
+                },
+                "languages": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "dailyCap": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "allowed",
+                "region",
+                "languages"
+              ]
+            },
             "localReadTtlSeconds": {
               "type": [
                 "integer",
@@ -87053,6 +87161,33 @@
                   "type": "object",
                   "additionalProperties": false,
                   "properties": {
+                    "campaigns": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "allowed": {
+                          "type": "boolean"
+                        },
+                        "region": {
+                          "type": "string"
+                        },
+                        "languages": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "dailyCap": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "allowed",
+                        "region",
+                        "languages"
+                      ]
+                    },
                     "localReadTtlSeconds": {
                       "type": [
                         "integer",
@@ -87335,6 +87470,33 @@
                   "type": "object",
                   "additionalProperties": false,
                   "properties": {
+                    "campaigns": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "allowed": {
+                          "type": "boolean"
+                        },
+                        "region": {
+                          "type": "string"
+                        },
+                        "languages": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "dailyCap": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "allowed",
+                        "region",
+                        "languages"
+                      ]
+                    },
                     "localReadTtlSeconds": {
                       "type": [
                         "integer",

@@ -88,17 +88,18 @@ test('campaign HTTP routes validate, authorize, persist and preview without rese
       method: 'POST', headers: { ...headers, 'Idempotency-Key': key }, body: JSON.stringify(body),
     });
     const importedPhone = '+12025550999';
-    const row = { phone: importedPhone, variables: { name: 'Custom' }, explicitLanguage: 'en' };
+    const row = { phone: importedPhone, variables: { name: 'Custom' }, explicitLanguage: 'en', timezone: 'Asia/Jerusalem', location: { latitude: 31.8, longitude: 35.2 } };
     assert.equal((await importRows({ recipients: [row, { phone: 'invalid' }] })).status, 400);
     assert.deepEqual(await storage.listRecipients(campaign.id), []);
     assert.equal((await importRows({ recipients: [{ ...row, variables: { name: 7 } }] })).status, 400);
+    assert.equal((await importRows({ recipients: [{ ...row, location: { latitude: 90, longitude: 0 } }] })).status, 400);
     assert.equal((await importRows({ recipients: [row, row] })).status, 200);
     assert.equal((await keyedImport({ recipients: [row] }, 'batch-1')).status, 200);
     assert.equal((await keyedImport({ recipients: [row] }, 'batch-1')).status, 200);
     assert.equal((await keyedImport({ recipients: [{ ...row, variables: { name: 'changed' } }] }, 'batch-1')).status, 409);
     assert.deepEqual(await storage.listRecipients(campaign.id), [{
       campaignId: campaign.id, phone: importedPhone, sources: ['imported'],
-      variables: { name: 'Custom' }, explicitLanguage: 'en',
+      variables: { name: 'Custom' }, explicitLanguage: 'en', timezone: 'Asia/Jerusalem', location: { latitude: 31.8, longitude: 35.2 },
     }]);
     const preview = async () => {
       const response = await fetch(base + '/' + campaign.id + '/preview', { headers });

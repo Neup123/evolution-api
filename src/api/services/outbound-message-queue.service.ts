@@ -492,6 +492,15 @@ export class OutboundMessageQueueService {
     return row?.status === 'PROCESSING' && matchesClaim(row, expectedClaim) ? row : null;
   }
 
+  /** Keep a claimed item pending when campaign delivery is temporarily fenced. */
+  public async defer(id: string, claim: QueueClaim, delayMs: number): Promise<boolean> {
+    const result = await this.repository.outboundMessageQueue.updateMany({
+      where: processingClaimWhere(id, claim),
+      data: { status: 'PENDING', lockedAt: null, scheduledAt: new Date(Date.now() + delayMs) },
+    });
+    return result.count === 1;
+  }
+
   public async complete(id: string, claim?: QueueClaim, finalize?: QueueFinalizer): Promise<boolean> {
     const where = processingClaimWhere(id, claim);
     if (!finalize) return (await this.repository.outboundMessageQueue.deleteMany({ where })).count === 1;

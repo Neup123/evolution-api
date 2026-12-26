@@ -41,6 +41,10 @@ export class CoreCampaignPlanningSource implements CampaignPlanningSource {
     private readonly recipientContext: (phone: string) => Promise<RecipientContext>,
   ) {}
 
+  async contextFor(phone: string): Promise<RecipientContext> {
+    return resolveRecipientHints(phone, await this.recipientContext(phone));
+  }
+
   async snapshot(campaign: CampaignDefinition) {
     const instances = await this.prisma.instance.findMany({
       select: { id: true, name: true },
@@ -67,7 +71,7 @@ export class CoreCampaignPlanningSource implements CampaignPlanningSource {
       for (const row of [...contacts, ...chats]) {
         const phone = phoneFromJid(row.remoteJid);
         if (!phone || contexts.has(phone)) continue;
-        contexts.set(phone, resolveRecipientHints(phone, await this.recipientContext(phone)));
+        contexts.set(phone, await this.contextFor(phone));
         recipients.push({ campaignId: campaign.id, phone, sources: ['contacts'], variables: {} });
       }
     }

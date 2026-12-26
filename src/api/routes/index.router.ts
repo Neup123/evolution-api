@@ -24,6 +24,12 @@ import YAML from 'yaml';
 
 import { CoreCampaignPlanningSource } from '../../campaigns/planning-source';
 import { PostgresCampaignStorage } from '../../campaigns/postgres-storage';
+import {
+  CampaignDispatchWorker,
+  createCoreCampaignTransport,
+  productionCampaignPolicy,
+  startCampaignDispatchWorker,
+} from '../../campaigns/production-dispatch';
 import { createCampaignRouter, RetroMatchCandidate } from '../../campaigns/router';
 import { BusinessRouter } from './business.router';
 import { CallRouter } from './call.router';
@@ -280,55 +286,87 @@ router
 
 // Campaign storage currently supports PostgreSQL only. Keep other providers unaffected.
 if ((process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql') {
+  const campaignStorage = new PostgresCampaignStorage(prismaRepository);
+  const campaignSource = new CoreCampaignPlanningSource(
+    prismaRepository,
+    (name) => waMonitor.waInstances[name]?.connectionStatus?.state === 'open',
+    async (instanceId) => {
+      const binding = await prismaRepository.settingsTemplateBinding.findUnique({
+        where: { instanceId_scope_target: { instanceId, scope: 'instance', target: '' } },
+        include: { Template: true },
+      });
+      const settings = binding?.Template.settings as {
+        campaigns?: { allowed?: boolean; region?: string; languages?: string[]; dailyCap?: number };
+      } | null;
+      const policy = settings?.campaigns;
+      // Until campaign-specific settings are provisioned, do not assume sending permission.
+      if (
+        !policy ||
+        typeof policy.allowed !== 'boolean' ||
+        typeof policy.region !== 'string' ||
+        !Array.isArray(policy.languages) ||
+        !policy.languages.every((language) => typeof language === 'string') ||
+        (policy.dailyCap !== undefined && (!Number.isSafeInteger(policy.dailyCap) || policy.dailyCap < 0))
+      )
+        return undefined;
+      const start = new Date();
+      start.setUTCHours(0, 0, 0, 0);
+      const [sentToday, queued] = await Promise.all([
+        prismaRepository.outboundMessageAudit.count({ where: { instanceId, sentAt: { gte: start } } }),
+        prismaRepository.outboundMessageQueue.count({
+          where: { instanceId, status: { in: ['PENDING', 'PROCESSING'] } },
+        }),
+      ]);
+      const usedToday = sentToday + queued;
+      return {
+        campaignsAllowed: policy.allowed,
+        region: policy.region,
+        languages: policy.languages,
+        privateDailyCap: policy.dailyCap,
+        usedToday,
+      };
+    },
+    async (phone) => {
+      const jid = phone.slice(1) + '@s.whatsapp.net';
+      const previous = await prismaRepository.message.findFirst({
+        where: { OR: [{ remoteJid: jid }, { remoteJidAlt: jid }] },
+        orderBy: [{ messageTimestamp: 'desc' }, { id: 'asc' }],
+        select: { instanceId: true },
+      });
+      return { region: '', previousInstanceId: previous?.instanceId };
+    },
+  );
+  if (process.env.CAMPAIGN_DISPATCH_ENABLED === 'true') {
+    const transport = createCoreCampaignTransport(async (instanceId) => {
+      const instance = await prismaRepository.instance.findUnique({
+        where: { id: instanceId },
+        select: { name: true },
+      });
+      const service = instance && waMonitor.waInstances[instance.name];
+      if (!service || typeof service.sendCampaignMessage !== 'function') return undefined;
+      return {
+        connected: service.connectionStatus?.state === 'open',
+        sendCampaignMessage: (phone, template, sendId) => service.sendCampaignMessage(phone, template, sendId),
+      };
+    });
+    const worker = new CampaignDispatchWorker(campaignStorage, campaignSource, transport, productionCampaignPolicy());
+    startCampaignDispatchWorker(worker, Number(process.env.CAMPAIGN_DISPATCH_POLL_MS ?? 1000), async () => {
+      await prismaRepository.$transaction(
+        async (tx) => {
+          const [result] = await tx.$queryRaw<
+            { locked: boolean }[]
+          >`SELECT pg_try_advisory_xact_lock(1689001) AS locked`;
+          if (result?.locked) await worker.tick();
+        },
+        { timeout: 120000 },
+      );
+    });
+  }
   router.use(
     '/campaigns',
     createCampaignRouter(
-      new PostgresCampaignStorage(prismaRepository),
-      new CoreCampaignPlanningSource(
-        prismaRepository,
-        (name) => waMonitor.waInstances[name]?.connectionStatus?.state === 'open',
-        async (instanceId) => {
-          const binding = await prismaRepository.settingsTemplateBinding.findUnique({
-            where: { instanceId_scope_target: { instanceId, scope: 'instance', target: '' } },
-            include: { Template: true },
-          });
-          const settings = binding?.Template.settings as {
-            campaigns?: { allowed?: boolean; region?: string; languages?: string[]; dailyCap?: number };
-          } | null;
-          const policy = settings?.campaigns;
-          // Until campaign-specific settings are provisioned, do not assume sending permission.
-          if (
-            !policy ||
-            typeof policy.allowed !== 'boolean' ||
-            typeof policy.region !== 'string' ||
-            !Array.isArray(policy.languages) ||
-            !policy.languages.every((language) => typeof language === 'string') ||
-            (policy.dailyCap !== undefined && (!Number.isSafeInteger(policy.dailyCap) || policy.dailyCap < 0))
-          )
-            return undefined;
-          const start = new Date();
-          start.setUTCHours(0, 0, 0, 0);
-          const usedToday = await prismaRepository.outboundMessageAudit.count({
-            where: { instanceId, sentAt: { gte: start } },
-          });
-          return {
-            campaignsAllowed: policy.allowed,
-            region: policy.region,
-            languages: policy.languages,
-            privateDailyCap: policy.dailyCap,
-            usedToday,
-          };
-        },
-        async (phone) => {
-          const jid = phone.slice(1) + '@s.whatsapp.net';
-          const previous = await prismaRepository.message.findFirst({
-            where: { OR: [{ remoteJid: jid }, { remoteJidAlt: jid }] },
-            orderBy: [{ messageTimestamp: 'desc' }, { id: 'asc' }],
-            select: { instanceId: true },
-          });
-          return { region: '', previousInstanceId: previous?.instanceId };
-        },
-      ),
+      campaignStorage,
+      campaignSource,
       authGuard['apikey'],
       {
         send: async (instanceId, phone, text) => {
