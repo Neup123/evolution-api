@@ -4,7 +4,7 @@ import { test } from 'node:test';
 
 import express from 'express';
 
-import { nextCampaignState } from '../src/campaigns/lifecycle';
+import { CampaignCommand, CampaignState, nextCampaignState } from '../src/campaigns/lifecycle';
 import { CampaignDefinition, CampaignRecipient } from '../src/campaigns/model';
 import { phoneFromJid, resolveRecipientHints } from '../src/campaigns/planning-source';
 import { createCampaignRouter } from '../src/campaigns/router';
@@ -188,5 +188,65 @@ test('cancellation is available from every nonterminal state and cannot be rever
   }
   for (const command of ['start', 'pause', 'resume', 'cancel'] as const) {
     assert.equal(nextCampaignState('cancelled', command), undefined);
+  }
+});
+
+test('HTTP lifecycle commands authorize and enforce valid transitions', async () => {
+  const states = new Map<string, CampaignState>([['target', 'draft']]);
+  const storage = Object.assign(new MemoryCampaignStorage(), {
+    getLifecycle: async (id: string) => states.get(id),
+    transitionLifecycle: async (id: string, expected: CampaignState, command: CampaignCommand) => {
+      if (states.get(id) !== expected) return false;
+      const next = nextCampaignState(expected, command);
+      if (!next) return false;
+      states.set(id, next);
+      return true;
+    },
+  });
+  const app = express();
+  app.use('/campaigns', createCampaignRouter(storage, {
+    snapshot: async () => { throw new Error('Lifecycle commands must not invoke planning'); },
+  }, (req, res, next) => {
+    if (req.get('apikey') !== 'synthetic-test-key') {
+      res.sendStatus(401);
+      return;
+    }
+    next();
+  }));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const base = 'http://127.0.0.1:' + address.port + '/campaigns/';
+    const post = (command: CampaignCommand, id = 'target', authorized = true) => fetch(base + id + '/' + command, {
+      method: 'POST', headers: authorized ? { apikey: 'synthetic-test-key' } : {},
+    });
+    assert.equal((await post('start', 'target', false)).status, 401);
+    assert.equal((await post('start', 'missing')).status, 404);
+    assert.equal((await post('pause')).status, 409);
+    assert.equal((await post('resume')).status, 409);
+    assert.equal(states.get('target'), 'draft');
+    const advance = async (command: CampaignCommand, state: CampaignState) => {
+      const response = await post(command);
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { campaignId: 'target', state });
+      assert.equal(states.get('target'), state);
+    };
+    await advance('start', 'running');
+    assert.equal((await post('start')).status, 409);
+    await advance('pause', 'paused');
+    assert.equal((await post('pause')).status, 409);
+    await advance('resume', 'running');
+    assert.equal((await post('resume')).status, 409);
+    await advance('cancel', 'cancelled');
+    for (const command of ['start', 'pause', 'resume', 'cancel'] as const) {
+      const response = await post(command);
+      assert.equal(response.status, 409);
+      assert.deepEqual(await response.json(), { message: 'Invalid lifecycle transition', state: 'cancelled' });
+    }
+    assert.equal(states.get('target'), 'cancelled');
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
 });
