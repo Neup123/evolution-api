@@ -59,6 +59,7 @@ function publicCampaign(campaign: CampaignDefinition) {
   const { webhook, ...definition } = campaign;
   delete (definition as Record<string, unknown>).outcomeHistory;
   delete (definition as Record<string, unknown>).startKey;
+  delete (definition as Record<string, unknown>).startOrder;
   return webhook ? { ...definition, webhook: { targetUrl: webhook.targetUrl, configured: true } } : definition;
 }
 
@@ -152,6 +153,7 @@ export function createCampaignRouter(
       delete (definition as unknown as Record<string, unknown>).outcomeHistory;
       delete (definition as unknown as Record<string, unknown>).lifecycle;
       delete (definition as unknown as Record<string, unknown>).startKey;
+      delete (definition as unknown as Record<string, unknown>).startOrder;
       await storage.saveCampaign(definition);
       return res.status(201).json(publicCampaign(definition));
     } catch (error) {
