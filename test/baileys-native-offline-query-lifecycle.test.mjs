@@ -7,7 +7,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 const require = createRequire(import.meta.url);
 const root = dirname(require.resolve('baileys/package.json'));
 const lib = name => pathToFileURL(join(root, 'lib', name)).href;
-assert.equal(require('baileys/package.json').version, '7.2.4');
+assert.equal(require('baileys/package.json').version, '7.3.0');
 const { AbstractSocketClient } = await import(lib('Socket/Client/types.js'));
 let nextFrames = [];
 class FakeSocket extends AbstractSocketClient {
@@ -850,7 +850,7 @@ async function deviceFixture(refused=[],group=false){
   const creds=initAuthCreds();creds.me={id:'5511999999999:4@s.whatsapp.net',name:'Synthetic'};
   const primary='5550001111@s.whatsapp.net',companion='5550001111:5@s.whatsapp.net';
   const lid='100000000000001@lid',groupJid='120363000000000001@g.us';
-  const devices=new Map([['5550001111',[{user:'5550001111',server:'s.whatsapp.net',device:0},{user:'5550001111',server:'s.whatsapp.net',device:5}]],['5511999999999',[]]]);
+  const devices=new Map([['5550001111@s.whatsapp.net',[{user:'5550001111',server:'s.whatsapp.net',device:0},{user:'5550001111',server:'s.whatsapp.net',device:5}]],['5511999999999@s.whatsapp.net',[]]]);
   const store=new Map([['tctoken:'+lid,{token:Buffer.alloc(0),senderTimestamp:Math.floor(Date.now()/1000)}]]);
   const keys={
     get:async(type,ids)=>Object.fromEntries(ids.filter(id=>store.has(type+':'+id)).map(id=>[id,store.get(type+':'+id)])),

@@ -15,7 +15,7 @@ import { ProxyAgent } from 'undici';
 
 const require=createRequire(import.meta.url);
 const root=dirname(require.resolve('baileys/package.json'));
-assert.equal(require('baileys/package.json').version,'7.2.4');
+assert.equal(require('baileys/package.json').version,'7.3.0');
 const {getWAUploadToServer}=await import(pathToFileURL(join(root,'lib/Utils/messages-media.js')).href);
 const logger={level:'silent',trace(){},debug(){},info(){},warn(detail,message){console.error('FIXTURE_UPLOAD_WARN',message,detail?.trace);},error(){},fatal(){},child(){return this;}};
 async function listen(server){
@@ -76,7 +76,7 @@ test('installed Node upload uses the configured CONNECT proxy, retries an idle h
       connect(req,opts){return super.connect(req,{...opts,ca:cert,servername:'localhost'});}
     }
     nodeAgent=new FixtureProxyAgent('http://127.0.0.1:'+proxyPort);
-    fetchAgent=new ProxyAgent('http://127.0.0.1:'+proxyPort);
+    fetchAgent=new ProxyAgent({uri:'http://127.0.0.1:'+proxyPort,requestTls:{ca:cert,servername:'localhost'}});
     const uploader=ports=>getWAUploadToServer({customUploadHosts:[],agent:nodeAgent,fetchAgent,logger,options:{}},
       async()=>({auth:'synthetic',hosts:ports.map(port=>({hostname:'127.0.0.1:'+port}))}));
     const args={mediaType:'image',fileEncSha256B64:Buffer.alloc(32,3).toString('base64'),timeoutMs:300};
