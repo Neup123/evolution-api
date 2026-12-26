@@ -170,3 +170,10 @@ export interface CampaignWebhookAttempt {
   statusCode: number | null;
   error: 'network' | 'timeout' | 'http' | null;
 }
+
+export interface CampaignWebhookClaim {
+  event: CampaignWebhookEvent;
+  token: string;
+}
+
+export type CampaignWebhookDeliveryResult = 'delivered' | 'failed' | 'disabled';
