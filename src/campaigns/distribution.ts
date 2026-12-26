@@ -161,15 +161,26 @@ export function planCampaignWithQuota(
   contexts: ReadonlyMap<string, RecipientContext>,
   senders: readonly SenderSnapshot[],
   now: Date,
+  processedPhones: ReadonlySet<string> = new Set(),
 ) {
   const snapshot = senders.map((sender) => ({ ...sender }));
+  const breakdowns = new Map<string, Map<string, { language: string; region: string | null; recipients: number }>>();
   const assignments = selectAudience(campaign, recipients).map((recipient) => {
+    if (processedPhones.has(recipient.phone))
+      return { phone: recipient.phone, excluded: 'already_processed', capBlocks: [] };
     const context = contexts.get(recipient.phone) ?? { region: '' };
     const assignment = assignRecipient(campaign, recipient, context, snapshot, now);
     const assignedSender =
       'instanceId' in assignment ? snapshot.find((candidate) => candidate.id === assignment.instanceId) : undefined;
     const category = assignedSender ? outreachCategory(assignedSender, context, now) : undefined;
     if ('instanceId' in assignment) {
+      const region = context.region || null;
+      const entries = breakdowns.get(assignment.instanceId) ?? new Map();
+      const key = JSON.stringify([assignment.language, region]);
+      const entry = entries.get(key) ?? { language: assignment.language, region, recipients: 0 };
+      entry.recipients++;
+      entries.set(key, entry);
+      breakdowns.set(assignment.instanceId, entries);
       const sender = snapshot.find((candidate) => candidate.id === assignment.instanceId);
       if (sender && consumesColdOpening(sender, context, now)) sender.usedToday++;
     }
@@ -203,8 +214,13 @@ export function planCampaignWithQuota(
     numbers: snapshot.map((sender, index) => {
       const used = senders[index].usedToday;
       const effectiveCap = effectiveColdCap(campaign, sender);
+      const breakdown = [...(breakdowns.get(sender.id)?.values() ?? [])].sort(
+        (a, b) => a.language.localeCompare(b.language) || (a.region ?? '').localeCompare(b.region ?? ''),
+      );
       return {
         instanceId: sender.id,
+        plannedRecipients: breakdown.reduce((count, row) => count + row.recipients, 0),
+        breakdown,
         privateDailyCap: sender.privateDailyCap ?? null,
         campaignDailyCap: campaign.defaultDailyCap,
         effectiveCap,
