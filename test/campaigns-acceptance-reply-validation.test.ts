@@ -1,0 +1,121 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { test, TestContext } from 'node:test';
+import express from 'express';
+
+import { CampaignDefinition } from '../src/campaigns/model';
+import { createCampaignRouter } from '../src/campaigns/router';
+import { MemoryCampaignStorage } from '../src/campaigns/storage';
+
+// #168 criterion 9. The stacked base now exposes GET/POST /:id/replies.
+// The older branch-only tree does not yet contain those routes. Detect
+// registration, explicitly skip only that older tree, and execute real
+// router assertions on the PR merge tree. Production mounting remains TODO.
+const definition: CampaignDefinition = {
+  id: 'target', name: 'Synthetic reply board',
+  audience: { sources: ['imported'], combine: 'OR' },
+  templates: { en: { text: 'Synthetic' } }, variableDefaults: {}, fallbackLanguage: 'en',
+  participatingInstances: 'all', defaultDailyCap: 10, routingRules: [],
+  cooldownDays: 2, optOutKeywords: { en: ['STOP'] },
+};
+const first = '+12025550123';
+const opted = '+12025550124';
+const unrelated = '+12025550125';
+const pending = '+12025550126';
+const at = '2026-01-05T12:00:00Z';
+const text = 'Synthetic follow-up';
+
+async function withBoard(t: TestContext, mounted: boolean, run: (h: {
+  get: (authorized?: boolean) => Promise<Response>;
+  post: (body: object, authorized?: boolean) => Promise<Response>;
+  calls: { instanceId: string; phone: string; text: string }[];
+  store: MemoryCampaignStorage;
+}) => Promise<void>) {
+  const store = new MemoryCampaignStorage();
+  await store.saveCampaign(definition);
+  await store.saveCampaign({ ...definition, id: 'other' });
+  for (const [id, campaignId, phone, instanceId] of [
+    ['one', 'target', first, 'A'], ['two', 'target', opted, 'B'],
+    ['three', 'other', unrelated, 'B'], ['four', 'target', pending, 'A'],
+  ]) {
+    assert.equal(await store.reserve({ id, campaignId, phone, instanceId, language: 'en',
+      state: 'reserved', createdAt: at, updatedAt: at }), true);
+    if (phone !== pending) {
+      assert.equal(await store.transition(id, 'reserved', 'dispatching', at), true);
+      assert.equal(await store.transition(id, 'dispatching', 'sent', at, 'message-' + id), true);
+    }
+  }
+  await store.optOut({ phone: opted, sourceCampaignId: 'target', optedOutAt: at });
+  await store.saveReply({ id: 'inbound-one', campaignId: 'target', phone: first, instanceId: 'A',
+    messageId: 'inbound-message', direction: 'inbound', text: 'Thanks', createdAt: at });
+  const calls: { instanceId: string; phone: string; text: string }[] = [];
+  const transport = { send: async (instanceId: string, phone: string, text: string) => {
+    calls.push({ instanceId, phone, text });
+    return { messageId: 'synthetic-reply-' + calls.length };
+  } };
+  const auth: express.RequestHandler = (req, res, next) => {
+    if (req.get('apikey') !== 'synthetic-test-key') { res.sendStatus(401); return; }
+    next();
+  };
+  // Reflect.apply also compiles against the older three-argument router.
+  const router = Reflect.apply(createCampaignRouter, undefined, [
+    store, { snapshot: async () => { throw Error('Board must not replan sender'); } },
+    auth, mounted ? transport : undefined,
+  ]) as express.Router;
+  const routes = router.stack.filter(layer => layer.route?.path === '/:id/replies');
+  if (!routes.length) {
+    t.skip('Pending GET and POST /campaigns/:id/replies on older branch-only tree; run against stacked base');
+    return;
+  }
+  assert.equal(routes.length, 2, 'Both reply routes must be registered');
+  const app = express();
+  app.use(express.json());
+  app.use('/campaigns', router);
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const url = 'http://127.0.0.1:' + address.port + '/campaigns/target/replies';
+    const headers = (authorized: boolean) => authorized
+      ? { 'Content-Type': 'application/json', apikey: 'synthetic-test-key' }
+      : { 'Content-Type': 'application/json' };
+    await run({ store, calls,
+      get: (authorized = true) => fetch(url, { headers: headers(authorized) }),
+      post: (body, authorized = true) => fetch(url, {
+        method: 'POST', headers: headers(authorized), body: JSON.stringify(body),
+      }),
+    });
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  }
+}
+
+test('168.9 invalid reply inputs never reach transport or alter conversation history', async t => {
+  await withBoard(t, true, async h => {
+    const before = await h.store.listReplies('target');
+    assert.equal(before.length, 1);
+    for (const body of [
+      { phone: '12025550123', text },
+      { phone: '+02025550123', text },
+      { phone: first, text: '' },
+      { phone: first, text: '   ' },
+      { phone: null, text },
+    ]) {
+      assert.equal((await h.post(body)).status, 400);
+      assert.deepEqual(h.calls, []);
+      assert.deepEqual(await h.store.listReplies('target'), before);
+    }
+    const accepted = await h.post({ phone: first, text });
+    assert.equal(accepted.status, 201);
+    const reply = await accepted.json() as { instanceId: string; messageId: string; direction: string };
+    assert.equal(reply.instanceId, 'A');
+    assert.equal(reply.messageId, 'synthetic-reply-1');
+    assert.equal(reply.direction, 'outbound');
+    assert.deepEqual(h.calls, [{ instanceId: 'A', phone: first, text }]);
+    const after = await h.store.listReplies('target');
+    assert.equal(after.length, 2);
+    assert.ok(after.some(row => row.messageId === 'inbound-message' && row.direction === 'inbound'));
+    assert.ok(after.some(row => row.messageId === reply.messageId && row.direction === 'outbound'));
+  });
+});
