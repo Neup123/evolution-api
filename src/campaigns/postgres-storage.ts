@@ -354,7 +354,26 @@ export class PostgresCampaignStorage implements CampaignStorage {
 
   async optOut(value: CampaignOptOut) {
     await this.db.$executeRawUnsafe(
-      'INSERT INTO campaigns.suppressions(phone,payload) VALUES ($1,$2::jsonb) ON CONFLICT DO NOTHING',
+      `WITH suppressed AS (
+         INSERT INTO campaigns.suppressions(phone,payload) VALUES ($1,$2::jsonb)
+         ON CONFLICT DO NOTHING RETURNING phone,payload
+       )
+       INSERT INTO campaigns.webhook_events(campaign_id,id,payload)
+       SELECT d.id, 'opt-out:' || o.phone, jsonb_build_object(
+         'id', 'opt-out:' || o.phone, 'campaignId', d.id, 'event', 'recipient.opt_out',
+         'occurredAt', o.payload->>'optedOutAt', 'data', o.payload || jsonb_build_object(
+           'instanceId', s.payload->>'instanceId', 'language', s.payload->>'language'))
+       FROM suppressed o CROSS JOIN campaigns.definitions d
+       LEFT JOIN LATERAL (
+         SELECT payload FROM campaigns.sends
+         WHERE campaign_id=d.id AND phone=o.phone AND payload->>'state'<>'released'
+         ORDER BY payload->>'createdAt' DESC, id LIMIT 1
+       ) s ON true
+       WHERE jsonb_typeof(d.payload->'webhook')='object' AND (
+         d.id=o.payload->>'sourceCampaignId' OR s.payload IS NOT NULL OR EXISTS (
+           SELECT 1 FROM campaigns.recipients r WHERE r.campaign_id=d.id AND r.phone=o.phone
+         ))
+       ON CONFLICT DO NOTHING`,
       value.phone,
       JSON.stringify(value),
     );

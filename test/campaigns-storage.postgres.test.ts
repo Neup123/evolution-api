@@ -126,8 +126,17 @@ test('campaign PostgreSQL repository persists records and prevents duplicate res
     assert.deepEqual(replyEvents[0].data, { ...reply, language: 'en' });
     assert.equal(await store.saveReply({ ...reply, id: randomUUID(), messageId: randomUUID(), direction: 'outbound' }), true);
     assert.equal((await restarted.listWebhookEvents(id)).filter(row => row.event === 'recipient.reply_received').length, 1);
-    await store.optOut({ phone, optedOutAt: at, sourceCampaignId: id });
+    const suppression = { phone, optedOutAt: at, sourceCampaignId: id };
+    await Promise.all([store.optOut(suppression), restarted.optOut(suppression)]);
     assert.equal((await restarted.getOptOut(phone))?.sourceCampaignId, id);
+    const optOutEvents = (await restarted.listWebhookEvents(id)).filter(row => row.event === 'recipient.opt_out');
+    assert.equal(optOutEvents.length, 1);
+    assert.deepEqual(optOutEvents[0], {
+      id: 'opt-out:' + phone, campaignId: id, event: 'recipient.opt_out', occurredAt: at,
+      data: { ...suppression, instanceId: winner.instanceId, language: winner.language },
+    });
+    await restarted.optOut({ ...suppression, optedOutAt: '2027-01-01T00:00:00Z' });
+    assert.deepEqual((await store.listWebhookEvents(id)).filter(row => row.event === 'recipient.opt_out'), optOutEvents);
   } finally {
     try {
       await db.$executeRaw`DELETE FROM campaigns.suppressions WHERE phone=${phone} AND payload->>'sourceCampaignId'=${id}`;
