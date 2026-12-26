@@ -273,3 +273,21 @@ test('capacity duration includes later rolling days without reservations or swit
   assert.equal(bounded.estimatedDays, null);
   assert.equal(bounded.forecastedRecipients + bounded.excludedRecipients + bounded.unresolvedRecipients, 367);
 });
+
+test('duration waits for campaign cooldown without mutating preview or reserving capacity', () => {
+  const rows = [recipient];
+  const contexts = new Map([[recipient.phone, { region: '+1', lastCampaignAt: now.toISOString() }]]);
+  const definition = { ...campaign, cooldownDays: 3 };
+  const plan = planCampaignWithQuota(definition, rows, contexts, [b], now);
+  assert.equal(plan.assignments[0].excluded, 'cooldown');
+  const before = structuredClone({ rows, senders: [b] });
+  const forecast = forecastCampaignDuration(definition, rows, contexts, [b], plan.assignments, now);
+  assert.equal(forecast.estimatedDays, 4);
+  assert.equal(forecast.forecastedRecipients, 1);
+  assert.deepEqual({ rows, senders: [b] }, before);
+  const long = { ...definition, cooldownDays: 400 };
+  const longPlan = planCampaignWithQuota(long, rows, contexts, [b], now);
+  const bounded = forecastCampaignDuration(long, rows, contexts, [b], longPlan.assignments, now);
+  assert.equal(bounded.status, 'limit');
+  assert.equal(bounded.unresolvedRecipients, 1);
+});

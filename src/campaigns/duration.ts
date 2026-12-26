@@ -42,6 +42,10 @@ export function forecastCampaignDuration(
   for (const row of assignments) {
     if (!row.excluded || row.excluded === 'already_processed') continue;
     const recipient = rows.get(row.phone);
+    if (recipient && row.excluded === 'cooldown') {
+      pending.push(recipient);
+      continue;
+    }
     if (!recipient || !['no_eligible_sender', 'sticky_sender_unavailable'].includes(row.excluded)) {
       excludedRecipients++;
       continue;
@@ -60,6 +64,7 @@ export function forecastCampaignDuration(
     const simulated = senders.map((sender) => ({ ...sender, usedToday: 0 }));
     const next: CampaignRecipient[] = [];
     let assignedThisDay = 0;
+    let waitingForCooldown = false;
     for (const recipient of pending) {
       if (++evaluations > MAX_EVALUATIONS) {
         return limited();
@@ -71,9 +76,12 @@ export function forecastCampaignDuration(
         if (consumesColdOpening(sender, context, at)) sender.usedToday++;
         forecastedRecipients++;
         assignedThisDay++;
-      } else next.push(recipient);
+      } else {
+        if (result.excluded === 'cooldown') waitingForCooldown = true;
+        next.push(recipient);
+      }
     }
-    if (!assignedThisDay) {
+    if (!assignedThisDay && !waitingForCooldown) {
       excludedRecipients += next.length;
       pending = [];
       break;
