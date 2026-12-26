@@ -211,9 +211,21 @@ export function createCampaignRouter(
         contexts.set(recipient.phone, context);
       }
       const now = new Date();
+      const assignments = planCampaign(campaign, recipients, contexts, snapshot.senders, now).map((assignment) => {
+        const previousInstanceId = contexts.get(assignment.phone)?.previousInstanceId ?? null;
+        return {
+          ...assignment,
+          previousInstanceId,
+          sticky: previousInstanceId !== null,
+          stickinessSatisfied:
+            previousInstanceId !== null && 'instanceId' in assignment && assignment.instanceId === previousInstanceId,
+        };
+      });
       return res.json({
         asOf: now.toISOString(),
-        assignments: planCampaign(campaign, recipients, contexts, snapshot.senders, now),
+        recipientCount: assignments.length,
+        assignedCount: assignments.filter((assignment) => 'instanceId' in assignment).length,
+        assignments,
       });
     } catch (error) {
       next(error);
