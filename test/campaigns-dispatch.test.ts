@@ -3,6 +3,7 @@ import { test } from 'node:test';
 
 import { CampaignDispatcher, DispatchPolicy, withinSendingWindow } from '../src/campaigns/dispatch';
 import { SenderSnapshot } from '../src/campaigns/distribution';
+import { CampaignCommand, CampaignState, nextCampaignState } from '../src/campaigns/lifecycle';
 import { CampaignDefinition, CampaignRecipient } from '../src/campaigns/model';
 import { MemoryCampaignStorage } from '../src/campaigns/storage';
 
@@ -150,4 +151,65 @@ test('pause after entering dispatching releases an unsent recipient for resumpti
   assert.equal(await run(), 'sent');
   assert.deepEqual(calls, [recipient(1).phone]);
   assert.deepEqual((await store.listSends(campaign.id)).map((row) => row.state), ['released', 'sent']);
+});
+
+test('terminal campaign states and invalid lifecycle transitions fail closed', async () => {
+  for (const state of ['cancelled', 'completed'] as const) {
+    const store = Object.assign(new MemoryCampaignStorage(), {
+      getLifecycle: async (): Promise<CampaignState> => state,
+    });
+    const dispatcher = new CampaignDispatcher(store, {
+      send: async () => { assert.fail('terminal campaign must not invoke transport'); },
+    }, policy, () => new Date(noon));
+    for (const command of ['start', 'pause', 'resume', 'cancel'] as const) {
+      assert.equal(nextCampaignState(state, command), undefined);
+    }
+    assert.equal(await dispatcher.dispatch(campaign, recipient(1), { region: '+1' }, [a]), 'campaign_inactive');
+    assert.deepEqual(await store.listSends(campaign.id), []);
+  }
+  assert.equal(nextCampaignState('draft', 'pause'), undefined);
+  assert.equal(nextCampaignState('draft', 'resume'), undefined);
+  assert.equal(nextCampaignState('running', 'start'), undefined);
+  assert.equal(nextCampaignState('running', 'resume'), undefined);
+  assert.equal(nextCampaignState('paused', 'start'), undefined);
+  assert.equal(nextCampaignState('paused', 'pause'), undefined);
+  assert.equal(nextCampaignState('unknown' as CampaignState, 'start'), undefined);
+  assert.equal(nextCampaignState('running', 'toString' as CampaignCommand), undefined);
+  assert.equal(nextCampaignState('constructor' as CampaignState, 'start'), undefined);
+});
+
+test('pause preserves recorded recipient progress and resume sends only pending recipients', async () => {
+  let time = noon;
+  const store = new MemoryCampaignStorage();
+  await store.saveCampaign(campaign);
+  assert.equal(await store.transitionLifecycle(campaign.id, 'draft', 'pause'), false);
+  assert.equal(await store.transitionLifecycle(campaign.id, 'draft', 'start'), true);
+  const calls: string[] = [];
+  const dispatcher = new CampaignDispatcher(store, {
+    send: async (_, phone) => {
+      calls.push(phone);
+      return { messageId: phone };
+    },
+  }, policy, () => new Date(time), () => 0);
+  const run = (n: number) => dispatcher.dispatch(campaign, recipient(n), { region: '+1' }, [a]);
+  assert.equal(await run(1), 'sent');
+  const progress = await store.listSends(campaign.id);
+  assert.equal(await store.transitionLifecycle(campaign.id, 'running', 'pause'), true);
+  assert.equal(await store.transitionLifecycle(campaign.id, 'paused', 'start'), false);
+  time += 1000;
+  assert.equal(await run(2), 'campaign_inactive');
+  assert.deepEqual(await store.listSends(campaign.id), progress);
+  assert.equal(await store.transitionLifecycle(campaign.id, 'paused', 'resume'), true);
+  assert.equal(await run(1), 'not_reserved');
+  assert.equal(await run(2), 'sent');
+  assert.deepEqual(calls, [recipient(1).phone, recipient(2).phone]);
+  assert.equal(await store.transitionLifecycle(campaign.id, 'running', 'cancel'), true);
+  for (const command of ['start', 'pause', 'resume', 'cancel'] as const) {
+    assert.equal(await store.transitionLifecycle(campaign.id, 'cancelled', command), false);
+  }
+  assert.equal(await run(3), 'campaign_inactive');
+  const final = await store.listSends(campaign.id);
+  assert.equal(final.length, 2);
+  assert.deepEqual(final[0], progress[0]);
+  assert.deepEqual(final.map((row) => row.state), ['sent', 'sent']);
 });
