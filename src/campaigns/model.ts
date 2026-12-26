@@ -123,6 +123,8 @@ export interface CampaignSendRecord {
   messageId?: string;
   queueId?: string;
   source?: 'retro-matched';
+  deliveredAt?: string;
+  readAt?: string;
   createdAt: string;
   updatedAt: string;
 }

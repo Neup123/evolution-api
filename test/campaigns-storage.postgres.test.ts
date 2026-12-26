@@ -248,6 +248,11 @@ test('campaign PostgreSQL repository persists records and prevents duplicate res
       assert.equal((row.data as CampaignSendRecord).instanceId, winner.instanceId);
       assert.equal((row.data as CampaignSendRecord).messageId, 'confirmed-message');
     }
+    assert.equal((await store.listSends(id))[0].deliveredAt, at);
+    assert.equal(await store.transition(winner.id, 'delivered', 'read', '2026-01-06T12:00:00Z'), true);
+    assert.equal(await restarted.transition(winner.id, 'read', 'replied', '2026-01-07T12:00:00Z'), true);
+    assert.equal((await store.listSends(id))[0].deliveredAt, at);
+    assert.equal((await store.listSends(id))[0].readAt, '2026-01-06T12:00:00Z');
     const request = { campaignId: id, operation: 'import' as const, key: 'test', requestFingerprint: 'a', result: 1 };
     await store.recordIdempotency(request);
     assert.deepEqual(await restarted.recordIdempotency({ ...request, result: 2 }), request);

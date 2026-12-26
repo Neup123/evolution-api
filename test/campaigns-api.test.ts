@@ -789,6 +789,64 @@ test('campaign discovery, exports and statistics share recipient data and UTC bu
   }
 });
 
+test('funnel and exports retain recorded delivery and read receipts after a reply', async () => {
+  const storage = new MemoryCampaignStorage();
+  const definition: CampaignDefinition = {
+    id: 'funnel', name: 'Funnel', audience: { sources: ['imported'], combine: 'OR' },
+    templates: { en: { text: 'Test' }, el: { text: 'Test' } }, variableDefaults: {}, fallbackLanguage: 'en',
+    participatingInstances: 'all', defaultDailyCap: 10, routingRules: [], cooldownDays: 0, optOutKeywords: {},
+  };
+  await storage.saveCampaign(definition);
+  const at = '2026-01-05T12:00:00Z';
+  const cases = [
+    { phone: '+12025550131', instanceId: 'a', language: 'en', stages: ['sent'] },
+    { phone: '+12025550132', instanceId: 'a', language: 'en', stages: ['sent', 'delivered'] },
+    { phone: '+12025550133', instanceId: 'b', language: 'el', stages: ['sent', 'delivered', 'read', 'replied'] },
+    { phone: '+12025550134', instanceId: 'b', language: 'el', stages: ['sent', 'replied'] },
+    { phone: '+12025550135', instanceId: 'b', language: 'en', stages: ['failed'] },
+  ] as const;
+  for (const [index, item] of cases.entries()) {
+    await storage.upsertRecipient({ campaignId: definition.id, phone: item.phone, sources: ['imported'], variables: {} });
+    const id = 'funnel-' + index;
+    assert.equal(await storage.reserve({ id, campaignId: definition.id, phone: item.phone, instanceId: item.instanceId,
+      language: item.language, state: 'reserved', createdAt: at, updatedAt: at }), true);
+    assert.equal(await storage.transition(id, 'reserved', 'dispatching', at), true);
+    let previous: any = 'dispatching';
+    for (const stage of item.stages) {
+      assert.equal(await storage.transition(id, previous, stage, at, stage === 'sent' ? 'msg-' + index : undefined), true);
+      previous = stage;
+    }
+  }
+  await storage.optOut({ phone: cases[4].phone, optedOutAt: at });
+  const app = express();
+  app.use('/campaigns', createCampaignRouter(storage, {
+    snapshot: async () => ({ recipients: [], contexts: new Map(), senders: [] }),
+  }, (_req, _res, next) => next()));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const base = `http://127.0.0.1:${address.port}/campaigns/funnel`;
+    const result = await (await fetch(base + '/results')).json();
+    const stats = await (await fetch(base + '/stats')).json();
+    assert.deepEqual(result.rows.map((row: any) => [row.delivered, row.read, row.replied]), [
+      [false, false, false], [true, false, false], [true, true, true], [false, false, true], [false, false, false],
+    ]);
+    for (const [key, count] of Object.entries({ sent: 4, delivered: 2, read: 1, replied: 2, failed: 1, optOuts: 1 }))
+      assert.equal(stats.totals[key], count);
+    assert.equal(stats.byInstance.find((row: any) => row.instanceId === 'b').read, 1);
+    assert.equal(stats.byLanguage.find((row: any) => row.language === 'en').delivered, 1);
+    assert.equal(stats.totals.delivered, result.rows.filter((row: any) => row.delivered).length);
+    assert.equal(stats.totals.read, result.rows.filter((row: any) => row.read).length);
+    const csv = await (await fetch(base + '/results?format=csv')).text();
+    assert.ok(csv.split('\r\n')[0].includes('sentAt,delivered,read,replied'));
+    assert.equal(csv.split('\r\n').length, cases.length + 1);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  }
+});
+
 test('retro-match preview is read only and approval records historical sends without transport', async () => {
   const storage = new MemoryCampaignStorage();
   const definition: CampaignDefinition = {
