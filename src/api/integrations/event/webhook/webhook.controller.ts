@@ -1,3 +1,5 @@
+import { createHmac } from 'node:crypto';
+
 import { EventDto } from '@api/integrations/event/event.dto';
 import { PrismaRepository } from '@api/repository/repository.service';
 import { WAMonitoringService } from '@api/services/monitor.service';
@@ -285,6 +287,21 @@ export class WebhookController extends EventController implements EventControlle
     }
   }
 
+  /** Campaign events use the existing retry pipeline; callers own durable event IDs. */
+  public async deliverCampaignEvent(
+    httpService: AxiosInstance,
+    signingSecret: string,
+    event: { id: string; campaignId: string; event: string; occurredAt: string; data: unknown },
+  ): Promise<void> {
+    const body = JSON.stringify(event);
+    const signature = createHmac('sha256', signingSecret).update(body).digest('hex');
+    await this.retryWebhookRequest(httpService, body, 'campaign.webhook', '', '', undefined, undefined, {
+      'Content-Type': 'application/json',
+      'X-Webhook-Signature': 'sha256=' + signature,
+      'Idempotency-Key': event.id,
+    });
+  }
+
   private async retryWebhookRequest(
     httpService: AxiosInstance,
     webhookData: any,
@@ -293,6 +310,7 @@ export class WebhookController extends EventController implements EventControlle
     serverUrl: string,
     maxRetries?: number,
     delaySeconds?: number,
+    headers?: Record<string, string>,
   ): Promise<void> {
     const webhookConfig = configService.get<Webhook>('WEBHOOK');
     const maxRetryAttempts = maxRetries ?? webhookConfig.RETRY?.MAX_ATTEMPTS ?? 10;
@@ -306,7 +324,7 @@ export class WebhookController extends EventController implements EventControlle
 
     while (attempts < maxRetryAttempts) {
       try {
-        await httpService.post('', webhookData);
+        await httpService.post('', webhookData, headers ? { headers } : undefined);
         if (attempts > 0) {
           this.logger.log({
             local: `${origin}`,
