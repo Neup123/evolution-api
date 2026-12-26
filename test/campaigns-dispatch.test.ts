@@ -44,6 +44,7 @@ test('pacing includes deterministic jitter and successful send is not repeated',
   let time = noon;
   const store = new MemoryCampaignStorage();
   await store.saveCampaign(campaign);
+  for (const n of [1, 2, 3]) await store.upsertRecipient(recipient(n));
   assert.equal(await store.transitionLifecycle(campaign.id, 'draft', 'start'), true);
   const calls: string[] = [];
   const dispatcher = new CampaignDispatcher(store, {
@@ -183,6 +184,7 @@ test('pause preserves recorded recipient progress and resume sends only pending 
   let time = noon;
   const store = new MemoryCampaignStorage();
   await store.saveCampaign(campaign);
+  for (const n of [1, 2, 3]) await store.upsertRecipient(recipient(n));
   assert.equal(await store.transitionLifecycle(campaign.id, 'draft', 'pause'), false);
   assert.equal(await store.transitionLifecycle(campaign.id, 'draft', 'start'), true);
   const calls: string[] = [];
@@ -263,4 +265,28 @@ test('dispatch persists configured variable defaults before transport and preser
   assert.deepEqual(calls, ['Default Explicit']);
   const persisted = await store.resolveRecipientDefaults({ ...person, variables: { name: 'Changed', custom: 'Changed' } });
   assert.deepEqual(persisted.variables, { name: 'Default', custom: 'Explicit' });
+});
+
+test('persisting defaults does not complete an imported campaign while a stored recipient is pending', async () => {
+  const store = new MemoryCampaignStorage();
+  const definition = { ...campaign, templates: { en: { text: '{{name}}' } }, variableDefaults: { name: 'Default' } };
+  await store.saveCampaign(definition);
+  for (const n of [1, 2]) await store.upsertRecipient(recipient(n));
+  await store.startIdempotent(definition.id, 'start');
+  let time = noon;
+  const calls: string[] = [];
+  const dispatcher = new CampaignDispatcher(store, {
+    send: async (_, phone, template) => {
+      assert.equal(template.text, 'Default');
+      calls.push(phone);
+      return { messageId: phone };
+    },
+  }, policy, () => new Date(time), () => 0);
+  assert.equal(await dispatcher.dispatch(definition, recipient(1), { region: '+1' }, [a]), 'sent');
+  assert.equal(await store.getLifecycle(definition.id), 'running');
+  assert.equal((await store.listRecipients(definition.id)).find(row => row.phone === recipient(2).phone)?.variables.name, undefined);
+  time += 1000;
+  assert.equal(await dispatcher.dispatch(definition, recipient(2), { region: '+1' }, [a]), 'sent');
+  assert.equal(await store.getLifecycle(definition.id), 'completed');
+  assert.deepEqual(calls, [recipient(1).phone, recipient(2).phone]);
 });

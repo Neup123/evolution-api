@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto';
 
-import { assignRecipient, RecipientContext, resolveVariableDefaults, selectAudience, SenderSnapshot } from './distribution';
+import {
+  assignRecipient,
+  RecipientContext,
+  resolveVariableDefaults,
+  selectAudience,
+  SenderSnapshot,
+} from './distribution';
 import { CampaignState } from './lifecycle';
 import { CampaignDefinition, CampaignRecipient, CampaignTemplate } from './model';
 import { CampaignStorage } from './storage';
