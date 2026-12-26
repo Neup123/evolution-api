@@ -90,3 +90,27 @@ test('opt-out and outside-window checks prevent transport calls', async () => {
   assert.equal(await dispatcher.dispatch(campaign, recipient(1), { region: '+1' }, [a]), 'opted_out');
   assert.equal(await dispatcher.dispatch(campaign, { ...recipient(2), timezone: undefined }, { region: '+1' }, [a]), 'outside_window');
 });
+
+test('paused and cancelled campaigns never reach transport, including pause during reservation', async () => {
+  let state: 'running' | 'paused' | 'cancelled' = 'paused';
+  const store = Object.assign(new MemoryCampaignStorage(), {
+    getLifecycle: async () => state,
+  });
+  const dispatcher = new CampaignDispatcher(store, {
+    send: async () => { assert.fail('inactive campaign must not send'); },
+  }, policy, () => new Date(noon));
+  const run = () => dispatcher.dispatch(campaign, recipient(1), { region: '+1' }, [a]);
+  assert.equal(await run(), 'campaign_inactive');
+  state = 'cancelled';
+  assert.equal(await run(), 'campaign_inactive');
+  assert.deepEqual(await store.listSends(campaign.id), []);
+  state = 'running';
+  const reserve = store.reserve.bind(store);
+  store.reserve = async (value) => {
+    const result = await reserve(value);
+    state = 'paused';
+    return result;
+  };
+  assert.equal(await run(), 'campaign_inactive');
+  assert.equal((await store.listSends(campaign.id))[0].state, 'released');
+});
