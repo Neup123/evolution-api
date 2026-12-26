@@ -118,8 +118,9 @@ export class PostgresCampaignStorage implements CampaignStorage {
     const next = nextCampaignState(expected, command);
     if (!next) return false;
     return (
-      (await this.db.$queryRawUnsafe<{ id: string }[]>(
-        `WITH changed AS (
+      (
+        await this.db.$queryRawUnsafe<{ id: string }[]>(
+          `WITH changed AS (
            UPDATE campaigns.definitions
            SET payload = jsonb_set(payload, '{lifecycle}', to_jsonb($3::text))
            WHERE id=$1 AND COALESCE(payload->>'lifecycle', 'draft')=$2
@@ -132,13 +133,14 @@ export class PostgresCampaignStorage implements CampaignStorage {
            FROM changed WHERE $5::text IS NOT NULL AND jsonb_typeof(webhook)='object'
          )
          SELECT id FROM changed`,
-        id,
-        expected,
-        next,
-        randomUUID(),
-        lifecycleWebhookEvents[command] ?? null,
-        new Date().toISOString(),
-      )).length === 1
+          id,
+          expected,
+          next,
+          randomUUID(),
+          lifecycleWebhookEvents[command] ?? null,
+          new Date().toISOString(),
+        )
+      ).length === 1
     );
   }
 
