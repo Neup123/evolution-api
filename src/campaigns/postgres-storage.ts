@@ -3,6 +3,7 @@ import {
   CampaignDefinition,
   CampaignIdempotencyRecord,
   CampaignOptOut,
+  CampaignOutcomeChange,
   CampaignRecipient,
   CampaignReply,
   CampaignSendRecord,
@@ -25,9 +26,38 @@ export class PostgresCampaignStorage implements CampaignStorage {
     return rows.map((row) => row.payload);
   }
 
+  async appendOutcome(value: Omit<CampaignOutcomeChange, 'previousStatusId'>): Promise<CampaignOutcomeChange> {
+    const rows = await this.db.$queryRawUnsafe<{ change: CampaignOutcomeChange }[]>(
+      `UPDATE campaigns.definitions
+       SET payload = jsonb_set(payload, '{outcomeHistory}',
+         COALESCE(payload->'outcomeHistory', '[]'::jsonb) || jsonb_build_array(
+           $2::jsonb || jsonb_build_object('previousStatusId', (
+             SELECT entry->>'statusId' FROM jsonb_array_elements(COALESCE(payload->'outcomeHistory', '[]'::jsonb))
+               WITH ORDINALITY AS h(entry, position)
+             WHERE entry->>'phone'=$3 ORDER BY position DESC LIMIT 1
+           ))))
+       WHERE id=$1 RETURNING payload->'outcomeHistory'->-1 AS change`,
+      value.campaignId,
+      JSON.stringify(value),
+      value.phone,
+    );
+    if (!rows.length) throw new Error('Campaign not found');
+    return rows[0].change;
+  }
+
+  async listOutcomes(campaignId: string, phone: string) {
+    return this.rows<CampaignOutcomeChange>(
+      `SELECT entry AS payload FROM campaigns.definitions,
+       jsonb_array_elements(COALESCE(payload->'outcomeHistory', '[]'::jsonb)) WITH ORDINALITY AS h(entry, position)
+       WHERE id=$1 AND entry->>'phone'=$2 ORDER BY position`,
+      campaignId,
+      phone,
+    );
+  }
+
   async saveCampaign(value: CampaignDefinition) {
     await this.db.$executeRawUnsafe(
-      "INSERT INTO campaigns.definitions(id,payload) VALUES ($1,$2::jsonb) ON CONFLICT(id) DO UPDATE SET payload=EXCLUDED.payload || jsonb_build_object('lifecycle', COALESCE(campaigns.definitions.payload->>'lifecycle', 'draft'), 'startKey', campaigns.definitions.payload->>'startKey')",
+      "INSERT INTO campaigns.definitions(id,payload) VALUES ($1,$2::jsonb) ON CONFLICT(id) DO UPDATE SET payload=EXCLUDED.payload || jsonb_build_object('lifecycle', COALESCE(campaigns.definitions.payload->>'lifecycle', 'draft'), 'startKey', campaigns.definitions.payload->>'startKey', 'outcomeHistory', COALESCE(campaigns.definitions.payload->'outcomeHistory', '[]'::jsonb))",
       value.id,
       JSON.stringify(value),
     );

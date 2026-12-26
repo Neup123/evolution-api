@@ -527,3 +527,64 @@ test('optional webhook configuration persists privately and never returns its si
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
 });
+
+test('manual outcome audit preserves stable IDs and invokes mapped labels on the original instance', async () => {
+  const storage = new MemoryCampaignStorage();
+  const definition: CampaignDefinition = {
+    id: 'outcome', name: 'Outcome fixture', audience: { sources: ['imported'], combine: 'OR' },
+    templates: { en: { text: 'Test' } }, variableDefaults: {}, fallbackLanguage: 'en',
+    participatingInstances: 'all', defaultDailyCap: 10, routingRules: [], cooldownDays: 14, optOutKeywords: {},
+    outcomeStatuses: [
+      { id: 'custom', name: 'Follow up', color: '#123456', countsAsSuccess: false, labelId: 'label-a' },
+      { id: 'done', name: 'Done', color: '#123456', countsAsSuccess: true, labelId: 'label-b' },
+    ],
+  };
+  await storage.saveCampaign(definition);
+  const phone = '+12025550123';
+  const at = new Date().toISOString();
+  await storage.reserve({ id: 's', campaignId: definition.id, phone, instanceId: 'original', language: 'en',
+    state: 'reserved', createdAt: at, updatedAt: at });
+  await storage.transition('s', 'reserved', 'dispatching', at);
+  await storage.transition('s', 'dispatching', 'sent', at, 'message');
+  const calls: unknown[][] = [];
+  const app = express();
+  app.use(express.json());
+  app.use('/campaigns', createCampaignRouter(storage, {
+    snapshot: async () => ({ recipients: [], contexts: new Map(), senders: [] }),
+  }, (req, res, next) => {
+    if (req.get('apikey') !== 'synthetic-test-key') { res.sendStatus(401); return; }
+    next();
+  }, undefined, async (...args) => { calls.push(args); }));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const url = 'http://127.0.0.1:' + address.port + '/campaigns/outcome/recipients/' + phone + '/outcome';
+    const headers = { apikey: 'synthetic-test-key', 'Content-Type': 'application/json' };
+    const mark = (statusId: string, authorized = true) => fetch(url, {
+      method: 'POST', headers: authorized ? headers : { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ statusId, markedBy: 'operator', note: 'manual' }),
+    });
+    assert.equal((await mark('custom', false)).status, 401);
+    assert.equal((await mark('missing')).status, 400);
+    assert.equal((await mark('custom')).status, 201);
+    assert.equal((await mark('done')).status, 201);
+    const response = await fetch(url, { headers });
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.current.statusId, 'done');
+    assert.equal(result.history.length, 2);
+    assert.equal(result.history[0].previousStatusId, null);
+    assert.equal(result.history[1].previousStatusId, 'custom');
+    assert.equal(result.current.markedBy, 'operator');
+    assert.equal(result.current.note, 'manual');
+    assert.deepEqual(calls, [
+      ['original', phone, 'label-a', 'add'],
+      ['original', phone, 'label-b', 'add'],
+      ['original', phone, 'label-a', 'remove'],
+    ]);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});

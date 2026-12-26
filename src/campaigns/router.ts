@@ -4,7 +4,7 @@ import { RequestHandler, Router } from 'express';
 
 import { planCampaign, RecipientContext, SenderSnapshot } from './distribution';
 import { CampaignCommand, CampaignState, nextCampaignState } from './lifecycle';
-import { CampaignDefinition, CampaignRecipient, CampaignReply, CampaignSendRecord } from './model';
+import { CampaignDefinition, CampaignRecipient, CampaignReply, CampaignSendRecord, defaultOutcomeStatuses } from './model';
 import { resolveRecipientHints } from './planning-source';
 import { CampaignStorage } from './storage';
 
@@ -32,12 +32,22 @@ const nonnegative = (value: unknown) => typeof value === 'number' && Number.isSa
 
 function publicCampaign(campaign: CampaignDefinition) {
   const { webhook, ...definition } = campaign;
+  delete (definition as Record<string, unknown>).outcomeHistory;
+  delete (definition as Record<string, unknown>).startKey;
   return webhook ? { ...definition, webhook: { targetUrl: webhook.targetUrl, configured: true } } : definition;
 }
 
 export function validDefinition(value: unknown): value is Omit<CampaignDefinition, 'id'> {
   if (!object(value) || !string(value.name) || !string(value.fallbackLanguage)) return false;
   const { audience, templates, variableDefaults, participatingInstances, routingRules, optOutKeywords } = value;
+  if (value.outcomeStatuses !== undefined) {
+    if (!Array.isArray(value.outcomeStatuses) || !value.outcomeStatuses.length) return false;
+    if (!value.outcomeStatuses.every((status) =>
+      object(status) && string(status.id) && string(status.name) && string(status.color) &&
+      typeof status.countsAsSuccess === 'boolean' && (status.labelId === undefined || string(status.labelId)),
+    )) return false;
+    if (new Set(value.outcomeStatuses.map((status) => status.id)).size !== value.outcomeStatuses.length) return false;
+  }
   if (value.webhook !== undefined) {
     if (!object(value.webhook) || !string(value.webhook.targetUrl) || !string(value.webhook.signingSecret)) return false;
     try {
@@ -90,6 +100,7 @@ export function createCampaignRouter(
   source: CampaignPlanningSource,
   auth: RequestHandler,
   replyTransport?: CampaignReplyTransport,
+  outcomeLabel?: (instanceId: string, phone: string, labelId: string, action: 'add' | 'remove') => Promise<void>,
 ) {
   const router = Router();
   router.use(auth);
@@ -97,6 +108,9 @@ export function createCampaignRouter(
     try {
       if (!validDefinition(req.body)) return res.status(400).json({ message: 'Invalid campaign definition' });
       const definition: CampaignDefinition = { ...req.body, id: randomUUID() };
+      delete (definition as unknown as Record<string, unknown>).outcomeHistory;
+      delete (definition as unknown as Record<string, unknown>).lifecycle;
+      delete (definition as unknown as Record<string, unknown>).startKey;
       await storage.saveCampaign(definition);
       return res.status(201).json(publicCampaign(definition));
     } catch (error) {
@@ -153,6 +167,58 @@ export function createCampaignRouter(
       }
     });
   }
+  router.get('/:id/outcome-statuses', async (req, res, next) => {
+    try {
+      const campaign = await storage.getCampaign(req.params.id);
+      if (!campaign) return res.sendStatus(404);
+      return res.json(campaign.outcomeStatuses ?? defaultOutcomeStatuses);
+    } catch (error) {
+      next(error);
+    }
+  });
+  router.get('/:id/recipients/:phone/outcome', async (req, res, next) => {
+    try {
+      if (!(await storage.getCampaign(req.params.id))) return res.sendStatus(404);
+      if (!storage.listOutcomes) return res.sendStatus(503);
+      const history = await storage.listOutcomes(req.params.id, req.params.phone);
+      return res.json({ current: history[history.length - 1] ?? null, history });
+    } catch (error) {
+      next(error);
+    }
+  });
+  router.post('/:id/recipients/:phone/outcome', async (req, res, next) => {
+    try {
+      const campaign = await storage.getCampaign(req.params.id);
+      if (!campaign) return res.sendStatus(404);
+      if (!storage.appendOutcome || !storage.listOutcomes) return res.sendStatus(503);
+      const phone = req.params.phone;
+      const body: unknown = req.body;
+      if (!object(body) || !string(body.statusId) || !string(body.markedBy) ||
+          (body.note !== undefined && typeof body.note !== 'string')) return res.sendStatus(400);
+      const statuses = campaign.outcomeStatuses ?? defaultOutcomeStatuses;
+      const status = statuses.find((item) => item.id === body.statusId);
+      if (!status) return res.sendStatus(400);
+      const sends = (await storage.listSends(campaign.id)).filter((row) => row.phone === phone && confirmedSend(row));
+      const recipients = await storage.listRecipients(campaign.id);
+      if (!sends.length && !recipients.some((row) => row.phone === phone)) return res.sendStatus(404);
+      const history = await storage.listOutcomes(campaign.id, phone);
+      const previous = statuses.find((item) => item.id === history[history.length - 1]?.statusId);
+      const sender = sends[0]?.instanceId;
+      if (sender && (status.labelId || previous?.labelId) && !outcomeLabel) return res.sendStatus(503);
+      if (sender && outcomeLabel && status.labelId !== previous?.labelId) {
+        if (status.labelId) await outcomeLabel(sender, phone, status.labelId, 'add');
+        if (previous?.labelId) await outcomeLabel(sender, phone, previous.labelId, 'remove');
+      }
+      const change = await storage.appendOutcome({
+        id: randomUUID(), campaignId: campaign.id, phone, statusId: status.id,
+        note: typeof body.note === 'string' ? body.note : undefined,
+        markedBy: body.markedBy, markedAt: new Date().toISOString(),
+      });
+      return res.status(201).json(change);
+    } catch (error) {
+      next(error);
+    }
+  });
   router.get('/:id/replies', async (req, res, next) => {
     try {
       const id = req.params.id;
