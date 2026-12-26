@@ -68,6 +68,41 @@ test('global opt-out and cooldown exclude recipients', () => {
   assert.deepEqual(route(campaign, { region: '+1', lastCampaignAt: '2026-01-02T00:00:00Z' }), { excluded: 'cooldown' });
 });
 
+test('preview explains every exclusion tier using the same rules as sender selection', () => {
+  const explain = (definition: CampaignDefinition, context: any, senders: SenderSnapshot[], processed = false) => {
+    const plan = planCampaignWithQuota(definition, [recipient], new Map([[recipient.phone, context]]), senders, now,
+      processed ? new Set([recipient.phone]) : new Set());
+    return plan.assignments[0];
+  };
+  assert.deepEqual(explain(campaign, { region: '+1', optedOut: true }, [b]).blockers,
+    [{ tier: 'global', reason: 'opted_out' }]);
+  assert.deepEqual(explain(campaign, { region: '+1', lastCampaignAt: '2026-01-02T00:00:00Z' }, [b]).blockers,
+    [{ tier: 'campaign', reason: 'cooldown' }]);
+  assert.deepEqual(explain({ ...campaign, templates: {} }, { region: '+1' }, [b]).blockers,
+    [{ tier: 'campaign', reason: 'missing_template' }]);
+  assert.deepEqual(explain(campaign, { region: '+1' }, [b], true).blockers,
+    [{ tier: 'campaign', reason: 'already_processed' }]);
+  assert.deepEqual(explain(campaign, { region: '+1', previousInstanceId: 'missing' }, [b]).blockers,
+    [{ tier: 'availability', reason: 'sticky_sender_unavailable', instanceId: 'missing' }]);
+  assert.deepEqual(explain(campaign, { region: '+1' }, []).blockers,
+    [{ tier: 'availability', reason: 'no_senders' }]);
+  const blocked = { ...b, connected: false, campaignsAllowed: false, privateDailyCap: 1, usedToday: 1, region: '+30' };
+  const definition: CampaignDefinition = { ...campaign, participatingInstances: ['other'], routingRules: [
+    { dimension: 'region', recipientValue: '+1', senderValue: '+1', enforcement: 'mandatory' },
+  ] };
+  assert.deepEqual(explain(definition, { region: '+1', previousInstanceId: 'b' }, [blocked]).blockers, [
+    { tier: 'availability', reason: 'disconnected', instanceId: 'b' },
+    { tier: 'number', reason: 'campaigns_forbidden', instanceId: 'b' },
+    { tier: 'campaign', reason: 'number_not_selected', instanceId: 'b' },
+    { tier: 'number', reason: 'cold_opening_cap', instanceId: 'b' },
+    { tier: 'campaign', reason: 'cold_opening_cap', instanceId: 'b' },
+    { tier: 'campaign', reason: 'mandatory_routing', instanceId: 'b', dimension: 'region' },
+  ]);
+  assert.equal('instanceId' in route(definition, { region: '+1', previousInstanceId: 'b' }, [blocked]), false);
+  const engaged = { region: '+1', previousInstanceId: 'b', engagementByInstance: { b: { lastInboundAt: '2026-01-02T00:00:00Z' } } };
+  assert.equal('instanceId' in explain(campaign, engaged, [{ ...b, privateDailyCap: 1, usedToday: 1 }]), true);
+});
+
 test('cold-opening caps exempt engaged replies and recipients already counted in the rolling day', () => {
   const full = { ...b, privateDailyCap: 1, usedToday: 1, dormantAfterDays: 180 };
   const engaged = { region: '+1', previousInstanceId: 'b', engagementByInstance: {

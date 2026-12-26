@@ -2,7 +2,13 @@ import { createHash, randomUUID } from 'node:crypto';
 
 import { RequestHandler, Router } from 'express';
 
-import { planCampaignWithQuota, RecipientContext, selectAudience, SenderSnapshot } from './distribution';
+import {
+  latestPriorCampaignTimes,
+  planCampaignWithQuota,
+  RecipientContext,
+  selectAudience,
+  SenderSnapshot,
+} from './distribution';
 import { CampaignCommand, CampaignState, nextCampaignState } from './lifecycle';
 import {
   CampaignDefinition,
@@ -693,13 +699,24 @@ export function createCampaignRouter(
       if (!campaign) return res.status(404).json({ message: 'Campaign not found' });
       const snapshot = await source.snapshot(campaign);
       const recipients = [...(await storage.listRecipients(campaign.id)), ...snapshot.recipients];
+      if (campaign.cooldownDays > 0 && !storage.listCampaigns) return res.sendStatus(503);
+      const otherCampaigns =
+        campaign.cooldownDays > 0 ? (await storage.listCampaigns!()).filter((row) => row.id !== campaign.id) : [];
+      const prior = latestPriorCampaignTimes(
+        campaign.id,
+        (await Promise.all(otherCampaigns.map((row) => storage.listSends(row.id)))).flat(),
+      );
       const contexts = new Map(snapshot.contexts);
       for (const recipient of recipients) {
-        const context = resolveRecipientHints(
-          recipient.phone,
-          contexts.get(recipient.phone) ??
-            (source.contextFor ? await source.contextFor(recipient.phone) : { region: '' }),
-        );
+        const context = {
+          ...resolveRecipientHints(
+            recipient.phone,
+            contexts.get(recipient.phone) ??
+              (source.contextFor ? await source.contextFor(recipient.phone) : { region: '' }),
+          ),
+        };
+        const lastCampaignAt = prior.get(recipient.phone);
+        if (lastCampaignAt) context.lastCampaignAt = lastCampaignAt;
         if (await storage.getOptOut(recipient.phone)) context.optedOut = true;
         contexts.set(recipient.phone, context);
       }

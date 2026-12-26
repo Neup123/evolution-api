@@ -541,6 +541,59 @@ test('preview reports deduplicated AND and OR counts and stickiness without writ
   }
 });
 
+test('preview applies cross-campaign cooldown using persisted attempts without mutating its source', async () => {
+  const storage = new MemoryCampaignStorage();
+  const target: CampaignDefinition = {
+    id: 'target-cooldown', name: 'Target', audience: { sources: ['imported'], combine: 'OR' },
+    templates: { en: { text: 'Test' } }, variableDefaults: {}, fallbackLanguage: 'en',
+    participatingInstances: 'all', defaultDailyCap: 10, routingRules: [], cooldownDays: 14, optOutKeywords: {},
+  };
+  const prior = { ...target, id: 'prior-cooldown' };
+  await storage.saveCampaign(target);
+  await storage.saveCampaign(prior);
+  const phones = ['+12025550131', '+12025550132', '+12025550133', '+12025550134'];
+  for (const phone of phones) await storage.upsertRecipient({ campaignId: target.id, phone, sources: ['imported'], variables: {} });
+  const recent = new Date(Date.now() - 86400000).toISOString();
+  const old = new Date(Date.now() - 15 * 86400000).toISOString();
+  for (const [index, phone] of phones.entries()) {
+    const at = index === 3 ? old : recent;
+    const id = 'old-' + index;
+    assert.equal(await storage.reserve({ id, campaignId: prior.id, phone, instanceId: 'original', language: 'en',
+      state: 'reserved', createdAt: at, updatedAt: at }), true);
+    if (index === 2) assert.equal(await storage.transition(id, 'reserved', 'released', at), true);
+    else {
+      assert.equal(await storage.transition(id, 'reserved', 'dispatching', at), true);
+      assert.equal(await storage.transition(id, 'dispatching', index === 1 ? 'failed' : 'sent', at), true);
+    }
+  }
+  const sourceContexts = new Map(phones.map(phone => [phone, { region: '+1' }]));
+  const app = express();
+  app.use('/campaigns', createCampaignRouter(storage, {
+    snapshot: async () => ({ recipients: [], contexts: sourceContexts, senders: [
+      { id: 'original', connected: true, campaignsAllowed: true, region: '+1', languages: ['en'], usedToday: 0 },
+    ] }),
+  }, (_req, _res, next) => next()));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const url = `http://127.0.0.1:${address.port}/campaigns/${target.id}/preview`;
+    const before = await storage.listSends(prior.id);
+    const result = await (await fetch(url)).json();
+    const rows = new Map<string, any>(result.assignments.map((row: { phone: string }) => [row.phone, row]));
+    assert.equal(rows.get(phones[0]).excluded, 'cooldown');
+    assert.deepEqual(rows.get(phones[0]).blockers, [{ tier: 'campaign', reason: 'cooldown' }]);
+    for (const phone of phones.slice(1)) assert.equal(rows.get(phone).instanceId, 'original');
+    assert.equal(result.assignedCount, 3);
+    assert.deepEqual(await storage.listSends(prior.id), before);
+    assert.deepEqual(await storage.listSends(target.id), []);
+    assert.deepEqual(sourceContexts.get(phones[0]), { region: '+1' });
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  }
+});
+
 test('optional webhook configuration persists privately and never returns its signing secret', async () => {
   const storage = new MemoryCampaignStorage();
   const definition: Omit<CampaignDefinition, 'id'> = {
