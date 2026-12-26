@@ -122,16 +122,20 @@ test('outreach snapshot counts unique cold private and queued recipients, not ac
 
 
 test('scoped and campaign settings cannot disable or raise a number cold-opening limit', () => {
-  const hard = { enabled: true, outreach: { enabled: true, newOrDormantRecipientsPerDay: 4, dormantAfterDays: 180 } };
+  const hard = { enabled: true, rateLimit: { instancePerDay: 5, minimumIntervalMs: 2000 },
+    outreach: { enabled: true, newOrDormantRecipientsPerDay: 4, dormantAfterDays: 180 } };
   const disabled = normalizeAutomationSafety(applyNumberOutreachLimit({ enabled: false }, hard, 3));
   assert.equal(disabled.enabled, true);
   assert.equal(disabled.outreach.enabled, true);
   assert.equal(disabled.outreach.newOrDormantRecipientsPerDay, 3);
-  const tighter = normalizeAutomationSafety(applyNumberOutreachLimit({ enabled: true, outreach: {
+  const tighter = normalizeAutomationSafety(applyNumberOutreachLimit({ enabled: true,
+    rateLimit: { instancePerDay: 100, minimumIntervalMs: 0 }, outreach: {
     enabled: true, newOrDormantRecipientsPerDay: 2, dormantAfterDays: 90,
   } }, hard, 3));
   assert.equal(tighter.outreach.newOrDormantRecipientsPerDay, 2);
   assert.equal(tighter.outreach.dormantAfterDays, 90);
+  assert.equal(tighter.rateLimit.instancePerDay, 5);
+  assert.equal(tighter.rateLimit.minimumIntervalMs, 2000);
   const campaign = normalizeAutomationSafety(applyNumberOutreachLimit({ enabled: true, outreach: {
     enabled: true, newOrDormantRecipientsPerDay: 20, dormantAfterDays: 365,
   } }, undefined, undefined, 1));

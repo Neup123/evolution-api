@@ -3096,14 +3096,15 @@ export class BaileysStartupService extends ChannelStartupService {
         message: 'Outbound message blocked by the instance automation safety policy.',
       });
     }
-    message = applyMistakesToMessage(message, effectiveMistakes);
     const pacingDelay = Math.max(options?.delay ?? 0, safety.delayMs);
     const pacingPresence = options?.presence ?? safety.presence;
     let deliveryRecorded = false;
+    let transportStarted = false;
 
     this.logger.verbose(`Sending message to ${sender}`);
 
     try {
+      message = applyMistakesToMessage(message, effectiveMistakes);
       await this.applyOutboundPresence(sender, pacingDelay, pacingPresence as WAPresence);
 
       const linkPreview = options?.linkPreview != false ? undefined : false;
@@ -3152,6 +3153,7 @@ export class BaileysStartupService extends ChannelStartupService {
           });
         }
 
+        transportStarted = true;
         messageSent = await this.sendMessage(
           sender,
           message,
@@ -3174,6 +3176,7 @@ export class BaileysStartupService extends ChannelStartupService {
           },
           disappearingMode: { initiator: 0 },
         };
+        transportStarted = true;
         messageSent = await this.sendMessage(
           sender,
           message,
@@ -3334,9 +3337,15 @@ export class BaileysStartupService extends ChannelStartupService {
     } catch (error) {
       if (!deliveryRecorded) {
         try {
-          if (error instanceof DeliveryUnknownError)
+          if (error instanceof DeliveryUnknownError || transportStarted)
             await this.outboundSafety.uncertain(this.instanceId, safety.auditId);
-          else await this.outboundSafety.failed(this.instanceId, safety.auditId, error?.message ?? error?.toString());
+          else
+            await this.outboundSafety.failed(
+              this.instanceId,
+              safety.auditId,
+              error?.message ?? error?.toString(),
+              true,
+            );
         } catch (auditError) {
           this.logger.warn(['Could not update failed outbound delivery audit', auditError?.message]);
         }
@@ -3349,8 +3358,12 @@ export class BaileysStartupService extends ChannelStartupService {
           retryable: false,
         });
       }
-      if (error instanceof DeliveryUnknownError)
-        throw new BadRequestException({ code: DELIVERY_UNKNOWN, message: error.message, retryable: false });
+      if (error instanceof DeliveryUnknownError || transportStarted)
+        throw new BadRequestException({
+          code: DELIVERY_UNKNOWN,
+          message: new DeliveryUnknownError().message,
+          retryable: false,
+        });
       if (error instanceof SendBusyError)
         throw new TooManyRequestsException({ code: error.code, retryAfterSeconds: 1, message: error.message });
       this.logger.error(error);
@@ -3550,6 +3563,7 @@ export class BaileysStartupService extends ChannelStartupService {
     }
 
     let delivered = false;
+    let transportStarted = false;
     let claim: LinkedMediaClaim | undefined;
     let pendingParent: ReturnType<PendingLinkedParentAcks['begin']> | undefined;
     const ledger = part ? linkedMediaLedger(this.prismaRepository) : undefined;
@@ -3567,6 +3581,7 @@ export class BaileysStartupService extends ChannelStartupService {
       if (linked && !(message as any).association && options?.messageId) {
         pendingParent = this.pendingLinkedParentAcks.begin(socket, recipient, options.messageId);
       }
+      transportStarted = true;
       const result = await this.sendBaileysMessage(
         recipient,
         message,
@@ -3641,14 +3656,21 @@ export class BaileysStartupService extends ChannelStartupService {
       }
       if (!delivered) {
         try {
-          if (failure instanceof DeliveryUnknownError)
+          if (failure instanceof DeliveryUnknownError || transportStarted)
             await this.outboundSafety.uncertain(this.instanceId, safety.auditId);
           else
-            await this.outboundSafety.failed(this.instanceId, safety.auditId, failure?.message ?? failure?.toString());
+            await this.outboundSafety.failed(
+              this.instanceId,
+              safety.auditId,
+              failure?.message ?? failure?.toString(),
+              true,
+            );
         } catch (auditError) {
           this.logger.warn(['Could not update failed raw Baileys delivery audit', auditError?.message]);
         }
       }
+      if (!delivered && transportStarted && !(failure instanceof DeliveryUnknownError))
+        throw new DeliveryUnknownError();
       throw failure;
     } finally {
       if (pendingParent) this.pendingLinkedParentAcks.finish(pendingParent);

@@ -369,10 +369,22 @@ model OutboundMessageAudit {
   requestedAt        DateTime  @default(dbgenerated("CURRENT_TIMESTAMP(3)")) @db.Timestamp(3)
   sentAt             DateTime? @db.Timestamp(3)
   Instance           Instance  @relation(fields: [instanceId], references: [id], onDelete: Cascade)
+  OutreachClaim      OutboundOutreachClaim?
 
   @@index([instanceId, requestedAt])
   @@index([instanceId, recipient, requestedAt])
   @@index([instanceId, recipient, messageHash, requestedAt])
+}
+
+model OutboundOutreachClaim {
+  auditId    String   @id
+  instanceId String
+  recipient  String   @db.VarChar(100)
+  claimedAt  DateTime @db.DateTime(3)
+  previousAt DateTime? @db.DateTime(3)
+  Audit      OutboundMessageAudit @relation(fields: [auditId], references: [id], onDelete: Cascade)
+
+  @@index([instanceId, recipient], map: "OutboundOutreachClaim_instance_recipient_idx")
 }
 
 model OutboundMessageQueue {

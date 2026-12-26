@@ -246,7 +246,8 @@ async function main() {
       name: `outreach-hard-template-${Date.now()}`,
       settings: { campaigns: { allowed: true, region: '+1', languages: ['en'], dailyCap: 1 },
         automationSafety: { enabled: true, typing: { enabled: false }, rateLimit: { minimumIntervalMs: 0 },
-          duplicate: { enabled: false }, outreach: { enabled: true, newOrDormantRecipientsPerDay: 20, dormantAfterDays: 180 } } },
+          duplicate: { enabled: false }, suppression: { recipients: ['15550002004@s.whatsapp.net'] },
+          outreach: { enabled: true, newOrDormantRecipientsPerDay: 20, dormantAfterDays: 180 } } },
     } });
     try {
       await prisma.settingsTemplateBinding.create({ data: { instanceId: hardInstance.id, templateId: hardTemplate.id, scope: 'instance', target: '' } });
@@ -256,6 +257,9 @@ async function main() {
       const second = await safetyService.begin(hardInstance.id, '15550002002@s.whatsapp.net', { conversation: 'Synthetic' }, { enabled: false });
       assert.equal(second.allowed, false);
       if (!second.allowed) assert.equal(second.code, 'outreach_recipient_limit');
+      const suppressed = await safetyService.begin(hardInstance.id, '15550002004@s.whatsapp.net', { conversation: 'Synthetic' }, { enabled: true, suppression: { recipients: [] } });
+      assert.equal(suppressed.allowed, false);
+      if (!suppressed.allowed) assert.equal(suppressed.code, 'recipient_suppressed');
       await safetyService.recordActivity(hardInstance.id, '15550002003@s.whatsapp.net', false, new Date());
       const reply = await safetyService.begin(hardInstance.id, '15550002003@s.whatsapp.net', { conversation: 'Synthetic reply' }, { enabled: false });
       assert.equal(reply.allowed, true);
@@ -290,6 +294,64 @@ async function main() {
     } finally {
       await prisma.instance.delete({ where: { id: lowerInstance.id } });
       await prisma.settingsTemplate.delete({ where: { id: lowerTemplate.id } });
+    }
+
+    // A definite failure releases its reservation; an uncertain outcome retains it.
+    const outcomesInstance = await prisma.instance.create({ data: { name: `outreach-outcomes-${Date.now()}` } });
+    try {
+      const failed = await safetyService.begin(outcomesInstance.id, '15550004001@s.whatsapp.net', { conversation: 'Synthetic' }, outreachPolicy);
+      assert.equal(failed.allowed, true);
+      if (!failed.allowed) throw new Error('Synthetic send was blocked');
+      await safetyService.failed(outcomesInstance.id, failed.auditId, undefined, true);
+      const failedEngagement = await prisma.recipientEngagement.findUnique({ where: { instanceId_recipient: {
+        instanceId: outcomesInstance.id, recipient: '15550004001@s.whatsapp.net',
+      } } });
+      assert.equal(failedEngagement?.lastOutreachAt, null);
+      const uncertain = await safetyService.begin(outcomesInstance.id, '15550004002@s.whatsapp.net', { conversation: 'Synthetic' }, outreachPolicy);
+      assert.equal(uncertain.allowed, true);
+      if (!uncertain.allowed) throw new Error('Synthetic uncertain send was blocked');
+      await safetyService.uncertain(outcomesInstance.id, uncertain.auditId);
+      const blocked = await safetyService.begin(outcomesInstance.id, '15550004003@s.whatsapp.net', { conversation: 'Synthetic' }, outreachPolicy);
+      assert.equal(blocked.allowed, false);
+      if (!blocked.allowed) assert.equal(blocked.code, 'outreach_recipient_limit');
+      console.log('outbound-outreach-definite-failure-rollback-tests-pass');
+    } finally {
+      await prisma.instance.delete({ where: { id: outcomesInstance.id } });
+    }
+
+    // If two processes share one cold recipient, releasing the first claim must
+    // transfer ownership until the second outcome is known.
+    const sameInstance = await prisma.instance.create({ data: { name: `outreach-shared-${Date.now()}` } });
+    try {
+      const run = promisify(execFile);
+      const target = '15550005001@s.whatsapp.net';
+      const execute = async () => {
+        const result = await run(process.execPath, ['--import', 'tsx', 'test/fixtures/outbound-safety-concurrent-worker.ts', sameInstance.id, target]);
+        return JSON.parse(result.stdout.trim().split('\n').slice(-1)[0]);
+      };
+      const decisions = await Promise.all([execute(), execute()]);
+      assert.equal(decisions.filter(result => result.allowed).length, 2);
+      const claims = await prisma.$queryRawUnsafe<Array<{ auditId: string }>>(
+        'SELECT "auditId" FROM "OutboundOutreachClaim" WHERE "instanceId"=$1', sameInstance.id,
+      );
+      assert.equal(claims.length, 1);
+      const firstId = claims[0].auditId;
+      const secondId = decisions.find(result => result.auditId !== firstId).auditId;
+      await safetyService.failed(sameInstance.id, firstId, undefined, true);
+      const transferred = await prisma.$queryRawUnsafe<Array<{ auditId: string }>>(
+        'SELECT "auditId" FROM "OutboundOutreachClaim" WHERE "instanceId"=$1', sameInstance.id,
+      );
+      assert.equal(transferred[0]?.auditId, secondId);
+      assert.ok((await prisma.recipientEngagement.findUnique({ where: { instanceId_recipient: {
+        instanceId: sameInstance.id, recipient: target,
+      } } }))?.lastOutreachAt);
+      await safetyService.failed(sameInstance.id, secondId, undefined, true);
+      assert.equal((await prisma.recipientEngagement.findUnique({ where: { instanceId_recipient: {
+        instanceId: sameInstance.id, recipient: target,
+      } } }))?.lastOutreachAt, null);
+      console.log('outbound-outreach-shared-claim-rollback-tests-pass');
+    } finally {
+      await prisma.instance.delete({ where: { id: sameInstance.id } });
     }
 
     // Force the audit write to fail after the cold counter is claimed: both writes
