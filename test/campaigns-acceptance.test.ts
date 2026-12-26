@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const hasBlockers = readFileSync('./src/campaigns/distribution.ts', 'utf8').includes('function senderBlockers(');
 import * as distribution from '../src/campaigns/distribution';
 import { test } from 'node:test';
 
@@ -105,7 +107,7 @@ test('168.4 mandatory plus-one never falls back; preferred falls back only if ma
       if (enforcement === 'mandatory') assert.deepEqual(plan[0], { phone: row.phone, excluded: expected,
         ...('planCampaignWithQuota' in distribution ? { capBlocks:
           unavailable.connected && unavailable.campaignsAllowed && unavailable.usedToday >= campaign.defaultDailyCap
-            ? [{ instanceId: 'B', category: 'NEW', tiers: ['campaign'] }] : [] } : {}) });
+            ? [{ instanceId: 'B', category: 'NEW', tiers: ['campaign'] }] : [] } : {}), ...(hasBlockers ? { blockers: [ { tier: 'campaign', reason: 'mandatory_routing', instanceId: 'A', dimension: 'region' }, ...(!unavailable.connected ? [{ tier: 'availability', reason: 'disconnected', instanceId: 'B' }] : []), ...(!unavailable.campaignsAllowed ? [{ tier: 'number', reason: 'campaigns_forbidden', instanceId: 'B' }] : []), ...(unavailable.usedToday >= campaign.defaultDailyCap ? [{ tier: 'campaign', reason: 'cold_opening_cap', instanceId: 'B' }] : []) ] } : {}) });
       else {
         assert.ok('instanceId' in plan[0]);
         assert.equal(plan[0].instanceId, 'A');

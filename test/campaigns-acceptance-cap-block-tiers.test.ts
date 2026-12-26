@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const hasBlockers = readFileSync('./src/campaigns/distribution.ts', 'utf8').includes('function senderBlockers(');
 import { test } from 'node:test';
 import * as distribution from '../src/campaigns/distribution';
 
@@ -21,7 +23,7 @@ test('168 quota preview identifies simultaneous number and campaign cap blocks',
   const now = new Date('2026-01-05T12:00:00Z');
   const result = plan(campaign, [recipient], contexts, [sender], now);
   assert.deepEqual(result.assignments, [{ phone, excluded: 'sticky_sender_unavailable',
-    capBlocks: [{ instanceId: 'A', category: 'NEW', tiers: ['number', 'campaign'] }] }]);
+    capBlocks: [{ instanceId: 'A', category: 'NEW', tiers: ['number', 'campaign'] }], ...(hasBlockers ? { blockers: [{ tier: 'number', reason: 'cold_opening_cap', instanceId: 'A' }, { tier: 'campaign', reason: 'cold_opening_cap', instanceId: 'A' }] } : {}) }]);
   assert.equal(result.numbers[0].coldOpeningsUsed, 2);
   assert.equal(result.numbers[0].remaining, 0);
   assert.equal(result.numbers[0].projectedColdOpenings, 0);

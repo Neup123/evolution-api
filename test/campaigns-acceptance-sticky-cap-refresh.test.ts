@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const hasBlockers = readFileSync('./src/campaigns/distribution.ts', 'utf8').includes('function senderBlockers(');
 import * as distribution from '../src/campaigns/distribution';
 import { test } from 'node:test';
 import { CampaignDispatcher } from '../src/campaigns/dispatch';
@@ -34,7 +36,7 @@ test('168 sticky sender at its private cap waits for capacity rather than switch
   const capped = [original, alternate];
   assert.deepEqual(plan(capped), { phone: row.phone, excluded: 'sticky_sender_unavailable',
     ...('planCampaignWithQuota' in distribution
-      ? { capBlocks: [{ instanceId: 'A', category: 'NEW', tiers: ['number'] }] } : {}) });
+      ? { capBlocks: [{ instanceId: 'A', category: 'NEW', tiers: ['number'] }] } : {}), ...(hasBlockers ? { blockers: [{ tier: 'number', reason: 'cold_opening_cap', instanceId: 'A' }] } : {}) });
   assert.equal(await dispatcher.dispatch(campaign, row, context, capped), 'sticky_sender_unavailable');
   assert.deepEqual(calls, []); assert.deepEqual(await store.listSends(campaign.id), []);
   const refreshed = [{ ...original, usedToday: 0 }, alternate];
