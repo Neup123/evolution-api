@@ -306,7 +306,14 @@ export class MemoryCampaignStorage implements CampaignStorage {
     if (!row || row.state !== expected || !(sendTransitions[expected] as readonly SendState[]).includes(next))
       return false;
     if (row.messageId && messageId && row.messageId !== messageId) return false;
-    const updated = { ...row, state: next, updatedAt: at, messageId: row.messageId ?? messageId };
+    const updated = {
+      ...row,
+      state: next,
+      updatedAt: at,
+      messageId: row.messageId ?? messageId,
+      ...(next === 'delivered' ? { deliveredAt: row.deliveredAt ?? at } : {}),
+      ...(next === 'read' ? { readAt: row.readAt ?? at } : {}),
+    };
     this.sends.set(id, updated);
     const name = sendWebhookEvents[next];
     if (name && this.campaigns.get(row.campaignId)?.webhook) {

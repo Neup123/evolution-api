@@ -365,6 +365,8 @@ export function createCampaignRouter(
           source: send?.source ?? null,
           assignedAt: send?.createdAt ?? null,
           sentAt,
+          delivered: Boolean(send && (send.deliveredAt || send.readAt || ['delivered', 'read'].includes(send.state))),
+          read: Boolean(send && (send.readAt || send.state === 'read')),
           replied: Boolean(firstReply || send?.state === 'replied'),
           firstReplyAt: firstReply ?? null,
           optedOut: Boolean(optOut),
@@ -397,6 +399,8 @@ export function createCampaignRouter(
         'source',
         'assignedAt',
         'sentAt',
+        'delivered',
+        'read',
         'replied',
         'firstReplyAt',
         'optedOut',
@@ -435,6 +439,8 @@ export function createCampaignRouter(
         const recipients = items.length;
         const rate = (count: number) => (recipients ? count / recipients : 0);
         const sent = items.filter((row) => ['sent', 'delivered', 'read', 'replied'].includes(row.sendStatus)).length;
+        const delivered = items.filter((row) => row.delivered).length;
+        const read = items.filter((row) => row.read).length;
         const failed = items.filter((row) => row.sendStatus === 'failed').length;
         const replied = items.filter((row) => row.replied).length;
         const optOuts = items.filter((row) => row.optedOut).length;
@@ -442,6 +448,8 @@ export function createCampaignRouter(
         return {
           recipients,
           sent,
+          delivered,
+          read,
           failed,
           replied,
           optOuts,
