@@ -44,8 +44,8 @@ test('production worker looks up imported-recipient stickiness and binds campaig
   );
   const transport = createCoreCampaignTransport(async id => ({
     connected: true,
-    sendCampaignMessage: async (phone, template, sendId) => {
-      calls.push([id, phone, template.text, Boolean(sendId)].join(':'));
+    sendCampaignMessage: async (phone, template, sendId, campaignCap) => {
+      calls.push([id, phone, template.text, Boolean(sendId), campaignCap].join(':'));
       return { messageId: 'synthetic-ack' };
     },
   }));
@@ -55,14 +55,14 @@ test('production worker looks up imported-recipient stickiness and binds campaig
   }, () => new Date('2026-01-05T12:00:00Z'));
   await worker.tick();
   await worker.tick();
-  assert.deepEqual(calls, ['context:' + recipient.phone, 'original:' + recipient.phone + ':Hello:true']);
+  assert.deepEqual(calls, ['context:' + recipient.phone, 'original:' + recipient.phone + ':Hello:true:10']);
   const [send] = await store.listSends(campaign.id);
   assert.equal(send.instanceId, 'original');
   assert.equal(send.state, 'sent');
 });
 
 test('queued campaign delivery rechecks Shabbat, lifecycle and missing location', async () => {
-  const { queuedCampaignWindowBlocked } = await import('../src/campaigns/queue-window');
+  const { queuedCampaignWindowBlocked, queuedCampaignLimit } = await import('../src/campaigns/queue-window');
   const store = new MemoryCampaignStorage();
   await store.saveCampaign(campaign);
   await store.upsertRecipient(recipient);
@@ -74,6 +74,10 @@ test('queued campaign delivery rechecks Shabbat, lifecycle and missing location'
   }), true);
   assert.equal(await store.transition('send', 'reserved', 'dispatching', at), true);
   assert.equal(await store.recordQueueAdmission('send', 'queue', at), true);
+  assert.deepEqual(await queuedCampaignLimit(store, 'original', 'other', 3), { kind: 'ordinary' });
+  assert.deepEqual(await queuedCampaignLimit(store, 'original', 'queue', 3), { kind: 'campaign', cap: 3 });
+  assert.deepEqual(await queuedCampaignLimit(store, 'original', 'queue', 20), { kind: 'campaign', cap: 10 });
+  assert.deepEqual(await queuedCampaignLimit(store, 'original', 'queue', -1), { kind: 'hold' });
   assert.equal(await queuedCampaignWindowBlocked(store, 'original', 'other', new Date(at), true), false);
   assert.equal(await queuedCampaignWindowBlocked(store, 'original', 'queue', new Date(at), false), true);
   assert.equal(await queuedCampaignWindowBlocked(store, 'original', 'queue', new Date(at), true), false);

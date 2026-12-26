@@ -110,18 +110,20 @@ async function main() {
       assert.equal(await store.transitionLifecycle(campaignId, 'draft', 'start'), true);
       const transport = createCoreCampaignTransport(async instanceId => ({
         connected: true,
-        sendCampaignMessage: async (recipientPhone, template, sendId) => {
+        sendCampaignMessage: async (recipientPhone, template, sendId, campaignDailyCap) => {
           const receipt = await service.enqueueText(
             instanceId, recipientPhone.slice(1) + '@s.whatsapp.net',
             { number: recipientPhone.slice(1), text: template.text }, 'minimum_interval', 1,
             undefined, false, async (tx, queueId) => {
               await campaignQueueAdmission(sendId)(tx, queueId);
+              const staged = await tx.outboundMessageQueue.findUnique({ where: { id: queueId } });
+              assert.equal((staged?.payload as any).campaignDailyCap, definition.defaultDailyCap);
               await tx.outboundMessageQueue.update({
                 where: { id: queueId }, data: { scheduledAt: new Date(Date.now() - 1000) },
               });
               admissionEntered(queueId);
               await gate;
-            },
+            }, campaignDailyCap,
           );
           // Reconcile before returning the admission receipt to exercise the original race.
           const claim = await worker.claimNext(instanceId);
@@ -169,7 +171,7 @@ async function main() {
       let transportCalls = 0;
       const failingTransport = createCoreCampaignTransport(async instanceId => ({
         connected: true,
-        sendCampaignMessage: async (recipientPhone, template, sendId) => {
+        sendCampaignMessage: async (recipientPhone, template, sendId, campaignDailyCap) => {
           transportCalls++;
           const receipt = await service.enqueueText(
             instanceId, recipientPhone.slice(1) + '@s.whatsapp.net',
@@ -178,7 +180,7 @@ async function main() {
               failedQueueId = queueId;
               await campaignQueueAdmission(sendId)(tx, queueId);
               throw new Error('forced end-to-end rollback');
-            },
+            }, campaignDailyCap,
           );
           return { queued: true, queueId: receipt.queueId, correlated: true };
         },
@@ -238,6 +240,58 @@ async function main() {
       enabled: true, typing: { enabled: false }, rateLimit: { minimumIntervalMs: 0 },
       duplicate: { enabled: false }, outreach: { enabled: true, newOrDormantRecipientsPerDay: 1, dormantAfterDays: 180 },
     };
+    // A contact/request policy cannot turn off the number's private outreach cap.
+    const hardInstance = await prisma.instance.create({ data: { name: `outreach-hard-${Date.now()}` } });
+    const hardTemplate = await prisma.settingsTemplate.create({ data: {
+      name: `outreach-hard-template-${Date.now()}`,
+      settings: { campaigns: { allowed: true, region: '+1', languages: ['en'], dailyCap: 1 },
+        automationSafety: { enabled: true, typing: { enabled: false }, rateLimit: { minimumIntervalMs: 0 },
+          duplicate: { enabled: false }, outreach: { enabled: true, newOrDormantRecipientsPerDay: 20, dormantAfterDays: 180 } } },
+    } });
+    try {
+      await prisma.settingsTemplateBinding.create({ data: { instanceId: hardInstance.id, templateId: hardTemplate.id, scope: 'instance', target: '' } });
+      const first = await safetyService.begin(hardInstance.id, '15550002001@s.whatsapp.net', { conversation: 'Synthetic' }, { enabled: false });
+      assert.equal(first.allowed, true);
+      if (first.allowed) await safetyService.sent(hardInstance.id, first.auditId);
+      const second = await safetyService.begin(hardInstance.id, '15550002002@s.whatsapp.net', { conversation: 'Synthetic' }, { enabled: false });
+      assert.equal(second.allowed, false);
+      if (!second.allowed) assert.equal(second.code, 'outreach_recipient_limit');
+      await safetyService.recordActivity(hardInstance.id, '15550002003@s.whatsapp.net', false, new Date());
+      const reply = await safetyService.begin(hardInstance.id, '15550002003@s.whatsapp.net', { conversation: 'Synthetic reply' }, { enabled: false });
+      assert.equal(reply.allowed, true);
+      if (reply.allowed) await safetyService.sent(hardInstance.id, reply.auditId);
+      console.log('outbound-outreach-hard-policy-tests-pass');
+    } finally {
+      await prisma.instance.delete({ where: { id: hardInstance.id } });
+      await prisma.settingsTemplate.delete({ where: { id: hardTemplate.id } });
+    }
+
+    // A lower campaign cap rechecks the private opening under the shared lock.
+    const lowerInstance = await prisma.instance.create({ data: { name: `outreach-lower-${Date.now()}` } });
+    const lowerTemplate = await prisma.settingsTemplate.create({ data: {
+      name: `outreach-lower-template-${Date.now()}`,
+      settings: { campaigns: { allowed: true, region: '+1', languages: ['en'], dailyCap: 4 },
+        automationSafety: { enabled: true, typing: { enabled: false }, rateLimit: { minimumIntervalMs: 0 },
+          duplicate: { enabled: false }, outreach: { enabled: true, newOrDormantRecipientsPerDay: 20, dormantAfterDays: 180 } } },
+    } });
+    try {
+      await prisma.settingsTemplateBinding.create({ data: { instanceId: lowerInstance.id, templateId: lowerTemplate.id, scope: 'instance', target: '' } });
+      const first = await safetyService.begin(lowerInstance.id, '15550003001@s.whatsapp.net', { conversation: 'Synthetic' }, { enabled: false });
+      assert.equal(first.allowed, true);
+      if (first.allowed) await safetyService.sent(lowerInstance.id, first.auditId);
+      const second = await safetyService.begin(lowerInstance.id, '15550003002@s.whatsapp.net', { conversation: 'Synthetic' }, { enabled: false }, 1);
+      assert.equal(second.allowed, false);
+      if (!second.allowed) assert.equal(second.code, 'outreach_recipient_limit');
+      await safetyService.recordActivity(lowerInstance.id, '15550003003@s.whatsapp.net', false, new Date());
+      const reply = await safetyService.begin(lowerInstance.id, '15550003003@s.whatsapp.net', { conversation: 'Synthetic reply' }, { enabled: false }, 1);
+      assert.equal(reply.allowed, true);
+      if (reply.allowed) await safetyService.sent(lowerInstance.id, reply.auditId);
+      console.log('campaign-outreach-cap-shared-tests-pass');
+    } finally {
+      await prisma.instance.delete({ where: { id: lowerInstance.id } });
+      await prisma.settingsTemplate.delete({ where: { id: lowerTemplate.id } });
+    }
+
     // Force the audit write to fail after the cold counter is claimed: both writes
     // must roll back together, without retaining quota for a message never admitted.
     const rollbackInstance = await prisma.instance.create({ data: { name: `outreach-rollback-${Date.now()}` } });

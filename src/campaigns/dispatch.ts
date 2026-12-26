@@ -24,7 +24,13 @@ export interface DispatchPolicy {
 export type DispatchReceipt = { messageId: string } | { queued: true; queueId: string; correlated: true };
 
 export interface DispatchTransport {
-  send(instanceId: string, phone: string, template: CampaignTemplate, sendId: string): Promise<DispatchReceipt>;
+  send(
+    instanceId: string,
+    phone: string,
+    template: CampaignTemplate,
+    sendId: string,
+    campaignDailyCap: number,
+  ): Promise<DispatchReceipt>;
 }
 
 /** Fail closed on missing timezone or calendar errors. Hours are local, end exclusive. */
@@ -157,7 +163,7 @@ export class CampaignDispatcher {
       this.nextAt.set(sender, now.getTime() + this.policy.minimumIntervalMs + this.random() * this.policy.jitterMs);
       let result: DispatchReceipt;
       try {
-        result = await this.transport.send(sender, recipient.phone, assignment.template, id);
+        result = await this.transport.send(sender, recipient.phone, assignment.template, id, campaign.defaultDailyCap);
       } catch {
         const failures = (this.failures.get(sender) ?? 0) + 1;
         this.failures.set(sender, failures);

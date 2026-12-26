@@ -62,6 +62,53 @@ export function normalizeAutomationSafety(value?: AutomationSafetySettings | nul
   };
 }
 
+/** Number-level outreach limits cannot be weakened by request or campaign settings. */
+export function applyNumberOutreachLimit(
+  scoped: AutomationSafetySettings | null | undefined,
+  numberSafety: AutomationSafetySettings | null | undefined,
+  privateCap: unknown,
+  campaignCap?: number,
+): AutomationSafetySettings | null | undefined {
+  const hard = normalizeAutomationSafety(numberSafety);
+  const selected = normalizeAutomationSafety(scoped);
+  if (
+    privateCap !== undefined &&
+    (typeof privateCap !== 'number' || !Number.isSafeInteger(privateCap) || privateCap < 0)
+  )
+    throw new Error('Invalid number outreach cap');
+  if (campaignCap !== undefined && (!Number.isSafeInteger(campaignCap) || campaignCap < 0))
+    throw new Error('Invalid campaign outreach cap');
+  const hasHard = hard.enabled && hard.outreach.enabled;
+  if (!hasHard && privateCap === undefined && campaignCap === undefined) return scoped;
+  const base = selected.enabled ? selected : hard.enabled ? hard : selected;
+  const limits = [
+    privateCap as number | undefined,
+    campaignCap,
+    hasHard ? hard.outreach.newOrDormantRecipientsPerDay : undefined,
+    selected.enabled && selected.outreach.enabled ? selected.outreach.newOrDormantRecipientsPerDay : undefined,
+  ].filter((value): value is number => value !== undefined);
+  const days = [
+    hasHard ? hard.outreach.dormantAfterDays : undefined,
+    selected.enabled && selected.outreach.enabled ? selected.outreach.dormantAfterDays : undefined,
+  ].filter((value): value is number => value !== undefined);
+  if (!days.length) days.push(hard.outreach.dormantAfterDays);
+  if (
+    !limits.every((value) => Number.isSafeInteger(value) && value >= 0) ||
+    !days.every((value) => Number.isSafeInteger(value) && value >= 0)
+  )
+    throw new Error('Invalid outreach policy');
+  return {
+    ...base,
+    enabled: true,
+    outreach: {
+      ...base.outreach,
+      enabled: true,
+      newOrDormantRecipientsPerDay: Math.min(...limits),
+      dormantAfterDays: Math.min(...days),
+    },
+  };
+}
+
 function normalizeRecipient(value: string): string {
   return String(value ?? '')
     .trim()
@@ -207,6 +254,7 @@ export class OutboundSafetyService {
     recipient: string,
     message: unknown,
     rawPolicy?: AutomationSafetySettings | null,
+    campaignCap?: number,
   ): Promise<OutboundSafetyDecision> {
     const previous = beginLocksByInstance.get(instanceId) ?? Promise.resolve();
     let unlock: () => void;
@@ -217,12 +265,32 @@ export class OutboundSafetyService {
     beginLocksByInstance.set(instanceId, queued);
     await previous;
     try {
+      const binding =
+        typeof this.repository.settingsTemplateBinding?.findUnique === 'function'
+          ? await this.repository.settingsTemplateBinding.findUnique({
+              where: { instanceId_scope_target: { instanceId, scope: 'instance', target: '' } },
+              include: { Template: true },
+            })
+          : undefined;
+      const numberSettings = binding?.Template?.settings as
+        | {
+            automationSafety?: AutomationSafetySettings;
+            campaigns?: { dailyCap?: unknown };
+          }
+        | null
+        | undefined;
+      const effectivePolicy = applyNumberOutreachLimit(
+        rawPolicy,
+        numberSettings?.automationSafety,
+        numberSettings?.campaigns?.dailyCap,
+        campaignCap,
+      );
       if (
-        !normalizeAutomationSafety(rawPolicy).enabled ||
+        !normalizeAutomationSafety(effectivePolicy).enabled ||
         (process.env.DATABASE_PROVIDER ?? 'postgresql') !== 'postgresql' ||
         typeof this.repository.$transaction !== 'function'
       ) {
-        return await this.evaluate(instanceId, recipient, message, rawPolicy);
+        return await this.evaluate(instanceId, recipient, message, effectivePolicy);
       }
       let pendingAudit = false;
       try {
@@ -234,7 +302,7 @@ export class OutboundSafetyService {
               instanceId,
               recipient,
               message,
-              rawPolicy,
+              effectivePolicy,
             );
             pendingAudit = decision.allowed && Boolean(decision.auditId);
             return decision;

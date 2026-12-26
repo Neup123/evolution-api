@@ -277,7 +277,7 @@ import { queuedCampaignOptOut } from '../../../../campaigns/opt-out';
 import { PostgresCampaignStorage } from '../../../../campaigns/postgres-storage';
 import { campaignQueueAdmission } from '../../../../campaigns/queue-admission';
 import { QueueOutcome, reconcileCampaignQueue } from '../../../../campaigns/queue-reconciliation';
-import { queuedCampaignWindowBlocked } from '../../../../campaigns/queue-window';
+import { queuedCampaignLimit, queuedCampaignWindowBlocked } from '../../../../campaigns/queue-window';
 import { BAILEYS_VERSION, BaileysApiMethod, isBaileysApiMethod } from './baileys.methods';
 import { BaileysMessageProcessor } from './baileysMessage.processor';
 import { useVoiceCallsBaileys } from './voiceCalls/useVoiceCallsBaileys';
@@ -3044,6 +3044,7 @@ export class BaileysStartupService extends ChannelStartupService {
     options?: Options,
     isIntegration = false,
     settingsTemplateId?: string,
+    campaignDailyCap?: number,
   ) {
     const identifierValidation = validateOutboundIdentifier(number);
     if (identifierValidation.valid === false) {
@@ -3063,7 +3064,13 @@ export class BaileysStartupService extends ChannelStartupService {
     const effectiveMistakes = templateSettings?.mistakesGenerator ?? this.localSettings.mistakesGenerator;
     const preflightBlockCode = this.outboundSafety.preflightBlockCode(requestedRecipient, effectiveSafety);
     if (preflightBlockCode) {
-      const preflight = await this.outboundSafety.begin(this.instanceId, requestedRecipient, message, effectiveSafety);
+      const preflight = await this.outboundSafety.begin(
+        this.instanceId,
+        requestedRecipient,
+        message,
+        effectiveSafety,
+        campaignDailyCap,
+      );
       if (preflight.allowed === false) {
         throw new TooManyRequestsException({
           code: preflight.code,
@@ -3081,7 +3088,7 @@ export class BaileysStartupService extends ChannelStartupService {
 
     const sender = isWA.jid.toLowerCase();
 
-    const safety = await this.outboundSafety.begin(this.instanceId, sender, message, effectiveSafety);
+    const safety = await this.outboundSafety.begin(this.instanceId, sender, message, effectiveSafety, campaignDailyCap);
     if (safety.allowed === false) {
       throw new TooManyRequestsException({
         code: safety.code,
@@ -3717,18 +3724,28 @@ export class BaileysStartupService extends ChannelStartupService {
     phone: string,
     template: import('../../../../campaigns/model').CampaignTemplate,
     sendId: string,
+    campaignDailyCap: number,
   ) {
     if (template.buttons?.length) {
-      const result = await this.buttonMessage({
-        number: phone.slice(1),
-        title: template.text,
-        buttons: template.buttons.map((button) => ({ type: 'reply', id: button.id, displayText: button.label })),
-      });
+      const result = await this.buttonMessage(
+        {
+          number: phone.slice(1),
+          title: template.text,
+          buttons: template.buttons.map((button) => ({ type: 'reply', id: button.id, displayText: button.label })),
+        },
+        campaignDailyCap,
+      );
       const messageId = result?.key?.id;
       if (!messageId) throw new Error('Campaign button acknowledgement missing');
       return { messageId };
     }
-    const result = await this.textMessage({ number: phone.slice(1), text: template.text }, false, false, sendId);
+    const result = await this.textMessage(
+      { number: phone.slice(1), text: template.text },
+      false,
+      false,
+      sendId,
+      campaignDailyCap,
+    );
     if ('queued' in result && result.queued === true) {
       if (!result.queueId) throw new Error('Campaign queue ID missing');
       return { queued: true as const, correlated: true as const, queueId: result.queueId };
@@ -3739,7 +3756,13 @@ export class BaileysStartupService extends ChannelStartupService {
   }
 
   // Send Message Controller
-  public async textMessage(data: SendTextDto, isIntegration = false, fromQueue = false, campaignSendId?: string) {
+  public async textMessage(
+    data: SendTextDto,
+    isIntegration = false,
+    fromQueue = false,
+    campaignSendId?: string,
+    campaignDailyCap?: number,
+  ) {
     const text = data.text;
 
     if (!text || text.trim().length === 0) {
@@ -3761,6 +3784,7 @@ export class BaileysStartupService extends ChannelStartupService {
         },
         isIntegration,
         data.settingsTemplateId,
+        campaignDailyCap,
       );
     } catch (error) {
       const safetyError = this.parseOutboundSafetyError(error);
@@ -3783,6 +3807,7 @@ export class BaileysStartupService extends ChannelStartupService {
           effectiveSafety,
           isIntegration,
           campaignSendId ? campaignQueueAdmission(campaignSendId) : undefined,
+          campaignDailyCap,
         );
         this.startOutboundQueueWorker();
         return queued;
@@ -3868,6 +3893,7 @@ export class BaileysStartupService extends ChannelStartupService {
           kind?: string;
           data?: SendTextDto;
           isIntegration?: boolean;
+          campaignDailyCap?: number;
         } & SendTextDto;
         if (
           (process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql' &&
@@ -3893,6 +3919,19 @@ export class BaileysStartupService extends ChannelStartupService {
           await this.outboundMessageQueue.defer(queued.id, queued, 60000);
           return;
         }
+        const cap =
+          (process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql'
+            ? await queuedCampaignLimit(
+                new PostgresCampaignStorage(this.prismaRepository),
+                this.instanceId,
+                queued.id,
+                payload.campaignDailyCap,
+              )
+            : { kind: 'ordinary' as const };
+        if (cap.kind === 'hold') {
+          await this.outboundMessageQueue.defer(queued.id, queued, 60000);
+          return;
+        }
         let messageId: string | undefined;
         if (payload?.kind === 'linked-publication') {
           const owner = this.client?.user?.id ? jidNormalizedUser(this.client.user.id) : '';
@@ -3914,7 +3953,13 @@ export class BaileysStartupService extends ChannelStartupService {
             },
           );
         } else {
-          const result = await this.textMessage(payload.data ?? payload, payload.isIntegration ?? false, true);
+          const result = await this.textMessage(
+            payload.data ?? payload,
+            payload.isIntegration ?? false,
+            true,
+            undefined,
+            payload.campaignDailyCap,
+          );
           messageId = result?.key?.id;
         }
         const completed = await this.outboundMessageQueue.complete(
@@ -4715,19 +4760,26 @@ export class BaileysStartupService extends ChannelStartupService {
     ['random', 'EVP'],
   ]);
 
-  public async buttonMessage(data: SendButtonsDto) {
+  public async buttonMessage(data: SendButtonsDto, campaignDailyCap?: number) {
     if (
       process.env.EVOLUTION_NATIVE_INTERACTIVE === 'true' ||
       (!data.thumbnailUrl && !data.buttons?.some((button) => button.type === 'pix'))
     ) {
-      return this.sendMessageWithTyping(data.number, nativeButtons(data) as any, {
-        delay: data.delay,
-        presence: 'composing',
-        quoted: data.quoted,
-        mentioned: data.mentioned,
-        mentionsEveryOne: data.mentionsEveryOne,
-        settingsTemplateId: data.settingsTemplateId,
-      });
+      return this.sendMessageWithTyping(
+        data.number,
+        nativeButtons(data) as any,
+        {
+          delay: data.delay,
+          presence: 'composing',
+          quoted: data.quoted,
+          mentioned: data.mentioned,
+          mentionsEveryOne: data.mentionsEveryOne,
+          settingsTemplateId: data.settingsTemplateId,
+        },
+        false,
+        data.settingsTemplateId,
+        campaignDailyCap,
+      );
     }
     if (data.buttons.length === 0) {
       throw new BadRequestException('At least one button is required');
@@ -4766,14 +4818,21 @@ export class BaileysStartupService extends ChannelStartupService {
         },
       };
 
-      return await this.sendMessageWithTyping(data.number, message, {
-        delay: data?.delay,
-        presence: 'composing',
-        quoted: data?.quoted,
-        mentionsEveryOne: data?.mentionsEveryOne,
-        mentioned: data?.mentioned,
-        settingsTemplateId: data?.settingsTemplateId,
-      });
+      return await this.sendMessageWithTyping(
+        data.number,
+        message,
+        {
+          delay: data?.delay,
+          presence: 'composing',
+          quoted: data?.quoted,
+          mentionsEveryOne: data?.mentionsEveryOne,
+          mentioned: data?.mentioned,
+          settingsTemplateId: data?.settingsTemplateId,
+        },
+        false,
+        data.settingsTemplateId,
+        campaignDailyCap,
+      );
     }
 
     const generate = await (async () => {
@@ -4816,14 +4875,21 @@ export class BaileysStartupService extends ChannelStartupService {
       },
     };
 
-    return await this.sendMessageWithTyping(data.number, message, {
-      delay: data?.delay,
-      presence: 'composing',
-      quoted: data?.quoted,
-      mentionsEveryOne: data?.mentionsEveryOne,
-      mentioned: data?.mentioned,
-      settingsTemplateId: data?.settingsTemplateId,
-    });
+    return await this.sendMessageWithTyping(
+      data.number,
+      message,
+      {
+        delay: data?.delay,
+        presence: 'composing',
+        quoted: data?.quoted,
+        mentionsEveryOne: data?.mentionsEveryOne,
+        mentioned: data?.mentioned,
+        settingsTemplateId: data?.settingsTemplateId,
+      },
+      false,
+      data.settingsTemplateId,
+      campaignDailyCap,
+    );
   }
 
   public async locationMessage(data: SendLocationDto) {
