@@ -308,10 +308,14 @@ test('webhook claim is exclusive, recoverable and fenced against stale workers',
     assert.equal(claims.filter(Boolean).length, 1);
     const first = claims.find(Boolean)!;
     assert.deepEqual(first.event, event);
+    assert.equal(await store.renewWebhook(first, 120000), true);
+    assert.equal(await restarted.claimWebhook(60000), undefined);
     await db.$executeRaw`UPDATE campaigns.webhook_events SET lease_until=now()-interval '1 second' WHERE campaign_id=${id}`;
     const recovered = await restarted.claimWebhook(60000);
     assert.ok(recovered);
     assert.notEqual(recovered.token, first.token);
+    assert.equal(await store.renewWebhook(first, 60000), false);
+    assert.equal(await restarted.renewWebhook(recovered, 60000), true);
     assert.equal(await store.finishWebhook(first, 'failed'), false);
     assert.equal(await restarted.finishWebhook(recovered, 'delivered'), true);
     assert.equal(await store.claimWebhook(60000), undefined);

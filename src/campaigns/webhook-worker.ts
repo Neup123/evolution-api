@@ -4,6 +4,7 @@ import { deliverConfiguredWebhook, StoredWebhookTransport } from './webhook-deli
 
 export interface WebhookWorkerStorage extends CampaignStorage {
   claimWebhook(leaseMs: number): Promise<CampaignWebhookClaim | undefined>;
+  renewWebhook(claim: CampaignWebhookClaim, leaseMs: number): Promise<boolean>;
   finishWebhook(claim: CampaignWebhookClaim, result: CampaignWebhookDeliveryResult): Promise<boolean>;
 }
 
@@ -38,6 +39,23 @@ export class CampaignWebhookWorker {
       while (count < this.options.batchSize) {
         const claim = await this.storage.claimWebhook(this.options.leaseMs);
         if (!claim) break;
+        let lost = false;
+        let pending: Promise<void> | undefined;
+        const heartbeat = setInterval(() => {
+          if (pending || lost) return;
+          pending = this.storage
+            .renewWebhook(claim, this.options.leaseMs)
+            .then((renewed) => {
+              if (!renewed) lost = true;
+            })
+            .catch(() => {
+              lost = true;
+            })
+            .finally(() => {
+              pending = undefined;
+            });
+        }, Math.max(1, Math.floor(this.options.leaseMs / 3)));
+        heartbeat.unref();
         let result: CampaignWebhookDeliveryResult;
         try {
           result = (await this.deliver(this.storage, this.transport, claim.event.campaignId, claim.event.id))
@@ -45,8 +63,11 @@ export class CampaignWebhookWorker {
             : 'disabled';
         } catch {
           result = 'failed';
+        } finally {
+          clearInterval(heartbeat);
+          await pending;
         }
-        if (!(await this.storage.finishWebhook(claim, result))) this.reportError();
+        if (lost || !(await this.storage.finishWebhook(claim, result))) this.reportError();
         count++;
       }
       return count;
