@@ -651,7 +651,7 @@ test('campaign discovery, exports and statistics share recipient data and UTC bu
   await storage.saveReply({ id: 'reply', campaignId: definition.id, phone, instanceId: 'original',
     messageId: 'reply-message', direction: 'inbound', text: 'Reply', createdAt: '2026-01-08T12:00:00Z' });
   await storage.appendOutcome({ id: 'mark', campaignId: definition.id, phone, statusId: 'successful',
-    markedBy: 'operator', markedAt: at });
+    markedBy: 'operator', markedAt: at, note: '  =SUM(1,2)' });
   const app = express();
   app.use('/campaigns', createCampaignRouter(storage, {
     snapshot: async () => ({ recipients: [], contexts: new Map(), senders: [] }),
@@ -685,6 +685,17 @@ test('campaign discovery, exports and statistics share recipient data and UTC bu
     const csv = await (await fetch(base + '/results/results?format=csv', { headers })).text();
     assert.equal(csv.split('\r\n').length, 2);
     assert.ok(csv.includes(phone));
+    assert.equal(json.rows[0].note, '  =SUM(1,2)');
+    assert.ok(csv.includes("\"'  =SUM(1,2)\""));
+    for (const note of ['\tordinary', '\rordinary', '\nordinary', '  +1', '  -1', '  @SUM(1)', 'ordinary "quote"']) {
+      await storage.appendOutcome({ id: 'mark-' + note, campaignId: definition.id, phone,
+        statusId: 'successful', markedBy: 'operator', markedAt: at, note });
+      const exported = await (await fetch(base + '/results/results?format=csv', { headers })).text();
+      const raw = await (await fetch(base + '/results/results', { headers })).json();
+      assert.equal(raw.rows[0].note, note);
+      const expected = note.startsWith('ordinary') ? note : "'" + note;
+      assert.ok(exported.includes('"' + expected.replace(/"/g, '""') + '"'));
+    }
     const stats = await (await fetch(base + '/results/stats', { headers })).json();
     assert.equal(stats.totals.recipients, json.rows.length);
     assert.equal(stats.totals.successes, 1);
