@@ -13,6 +13,7 @@ import {
   CampaignWebhookClaim,
   CampaignWebhookDeliveryResult,
   CampaignWebhookEvent,
+  defaultOutcomeStatuses,
   SendState,
   sendTransitions,
   sendWebhookEvents,
@@ -136,7 +137,14 @@ export class PostgresCampaignStorage implements CampaignStorage {
                WITH ORDINALITY AS h(entry, position)
              WHERE entry->>'phone'=$3 ORDER BY position DESC LIMIT 1
            ))))
-       WHERE id=$1 RETURNING id, payload->'outcomeHistory'->-1 AS change, payload->'webhook' AS webhook
+       WHERE id=$1 RETURNING id, payload->'outcomeHistory'->-1 AS change, payload->'webhook' AS webhook,
+         COALESCE(payload->'outcomeStatuses', $4::jsonb) AS statuses
+       ), classified AS (
+         SELECT *, EXISTS (SELECT 1 FROM jsonb_array_elements(statuses) s
+           WHERE s->>'id'=change->>'statusId' AND s->'countsAsSuccess'='true'::jsonb) AS success,
+           EXISTS (SELECT 1 FROM jsonb_array_elements(statuses) s
+           WHERE s->>'id'=change->>'previousStatusId' AND s->'countsAsSuccess'='true'::jsonb) AS previous_success
+         FROM changed
        ), queued AS (
          INSERT INTO campaigns.webhook_events(campaign_id,id,payload)
          SELECT id, 'outcome:' || (change->>'id'), jsonb_build_object(
@@ -145,13 +153,20 @@ export class PostgresCampaignStorage implements CampaignStorage {
            'event', 'recipient.outcome_changed',
            'occurredAt', change->>'markedAt',
            'data', change)
-         FROM changed WHERE jsonb_typeof(webhook)='object'
+         FROM classified WHERE jsonb_typeof(webhook)='object'
+         UNION ALL
+         SELECT id, 'outcome-success:' || (change->>'id'), jsonb_build_object(
+           'id', 'outcome-success:' || (change->>'id'), 'campaignId', id,
+           'event', 'recipient.case_marked_success', 'occurredAt', change->>'markedAt',
+           'data', change || jsonb_build_object('success',success,'previousSuccess',previous_success))
+         FROM classified WHERE jsonb_typeof(webhook)='object' AND success<>previous_success
          ON CONFLICT DO NOTHING
        )
        SELECT change FROM changed`,
       value.campaignId,
       JSON.stringify(value),
       value.phone,
+      JSON.stringify(defaultOutcomeStatuses),
     );
     if (!rows.length) throw new Error('Campaign not found');
     return rows[0].change;
