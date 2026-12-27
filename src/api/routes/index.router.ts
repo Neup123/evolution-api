@@ -292,7 +292,7 @@ if ((process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql') {
   const campaignStorage = new PostgresCampaignStorage(prismaRepository);
   const campaignSource = createCoreCampaignPlanningSource(
     prismaRepository,
-    (name) => waMonitor.waInstances[name]?.connectionStatus?.state === 'open',
+    waMonitor,
   );
   if (process.env.CAMPAIGN_DISPATCH_ENABLED === 'true') {
     const transport = createCoreCampaignTransport(async (instanceId) => {

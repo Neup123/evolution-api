@@ -5,10 +5,13 @@ import { validateOutreachWarmup } from '../utils/outreach-warmup';
 import { readOutreachSnapshot } from './outreach-adapter';
 import { CoreCampaignPlanningSource } from './planning-source';
 
-export function createCoreCampaignPlanningSource(prisma: PrismaRepository, connected: (name: string) => boolean) {
+export function createCoreCampaignPlanningSource(
+  prisma: PrismaRepository,
+  monitor: { waInstances: Record<string, { connectionStatus?: { state?: string } } | undefined> },
+) {
   return new CoreCampaignPlanningSource(
     prisma,
-    connected,
+    (name) => monitor.waInstances[name]?.connectionStatus?.state === 'open',
     async (instanceId) => {
       const binding = await prisma.settingsTemplateBinding.findUnique({
         where: { instanceId_scope_target: { instanceId, scope: 'instance', target: '' } },

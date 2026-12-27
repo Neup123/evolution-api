@@ -874,7 +874,8 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
   const id = randomUUID(), phone = '+12025550987';
   const { createCoreCampaignPlanningSource } = await import('../src/campaigns/core-planning-source');
   const senderId = 'sender-' + id;
-  const source = createCoreCampaignPlanningSource(db as any, name => name === senderId);
+  const monitor: { waInstances: Record<string, { connectionStatus: { state: string } }> } = { waInstances: {} };
+  const source = createCoreCampaignPlanningSource(db as any, monitor);
   const app = express(); app.use(express.json()); app.use('/campaigns', createCampaignRouter(store, source, (_req, _res, next) => next()));
   const server = app.listen(0, '127.0.0.1'); await once(server, 'listening');
   try {
@@ -891,6 +892,10 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     const imported = await fetch(base + '/recipients/import', { method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ recipients: [{ phone, timezone: 'UTC' }] }) }); assert.equal(imported.status, 200);
     assert.equal((await store.listRecipients(id)).length, 1);
+    monitor.waInstances[senderId] = { connectionStatus: { state: 'close' } };
+    const closed = await fetch(base + '/preview'); assert.equal(closed.status, 200);
+    assert.equal((await closed.json()).assignedCount, 0);
+    monitor.waInstances[senderId].connectionStatus.state = 'open';
     const preview = await fetch(base + '/preview'); assert.equal(preview.status, 200);
     const assignments = (await preview.json()).assignments; assert.equal(assignments.length, 1);
     assert.equal(assignments[0].phone, phone); assert.equal(assignments[0].instanceId, senderId);
