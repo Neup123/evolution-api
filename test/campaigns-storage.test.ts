@@ -64,3 +64,16 @@ test('reply event deduplication and defensive copies', async () => {
   rows[0].text = 'changed';
   assert.equal((await store.listReplies('c'))[0].text, 'test');
 });
+
+test('outcome changes emit one replacement event per change', async () => {
+  const store = new MemoryCampaignStorage();
+  await store.saveCampaign({ id: 'events', name: 'Synthetic', audience: { sources: ['imported'], combine: 'OR' },
+    templates: { en: { text: 'Test' } }, variableDefaults: {}, fallbackLanguage: 'en', participatingInstances: 'all',
+    defaultDailyCap: 1, routingRules: [], cooldownDays: 0, optOutKeywords: {},
+    webhook: { targetUrl: 'https://example.invalid', signingSecret: 'synthetic' } });
+  for (const [id, statusId] of [['1', 'won'], ['2', 'open']])
+    await store.appendOutcome({ id, campaignId: 'events', phone: '+12025550123', statusId, markedBy: 'test', markedAt: '2026-01-01T00:00:00Z' });
+  const events = await store.listWebhookEvents('events');
+  assert.deepEqual(events.map(event => event.event), ['recipient.outcome_changed', 'recipient.outcome_changed']);
+  assert.deepEqual(events.map(event => event.data.previousStatusId), [null, 'won']);
+});

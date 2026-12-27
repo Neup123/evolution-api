@@ -559,11 +559,9 @@ test('configured outcome success transitions emit the specified webhook atomical
     for (const [id, statusId] of [['1', 'won'], ['2', 'won'], ['3', 'open']]) {
       await store.appendOutcome({ ...mark, id, statusId });
     }
-    const events = (await store.listWebhookEvents(id)).filter(e => e.event === 'recipient.case_marked_success');
-    assert.deepEqual(events.map(e => e.data), [
-      { ...mark, id: '1', statusId: 'won', previousStatusId: null, success: true, previousSuccess: false },
-      { ...mark, id: '3', statusId: 'open', previousStatusId: 'won', success: false, previousSuccess: true },
-    ]);
+    const events = await store.listWebhookEvents(id);
+    assert.deepEqual(events.map(e => e.event), ['recipient.outcome_changed', 'recipient.outcome_changed', 'recipient.outcome_changed']);
+    assert.deepEqual(events.map(e => e.data.previousStatusId), [null, 'won', 'won']);
   } finally {
     try {
       await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${id}`;
