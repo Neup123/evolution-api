@@ -872,8 +872,13 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
   const db = new PrismaClient({ datasourceUrl: url });
   const store = new PostgresCampaignStorage(db);
   const id = randomUUID(), phone = '+12025550987';
-  const senders: Array<{ id: string; connected: boolean; campaignsAllowed: boolean; region: string; languages: string[]; usedToday: number }> = [];
-  const source = { snapshot: async () => ({ recipients: [], contexts: new Map(), senders }), contextFor: async () => ({ region: '+1' }) };
+  const { CoreCampaignPlanningSource } = await import('../src/campaigns/planning-source');
+  const senderId = 'sender-' + id;
+  await db.$executeRawUnsafe('CREATE TABLE IF NOT EXISTS "Instance" (id text PRIMARY KEY, name varchar(255) NOT NULL UNIQUE)');
+  const core = new CoreCampaignPlanningSource(db as any, name => name === senderId,
+    async instanceId => instanceId === senderId ? { campaignsAllowed: true, region: '+1', languages: ['en'], usedToday: 0 } : undefined,
+    async () => ({ region: '+1' }));
+  const source = { snapshot: core.snapshot.bind(core), contextFor: core.contextFor.bind(core) };
   const app = express(); app.use(express.json()); app.use('/campaigns', createCampaignRouter(store, source, (_req, _res, next) => next()));
   const server = app.listen(0, '127.0.0.1'); await once(server, 'listening');
   try {
@@ -884,13 +889,13 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     const base = `http://127.0.0.1:${address.port}/campaigns/${id}`;
     const initial = await fetch(base + '/preview'); assert.equal(initial.status, 200);
     assert.equal((await initial.json()).assignments.length, 0);
-    senders.push({ id: 'synthetic-sender', connected: true, campaignsAllowed: true, region: '+1', languages: ['en'], usedToday: 0 });
+    await db.$executeRaw`INSERT INTO "Instance" (id, name) VALUES (${senderId}, ${senderId})`;
     const imported = await fetch(base + '/recipients/import', { method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ recipients: [{ phone, timezone: 'UTC' }] }) }); assert.equal(imported.status, 200);
     assert.equal((await store.listRecipients(id)).length, 1);
     const preview = await fetch(base + '/preview'); assert.equal(preview.status, 200);
     const assignments = (await preview.json()).assignments; assert.equal(assignments.length, 1);
-    assert.equal(assignments[0].phone, phone); assert.equal(assignments[0].instanceId, 'synthetic-sender');
+    assert.equal(assignments[0].phone, phone); assert.equal(assignments[0].instanceId, senderId);
     const start = await fetch(base + '/start', { method: 'POST', headers: { 'Idempotency-Key': 'synthetic-start' } }); assert.ok(start.ok);
     const attempts: string[] = [];
     const worker = new CampaignDispatchWorker(store, source, { send: async (_id, number) => { attempts.push(number); return { messageId: 'synthetic-ack' }; } },
@@ -904,6 +909,7 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     await db.$executeRaw`DELETE FROM campaigns.recipients WHERE campaign_id=${id}`;
     await db.$executeRaw`DELETE FROM campaigns.requests WHERE campaign_id=${id}`;
     await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${id}`;
+    await db.$executeRaw`DELETE FROM "Instance" WHERE id=${senderId}`;
     await db.$disconnect();
   }
 });
