@@ -982,3 +982,35 @@ test('core variable lookup stays on the selected instance and schema-approved fi
     { where: { instanceId_recipient: { instanceId: 'only-sender', recipient: '12025550123@s.whatsapp.net' } } },
   ]);
 });
+
+test('synthetic outcome reconciles webhook event, JSON, CSV and statistics', async () => {
+  const { WebhookController } = await import('../src/api/integrations/event/webhook/webhook.controller');
+  const store = new MemoryCampaignStorage();
+  const campaign: CampaignDefinition = { id: 'cross-boundary', name: 'Synthetic', audience: { sources: ['imported'], combine: 'OR' },
+    templates: { en: { text: 'Test' } }, variableDefaults: {}, fallbackLanguage: 'en', participatingInstances: 'all',
+    defaultDailyCap: 1, routingRules: [], cooldownDays: 0, optOutKeywords: {},
+    webhook: { targetUrl: 'https://example.invalid/hooks', signingSecret: 'synthetic-only' } };
+  const phone = '+12025550123', at = '2026-01-05T12:00:00Z';
+  await store.saveCampaign(campaign);
+  await store.upsertRecipient({ campaignId: campaign.id, phone, sources: ['imported'], variables: {} });
+  await store.reserve({ id: 'send', campaignId: campaign.id, phone, instanceId: 'original', language: 'en', state: 'reserved', createdAt: at, updatedAt: at });
+  await store.transition('send', 'reserved', 'dispatching', at); await store.transition('send', 'dispatching', 'sent', at, 'message');
+  const app = express(); app.use(express.json());
+  app.use('/campaigns', createCampaignRouter(store, { snapshot: async () => ({ recipients: [], contexts: new Map(), senders: [] }) }, (_req, _res, next) => next()));
+  const server = app.listen(0, '127.0.0.1'); await once(server, 'listening');
+  try {
+    const address = server.address(); assert.ok(address && typeof address !== 'string');
+    const base = `http://127.0.0.1:${address.port}/campaigns/${campaign.id}`;
+    const marked = await fetch(base + '/recipients/' + encodeURIComponent(phone) + '/outcome', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ statusId: 'successful', markedBy: 'operator', note: 'confirmed' }) });
+    assert.equal(marked.status, 201);
+    const event = (await store.listWebhookEvents(campaign.id)).find(row => row.event === 'recipient.outcome_changed'); assert.ok(event);
+    const controller = Object.create(WebhookController.prototype); controller.logger = { log() {}, error() {} };
+    const delivered: any[] = []; controller.retryWebhookRequest = async (_client: unknown, body: string, _origin: unknown, _base: unknown, _server: unknown, _a: unknown, _b: unknown, headers: any, observe: any) => { delivered.push({ body: JSON.parse(body), headers }); await observe(204, null); };
+    await controller.deliverStoredCampaignEvent({} as any, 'synthetic-only', store, campaign.id, event.id);
+    assert.equal(delivered[0].headers['Idempotency-Key'], event.id); assert.equal(delivered[0].body.data.statusId, 'successful');
+    assert.equal((await store.listWebhookAttempts(campaign.id)).filter(row => row.eventId === event.id).length, 1);
+    const json = await (await fetch(base + '/results')).json(); const csv = await (await fetch(base + '/results?format=csv')).text(); const stats = await (await fetch(base + '/stats')).json();
+    assert.equal(json.rows.length, 1); assert.equal(json.rows[0].outcomeStatusId, 'successful'); assert.equal(json.rows[0].note, 'confirmed');
+    assert.ok(csv.includes('"successful"') && csv.includes('"confirmed"')); assert.equal(stats.totals.recipients, 1); assert.equal(stats.totals.successes, 1);
+  } finally { server.close(); }
+});
