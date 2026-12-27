@@ -290,10 +290,7 @@ router
 // Campaign storage currently supports PostgreSQL only. Keep other providers unaffected.
 if ((process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql') {
   const campaignStorage = new PostgresCampaignStorage(prismaRepository);
-  const campaignSource = createCoreCampaignPlanningSource(
-    prismaRepository,
-    waMonitor,
-  );
+  const campaignSource = createCoreCampaignPlanningSource(prismaRepository, waMonitor);
   if (process.env.CAMPAIGN_DISPATCH_ENABLED === 'true') {
     const transport = createCoreCampaignTransport(async (instanceId) => {
       const instance = await prismaRepository.instance.findUnique({
