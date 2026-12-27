@@ -11,6 +11,7 @@ import { isURL } from 'class-validator';
 import { createJid } from '../src/utils/createJid';
 import { validateOutboundIdentifier } from '../src/utils/whatsappIdentity';
 import { applyMistakesToMessage } from '../src/api/services/mistakes-generator.service';
+import { CumulativeMistakesService } from '../src/api/services/cumulative-mistakes.service';
 import { normalizeVideoGifOptions } from '../src/utils/media-gif-options';
 import { nativeMediaIdleTimeout } from '../src/utils/native-send-gate';
 import { hasRemovedButtonsMessage, nativeButtons, nativeList } from '../src/utils/native-interactive';
@@ -120,7 +121,7 @@ function outgoingFixture() {
     process:{env}, BAILEYS_VERSION:'7.2.4', TARGET_NATIVE_BAILEYS_VERSION:'7.2.4', NativeSendGate, MediaPreparationTimeoutError, DeliveryUnknownError, SendBusyError, DELIVERY_UNKNOWN,
     BadRequestException:ApiError, TooManyRequestsException:ApiError, InternalServerErrorException:ApiError,
     normalizeVideoGifOptions, nativeMediaIdleTimeout, isURL, mimeTypes, generateWAMessageFromContent, getBizNodeForMessage, isJidGroup, isPnUser, isArray: Array.isArray, v4: randomUUID,
-    createJid, validateOutboundIdentifier, applyMistakesToMessage, Long, nativeButtons, nativeList,
+    createJid, validateOutboundIdentifier, applyMistakesToMessage, CumulativeMistakesService, Long, nativeButtons, nativeList,
     Events:{SEND_MESSAGE:'send.message'},
     prepareWAMessageMedia: async (content:any) => {
       calls.push('upload'); assert.ok(Buffer.isBuffer(content.video)); return { videoMessage: { url:'https://example.invalid/video', mediaKey:Buffer.alloc(32) } };

@@ -16,6 +16,7 @@ import {
 import { configService, Database, Facebook } from '@config/env.config';
 import { fetchConfiguredWaWebVersion } from '@utils/fetchLatestWaWebVersion';
 import { metricsPeerAllowed } from '@utils/metrics-peer-allowed';
+import type { Prisma } from '@prisma/client';
 import { NextFunction, Request, Response, Router } from 'express';
 import fs from 'fs';
 import mimeTypes from 'mime-types';
@@ -437,7 +438,8 @@ if ((process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql') {
         const messages = await prismaRepository.message.findMany({
           where: {
             messageTimestamp: { gte: Math.floor(since.getTime() / 1000) },
-            key: { path: ['fromMe'], equals: true },
+            // This branch is PostgreSQL-only; the MySQL-generated client uses a different JSON-path type.
+            key: { path: ['fromMe'], equals: true } as unknown as Prisma.MessageWhereInput['key'],
             ...(campaign.participatingInstances === 'all'
               ? {}
               : { instanceId: { in: [...campaign.participatingInstances] } }),

@@ -82,6 +82,7 @@ async function main() {
     assert.equal(cleared.deletedCount, 1);
     assert.equal(await prisma.outboundMessageQueue.count({ where: { instanceId: instance.id } }), 0);
 
+    if ((process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql') {
     // Exercise the real dispatcher, admission callback, queue and reconciliation against
     // separate PostgreSQL connections. The transport is synthetic and never contacts WhatsApp.
     const observer = new PrismaClient();
@@ -234,6 +235,9 @@ async function main() {
       await prisma.$executeRaw`DELETE FROM campaigns.recipients WHERE campaign_id = ${campaignId}`;
       await prisma.$executeRaw`DELETE FROM campaigns.definitions WHERE id = ${campaignId}`;
       await observer.$disconnect();
+    }
+    } else {
+      console.log('campaign-queue-postgres-only: skipped for MySQL');
     }
     const safetyService = new OutboundSafetyService(prisma as any);
     const outreachPolicy = {
