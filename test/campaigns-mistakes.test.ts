@@ -26,7 +26,7 @@ test('cumulative thresholds, protected token deferral and fixed positions across
   const original = { text: 'a'.repeat(100) + ' https://example.com ' + 'b'.repeat(200) };
   const long = applyCumulativeMistakes(original, 100, { characters: 0, deferred: 0 }, () => 0);
   assert.equal(differences(long.message.text, original.text), 3);
-  assert.ok(long.message.text.includes('https://example.com'));
+  assert.equal(long.message.text.split(' ')[1], 'https://example.com');
   assert.equal(original.text, 'a'.repeat(100) + ' https://example.com ' + 'b'.repeat(200));
   const many = applyCumulativeMistakes({ text: 'https://example.com' + 'a'.repeat(50) }, 10,
     { characters: 0, deferred: 0 }, () => 0);
