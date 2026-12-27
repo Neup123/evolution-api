@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import vm from 'node:vm';
 
 import YAML from 'yaml';
 
@@ -46,6 +47,16 @@ for (const eventName of configuredEvents) {
 
 if (!html.includes('Evolution API Webhook Events') || html.length < 100_000) {
   throw new Error('Generated interactive webhook documentation is missing or incomplete.');
+}
+
+// Exercise the vendored viewer's property-path encoder: quotes and preceding
+// backslashes must survive as a single JSON string, rather than altering the path.
+const pathEncoder = html.match(/function Pe\(e\)\{return e\.includes\("\."\)\?`\[\$\{JSON\.stringify\(e\)\}\]`:e\}/);
+if (!pathEncoder) throw new Error('Expected safe viewer property-path encoder not found.');
+const encodePath = vm.runInNewContext(`(${pathEncoder[0]})`);
+for (const key of ['normal.key', 'a.\\"quoted', 'a.\\\\backslash', 'a.\nline']) {
+  const encoded = encodePath(key);
+  if (JSON.parse(encoded.slice(1, -1)) !== key) throw new Error('Viewer property-path escaping is incorrect.');
 }
 
 // The standalone renderer embeds a parser-transformed JSON document. Merely
