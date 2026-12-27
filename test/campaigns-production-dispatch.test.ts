@@ -158,7 +158,7 @@ test('production worker looks up imported-recipient stickiness and binds campaig
   assert.equal(send.state, 'sent');
 });
 
-test('duplicate import and contact produce one audience member and one synthetic send', async () => {
+test('preview then add number and duplicate recipient, start and send once', async () => {
   const express = (await import('express')).default;
   const { once } = await import('node:events');
   const { createCampaignRouter } = await import('../src/campaigns/router');
@@ -167,7 +167,9 @@ test('duplicate import and contact produce one audience member and one synthetic
   await store.saveCampaign(definition);
   const sender = { id: 'original', connected: true, campaignsAllowed: true, region: '+1', languages: ['en'], usedToday: 0 };
   const contact: CampaignRecipient = { ...recipient, sources: ['contacts'] };
-  const source = { snapshot: async () => ({ recipients: [contact], contexts: new Map(), senders: [sender] }),
+  const contacts: CampaignRecipient[] = [];
+  const senders: typeof sender[] = [];
+  const source = { snapshot: async () => ({ recipients: contacts, contexts: new Map(), senders }),
     contextFor: async () => ({ region: '+1' }) };
   const app = express(); app.use(express.json());
   app.use('/campaigns', createCampaignRouter(store, source, (_req, _res, next) => next()));
@@ -175,6 +177,11 @@ test('duplicate import and contact produce one audience member and one synthetic
   try {
     const address = server.address(); assert.ok(address && typeof address !== 'string');
     const base = `http://127.0.0.1:${address.port}/campaigns/${campaign.id}`;
+    const initial = await fetch(`${base}/preview`); assert.equal(initial.status, 200);
+    assert.equal((await initial.json() as { assignments: unknown[] }).assignments.length, 0);
+    assert.deepEqual(await store.listSends(campaign.id), []);
+    senders.push(sender);
+    contacts.push(contact);
     const row = { phone: recipient.phone, timezone: recipient.timezone, location: recipient.location };
     for (let i = 0; i < 2; i++) {
       const response = await fetch(`${base}/recipients/import`, { method: 'POST',
@@ -187,7 +194,8 @@ test('duplicate import and contact produce one audience member and one synthetic
     assert.equal(result.assignments.length, 1);
     assert.equal(result.assignments[0].phone, recipient.phone);
     assert.equal(result.assignments[0].instanceId, sender.id);
-    await store.startIdempotent(campaign.id, 'synthetic-start');
+    const start = await fetch(`${base}/start`, { method: 'POST', headers: { 'Idempotency-Key': 'synthetic-start' } });
+    assert.ok(start.ok);
     const attempts: string[] = [];
     const worker = new CampaignDispatchWorker(store, source, { send: async (_id, phone) => {
       attempts.push(phone); return { messageId: 'synthetic-ack' };
