@@ -14,9 +14,9 @@ import {
   fingerprintSimilarityPercent,
 } from '@api/services/outbound-safety.service';
 import { configService, Database, Facebook } from '@config/env.config';
+import type { Prisma } from '@prisma/client';
 import { fetchConfiguredWaWebVersion } from '@utils/fetchLatestWaWebVersion';
 import { metricsPeerAllowed } from '@utils/metrics-peer-allowed';
-import type { Prisma } from '@prisma/client';
 import { NextFunction, Request, Response, Router } from 'express';
 import fs from 'fs';
 import mimeTypes from 'mime-types';

@@ -300,6 +300,7 @@ async function main() {
       await prisma.settingsTemplate.delete({ where: { id: lowerTemplate.id } });
     }
 
+    if ((process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql') {
     // A definite failure releases its reservation; an uncertain outcome retains it.
     const outcomesInstance = await prisma.instance.create({ data: { name: `outreach-outcomes-${Date.now()}` } });
     try {
@@ -404,6 +405,28 @@ async function main() {
       await prisma.$executeRawUnsafe('DROP TRIGGER IF EXISTS test_slow_outreach ON "RecipientEngagement"');
       await prisma.$executeRawUnsafe('DROP FUNCTION IF EXISTS public.test_slow_outreach()');
       await prisma.instance.delete({ where: { id: concurrentInstance.id } });
+    }
+    } else {
+      // MySQL cannot safely transfer or release durable outreach claims yet.
+      // A known pre-send failure therefore retains its quota conservatively.
+      const conservative = await prisma.instance.create({ data: { name: `outreach-mysql-retain-${Date.now()}` } });
+      try {
+        const failed = await safetyService.begin(conservative.id, '15550004001@s.whatsapp.net', { conversation: 'Synthetic' }, outreachPolicy);
+        assert.equal(failed.allowed, true);
+        if (!failed.allowed) throw new Error('Synthetic send was blocked');
+        await safetyService.failed(conservative.id, failed.auditId, undefined, true);
+        const engagement = await prisma.recipientEngagement.findUnique({ where: { instanceId_recipient: {
+          instanceId: conservative.id, recipient: '15550004001@s.whatsapp.net',
+        } } });
+        assert.ok(engagement?.lastOutreachAt);
+        const next = await safetyService.begin(conservative.id, '15550004002@s.whatsapp.net', { conversation: 'Synthetic' }, outreachPolicy);
+        assert.equal(next.allowed, false);
+        if (!next.allowed) assert.equal(next.code, 'outreach_recipient_limit');
+        console.log('mysql-outreach-conservative-retention-tests-pass');
+      } finally {
+        await prisma.instance.delete({ where: { id: conservative.id } });
+      }
+      console.log('postgres-only-outreach-claim-and-lock-fixtures: skipped for MySQL');
     }
   } finally {
     await prisma.instance.delete({ where: { id: instance.id } });
