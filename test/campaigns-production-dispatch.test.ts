@@ -158,6 +158,50 @@ test('production worker looks up imported-recipient stickiness and binds campaig
   assert.equal(send.state, 'sent');
 });
 
+test('duplicate import and contact produce one audience member and one synthetic send', async () => {
+  const express = (await import('express')).default;
+  const { once } = await import('node:events');
+  const { createCampaignRouter } = await import('../src/campaigns/router');
+  const store = new MemoryCampaignStorage();
+  const definition: CampaignDefinition = { ...campaign, audience: { sources: ['imported', 'contacts'], combine: 'AND' } };
+  await store.saveCampaign(definition);
+  const sender = { id: 'original', connected: true, campaignsAllowed: true, region: '+1', languages: ['en'], usedToday: 0 };
+  const contact: CampaignRecipient = { ...recipient, sources: ['contacts'] };
+  const source = { snapshot: async () => ({ recipients: [contact], contexts: new Map(), senders: [sender] }),
+    contextFor: async () => ({ region: '+1' }) };
+  const app = express(); app.use(express.json());
+  app.use('/campaigns', createCampaignRouter(store, source, (_req, _res, next) => next()));
+  const server = app.listen(0, '127.0.0.1'); await once(server, 'listening');
+  try {
+    const address = server.address(); assert.ok(address && typeof address !== 'string');
+    const base = `http://127.0.0.1:${address.port}/campaigns/${campaign.id}`;
+    const row = { phone: recipient.phone, timezone: recipient.timezone, location: recipient.location };
+    for (let i = 0; i < 2; i++) {
+      const response = await fetch(`${base}/recipients/import`, { method: 'POST',
+        headers: { 'content-type': 'application/json' }, body: JSON.stringify({ recipients: [row, row] }) });
+      assert.equal(response.status, 200);
+    }
+    assert.equal((await store.listRecipients(campaign.id)).length, 1);
+    const preview = await fetch(`${base}/preview`); assert.equal(preview.status, 200);
+    const result = await preview.json() as { assignments: Array<{ phone: string; instanceId?: string }> };
+    assert.equal(result.assignments.length, 1);
+    assert.equal(result.assignments[0].phone, recipient.phone);
+    assert.equal(result.assignments[0].instanceId, sender.id);
+    await store.startIdempotent(campaign.id, 'synthetic-start');
+    const attempts: string[] = [];
+    const worker = new CampaignDispatchWorker(store, source, { send: async (_id, phone) => {
+      attempts.push(phone); return { messageId: 'synthetic-ack' };
+    } }, { startHour: 0, endHour: 24, minimumIntervalMs: 0, jitterMs: 0,
+      failureThreshold: 1, breakerPauseMs: 1000, isShabbat: () => false }, () => new Date('2026-01-05T12:00:00Z'));
+    await worker.tick(); await worker.tick();
+    assert.deepEqual(attempts, [recipient.phone]);
+    const sends = await store.listSends(campaign.id);
+    assert.equal(sends.length, 1);
+    assert.equal(sends[0].phone, recipient.phone);
+    assert.equal(sends[0].state, 'sent');
+  } finally { await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
+});
+
 test('queued campaign delivery rechecks Shabbat, lifecycle and missing location', async () => {
   const { queuedCampaignWindowBlocked, queuedCampaignLimit } = await import('../src/campaigns/queue-window');
   const store = new MemoryCampaignStorage();
