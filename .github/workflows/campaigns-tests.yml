@@ -40,26 +40,8 @@ jobs:
           node-version: '24'
       - run: npm ci
       - run: npm run db:generate
-      - name: Apply isolated campaign migration
-        run: npx prisma db execute --schema prisma/postgresql-schema.prisma --file prisma/postgresql-migrations/20261224020000_campaigns_storage/migration.sql
-      - name: Apply campaign settings migration
-        run: npx prisma db execute --schema prisma/postgresql-schema.prisma --file prisma/postgresql-migrations/20261224030000_campaign_opt_out_settings/migration.sql
-      - name: Apply campaign webhook events migration
-        run: npx prisma db execute --schema prisma/postgresql-schema.prisma --file prisma/postgresql-migrations/20261224040000_campaign_webhook_events/migration.sql
-      - name: Apply campaign webhook attempts migration
-        run: npx prisma db execute --schema prisma/postgresql-schema.prisma --file prisma/postgresql-migrations/20261224050000_campaign_webhook_attempts/migration.sql
-      - name: Apply campaign webhook claims migration
-        run: npx prisma db execute --schema prisma/postgresql-schema.prisma --file prisma/postgresql-migrations/20261224060000_campaign_webhook_claims/migration.sql
-      - name: Apply campaign webhook retry migration
-        run: npx prisma db execute --schema prisma/postgresql-schema.prisma --file prisma/postgresql-migrations/20261227010000_campaign_webhook_retry/migration.sql
-      - name: Apply campaign start priority migration
-        run: npx prisma db execute --schema prisma/postgresql-schema.prisma --file prisma/postgresql-migrations/20261226050000_campaign_start_priority/migration.sql
-      - name: Apply campaign receipt correlation migration
-        run: npx prisma db execute --schema prisma/postgresql-schema.prisma --file prisma/postgresql-migrations/20261226150000_campaign_receipt_correlation/migration.sql
-      - name: Apply inbound trigger migration
-        run: npx prisma db execute --schema prisma/postgresql-schema.prisma --file prisma/postgresql-migrations/20261226230000_campaign_inbound_triggers/migration.sql
-      - name: Apply cumulative mistake streams migration
-        run: npx prisma db execute --schema prisma/postgresql-schema.prisma --file prisma/postgresql-migrations/20261227000000_campaign_mistake_streams/migration.sql
+      - name: Apply PostgreSQL migrations
+        run: npm run db:deploy
       - name: Campaign unit tests
         run: npx tsx --test test/campaigns-storage.test.ts test/campaigns-distribution.test.ts test/campaigns-dispatch.test.ts test/campaigns-production-dispatch.test.ts test/campaigns-api.test.ts test/campaigns-archive.test.ts test/campaigns-thread-history.test.ts test/campaigns-webhook.test.ts test/campaigns-mistakes.test.ts test/mistakes-generator.test.ts
       - name: Campaign PostgreSQL integration tests

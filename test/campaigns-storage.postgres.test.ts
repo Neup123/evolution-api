@@ -873,11 +873,83 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
   const store = new PostgresCampaignStorage(db);
   const id = randomUUID(), phone = '+12025550987';
   const { CoreCampaignPlanningSource } = await import('../src/campaigns/planning-source');
+  const { readOutreachSnapshot } = await import('../src/campaigns/outreach-adapter');
+  const { applyNumberOutreachLimit } = await import('../src/api/services/outbound-safety.service');
+  const { validateOutreachWarmup } = await import('../src/utils/outreach-warmup');
   const senderId = 'sender-' + id;
-  await db.$executeRawUnsafe('CREATE TABLE IF NOT EXISTS "Instance" (id text PRIMARY KEY, name varchar(255) NOT NULL UNIQUE)');
   const core = new CoreCampaignPlanningSource(db as any, name => name === senderId,
-    async instanceId => instanceId === senderId ? { campaignsAllowed: true, region: '+1', languages: ['en'], usedToday: 0 } : undefined,
-    async () => ({ region: '+1' }));
+    async (instanceId) => {
+      const binding = await (db as any).settingsTemplateBinding.findUnique({
+        where: { instanceId_scope_target: { instanceId, scope: 'instance', target: '' } },
+        include: { Template: true },
+      });
+      const settings = binding?.Template.settings as {
+        campaigns?: { allowed?: boolean; region?: string; languages?: string[]; dailyCap?: number; warmup?: unknown };
+        automationSafety?: import('@api/dto/settings.dto').AutomationSafetySettings;
+      } | null;
+      const policy = settings?.campaigns;
+      // Until campaign-specific settings are provisioned, do not assume sending permission.
+      if (
+        !policy ||
+        typeof policy.allowed !== 'boolean' ||
+        typeof policy.region !== 'string' ||
+        !Array.isArray(policy.languages) ||
+        !policy.languages.every((language) => typeof language === 'string') ||
+        (policy.dailyCap !== undefined && (!Number.isSafeInteger(policy.dailyCap) || policy.dailyCap < 0))
+      )
+        return undefined;
+      const warmup = validateOutreachWarmup(policy.warmup) ? policy.warmup : undefined;
+      if (policy.warmup !== undefined && !warmup) return undefined;
+      const outreach = await readOutreachSnapshot(
+        db as any,
+        instanceId,
+        applyNumberOutreachLimit(settings?.automationSafety, settings?.automationSafety, policy.dailyCap),
+        policy.dailyCap,
+      );
+      if (!outreach) return undefined;
+      return {
+        campaignsAllowed: policy.allowed,
+        region: policy.region,
+        languages: policy.languages,
+        ...outreach,
+        ...(warmup ? { warmup } : {}),
+      };
+    },
+    async (phone) => {
+      const jid = phone.slice(1) + '@s.whatsapp.net';
+      const previous = await (db as any).message.findFirst({
+        where: { OR: [{ remoteJid: jid }, { remoteJidAlt: jid }] },
+        orderBy: [{ messageTimestamp: 'desc' }, { id: 'asc' }],
+        select: { instanceId: true },
+      });
+      const [engagements, queued] = await Promise.all([
+        (db as any).recipientEngagement.findMany({
+          where: { recipient: jid },
+          select: { instanceId: true, lastInboundAt: true, lastOutreachAt: true },
+        }),
+        (db as any).outboundMessageQueue.findMany({
+          where: { recipient: jid, status: { in: ['PENDING', 'PROCESSING'] } },
+          distinct: ['instanceId'],
+          select: { instanceId: true },
+        }),
+      ]);
+      const engagementByInstance: Record<
+        string,
+        { lastInboundAt?: string; lastOutreachAt?: string; pendingCold?: boolean }
+      > = {};
+      for (const row of engagements)
+        engagementByInstance[row.instanceId] = {
+          lastInboundAt: row.lastInboundAt?.toISOString(),
+          lastOutreachAt: row.lastOutreachAt?.toISOString(),
+        };
+      for (const row of queued)
+        engagementByInstance[row.instanceId] = {
+          ...engagementByInstance[row.instanceId],
+          pendingCold: true,
+        };
+      return { region: '', previousInstanceId: previous?.instanceId, engagementByInstance };
+    },
+  );
   const source = { snapshot: core.snapshot.bind(core), contextFor: core.contextFor.bind(core) };
   const app = express(); app.use(express.json()); app.use('/campaigns', createCampaignRouter(store, source, (_req, _res, next) => next()));
   const server = app.listen(0, '127.0.0.1'); await once(server, 'listening');
@@ -889,7 +961,9 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     const base = `http://127.0.0.1:${address.port}/campaigns/${id}`;
     const initial = await fetch(base + '/preview'); assert.equal(initial.status, 200);
     assert.equal((await initial.json()).assignments.length, 0);
-    await db.$executeRaw`INSERT INTO "Instance" (id, name) VALUES (${senderId}, ${senderId})`;
+    await db.instance.create({ data: { id: senderId, name: senderId } });
+    await db.settingsTemplate.create({ data: { id: senderId, name: senderId, settings: { campaigns: { allowed: true, region: '+1', languages: ['en'], dailyCap: 10 }, automationSafety: { enabled: true, typing: { enabled: false }, rateLimit: { minimumIntervalMs: 0 }, duplicate: { enabled: false }, outreach: { enabled: true, newOrDormantRecipientsPerDay: 10, dormantAfterDays: 180 } } } } });
+    await db.settingsTemplateBinding.create({ data: { instanceId: senderId, templateId: senderId, scope: 'instance', target: '' } });
     const imported = await fetch(base + '/recipients/import', { method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ recipients: [{ phone, timezone: 'UTC' }] }) }); assert.equal(imported.status, 200);
     assert.equal((await store.listRecipients(id)).length, 1);
@@ -909,7 +983,8 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     await db.$executeRaw`DELETE FROM campaigns.recipients WHERE campaign_id=${id}`;
     await db.$executeRaw`DELETE FROM campaigns.requests WHERE campaign_id=${id}`;
     await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${id}`;
-    await db.$executeRaw`DELETE FROM "Instance" WHERE id=${senderId}`;
+    await db.instance.deleteMany({ where: { id: senderId } });
+    await db.settingsTemplate.deleteMany({ where: { id: senderId } });
     await db.$disconnect();
   }
 });
