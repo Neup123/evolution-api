@@ -50,6 +50,8 @@ jobs:
         run: npx prisma db execute --schema prisma/postgresql-schema.prisma --file prisma/postgresql-migrations/20261224050000_campaign_webhook_attempts/migration.sql
       - name: Apply campaign webhook claims migration
         run: npx prisma db execute --schema prisma/postgresql-schema.prisma --file prisma/postgresql-migrations/20261224060000_campaign_webhook_claims/migration.sql
+      - name: Apply campaign webhook retry migration
+        run: npx prisma db execute --schema prisma/postgresql-schema.prisma --file prisma/postgresql-migrations/20261227010000_campaign_webhook_retry/migration.sql
       - name: Apply campaign start priority migration
         run: npx prisma db execute --schema prisma/postgresql-schema.prisma --file prisma/postgresql-migrations/20261226050000_campaign_start_priority/migration.sql
       - name: Apply campaign receipt correlation migration

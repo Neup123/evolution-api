@@ -11,6 +11,7 @@ import { PostgresCampaignStorage } from '../src/campaigns/postgres-storage';
 import { CampaignDispatchWorker, runCampaignTickWithLock } from '../src/campaigns/production-dispatch';
 import { reconcileCampaignQueue } from '../src/campaigns/queue-reconciliation';
 import { captureCampaignReceipts } from '../src/campaigns/receipt-correlation';
+import { CampaignWebhookWorker } from '../src/campaigns/webhook-worker';
 
 test('PostgreSQL correlates early and out-of-order receipts without crossing instance boundaries', async () => {
   const url = process.env.CAMPAIGNS_TEST_DATABASE_URL;
@@ -526,8 +527,49 @@ test('webhook claim is exclusive, recoverable and fenced against stale workers',
     assert.equal(await store.renewWebhook(first, 60000), false);
     assert.equal(await restarted.renewWebhook(recovered, 60000), true);
     assert.equal(await store.finishWebhook(first, 'failed'), false);
-    assert.equal(await restarted.finishWebhook(recovered, 'delivered'), true);
+    assert.equal(await restarted.finishWebhook(recovered, 'failed'), true);
     assert.equal(await store.claimWebhook(60000), undefined);
+    const queued = await db.$queryRaw<{delivery_failures:number; delay:number}[]>`SELECT delivery_failures, extract(epoch from (next_attempt_at-now()))::int AS delay FROM campaigns.webhook_events WHERE campaign_id=${id}`;
+    assert.equal(queued[0].delivery_failures, 1); assert.ok(queued[0].delay > 0 && queued[0].delay <= 30);
+    await db.$executeRaw`UPDATE campaigns.webhook_events SET next_attempt_at=now()-interval '1 second' WHERE campaign_id=${id}`;
+    const retry = await store.claimWebhook(60000); assert.ok(retry); assert.equal(retry.event.id, event.id);
+    assert.equal(await store.finishWebhook(retry, 'delivered'), true);
+    assert.equal(await store.claimWebhook(60000), undefined);
+    const next = { ...event, id: 'receiver-dedupe' }; await store.enqueueWebhook(next);
+    const seen = new Set<string>(); let applications = 0, requests = 0;
+    const controller: any = Object.create(WebhookController.prototype); controller.logger = { log() {}, error() {} };
+    controller.retryWebhookRequest = async (_client: unknown, body: string, _origin: unknown, _base: unknown, _server: unknown,
+      _max: unknown, _delay: unknown, headers: any, observe: any) => {
+      const message = JSON.parse(body); assert.equal(headers['Idempotency-Key'], message.id); requests++;
+      if (!seen.has(message.id)) { seen.add(message.id); applications++; }
+      if (requests === 1) { await observe(null, 'network'); throw Error('synthetic lost acknowledgement'); }
+      await observe(204, null);
+    };
+    const worker = new CampaignWebhookWorker(store, controller, { leaseMs: 60000, pollMs: 1000, batchSize: 1 },
+      () => assert.fail('lost worker claim'), async (storage, transport, campaignId, eventId) => {
+        await transport.deliverStoredCampaignEvent({} as any, 'synthetic-only', storage, campaignId, eventId); return true;
+      });
+    assert.equal(await worker.drain(), 1); assert.equal(await worker.drain(), 0);
+    await db.$executeRaw`UPDATE campaigns.webhook_events SET next_attempt_at=now()-interval '1 second' WHERE campaign_id=${id} AND id=${next.id}`;
+    assert.equal(await worker.drain(), 1); assert.equal(requests, 2); assert.equal(applications, 1);
+    assert.equal((await store.listWebhookAttempts(id)).filter(row => row.eventId === next.id).length, 2);
+    const interrupted = { ...event, id: 'success-before-finish' }; await store.enqueueWebhook(interrupted);
+    const interruptedClaim = await store.claimWebhook(60000); assert.ok(interruptedClaim);
+    await store.recordWebhookAttempt({ id: randomUUID(), campaignId: id, eventId: interrupted.id,
+      attemptedAt: new Date().toISOString(), statusCode: 204, error: null });
+    await db.$executeRaw`UPDATE campaigns.webhook_events SET lease_until=now()-interval '1 second' WHERE campaign_id=${id} AND id=${interrupted.id}`;
+    assert.equal(await restarted.claimWebhook(60000), undefined);
+    const recoveredStatus = await db.$queryRaw<{delivery_result:string}[]>`SELECT delivery_result FROM campaigns.webhook_events WHERE campaign_id=${id} AND id=${interrupted.id}`;
+    assert.equal(recoveredStatus[0].delivery_result, 'delivered');
+    const exhausted = { ...event, id: 'exhausted' }; await store.enqueueWebhook(exhausted);
+    for (let cycle = 1; cycle <= 5; cycle++) {
+      const claim = await store.claimWebhook(60000); assert.ok(claim); assert.equal(claim.event.id, exhausted.id);
+      assert.equal(await store.finishWebhook(claim, 'failed'), true);
+      assert.equal(await store.claimWebhook(60000), undefined);
+      if (cycle < 5) await db.$executeRaw`UPDATE campaigns.webhook_events SET next_attempt_at=now()-interval '1 second' WHERE campaign_id=${id} AND id=${exhausted.id}`;
+    }
+    const terminal = await db.$queryRaw<{delivery_result:string;delivery_failures:number}[]>`SELECT delivery_result,delivery_failures FROM campaigns.webhook_events WHERE campaign_id=${id} AND id=${exhausted.id}`;
+    assert.equal(terminal[0].delivery_result, 'failed'); assert.equal(terminal[0].delivery_failures, 5);
   } finally {
     try {
       await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${id}`;

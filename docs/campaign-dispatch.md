@@ -70,3 +70,6 @@ For a selected sender, campaign variables resolve from nonblank recipient-suppli
 
 
 The draft manager editor includes language and variable add/remove, fallback selection, per-language button editing, advanced JSON settings, and explicit webhook keep/replace/remove. At manager revision `391fbf9ab037862458d20179e49b9e52abb832c8`, the synthetic browser suite passed 26 tests. Its new fixture checks language and variable add/remove, audience retention and omission of the redacted webhook secret; advanced JSON changes and webhook replacement/removal are not individually proven. Database-backed operation, live provider behavior and usability acceptance remain open. The editor remains draft-only and deletion retains related records.
+
+
+Webhook delivery failures are retried across worker restarts in at most five completed failure cycles, with database-clock delays of 30, 60, 120 and 240 seconds. Each cycle uses the existing retry pipeline; crashes and expired leases can cause additional attempts. A successful recorded HTTP attempt is settled after an interrupted lease rather than replayed. The stable event ID is sent as `Idempotency-Key`; receivers must persist and enforce deduplication themselves. Exhausted events remain recorded as failed; existing terminal failures are not automatically replayed. Apply the webhook retry migration before starting the worker.

@@ -836,6 +836,9 @@ test('funnel and exports retain recorded delivery and read receipts after a repl
     }
   }
   await storage.optOut({ phone: cases[4].phone, optedOutAt: at });
+  await storage.appendOutcome({ id: 'm1', campaignId: definition.id, phone: cases[0].phone, statusId: 'successful', markedBy: 'test', markedAt: at });
+  await storage.appendOutcome({ id: 'm2', campaignId: definition.id, phone: cases[1].phone, statusId: 'successful', markedBy: 'test', markedAt: at });
+  await storage.appendOutcome({ id: 'm3', campaignId: definition.id, phone: cases[1].phone, statusId: 'pending', markedBy: 'test', markedAt: at });
   const app = express();
   app.use('/campaigns', createCampaignRouter(storage, {
     snapshot: async () => ({ recipients: [], contexts: new Map(), senders: [] }),
@@ -857,9 +860,17 @@ test('funnel and exports retain recorded delivery and read receipts after a repl
     assert.equal(stats.byLanguage.find((row: any) => row.language === 'en').delivered, 1);
     assert.equal(stats.totals.delivered, result.rows.filter((row: any) => row.delivered).length);
     assert.equal(stats.totals.read, result.rows.filter((row: any) => row.read).length);
+    assert.equal(stats.totals.successes, result.rows.filter((row: any) => row.countsAsSuccess).length);
+    assert.equal(stats.totals.successes, 1);
+    assert.equal(result.rows.find((row: any) => row.phone === cases[1].phone).outcomeStatusId, 'pending');
     const csv = await (await fetch(base + '/results?format=csv')).text();
     assert.ok(csv.split('\r\n')[0].includes('sentAt,delivered,read,replied'));
     assert.equal(csv.split('\r\n').length, cases.length + 1);
+    const [header, ...lines] = csv.split('\r\n');
+    const columns = header.split(',');
+    const csvRows = lines.map((line: string) => line.split(',').map((cell: string) => cell.slice(1, -1)));
+    const csvByPhone = new Map(csvRows.map((row: string[]) => [row[columns.indexOf('phone')].replace(/^'/, ''), row[columns.indexOf('outcomeStatusId')]]));
+    assert.deepEqual(result.rows.map((row: any) => [row.phone, row.outcomeStatusId ?? '']), result.rows.map((row: any) => [row.phone, csvByPhone.get(row.phone)]));
   } finally {
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
   }
