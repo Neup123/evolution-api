@@ -902,6 +902,7 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
     await db.$executeRaw`DELETE FROM campaigns.sends WHERE campaign_id=${id}`;
     await db.$executeRaw`DELETE FROM campaigns.recipients WHERE campaign_id=${id}`;
+    await db.$executeRaw`DELETE FROM campaigns.requests WHERE campaign_id=${id}`;
     await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${id}`;
     await db.$disconnect();
   }
