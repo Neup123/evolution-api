@@ -8,7 +8,6 @@ import { StorageRouter } from '@api/integrations/storage/storage.router';
 import { ArchiveRouter } from '@api/routes/archive.router';
 import { archiveService, prismaRepository, waMonitor } from '@api/server.module';
 import {
-  applyNumberOutreachLimit,
   createSimilarityFingerprint,
   extractOutboundText,
   fingerprintSimilarityPercent,
@@ -24,8 +23,7 @@ import path from 'path';
 import swaggerUi from 'swagger-ui-express';
 import YAML from 'yaml';
 
-import { readOutreachSnapshot } from '../../campaigns/outreach-adapter';
-import { CoreCampaignPlanningSource } from '../../campaigns/planning-source';
+import { createCoreCampaignPlanningSource } from '../../campaigns/core-planning-source';
 import { PostgresCampaignStorage } from '../../campaigns/postgres-storage';
 import {
   CampaignDispatchWorker,
@@ -36,7 +34,6 @@ import {
 } from '../../campaigns/production-dispatch';
 import { createCampaignRouter, RetroMatchCandidate } from '../../campaigns/router';
 import { readCampaignThread } from '../../campaigns/thread-history';
-import { validateOutreachWarmup } from '../../utils/outreach-warmup';
 import { BusinessRouter } from './business.router';
 import { CallRouter } from './call.router';
 import { ChatRouter } from './chat.router';
@@ -293,80 +290,9 @@ router
 // Campaign storage currently supports PostgreSQL only. Keep other providers unaffected.
 if ((process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql') {
   const campaignStorage = new PostgresCampaignStorage(prismaRepository);
-  const campaignSource = new CoreCampaignPlanningSource(
+  const campaignSource = createCoreCampaignPlanningSource(
     prismaRepository,
     (name) => waMonitor.waInstances[name]?.connectionStatus?.state === 'open',
-    async (instanceId) => {
-      const binding = await prismaRepository.settingsTemplateBinding.findUnique({
-        where: { instanceId_scope_target: { instanceId, scope: 'instance', target: '' } },
-        include: { Template: true },
-      });
-      const settings = binding?.Template.settings as {
-        campaigns?: { allowed?: boolean; region?: string; languages?: string[]; dailyCap?: number; warmup?: unknown };
-        automationSafety?: import('@api/dto/settings.dto').AutomationSafetySettings;
-      } | null;
-      const policy = settings?.campaigns;
-      // Until campaign-specific settings are provisioned, do not assume sending permission.
-      if (
-        !policy ||
-        typeof policy.allowed !== 'boolean' ||
-        typeof policy.region !== 'string' ||
-        !Array.isArray(policy.languages) ||
-        !policy.languages.every((language) => typeof language === 'string') ||
-        (policy.dailyCap !== undefined && (!Number.isSafeInteger(policy.dailyCap) || policy.dailyCap < 0))
-      )
-        return undefined;
-      const warmup = validateOutreachWarmup(policy.warmup) ? policy.warmup : undefined;
-      if (policy.warmup !== undefined && !warmup) return undefined;
-      const outreach = await readOutreachSnapshot(
-        prismaRepository,
-        instanceId,
-        applyNumberOutreachLimit(settings?.automationSafety, settings?.automationSafety, policy.dailyCap),
-        policy.dailyCap,
-      );
-      if (!outreach) return undefined;
-      return {
-        campaignsAllowed: policy.allowed,
-        region: policy.region,
-        languages: policy.languages,
-        ...outreach,
-        ...(warmup ? { warmup } : {}),
-      };
-    },
-    async (phone) => {
-      const jid = phone.slice(1) + '@s.whatsapp.net';
-      const previous = await prismaRepository.message.findFirst({
-        where: { OR: [{ remoteJid: jid }, { remoteJidAlt: jid }] },
-        orderBy: [{ messageTimestamp: 'desc' }, { id: 'asc' }],
-        select: { instanceId: true },
-      });
-      const [engagements, queued] = await Promise.all([
-        prismaRepository.recipientEngagement.findMany({
-          where: { recipient: jid },
-          select: { instanceId: true, lastInboundAt: true, lastOutreachAt: true },
-        }),
-        prismaRepository.outboundMessageQueue.findMany({
-          where: { recipient: jid, status: { in: ['PENDING', 'PROCESSING'] } },
-          distinct: ['instanceId'],
-          select: { instanceId: true },
-        }),
-      ]);
-      const engagementByInstance: Record<
-        string,
-        { lastInboundAt?: string; lastOutreachAt?: string; pendingCold?: boolean }
-      > = {};
-      for (const row of engagements)
-        engagementByInstance[row.instanceId] = {
-          lastInboundAt: row.lastInboundAt?.toISOString(),
-          lastOutreachAt: row.lastOutreachAt?.toISOString(),
-        };
-      for (const row of queued)
-        engagementByInstance[row.instanceId] = {
-          ...engagementByInstance[row.instanceId],
-          pendingCold: true,
-        };
-      return { region: '', previousInstanceId: previous?.instanceId, engagementByInstance };
-    },
   );
   if (process.env.CAMPAIGN_DISPATCH_ENABLED === 'true') {
     const transport = createCoreCampaignTransport(async (instanceId) => {

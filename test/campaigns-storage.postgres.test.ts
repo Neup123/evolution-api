@@ -872,85 +872,9 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
   const db = new PrismaClient({ datasourceUrl: url });
   const store = new PostgresCampaignStorage(db);
   const id = randomUUID(), phone = '+12025550987';
-  const { CoreCampaignPlanningSource } = await import('../src/campaigns/planning-source');
-  const { readOutreachSnapshot } = await import('../src/campaigns/outreach-adapter');
-  const { applyNumberOutreachLimit } = await import('../src/api/services/outbound-safety.service');
-  const { validateOutreachWarmup } = await import('../src/utils/outreach-warmup');
+  const { createCoreCampaignPlanningSource } = await import('../src/campaigns/core-planning-source');
   const senderId = 'sender-' + id;
-  const core = new CoreCampaignPlanningSource(db as any, name => name === senderId,
-    async (instanceId) => {
-      const binding = await (db as any).settingsTemplateBinding.findUnique({
-        where: { instanceId_scope_target: { instanceId, scope: 'instance', target: '' } },
-        include: { Template: true },
-      });
-      const settings = binding?.Template.settings as {
-        campaigns?: { allowed?: boolean; region?: string; languages?: string[]; dailyCap?: number; warmup?: unknown };
-        automationSafety?: import('@api/dto/settings.dto').AutomationSafetySettings;
-      } | null;
-      const policy = settings?.campaigns;
-      // Until campaign-specific settings are provisioned, do not assume sending permission.
-      if (
-        !policy ||
-        typeof policy.allowed !== 'boolean' ||
-        typeof policy.region !== 'string' ||
-        !Array.isArray(policy.languages) ||
-        !policy.languages.every((language) => typeof language === 'string') ||
-        (policy.dailyCap !== undefined && (!Number.isSafeInteger(policy.dailyCap) || policy.dailyCap < 0))
-      )
-        return undefined;
-      const warmup = validateOutreachWarmup(policy.warmup) ? policy.warmup : undefined;
-      if (policy.warmup !== undefined && !warmup) return undefined;
-      const outreach = await readOutreachSnapshot(
-        db as any,
-        instanceId,
-        applyNumberOutreachLimit(settings?.automationSafety, settings?.automationSafety, policy.dailyCap),
-        policy.dailyCap,
-      );
-      if (!outreach) return undefined;
-      return {
-        campaignsAllowed: policy.allowed,
-        region: policy.region,
-        languages: policy.languages,
-        ...outreach,
-        ...(warmup ? { warmup } : {}),
-      };
-    },
-    async (phone) => {
-      const jid = phone.slice(1) + '@s.whatsapp.net';
-      const previous = await (db as any).message.findFirst({
-        where: { OR: [{ remoteJid: jid }, { remoteJidAlt: jid }] },
-        orderBy: [{ messageTimestamp: 'desc' }, { id: 'asc' }],
-        select: { instanceId: true },
-      });
-      const [engagements, queued] = await Promise.all([
-        (db as any).recipientEngagement.findMany({
-          where: { recipient: jid },
-          select: { instanceId: true, lastInboundAt: true, lastOutreachAt: true },
-        }),
-        (db as any).outboundMessageQueue.findMany({
-          where: { recipient: jid, status: { in: ['PENDING', 'PROCESSING'] } },
-          distinct: ['instanceId'],
-          select: { instanceId: true },
-        }),
-      ]);
-      const engagementByInstance: Record<
-        string,
-        { lastInboundAt?: string; lastOutreachAt?: string; pendingCold?: boolean }
-      > = {};
-      for (const row of engagements)
-        engagementByInstance[row.instanceId] = {
-          lastInboundAt: row.lastInboundAt?.toISOString(),
-          lastOutreachAt: row.lastOutreachAt?.toISOString(),
-        };
-      for (const row of queued)
-        engagementByInstance[row.instanceId] = {
-          ...engagementByInstance[row.instanceId],
-          pendingCold: true,
-        };
-      return { region: '', previousInstanceId: previous?.instanceId, engagementByInstance };
-    },
-  );
-  const source = { snapshot: core.snapshot.bind(core), contextFor: core.contextFor.bind(core) };
+  const source = createCoreCampaignPlanningSource(db as any, name => name === senderId);
   const app = express(); app.use(express.json()); app.use('/campaigns', createCampaignRouter(store, source, (_req, _res, next) => next()));
   const server = app.listen(0, '127.0.0.1'); await once(server, 'listening');
   try {
