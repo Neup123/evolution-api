@@ -7,7 +7,7 @@ test('disabled by default and RC14 cannot enable native lifecycle', () => {
   assert.throws(() => nativeLifecycleConfig('true', '7.2.0'), /requires/);
   assert.throws(() => nativeLifecycleConfig('true', '7.2.1'), /requires/);
   assert.throws(() => nativeLifecycleConfig('true', '7.2.4'), /requires/);
-  assert.deepEqual(nativeLifecycleConfig('true', '7.3.0'), { autoConnect: false, reconnect: false });
+  assert.deepEqual(nativeLifecycleConfig('true', '7.3.1'), { autoConnect: false, reconnect: false });
 });
 test('reuse only registered closed native socket of the active generation', () => {
   let state = 'closed';

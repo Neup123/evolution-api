@@ -5,6 +5,7 @@ import type { OutreachWarmup } from '../utils/outreach-warmup';
 import { RecipientContext, SenderSnapshot } from './distribution';
 import { CampaignDefinition, CampaignRecipient } from './model';
 import type { CampaignPlanningSource } from './router';
+import { discoverVariableFields } from './variable-fields';
 
 export interface CampaignSenderPolicy {
   campaignsAllowed: boolean;
@@ -46,6 +47,28 @@ export class CoreCampaignPlanningSource implements CampaignPlanningSource {
 
   async contextFor(phone: string): Promise<RecipientContext> {
     return resolveRecipientHints(phone, await this.recipientContext(phone));
+  }
+
+  /** Read only schema-approved values on the selected instance, never from another sender. */
+  async variablesFor(phone: string, instanceId: string): Promise<Record<string, string>> {
+    const remoteJid = phone.slice(1) + '@s.whatsapp.net';
+    const [contact, chat, engagement] = await Promise.all([
+      this.prisma.contact.findUnique({ where: { remoteJid_instanceId: { remoteJid, instanceId } } }),
+      this.prisma.chat.findUnique({ where: { instanceId_remoteJid: { instanceId, remoteJid } } }),
+      this.prisma.recipientEngagement.findUnique({
+        where: { instanceId_recipient: { instanceId, recipient: remoteJid } },
+      }),
+    ]);
+    const rows: Record<string, unknown> = { Contact: contact, Chat: chat, RecipientEngagement: engagement };
+    const values: Record<string, string> = {};
+    for (const field of discoverVariableFields()) {
+      const row = rows[field.model] as Record<string, unknown> | null;
+      const value = row?.[field.field];
+      if (value === null || value === undefined) continue;
+      const text = value instanceof Date ? value.toISOString() : String(value);
+      if (text.trim()) values[field.name] = text;
+    }
+    return values;
   }
 
   async snapshot(campaign: CampaignDefinition) {

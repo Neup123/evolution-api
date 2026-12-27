@@ -29,7 +29,7 @@ test('missing native fixes or unexpected artifact fail closed', () => {
 });
 
 
-test('installed 7.3.0 artifact is compatible and install guard is idempotent', async () => { await installBaileysGuards(); await installBaileysGuards(); });
+test('installed 7.3.1 artifact is compatible and install guard is idempotent', async () => { await installBaileysGuards(); await installBaileysGuards(); });
 
 test('7.3 media and catalog guards retain proxy selection and private completed file writes', async () => {
   await installBusinessCatalogPatch();

@@ -31,6 +31,8 @@ export interface CampaignStorage {
   finishInboundTrigger?(campaignId: string, phone: string): Promise<void>;
   saveCampaign(value: CampaignDefinition): Promise<void>;
   getCampaign(id: string): Promise<CampaignDefinition | undefined>;
+  updateDraft(value: CampaignDefinition, expected: CampaignDefinition): Promise<boolean>;
+  deleteDraft(id: string): Promise<boolean>;
   getLifecycle(id: string): Promise<CampaignState | undefined>;
   transitionLifecycle(id: string, expected: CampaignState, command: CampaignCommand): Promise<boolean>;
   startIdempotent(id: string, key: string): Promise<'started' | 'missing' | 'conflict'>;
@@ -58,7 +60,12 @@ export function mergeImportRows(rows: CampaignRecipient[]): CampaignRecipient[] 
   const unique = new Map<string, CampaignRecipient>();
   for (const row of rows) {
     const previous = unique.get(row.phone);
-    unique.set(row.phone, { ...previous, ...row, variables: { ...previous?.variables, ...row.variables } });
+    unique.set(row.phone, {
+      ...previous,
+      ...row,
+      variables: { ...previous?.variables, ...row.variables },
+      variableOrigins: { ...previous?.variableOrigins, ...row.variableOrigins },
+    });
   }
   return [...unique.values()];
 }
@@ -169,6 +176,25 @@ export class MemoryCampaignStorage implements CampaignStorage {
     return copy(this.campaigns.get(id));
   }
 
+  async updateDraft(value: CampaignDefinition, expected: CampaignDefinition): Promise<boolean> {
+    if (
+      this.lifecycle.get(value.id) !== 'draft' ||
+      JSON.stringify(this.campaigns.get(value.id)) !== JSON.stringify(expected) ||
+      [...this.sends.values()].some((row) => row.campaignId === value.id)
+    )
+      return false;
+    this.campaigns.set(value.id, copy(value));
+    return true;
+  }
+
+  async deleteDraft(id: string): Promise<boolean> {
+    if (this.lifecycle.get(id) !== 'draft' || [...this.sends.values()].some((row) => row.campaignId === id))
+      return false;
+    this.campaigns.delete(id);
+    this.lifecycle.delete(id);
+    return true;
+  }
+
   async getLifecycle(id: string): Promise<CampaignState | undefined> {
     return this.lifecycle.get(id);
   }
@@ -228,6 +254,7 @@ export class MemoryCampaignStorage implements CampaignStorage {
           ...row,
           sources: [...new Set([...(old?.sources ?? []), ...row.sources])],
           variables: { ...old?.variables, ...row.variables },
+          variableOrigins: { ...old?.variableOrigins, ...row.variableOrigins },
         }),
       );
     }
@@ -246,6 +273,14 @@ export class MemoryCampaignStorage implements CampaignStorage {
         ...value.variables,
         ...Object.fromEntries(Object.entries(previous?.variables ?? {}).filter(([, text]) => text.trim())),
       },
+      variableOrigins: {
+        ...value.variableOrigins,
+        ...Object.fromEntries(
+          Object.entries(previous?.variables ?? {})
+            .filter(([, text]) => text.trim())
+            .map(([name]) => [name, previous?.variableOrigins?.[name] ?? 'unknownStored']),
+        ),
+      },
     });
     this.recipients.set(id, resolved);
     return copy(resolved);
@@ -261,6 +296,7 @@ export class MemoryCampaignStorage implements CampaignStorage {
         ...value,
         sources: [...new Set([...(previous?.sources ?? []), ...value.sources])],
         variables: { ...previous?.variables, ...value.variables },
+        variableOrigins: { ...previous?.variableOrigins, ...value.variableOrigins },
       }),
     );
   }

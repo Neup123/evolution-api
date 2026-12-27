@@ -296,18 +296,47 @@ export class PostgresCampaignStorage implements CampaignStorage {
 
   async listCampaigns() {
     return this.rows<CampaignDefinition>(
-      "SELECT payload FROM campaigns.definitions ORDER BY (payload->>'startOrder')::bigint NULLS LAST, id",
+      "SELECT payload FROM campaigns.definitions WHERE COALESCE(payload->>'lifecycle','draft') <> 'deleted' ORDER BY (payload->>'startOrder')::bigint NULLS LAST, id",
     );
   }
 
   async getCampaign(id: string) {
-    return (await this.rows<CampaignDefinition>('SELECT payload FROM campaigns.definitions WHERE id=$1', id))[0];
+    return (
+      await this.rows<CampaignDefinition>(
+        "SELECT payload FROM campaigns.definitions WHERE id=$1 AND COALESCE(payload->>'lifecycle','draft') <> 'deleted'",
+        id,
+      )
+    )[0];
+  }
+
+  async updateDraft(value: CampaignDefinition, expected: CampaignDefinition): Promise<boolean> {
+    const changed = await this.db.$executeRawUnsafe(
+      `UPDATE campaigns.definitions SET payload=$2::jsonb || jsonb_build_object('lifecycle','draft',
+       'outcomeHistory',COALESCE(payload->'outcomeHistory','[]'::jsonb))
+       WHERE id=$1 AND COALESCE(payload->>'lifecycle','draft')='draft' AND payload=$3::jsonb
+         AND NOT EXISTS (SELECT 1 FROM campaigns.sends s WHERE s.campaign_id=$1)`,
+      value.id,
+      JSON.stringify(value),
+      JSON.stringify(expected),
+    );
+    return changed === 1;
+  }
+
+  /** A tombstone retains related records and global suppression; start/update cannot revive it. */
+  async deleteDraft(id: string): Promise<boolean> {
+    const changed = await this.db.$executeRawUnsafe(
+      `UPDATE campaigns.definitions SET payload=jsonb_set(payload,'{lifecycle}','"deleted"'::jsonb)
+       WHERE id=$1 AND COALESCE(payload->>'lifecycle','draft')='draft'
+         AND NOT EXISTS (SELECT 1 FROM campaigns.sends s WHERE s.campaign_id=$1)`,
+      id,
+    );
+    return changed === 1;
   }
 
   /** Existing definitions without a lifecycle field are drafts. No schema change is required. */
   async getLifecycle(id: string): Promise<CampaignState | undefined> {
     const rows = await this.db.$queryRawUnsafe<{ state: CampaignState }[]>(
-      "SELECT COALESCE(payload->>'lifecycle', 'draft') AS state FROM campaigns.definitions WHERE id=$1",
+      "SELECT COALESCE(payload->>'lifecycle', 'draft') AS state FROM campaigns.definitions WHERE id=$1 AND COALESCE(payload->>'lifecycle','draft') <> 'deleted'",
       id,
     );
     return rows[0]?.state;
@@ -372,7 +401,7 @@ export class PostgresCampaignStorage implements CampaignStorage {
     );
     if (changed.length === 1) return 'started';
     const rows = await this.db.$queryRawUnsafe<{ matches: boolean }[]>(
-      "SELECT COALESCE(payload->>'startKey'=$2, false) AS matches FROM campaigns.definitions WHERE id=$1",
+      "SELECT COALESCE(payload->>'startKey'=$2, false) AS matches FROM campaigns.definitions WHERE id=$1 AND COALESCE(payload->>'lifecycle','draft') <> 'deleted'",
       id,
       key,
     );
@@ -397,7 +426,8 @@ export class PostgresCampaignStorage implements CampaignStorage {
          r.payload || EXCLUDED.payload || jsonb_build_object(
            'sources', (SELECT jsonb_agg(DISTINCT s) FROM jsonb_array_elements(
              (r.payload->'sources') || (EXCLUDED.payload->'sources')) AS t(s)),
-           'variables', (r.payload->'variables') || (EXCLUDED.payload->'variables'))`,
+           'variables', (r.payload->'variables') || (EXCLUDED.payload->'variables'),
+           'variableOrigins', COALESCE(r.payload->'variableOrigins','{}'::jsonb) || COALESCE(EXCLUDED.payload->'variableOrigins','{}'::jsonb))`,
       request.campaignId,
       request.key,
       JSON.stringify(request),
@@ -421,7 +451,10 @@ export class PostgresCampaignStorage implements CampaignStorage {
              (r.payload->'sources') || (EXCLUDED.payload->'sources')) AS t(s)),
            'variables', (EXCLUDED.payload->'variables') || COALESCE((
              SELECT jsonb_object_agg(k,v) FROM jsonb_each_text(r.payload->'variables') AS entries(k,v)
-             WHERE v ~ '[^[:space:]]'), '{}'::jsonb))
+             WHERE v ~ '[^[:space:]]'), '{}'::jsonb),
+           'variableOrigins', COALESCE(EXCLUDED.payload->'variableOrigins','{}'::jsonb) || COALESCE((
+             SELECT jsonb_object_agg(k, COALESCE(r.payload->'variableOrigins'->k, '"unknownStored"'::jsonb))
+             FROM jsonb_each_text(r.payload->'variables') AS entries(k,v) WHERE v ~ '[^[:space:]]'), '{}'::jsonb))
        RETURNING payload`,
       value.campaignId,
       value.phone,
@@ -437,7 +470,8 @@ export class PostgresCampaignStorage implements CampaignStorage {
        r.payload || EXCLUDED.payload || jsonb_build_object(
          'sources', (SELECT jsonb_agg(DISTINCT s) FROM jsonb_array_elements(
            (r.payload->'sources') || (EXCLUDED.payload->'sources')) AS t(s)),
-         'variables', (r.payload->'variables') || (EXCLUDED.payload->'variables'))`,
+         'variables', (r.payload->'variables') || (EXCLUDED.payload->'variables'),
+           'variableOrigins', COALESCE(r.payload->'variableOrigins','{}'::jsonb) || COALESCE(EXCLUDED.payload->'variableOrigins','{}'::jsonb))`,
       value.campaignId,
       value.phone,
       JSON.stringify(value),

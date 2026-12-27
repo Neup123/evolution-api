@@ -84,6 +84,7 @@ export interface CampaignRecipient {
   sources: readonly AudienceSource[];
   explicitLanguage?: string;
   variables: Readonly<Record<string, string>>;
+  variableOrigins?: Readonly<Record<string, 'custom' | 'database' | 'default' | 'unknownStored'>>;
   timezone?: string;
   location?: { latitude: number; longitude: number };
 }

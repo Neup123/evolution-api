@@ -22,7 +22,14 @@ export class CampaignDispatchWorker {
     policy: DispatchPolicy,
     private readonly clock: () => Date = () => new Date(),
   ) {
-    this.dispatcher = new CampaignDispatcher(storage, transport, policy, this.clock);
+    this.dispatcher = new CampaignDispatcher(
+      storage,
+      transport,
+      policy,
+      this.clock,
+      Math.random,
+      source.variablesFor?.bind(source),
+    );
   }
 
   async tick(): Promise<void> {

@@ -44,3 +44,45 @@ export function discoverVariableFields(policy: VariableFieldPolicy = defaultVari
     )
     .sort((a, b) => a.name.localeCompare(b.name));
 }
+
+/** Variable placeholders in all language templates and configured defaults. */
+export function campaignVariableNames(campaign: import('./model').CampaignDefinition): string[] {
+  const names = new Set(Object.keys(campaign.variableDefaults));
+  for (const template of Object.values(campaign.templates)) {
+    for (const text of [template.text, ...(template.buttons ?? []).map((button) => button.label)]) {
+      for (const match of text.matchAll(/\{\{\s*([\w.-]+)\s*\}\}/g)) names.add(match[1]);
+    }
+  }
+  return [...names].sort();
+}
+
+export function resolveCampaignVariables(
+  campaign: import('./model').CampaignDefinition,
+  recipient: import('./model').CampaignRecipient,
+  database: Readonly<Record<string, string>>,
+) {
+  const values: Record<string, string> = Object.create(null);
+  const sources: Record<string, 'custom' | 'database' | 'default' | 'unknownStored' | 'missing'> = Object.create(null);
+  for (const name of campaignVariableNames(campaign)) {
+    if (Object.prototype.hasOwnProperty.call(recipient.variables, name) && recipient.variables[name]?.trim()) {
+      values[name] = recipient.variables[name];
+      sources[name] =
+        recipient.variableOrigins && Object.prototype.hasOwnProperty.call(recipient.variableOrigins, name)
+          ? recipient.variableOrigins[name]
+          : 'unknownStored';
+    } else if (Object.prototype.hasOwnProperty.call(database, name) && database[name]?.trim()) {
+      values[name] = database[name];
+      sources[name] = 'database';
+    } else if (
+      Object.prototype.hasOwnProperty.call(campaign.variableDefaults, name) &&
+      campaign.variableDefaults[name]?.trim()
+    ) {
+      values[name] = campaign.variableDefaults[name];
+      sources[name] = 'default';
+    } else {
+      values[name] = '';
+      sources[name] = 'missing';
+    }
+  }
+  return { values, sources };
+}

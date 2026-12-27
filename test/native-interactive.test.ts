@@ -50,7 +50,7 @@ test('installed reply normalizer retains IDs and original raw event',()=>{
 });
 
 
-test('installed 7.3.0 encoder rejects raw buttons and emits versioned native flow with mixed biz stanza', async () => {
+test('installed 7.3.1 encoder rejects raw buttons and emits versioned native flow with mixed biz stanza', async () => {
   const logger = { trace(){}, debug(){}, info(){}, warn(){}, error(){}, child(){ return this; } };
   const options = { logger } as any;
   await assert.rejects(generateWAMessageContent({ buttonsMessage: {} } as any, options), (e: any) => e.output?.statusCode === 400);

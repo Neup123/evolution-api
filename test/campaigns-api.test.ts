@@ -117,7 +117,7 @@ test('campaign HTTP routes validate, authorize, persist and preview without rese
     assert.equal((await keyedImport({ recipients: [{ ...row, variables: { name: 'changed' } }] }, 'batch-1')).status, 409);
     assert.deepEqual(await storage.listRecipients(campaign.id), [{
       campaignId: campaign.id, phone: importedPhone, sources: ['imported'],
-      variables: { name: 'Custom' }, explicitLanguage: 'en', timezone: 'Asia/Jerusalem', location: { latitude: 31.8, longitude: 35.2 },
+      variableOrigins: { name: 'custom' }, variables: { name: 'Custom' }, explicitLanguage: 'en', timezone: 'Asia/Jerusalem', location: { latitude: 31.8, longitude: 35.2 },
     }]);
     const preview = async () => {
       const response = await fetch(base + '/' + campaign.id + '/preview', { headers });
@@ -921,4 +921,64 @@ test('variable picker metadata derives from existing Prisma models and respects 
   const restricted = discoverVariableFields({ models: ['Contact'], types: ['String'], excludedFields: ['pushName'] });
   assert.ok(restricted.some(field => field.field === 'username'));
   assert.ok(restricted.every(field => field.model === 'Contact' && field.type === 'String' && field.field !== 'pushName'));
+});
+
+test('draft CRUD and variable source preview are authenticated and non-reserving', async () => {
+  const storage = new MemoryCampaignStorage();
+  const phone = '+12025550123';
+  const campaign: CampaignDefinition = { id: 'crud-test', name: 'Before', audience: { sources: ['imported'], combine: 'OR' },
+    templates: { en: { text: 'Hello {{contact.pushName}} {{custom}}' } }, variableDefaults: { 'contact.pushName': 'Friend', custom: 'Default' },
+    fallbackLanguage: 'en', participatingInstances: 'all', defaultDailyCap: 10, routingRules: [], cooldownDays: 0, optOutKeywords: {} };
+  await storage.saveCampaign(campaign);
+  await storage.upsertRecipient({ campaignId: campaign.id, phone, sources: ['imported'], variables: { custom: 'Personal' }, variableOrigins: { custom: 'custom' } });
+  const app = express(); app.use(express.json());
+  app.use('/campaigns', createCampaignRouter(storage, {
+    snapshot: async () => ({ recipients: [], contexts: new Map(), senders: [{ id: 'sender', connected: true,
+      campaignsAllowed: true, region: '', languages: ['en'], usedToday: 0 }] }),
+    variablesFor: async (target, sender) => { assert.equal(target, phone); assert.equal(sender, 'sender'); return { 'contact.pushName': 'Database' }; },
+  }, (req, res, next) => req.get('apikey') === 'test' ? next() : res.sendStatus(401)));
+  const server = app.listen(0, '127.0.0.1'); await once(server, 'listening');
+  try {
+    const address = server.address(); assert.ok(address && typeof address !== 'string');
+    const base = `http://127.0.0.1:${address.port}/campaigns/${campaign.id}`;
+    const headers = { apikey: 'test', 'Content-Type': 'application/json' };
+    assert.equal((await fetch(base, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status, 401);
+    assert.equal((await fetch(base, { method: 'PATCH', headers, body: JSON.stringify({ lifecycle: 'running' }) })).status, 400);
+    assert.equal((await fetch(base, { method: 'PATCH', headers, body: JSON.stringify({ name: 'After' }) })).status, 200);
+    assert.equal((await storage.getCampaign(campaign.id))?.name, 'After');
+    assert.equal(await storage.updateDraft({ ...campaign, name: 'Stale' }, campaign), false);
+    assert.equal((await storage.getCampaign(campaign.id))?.name, 'After');
+    const preview = await (await fetch(base + '/preview', { headers })).json();
+    assert.deepEqual(preview.variableSources['contact.pushName'], { custom: 0, database: 1, default: 0, unknownStored: 0, missing: 0, unassigned: 0 });
+    assert.deepEqual(preview.variableSources.custom, { custom: 1, database: 0, default: 0, unknownStored: 0, missing: 0, unassigned: 0 });
+    assert.equal(preview.assignments[0].template.text, 'Hello Database Personal');
+    assert.deepEqual((await storage.listRecipients(campaign.id))[0].variables, { custom: 'Personal' });
+    assert.equal((await fetch(base, { method: 'DELETE', headers })).status, 204);
+    assert.equal((await fetch(base, { headers })).status, 404);
+    assert.equal(await storage.startIdempotent(campaign.id, 'key'), 'missing');
+    await storage.saveCampaign({ ...campaign, id: 'running' });
+    assert.equal(await storage.startIdempotent('running', 'key'), 'started');
+    assert.equal((await fetch(base.replace('crud-test', 'running'), { method: 'DELETE', headers })).status, 409);
+  } finally { server.close(); }
+});
+
+
+test('core variable lookup stays on the selected instance and schema-approved fields', async () => {
+  const { CoreCampaignPlanningSource } = await import('../src/campaigns/planning-source');
+  const calls: unknown[] = [];
+  const capture = (result: unknown) => async (query: unknown) => { calls.push(query); return result; };
+  const source = new CoreCampaignPlanningSource({
+    contact: { findUnique: capture({ pushName: 'Name', profilePicUrl: 'private' }) },
+    chat: { findUnique: capture({ name: 'Chat name' }) },
+    recipientEngagement: { findUnique: capture({ lastInboundAt: new Date('2026-01-01') }) },
+  } as any, () => true, async () => undefined, async () => ({ region: '' }));
+  const result = await source.variablesFor('+12025550123', 'only-sender');
+  assert.equal(result['contact.pushName'], 'Name'); assert.equal(result['chat.name'], 'Chat name');
+  assert.equal(result['recipientengagement.lastInboundAt'], '2026-01-01T00:00:00.000Z');
+  assert.equal(result['contact.profilePicUrl'], undefined);
+  assert.deepEqual(calls, [
+    { where: { remoteJid_instanceId: { remoteJid: '12025550123@s.whatsapp.net', instanceId: 'only-sender' } } },
+    { where: { instanceId_remoteJid: { instanceId: 'only-sender', remoteJid: '12025550123@s.whatsapp.net' } } },
+    { where: { instanceId_recipient: { instanceId: 'only-sender', recipient: '12025550123@s.whatsapp.net' } } },
+  ]);
 });

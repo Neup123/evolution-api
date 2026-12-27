@@ -1,15 +1,10 @@
 import { randomUUID } from 'node:crypto';
 
-import {
-  assignRecipient,
-  RecipientContext,
-  resolveVariableDefaults,
-  selectAudience,
-  SenderSnapshot,
-} from './distribution';
+import { assignRecipient, RecipientContext, selectAudience, SenderSnapshot } from './distribution';
 import { CampaignState } from './lifecycle';
 import { CampaignDefinition, CampaignRecipient, CampaignTemplate } from './model';
 import { CampaignStorage } from './storage';
+import { campaignVariableNames, resolveCampaignVariables } from './variable-fields';
 
 export interface DispatchPolicy {
   startHour: number;
@@ -67,6 +62,7 @@ export class CampaignDispatcher {
     private readonly policy: DispatchPolicy,
     private readonly clock = () => new Date(),
     private readonly random = Math.random,
+    private readonly variablesFor?: (phone: string, instanceId: string) => Promise<Record<string, string>>,
   ) {
     if (
       !Number.isFinite(policy.minimumIntervalMs) ||
@@ -117,9 +113,17 @@ export class CampaignDispatcher {
       const available = senders.filter((sender) => (this.pausedUntil.get(sender.id) ?? 0) <= now.getTime());
       const planned = assignRecipient(campaign, recipient, context, available, now);
       if ('excluded' in planned) return planned.excluded;
+      const database =
+        this.variablesFor && campaignVariableNames(campaign).length
+          ? await this.variablesFor(recipient.phone, planned.instanceId)
+          : {};
+      const resolved = resolveCampaignVariables(campaign, recipient, database);
       const persisted = await this.storage.resolveRecipientDefaults({
         ...recipient,
-        variables: { ...recipient.variables, ...resolveVariableDefaults(campaign, recipient) },
+        variables: { ...recipient.variables, ...resolved.values },
+        variableOrigins: Object.fromEntries(
+          Object.entries(resolved.sources).filter(([, origin]) => origin !== 'missing'),
+        ) as CampaignRecipient['variableOrigins'],
       });
       const assignment = assignRecipient(campaign, persisted, context, available, now);
       if ('excluded' in assignment) return assignment.excluded;

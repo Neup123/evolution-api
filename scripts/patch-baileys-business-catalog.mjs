@@ -175,7 +175,7 @@ export function patchCatalogMedia(source) {
 export async function installBusinessCatalogPatch(root = process.cwd()) {
   const base = join(root, 'node_modules/baileys');
   const pkg = JSON.parse(await readFile(join(base,'package.json'),'utf8'));
-  if (pkg.version !== '7.3.0') throw new Error('Review business catalog patch for Baileys ' + pkg.version);
+  if (pkg.version !== '7.3.1') throw new Error('Review business catalog patch for Baileys ' + pkg.version);
   for (const [file, patch] of [['lib/Socket/business-graphql.js',patchBusinessGraphQL], ['lib/Socket/business.js',patchBusinessSocket], ['lib/Utils/business.js',patchCatalogMedia]]) {
     const path = join(base,file);
     const old = await readFile(path,'utf8');

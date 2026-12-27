@@ -7,7 +7,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 const require = createRequire(import.meta.url);
 const root = dirname(require.resolve('baileys/package.json'));
 const lib = name => pathToFileURL(join(root, 'lib', name)).href;
-assert.equal(require('baileys/package.json').version, '7.3.0');
+assert.equal(require('baileys/package.json').version, '7.3.1');
 const { AbstractSocketClient } = await import(lib('Socket/Client/types.js'));
 let nextFrames = [];
 class FakeSocket extends AbstractSocketClient {

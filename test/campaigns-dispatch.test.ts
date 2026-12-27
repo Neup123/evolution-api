@@ -404,3 +404,22 @@ test('queue completion before the admission receipt does not overwrite the confi
   assert.equal(send.messageId, 'ack');
   assert.equal(send.queueId, 'early-queue');
 });
+
+test('sender-scoped DB variables resolve between custom values and defaults before persistence', async () => {
+  const store = new MemoryCampaignStorage();
+  const definition = { ...campaign, templates: { en: { text: '{{contact.pushName}} {{custom}} {{missing}}' } },
+    variableDefaults: { 'contact.pushName': 'Friend', custom: 'Default', missing: 'Fallback' } };
+  await store.saveCampaign(definition); await store.startIdempotent(definition.id, 'start');
+  const person = { ...recipient(1), variables: { custom: 'Personal' }, variableOrigins: { custom: 'custom' as const } };
+  let rendered = '';
+  const dispatcher = new CampaignDispatcher(store, { send: async (id, _phone, template) => {
+    assert.equal(id, 'a'); rendered = template.text; return { messageId: 'synthetic' };
+  } }, policy, () => new Date('2026-01-05T12:00:00Z'), () => 0,
+  async (phone, id) => { assert.equal(phone, person.phone); assert.equal(id, 'a'); return { 'contact.pushName': 'Database', custom: 'Other' }; });
+  assert.equal(await dispatcher.dispatch(definition, person, { region: '+1' }, [a]), 'sent');
+  assert.equal(rendered, 'Database Personal Fallback');
+  assert.deepEqual((await store.listRecipients(definition.id))[0].variables,
+    { 'contact.pushName': 'Database', custom: 'Personal', missing: 'Fallback' });
+  assert.deepEqual((await store.listRecipients(definition.id))[0].variableOrigins,
+    { 'contact.pushName': 'database', custom: 'custom', missing: 'default' });
+});

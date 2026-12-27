@@ -196,7 +196,7 @@ function socketFixture() {
   };
 }
 const policy: VoiceSocketPolicy = {
-  enabled: true, installedBaileysVersion: '7.3.0', nativeLifecycle: true, legacyCallOwner: false,
+  enabled: true, installedBaileysVersion: '7.3.1', nativeLifecycle: true, legacyCallOwner: false,
 };
 
 test('owner refuses disabled, incompatible and conflicting configurations before installing hooks', () => {

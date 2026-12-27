@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-// Native 7.3.0 parser/response regression; the IQ transport is mocked.
+// Native 7.3.1 parser/response regression; the IQ transport is mocked.
 // Adapted from upstream communities.test.ts and groupParticipantsUpdate.
 const require = createRequire(import.meta.url);
 // Load production TypeScript before installing native ESM mocks; scoped tsx
@@ -15,7 +15,7 @@ const { fixtureClass } = require('./helpers/production-method-fixture.ts');
 const { resolveGroupParticipantAddresses } = require('../src/utils/whatsappIdentity.ts');
 const { BadRequestException } = require('../src/exceptions/400.exception.ts');
 unregister();
-assert.equal(require('baileys/package.json').version, '7.3.0');
+assert.equal(require('baileys/package.json').version, '7.3.1');
 const root = dirname(require.resolve('baileys/package.json'));
 const lib = name => pathToFileURL(join(root, 'lib', name)).href;
 let response;

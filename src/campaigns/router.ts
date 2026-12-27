@@ -6,6 +6,7 @@ import {
   latestPriorCampaignTimes,
   planCampaignWithQuota,
   RecipientContext,
+  renderCampaignTemplate,
   selectAudience,
   SenderSnapshot,
 } from './distribution';
@@ -20,7 +21,7 @@ import {
 } from './model';
 import { resolveRecipientHints } from './planning-source';
 import { CampaignStorage } from './storage';
-import { discoverVariableFields } from './variable-fields';
+import { campaignVariableNames, discoverVariableFields, resolveCampaignVariables } from './variable-fields';
 
 export interface RetroMatchCandidate {
   phone: string;
@@ -46,6 +47,7 @@ const confirmedSend = (row: CampaignSendRecord) =>
 
 export interface CampaignPlanningSource {
   contextFor?(phone: string): Promise<RecipientContext>;
+  variablesFor?(phone: string, instanceId: string): Promise<Record<string, string>>;
   snapshot(campaign: CampaignDefinition): Promise<{
     recipients: CampaignRecipient[];
     contexts: ReadonlyMap<string, RecipientContext>;
@@ -249,6 +251,47 @@ export function createCampaignRouter(
       next(error);
     }
   });
+  router.patch('/:id', async (req, res, next) => {
+    try {
+      const current = await storage.getCampaign(req.params.id);
+      if (!current) return res.sendStatus(404);
+      const allowed = [
+        'name',
+        'audience',
+        'templates',
+        'variableDefaults',
+        'fallbackLanguage',
+        'participatingInstances',
+        'defaultDailyCap',
+        'routingRules',
+        'cooldownDays',
+        'optOutKeywords',
+        'outcomeStatuses',
+        'webhook',
+        'inboundTrigger',
+      ];
+      if (!object(req.body) || Object.keys(req.body).some((key) => !allowed.includes(key))) return res.sendStatus(400);
+      const updated = { ...current, ...req.body, id: current.id };
+      for (const key of ['webhook', 'inboundTrigger', 'outcomeStatuses'] as const)
+        if (req.body[key] === null) delete updated[key];
+      if (!validDefinition(updated)) return res.status(400).json({ message: 'Invalid campaign definition' });
+      if (!(await storage.updateDraft(updated, current)))
+        return res.status(409).json({ message: 'Draft changed, started, or has send records' });
+      return res.json(publicCampaign(updated));
+    } catch (error) {
+      next(error);
+    }
+  });
+  router.delete('/:id', async (req, res, next) => {
+    try {
+      if (!(await storage.getCampaign(req.params.id))) return res.sendStatus(404);
+      if (!(await storage.deleteDraft(req.params.id)))
+        return res.status(409).json({ message: 'Only drafts without send records can be deleted' });
+      return res.sendStatus(204);
+    } catch (error) {
+      next(error);
+    }
+  });
   router.get('/:id/inbound-trigger/pending', async (req, res, next) => {
     try {
       if (!(await storage.getCampaign(req.params.id))) return res.sendStatus(404);
@@ -293,6 +336,7 @@ export function createCampaignRouter(
         phone: body.phone,
         sources: ['inbound-trigger'],
         variables: (body.variables ?? {}) as Record<string, string>,
+        variableOrigins: Object.fromEntries(Object.keys(body.variables ?? {}).map((name) => [name, 'custom' as const])),
         timezone: body.timezone,
         location: { latitude: body.location.latitude, longitude: body.location.longitude },
         ...(typeof body.explicitLanguage === 'string' ? { explicitLanguage: body.explicitLanguage } : {}),
@@ -327,7 +371,7 @@ export function createCampaignRouter(
           (item.variables !== undefined && !dictionary(item.variables))
         )
           return res.sendStatus(400);
-        const variables: Record<string, string> = {};
+        const variables: Record<string, string> = Object.create(null);
         for (const [name, value] of Object.entries(item.variables ?? {})) {
           if (typeof value !== 'string') return res.sendStatus(400);
           variables[name] = value;
@@ -337,6 +381,7 @@ export function createCampaignRouter(
           phone: item.phone,
           sources: ['imported'],
           variables,
+          variableOrigins: Object.fromEntries(Object.keys(variables).map((name) => [name, 'custom' as const])),
           ...(typeof item.explicitLanguage === 'string' ? { explicitLanguage: item.explicitLanguage } : {}),
           ...(typeof item.timezone === 'string' ? { timezone: item.timezone } : {}),
           ...(object(item.location)
@@ -351,10 +396,14 @@ export function createCampaignRouter(
       const fingerprint = createHash('sha256')
         .update(
           JSON.stringify(
-            rows.map((row) => ({
-              ...row,
-              variables: Object.fromEntries(Object.entries(row.variables).sort(([a], [b]) => a.localeCompare(b))),
-            })),
+            rows.map((row) => {
+              const normalized = { ...row };
+              delete normalized.variableOrigins;
+              return {
+                ...normalized,
+                variables: Object.fromEntries(Object.entries(row.variables).sort(([a], [b]) => a.localeCompare(b))),
+              };
+            }),
           ),
         )
         .digest('hex');
@@ -869,7 +918,45 @@ export function createCampaignRouter(
             previousInstanceId !== null && 'instanceId' in assignment && assignment.instanceId === previousInstanceId,
         };
       });
+      const variableSources: Record<
+        string,
+        {
+          custom: number;
+          database: number;
+          default: number;
+          unknownStored: number;
+          missing: number;
+          unassigned: number;
+        }
+      > = Object.create(null);
+      for (const name of campaignVariableNames(campaign))
+        variableSources[name] = { custom: 0, database: 0, default: 0, unknownStored: 0, missing: 0, unassigned: 0 };
+      const audience = new Map(selectAudience(campaign, recipients).map((row) => [row.phone, row]));
+      // Bound concurrent core reads; preview never reserves recipients or sender capacity.
+      for (let offset = 0; offset < assignments.length; offset += 10) {
+        await Promise.all(
+          assignments.slice(offset, offset + 10).map(async (assignment) => {
+            const person = audience.get(assignment.phone)!;
+            if (!('instanceId' in assignment)) {
+              for (const name of Object.keys(variableSources)) variableSources[name].unassigned++;
+              return;
+            }
+            const database =
+              source.variablesFor && Object.keys(variableSources).length
+                ? await source.variablesFor(person.phone, assignment.instanceId)
+                : {};
+            const resolved = resolveCampaignVariables(campaign, person, database);
+            assignment.template = renderCampaignTemplate(
+              campaign,
+              { ...person, variables: { ...person.variables, ...resolved.values } },
+              assignment.language,
+            );
+            for (const [name, origin] of Object.entries(resolved.sources)) variableSources[name][origin]++;
+          }),
+        );
+      }
       return res.json({
+        variableSources,
         asOf: now.toISOString(),
         recipientCount: assignments.length,
         assignedCount: assignments.filter((assignment) => 'instanceId' in assignment).length,

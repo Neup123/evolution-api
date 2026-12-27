@@ -115,6 +115,7 @@ export function selectAudience(campaign: CampaignDefinition, recipients: readonl
       ...recipient,
       sources: [...new Set([...(previous?.sources ?? []), ...recipient.sources])],
       variables: { ...previous?.variables, ...recipient.variables },
+      variableOrigins: { ...previous?.variableOrigins, ...recipient.variableOrigins },
     });
   }
   return [...unique.values()].filter((recipient) => {
@@ -168,6 +169,10 @@ export function assignRecipient(
           a.id.localeCompare(b.id),
       )[0];
   if (!selected) return { excluded: context.previousInstanceId ? 'sticky_sender_unavailable' : 'no_eligible_sender' };
+  return { instanceId: selected.id, language, template: renderCampaignTemplate(campaign, recipient, language) };
+}
+
+export function renderCampaignTemplate(campaign: CampaignDefinition, recipient: CampaignRecipient, language: string) {
   const template = campaign.templates[language];
   const render = (text: string) =>
     text.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (_, name: string) => {
@@ -179,14 +184,10 @@ export function assignRecipient(
           : '';
     });
   return {
-    instanceId: selected.id,
-    language,
-    template: {
-      text: render(template.text),
-      ...(template.buttons
-        ? { buttons: template.buttons.map((button) => ({ ...button, label: render(button.label) })) }
-        : {}),
-    },
+    text: render(template.text),
+    ...(template.buttons
+      ? { buttons: template.buttons.map((button) => ({ ...button, label: render(button.label) })) }
+      : {}),
   };
 }
 

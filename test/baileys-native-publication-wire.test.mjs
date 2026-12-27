@@ -14,7 +14,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 const require=createRequire(import.meta.url);
 const root=dirname(require.resolve('baileys/package.json'));
 const lib=name=>pathToFileURL(join(root,'lib',name)).href;
-assert.equal(require('baileys/package.json').version,'7.3.0');
+assert.equal(require('baileys/package.json').version,'7.3.1');
 const {proto}=await import('protococktail');
 const {getBinaryNodeChild,getBinaryNodeChildBuffer,getBinaryNodeChildren}=await import(lib('WABinary/index.js'));
 const {unpadRandomMax16}=await import(lib('Utils/generics.js'));
