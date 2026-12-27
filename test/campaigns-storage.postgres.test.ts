@@ -791,3 +791,75 @@ test('cumulative mistake streams persist, serialize and fence ambiguous delivery
     await secondDb.$disconnect();
   }
 });
+
+test('parallel workers fence claims while a synthetic receiver deduplicates expired leases and results reconcile', async () => {
+  const { default: express } = await import('express');
+  const { once } = await import('node:events');
+  const { createCampaignRouter } = await import('../src/campaigns/router');
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL; assert.ok(url);
+  const db = new PrismaClient({ datasourceUrl: url }), other = new PrismaClient({ datasourceUrl: url });
+  const first = new PostgresCampaignStorage(db), second = new PostgresCampaignStorage(other);
+  const id = randomUUID(), resultId = randomUUID(), at = '2026-01-05T12:00:00Z';
+  const phones = ['+12025550131', '+12025550132', '+12025550133'];
+  let release!: () => void, entered!: () => void;
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  const started = new Promise<void>(resolve => { entered = resolve; });
+  const seen = new Set<string>(); let requests = 0, applied = 0, lost = 0;
+  const receiver = async (storage: any, _transport: any, campaignId: string, eventId: string) => {
+    requests++; if (!seen.has(eventId)) { seen.add(eventId); applied++; }
+    if (requests === 1) { entered(); await blocked; }
+    await storage.recordWebhookAttempt({ id: randomUUID(), campaignId, eventId, attemptedAt: new Date().toISOString(), statusCode: 204, error: null });
+    return true;
+  };
+  const options = { leaseMs: 60000, pollMs: 1000, batchSize: 1 };
+  const workerA = new CampaignWebhookWorker(first, {} as any, options, () => { lost++; }, receiver);
+  const workerB = new CampaignWebhookWorker(second, {} as any, options, () => { lost++; }, receiver);
+  let server: import('node:http').Server | undefined;
+  try {
+    await first.saveCampaign({ id, name: 'Synthetic contention', audience: { sources: ['imported'], combine: 'OR' },
+      templates: { en: { text: 'Test' } }, variableDefaults: {}, fallbackLanguage: 'en', participatingInstances: 'all',
+      defaultDailyCap: 1, routingRules: [], cooldownDays: 0, optOutKeywords: {},
+      webhook: { targetUrl: 'https://example.invalid/hooks', signingSecret: 'synthetic-only' },
+      outcomeStatuses: [{ id: 'won', name: 'Won', color: '#000000', countsAsSuccess: true }, { id: 'lost', name: 'Lost', color: '#ffffff', countsAsSuccess: false }] });
+    const event = { id: 'contended', campaignId: id, event: 'campaign.started', occurredAt: at, data: {} };
+    await first.enqueueWebhook(event);
+    const running = workerA.drain(); await started;
+    assert.equal(await workerB.drain(), 0); assert.equal(requests, 1);
+    await first.saveCampaign({ id: resultId, name: 'Synthetic results', audience: { sources: ['imported'], combine: 'OR' },
+      templates: { en: { text: 'Test' } }, variableDefaults: {}, fallbackLanguage: 'en', participatingInstances: 'all',
+      defaultDailyCap: 1, routingRules: [], cooldownDays: 0, optOutKeywords: {},
+      outcomeStatuses: [{ id: 'won', name: 'Won', color: '#000000', countsAsSuccess: true }, { id: 'lost', name: 'Lost', color: '#ffffff', countsAsSuccess: false }] });
+    for (const phone of phones) await first.upsertRecipient({ campaignId: resultId, phone, sources: ['imported'], variables: {} });
+    await first.appendOutcome({ id: randomUUID(), campaignId: resultId, phone: phones[0], statusId: 'won', markedBy: 'test', markedAt: at });
+    await second.appendOutcome({ id: randomUUID(), campaignId: resultId, phone: phones[1], statusId: 'lost', markedBy: 'test', markedAt: at });
+    const app = express(); app.use('/campaigns', createCampaignRouter(first,
+      { snapshot: async () => ({ recipients: [], contexts: new Map(), senders: [] }) }, (_req, _res, next) => next()));
+    server = app.listen(0, '127.0.0.1'); await once(server, 'listening');
+    const address = server.address(); assert.ok(address && typeof address !== 'string');
+    const base = `http://127.0.0.1:${address.port}/campaigns/${resultId}`;
+    const json = await (await fetch(base + '/results')).json(); const csv = await (await fetch(base + '/results?format=csv')).text();
+    const stats = await (await fetch(base + '/stats')).json();
+    assert.equal(json.rows.length, 3); assert.equal(stats.totals.recipients, 3); assert.equal(stats.totals.successes, 1);
+    assert.deepEqual(json.rows.map((row: any) => row.outcomeStatusId), ['won', 'lost', null]);
+    const [header, ...lines] = csv.split('\r\n'), columns = header.split(',');
+    const rows = lines.map((line: string) => line.split(',').map((cell: string) => cell.slice(1, -1)));
+    assert.deepEqual(rows.map((row: string[]) => [row[columns.indexOf('phone')].replace(/^'/, ''), row[columns.indexOf('outcomeStatusId')]]),
+      json.rows.map((row: any) => [row.phone, row.outcomeStatusId ?? '']));
+    await db.$executeRaw`UPDATE campaigns.webhook_events SET lease_until=now()-interval '1 second' WHERE campaign_id=${id} AND id=${event.id}`;
+    assert.equal(await workerB.drain(), 1); release(); await running;
+    assert.equal(requests, 2); assert.equal(applied, 1); assert.equal(lost, 1);
+    assert.equal(await first.claimWebhook(60000), undefined);
+    // Recorded success with an interrupted finish is settled rather than delivered again.
+    const recovered = { ...event, id: 'recorded-success' }; await first.enqueueWebhook(recovered);
+    const claim = await first.claimWebhook(60000); assert.ok(claim);
+    await first.recordWebhookAttempt({ id: randomUUID(), campaignId: id, eventId: recovered.id, attemptedAt: at, statusCode: 204, error: null });
+    await db.$executeRaw`UPDATE campaigns.webhook_events SET lease_until=now()-interval '1 second' WHERE campaign_id=${id} AND id=${recovered.id}`;
+    assert.equal(await second.claimWebhook(60000), undefined); assert.equal(requests, 2);
+
+  } finally {
+    release(); if (server) await new Promise<void>(resolve => server!.close(() => resolve()));
+    await db.$executeRaw`DELETE FROM campaigns.recipients WHERE campaign_id=${resultId}`;
+    await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id IN (${id}, ${resultId})`;
+    await Promise.all([db.$disconnect(), other.$disconnect()]);
+  }
+});
