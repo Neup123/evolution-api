@@ -1037,7 +1037,7 @@ test('synthetic outcome reconciles webhook event, JSON, CSV and statistics', asy
     webhook: { targetUrl: 'https://example.invalid/hooks', signingSecret: 'synthetic-only' } };
   const phone = '+12025550123', at = '2026-01-05T12:00:00Z'; let reportedDate = 'Jan 5, 2026';
   await store.saveCampaign(campaign);
-  await store.upsertRecipient({ campaignId: campaign.id, phone, sources: ['imported'], variables: { custom: 'Imported', remoteJid: 'private', lastInboundAt: '2026-01-05T00:00:00.000Z' }, timezone: 'Europe/Athens' });
+  await store.upsertRecipient({ campaignId: campaign.id, phone, sources: ['imported'], variables: { custom: 'Imported', remoteJid: 'private', lastInboundAt: '2026-01-05T00:00:00.000Z' }, variableOrigins: { custom: 'custom', remoteJid: 'custom', lastInboundAt: 'custom' }, timezone: 'Europe/Athens' });
   await store.reserve({ id: 'send', campaignId: campaign.id, phone, instanceId: 'original', language: 'en', state: 'reserved', createdAt: at, updatedAt: at });
   await store.transition('send', 'reserved', 'dispatching', at); await store.transition('send', 'dispatching', 'sent', at, 'message');
   const app = express(); app.use(express.json());
