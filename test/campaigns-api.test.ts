@@ -1011,6 +1011,7 @@ test('core variable lookup stays on the selected instance and schema-approved fi
   assert.equal(result['contact.pushName'], 'Name'); assert.equal(result['chat.name'], 'Chat name');
   assert.equal(result['recipientengagement.lastInboundAt'], '2026-01-01T00:00:00.000Z');
   assert.equal(result['contact.profilePicUrl'], undefined);
+  assert.equal(result['recipient.lastWroteToUs'], new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date('2026-01-01')));
   assert.deepEqual(calls, [
     { where: { remoteJid_instanceId: { remoteJid: '12025550123@s.whatsapp.net', instanceId: 'only-sender' } } },
     { where: { instanceId_remoteJid: { instanceId: 'only-sender', remoteJid: '12025550123@s.whatsapp.net' } } },
