@@ -3983,6 +3983,8 @@ export class BaileysStartupService extends ChannelStartupService {
           return;
         }
         let messageId: string | undefined;
+        if (cap.kind === 'campaign' && payload?.kind === 'linked-publication')
+          throw new Error('Campaign queue payload is not a text message');
         if (payload?.kind === 'linked-publication') {
           const owner = this.client?.user?.id ? jidNormalizedUser(this.client.user.id) : '';
           const linked = readLinkedQueuePayload(payload, {
@@ -4008,7 +4010,7 @@ export class BaileysStartupService extends ChannelStartupService {
             payload.isIntegration ?? false,
             true,
             undefined,
-            payload.campaignDailyCap,
+            cap.kind === 'campaign' ? cap.cap : payload.campaignDailyCap,
           );
           messageId = result?.key?.id;
         }
