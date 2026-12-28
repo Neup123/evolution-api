@@ -792,13 +792,15 @@ export function createCampaignRouter(
       const campaign = await storage.getCampaign(req.params.id);
       if (!campaign) return res.sendStatus(404);
       const recipient = (await storage.listRecipients(campaign.id)).find((row) => row.phone === req.params.phone);
-      const sends = (await storage.listSends(campaign.id)).filter((row) => row.phone === req.params.phone && confirmedSend(row));
+      const sends = (await storage.listSends(campaign.id)).filter(
+        (row) => row.phone === req.params.phone && confirmedSend(row),
+      );
       if (!recipient || sends.length !== 1) return res.sendStatus(404);
       if (!source.variablesFor) return res.sendStatus(503);
       const send = sends[0];
       const fields = await source.variablesFor(recipient.phone, send.instanceId, send.language, recipient.timezone);
       const name = fields['contact.pushName']?.trim() ?? '';
-      const firstName = name && !/^\\p{N}+$/u.test(name) ? name.split(/\\s+/u)[0] : '';
+      const firstName = name && !/^\p{N}+$/u.test(name) ? name.split(/\s+/u)[0] : '';
       const values = {
         'contact.pushName': name,
         'recipient.firstName': firstName,
@@ -816,10 +818,15 @@ export function createCampaignRouter(
       } catch {
         // Invalid stored timezones remain unavailable.
       }
-      const imported = Object.fromEntries(Object.entries(recipient.variables).filter(([key]) =>
-        !/^(?:contact|chat|recipientengagement|recipient)\\./i.test(key) &&
-        (!recipient.variableOrigins?.[key] || recipient.variableOrigins[key] === 'custom' || recipient.variableOrigins[key] === 'unknownStored'),
-      ));
+      const imported = Object.fromEntries(
+        Object.entries(recipient.variables).filter(
+          ([key]) =>
+            !/^(?:contact|chat|recipientengagement|recipient)\./i.test(key) &&
+            (!recipient.variableOrigins?.[key] ||
+              recipient.variableOrigins[key] === 'custom' ||
+              recipient.variableOrigins[key] === 'unknownStored'),
+        ),
+      );
       return res.json({ values, imported, timezoneKnown });
     } catch (error) {
       next(error);
