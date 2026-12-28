@@ -873,7 +873,7 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
   const store = new PostgresCampaignStorage(db);
   const id = randomUUID(), sourceCampaignId = randomUUID(), phone = '+12025550987';
   const { createCoreCampaignPlanningSource } = await import('../src/campaigns/core-planning-source');
-  const senderId = 'sender-' + id, otherSenderId = 'other-' + id, archiveId = randomUUID();
+  const senderId = 'sender-' + id, otherSenderId = 'other-' + id, archiveId = randomUUID(), otherArchiveId = randomUUID();
   const monitor: { waInstances: Record<string, { connectionStatus: { state: string } }> } = { waInstances: {} };
   const source = createCoreCampaignPlanningSource(db as any, monitor);
   let releaseLabel!: () => void, labelEntered!: () => void;
@@ -910,13 +910,18 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     await db.instance.create({ data: { id: otherSenderId, name: otherSenderId } });
     const syntheticLid = '987654321@lid', phoneJid = phone.slice(1) + '@s.whatsapp.net';
     await db.archiveAccount.create({ data: { id: archiveId, instanceName: senderId } });
-    const identityMapping = await db.archiveIdentityMapping.create({ data: { id: randomUUID(), accountId: archiveId, pnJid: phoneJid,
-      lidJid: syntheticLid, sourceEvent: 'synthetic', validFrom: new Date('2020-01-01T00:00:00Z') } });
+    await db.archiveAccount.create({ data: { id: otherArchiveId, instanceName: otherSenderId } });
     const storedHistory = await db.message.create({ data: { instanceId: senderId, remoteJid: syntheticLid,
       key: { id: 'synthetic-history', fromMe: false, remoteJid: syntheticLid },
       message: { conversation: 'synthetic' }, messageType: 'conversation', source: 'web', messageTimestamp: 1700000000 } });
     const historicalMessage = await db.message.findUniqueOrThrow({ where: { id: storedHistory.id } });
     assert.equal(historicalMessage.remoteJid, syntheticLid); assert.equal(historicalMessage.remoteJidAlt, null);
+    assert.equal((await source.contextFor(phone)).previousInstanceId, undefined);
+    await db.archiveIdentityMapping.create({ data: { id: randomUUID(), accountId: otherArchiveId, pnJid: phoneJid,
+      lidJid: syntheticLid, sourceEvent: 'synthetic-other-account', validFrom: new Date('2020-01-01T00:00:00Z') } });
+    assert.equal((await source.contextFor(phone)).previousInstanceId, undefined);
+    const identityMapping = await db.archiveIdentityMapping.create({ data: { id: randomUUID(), accountId: archiveId, pnJid: phoneJid,
+      lidJid: syntheticLid, sourceEvent: 'synthetic', validFrom: new Date('2020-01-01T00:00:00Z') } });
     assert.equal((await db.archiveIdentityMapping.findMany({ where: { accountId: archiveId, lidJid: syntheticLid } })).length, 1);
     assert.equal((await source.contextFor(phone)).previousInstanceId, senderId);
     await db.archiveIdentityMapping.create({ data: { id: randomUUID(), accountId: archiveId, pnJid: '12025550000@s.whatsapp.net',
@@ -1115,8 +1120,8 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     await db.$executeRaw`DELETE FROM campaigns.settings WHERE key='opt-out-sentences'`;
     await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${id}`;
     await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${sourceCampaignId}`;
-    await db.archiveIdentityMapping.deleteMany({ where: { accountId: archiveId } });
-    await db.archiveAccount.deleteMany({ where: { id: archiveId } });
+    await db.archiveIdentityMapping.deleteMany({ where: { accountId: { in: [archiveId, otherArchiveId] } } });
+    await db.archiveAccount.deleteMany({ where: { id: { in: [archiveId, otherArchiveId] } } });
     await db.instance.deleteMany({ where: { id: { in: [senderId, otherSenderId] } } });
     await db.settingsTemplate.deleteMany({ where: { id: senderId } });
     await db.$disconnect();
