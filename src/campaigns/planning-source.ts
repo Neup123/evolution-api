@@ -72,7 +72,10 @@ export class CoreCampaignPlanningSource implements CampaignPlanningSource {
       const locale = ['he', 'el', 'en'].includes(language.toLowerCase().split('-')[0])
         ? language.toLowerCase().split('-')[0]
         : 'en';
-      values['recipient.lastWroteToUs'] = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' }).format(engagement.lastInboundAt);
+      values['recipient.lastWroteToUs'] = new Intl.DateTimeFormat(locale, {
+        dateStyle: 'medium',
+        timeZone: 'UTC',
+      }).format(engagement.lastInboundAt);
     }
     return values;
   }

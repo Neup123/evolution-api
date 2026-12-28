@@ -92,7 +92,11 @@ export class CampaignDispatcher {
     private readonly policy: DispatchPolicy,
     private readonly clock = () => new Date(),
     private readonly random = Math.random,
-    private readonly variablesFor?: (phone: string, instanceId: string, language: string) => Promise<Record<string, string>>,
+    private readonly variablesFor?: (
+      phone: string,
+      instanceId: string,
+      language: string,
+    ) => Promise<Record<string, string>>,
   ) {
     if (
       !Number.isFinite(policy.minimumIntervalMs) ||
