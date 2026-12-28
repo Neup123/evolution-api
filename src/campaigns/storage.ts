@@ -17,6 +17,13 @@ import {
   sendWebhookEvents,
 } from './model';
 
+export interface CampaignOutcomeLabelClaim {
+  change: Omit<CampaignOutcomeChange, 'previousStatusId'>;
+  instanceId: string;
+  addLabelId?: string;
+  removeLabelId?: string;
+}
+
 /** Implementations must make reservation, transition and idempotency writes atomic. */
 export interface CampaignStorage {
   recordWebhookAttempt?(attempt: CampaignWebhookAttempt): Promise<boolean>;
@@ -25,6 +32,9 @@ export interface CampaignStorage {
   listWebhookEvents?(campaignId: string): Promise<CampaignWebhookEvent[]>;
   appendOutcome?(value: Omit<CampaignOutcomeChange, 'previousStatusId'>): Promise<CampaignOutcomeChange>;
   listOutcomes?(campaignId: string, phone: string): Promise<CampaignOutcomeChange[]>;
+  getOutcomeLabelClaim?(campaignId: string, phone: string): Promise<CampaignOutcomeLabelClaim | undefined>;
+  claimOutcomeLabel?(claim: CampaignOutcomeLabelClaim): Promise<boolean>;
+  releaseOutcomeLabel?(campaignId: string, phone: string, outcomeId: string): Promise<boolean>;
   withOutcomeLock?<T>(campaignId: string, phone: string, action: (storage: CampaignStorage) => Promise<T>): Promise<T>;
   listCampaigns?(): Promise<CampaignDefinition[]>;
   pendingInboundTriggers?(campaignId: string): Promise<InboundTrigger[]>;
@@ -128,6 +138,26 @@ export class MemoryCampaignStorage implements CampaignStorage {
       release();
       if (this.outcomeLocks.get(id) === current) this.outcomeLocks.delete(id);
     }
+  }
+
+  private outcomeLabelClaims = new Map<string, CampaignOutcomeLabelClaim>();
+
+  async getOutcomeLabelClaim(campaignId: string, phone: string) {
+    const claim = this.outcomeLabelClaims.get(key(campaignId, phone));
+    return claim ? copy(claim) : undefined;
+  }
+
+  async claimOutcomeLabel(claim: CampaignOutcomeLabelClaim) {
+    const id = key(claim.change.campaignId, claim.change.phone);
+    if (this.outcomeLabelClaims.has(id)) return false;
+    this.outcomeLabelClaims.set(id, copy(claim));
+    return true;
+  }
+
+  async releaseOutcomeLabel(campaignId: string, phone: string, outcomeId: string) {
+    const id = key(campaignId, phone);
+    if (this.outcomeLabelClaims.get(id)?.change.id !== outcomeId) return false;
+    return this.outcomeLabelClaims.delete(id);
   }
 
   private outcomes = new Map<string, CampaignOutcomeChange[]>();

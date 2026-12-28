@@ -19,7 +19,7 @@ import {
   sendWebhookEvents,
 } from './model';
 import type { CampaignReceipt, PendingCampaignReceipt } from './receipt-correlation';
-import { CampaignStorage, defaultOptOutSentences, mergeImportRows } from './storage';
+import { CampaignOutcomeLabelClaim, CampaignStorage, defaultOptOutSentences, mergeImportRows } from './storage';
 
 /** Inject a PostgreSQL-backed Prisma client; no dependency on core models. */
 export interface CampaignDatabase {
@@ -267,6 +267,40 @@ export class PostgresCampaignStorage implements CampaignStorage {
     );
   }
 
+  async getOutcomeLabelClaim(campaignId: string, phone: string) {
+    const rows = await this.db.$queryRawUnsafe<{ claim: CampaignOutcomeLabelClaim | null }[]>(
+      "SELECT payload->'outcomeLabelClaims'->$2::text AS claim FROM campaigns.definitions WHERE id=$1",
+      campaignId,
+      phone,
+    );
+    return rows[0]?.claim ?? undefined;
+  }
+
+  async claimOutcomeLabel(claim: CampaignOutcomeLabelClaim) {
+    return (
+      (await this.db.$executeRawUnsafe(
+        `UPDATE campaigns.definitions SET payload=jsonb_set(payload, '{outcomeLabelClaims}',
+       COALESCE(payload->'outcomeLabelClaims','{}'::jsonb) || jsonb_build_object($2::text,$3::jsonb))
+       WHERE id=$1 AND NOT (COALESCE(payload->'outcomeLabelClaims','{}'::jsonb) ? $2)`,
+        claim.change.campaignId,
+        claim.change.phone,
+        JSON.stringify(claim),
+      )) === 1
+    );
+  }
+
+  async releaseOutcomeLabel(campaignId: string, phone: string, outcomeId: string) {
+    return (
+      (await this.db.$executeRawUnsafe(
+        `UPDATE campaigns.definitions SET payload=jsonb_set(payload, '{outcomeLabelClaims}', (payload->'outcomeLabelClaims') - $2::text)
+       WHERE id=$1 AND payload->'outcomeLabelClaims'->$2::text->'change'->>'id'=$3`,
+        campaignId,
+        phone,
+        outcomeId,
+      )) === 1
+    );
+  }
+
   async appendOutcome(value: Omit<CampaignOutcomeChange, 'previousStatusId'>): Promise<CampaignOutcomeChange> {
     const rows = await this.db.$queryRawUnsafe<{ change: CampaignOutcomeChange }[]>(
       `WITH changed AS (UPDATE campaigns.definitions
@@ -314,7 +348,7 @@ export class PostgresCampaignStorage implements CampaignStorage {
 
   async saveCampaign(value: CampaignDefinition) {
     await this.db.$executeRawUnsafe(
-      "INSERT INTO campaigns.definitions(id,payload) VALUES ($1,$2::jsonb) ON CONFLICT(id) DO UPDATE SET payload=EXCLUDED.payload || jsonb_build_object('lifecycle', COALESCE(campaigns.definitions.payload->>'lifecycle', 'draft'), 'startKey', campaigns.definitions.payload->>'startKey', 'startOrder', campaigns.definitions.payload->'startOrder', 'outcomeHistory', COALESCE(campaigns.definitions.payload->'outcomeHistory', '[]'::jsonb))",
+      "INSERT INTO campaigns.definitions(id,payload) VALUES ($1,$2::jsonb) ON CONFLICT(id) DO UPDATE SET payload=EXCLUDED.payload || jsonb_build_object('lifecycle', COALESCE(campaigns.definitions.payload->>'lifecycle', 'draft'), 'startKey', campaigns.definitions.payload->>'startKey', 'startOrder', campaigns.definitions.payload->'startOrder', 'outcomeHistory', COALESCE(campaigns.definitions.payload->'outcomeHistory', '[]'::jsonb), 'outcomeLabelClaims', COALESCE(campaigns.definitions.payload->'outcomeLabelClaims', '{}'::jsonb))",
       value.id,
       JSON.stringify(value),
     );
@@ -338,7 +372,7 @@ export class PostgresCampaignStorage implements CampaignStorage {
   async updateDraft(value: CampaignDefinition, expected: CampaignDefinition): Promise<boolean> {
     const changed = await this.db.$executeRawUnsafe(
       `UPDATE campaigns.definitions SET payload=$2::jsonb || jsonb_build_object('lifecycle','draft',
-       'outcomeHistory',COALESCE(payload->'outcomeHistory','[]'::jsonb))
+       'outcomeHistory',COALESCE(payload->'outcomeHistory','[]'::jsonb), 'outcomeLabelClaims',COALESCE(payload->'outcomeLabelClaims','{}'::jsonb))
        WHERE id=$1 AND COALESCE(payload->>'lifecycle','draft')='draft' AND payload=$3::jsonb
          AND NOT EXISTS (SELECT 1 FROM campaigns.sends s WHERE s.campaign_id=$1)`,
       value.id,

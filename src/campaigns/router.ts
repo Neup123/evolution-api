@@ -67,6 +67,7 @@ const nonnegative = (value: unknown) => typeof value === 'number' && Number.isSa
 function publicCampaign(campaign: CampaignDefinition) {
   const { webhook, ...definition } = campaign;
   delete (definition as Record<string, unknown>).outcomeHistory;
+  delete (definition as Record<string, unknown>).outcomeLabelClaims;
   delete (definition as Record<string, unknown>).startKey;
   delete (definition as Record<string, unknown>).startOrder;
   return webhook ? { ...definition, webhook: { targetUrl: webhook.targetUrl, configured: true } } : definition;
@@ -196,6 +197,7 @@ export function createCampaignRouter(
       if (!validDefinition(input)) return res.status(400).json({ message: 'Invalid campaign definition' });
       const definition: CampaignDefinition = { ...input, id: randomUUID() };
       delete (definition as unknown as Record<string, unknown>).outcomeHistory;
+      delete (definition as unknown as Record<string, unknown>).outcomeLabelClaims;
       delete (definition as unknown as Record<string, unknown>).lifecycle;
       delete (definition as unknown as Record<string, unknown>).startKey;
       delete (definition as unknown as Record<string, unknown>).startOrder;
@@ -770,22 +772,20 @@ export function createCampaignRouter(
               .update(JSON.stringify([campaign.id, phone, suppliedKey]))
               .digest('hex');
       if (!storage.withOutcomeLock) return res.sendStatus(503);
-      const result = await storage.withOutcomeLock(campaign.id, phone, async (locked) => {
-        const history = await locked.listOutcomes!(campaign.id, phone);
+      const prepared = await storage.withOutcomeLock(campaign.id, phone, async (locked) => {
+        if (!locked.getOutcomeLabelClaim || !locked.claimOutcomeLabel || !locked.appendOutcome || !locked.listOutcomes)
+          return { code: 503 as const };
+        const history = await locked.listOutcomes(campaign.id, phone);
         const existing = history.find((item) => item.id === outcomeId);
         if (existing) {
           if (existing.statusId !== status.id || existing.markedBy !== markedBy || existing.note !== body.note)
             return { code: 409 as const };
           return { code: 201 as const, change: existing };
         }
+        if (await locked.getOutcomeLabelClaim(campaign.id, phone)) return { code: 409 as const, pending: true };
         const previous = statuses.find((item) => item.id === history[history.length - 1]?.statusId);
         const sender = sends[0]?.instanceId;
-        if (sender && (status.labelId || previous?.labelId) && !outcomeLabel) return { code: 503 as const };
-        if (sender && outcomeLabel && status.labelId !== previous?.labelId) {
-          if (status.labelId) await outcomeLabel(sender, phone, status.labelId, 'add');
-          if (previous?.labelId) await outcomeLabel(sender, phone, previous.labelId, 'remove');
-        }
-        const change = await locked.appendOutcome!({
+        const change = {
           id: outcomeId,
           campaignId: campaign.id,
           phone,
@@ -793,12 +793,39 @@ export function createCampaignRouter(
           note: typeof body.note === 'string' ? body.note : undefined,
           markedBy,
           markedAt: new Date().toISOString(),
-        });
-        if (change.statusId !== status.id || change.markedBy !== markedBy || change.note !== body.note)
-          return { code: 409 as const };
-        return { code: 201 as const, change };
+        };
+        if (sender && status.labelId !== previous?.labelId && (status.labelId || previous?.labelId)) {
+          if (!outcomeLabel) return { code: 503 as const };
+          const claim = { change, instanceId: sender, addLabelId: status.labelId, removeLabelId: previous?.labelId };
+          if (!(await locked.claimOutcomeLabel(claim))) return { code: 409 as const, pending: true };
+          return { code: 202 as const, claim };
+        }
+        return { code: 201 as const, change: await locked.appendOutcome(change) };
       });
-      return result.code === 201 ? res.status(201).json(result.change) : res.sendStatus(result.code);
+      if (prepared.code !== 202) {
+        if (prepared.code === 201) return res.status(201).json(prepared.change);
+        if (prepared.code === 409 && prepared.pending)
+          return res.status(409).json({ message: 'Outcome label pending or requires reconciliation' });
+        return res.sendStatus(prepared.code);
+      }
+      const { claim } = prepared;
+      try {
+        if (claim.addLabelId) await outcomeLabel!(claim.instanceId, phone, claim.addLabelId, 'add');
+        if (claim.removeLabelId) await outcomeLabel!(claim.instanceId, phone, claim.removeLabelId, 'remove');
+      } catch {
+        return res.status(503).json({ message: 'Outcome label requires reconciliation; retry suppressed' });
+      }
+      const result = await storage.withOutcomeLock(campaign.id, phone, async (locked) => {
+        if (!locked.getOutcomeLabelClaim || !locked.releaseOutcomeLabel || !locked.appendOutcome)
+          throw new Error('Campaign outcome claim storage unavailable');
+        const pending = await locked.getOutcomeLabelClaim(campaign.id, phone);
+        if (pending?.change.id !== claim.change.id) throw new Error('Campaign outcome label claim changed');
+        const saved = await locked.appendOutcome(claim.change);
+        if (!(await locked.releaseOutcomeLabel(campaign.id, phone, claim.change.id)))
+          throw new Error('Campaign outcome label claim release failed');
+        return saved;
+      });
+      return res.status(201).json(result);
     } catch (error) {
       next(error);
     }

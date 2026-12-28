@@ -881,16 +881,19 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
   const labelStarted = new Promise<void>(resolve => { labelEntered = resolve; });
   const app = express(); app.use(express.json()); app.use('/campaigns', createCampaignRouter(store, source, (_req, _res, next) => next(), undefined,
     async (instanceId, recipient, labelId, action) => {
-      assert.equal(instanceId, senderId); assert.equal(recipient, phone); assert.equal(labelId, 'synthetic-label'); assert.equal(action, 'add');
+      assert.equal(instanceId, senderId); assert.equal(recipient, phone); assert.equal(action, 'add');
+      assert.ok(await new PostgresCampaignStorage(db).getOutcomeLabelClaim(id, phone), 'claim must be committed before external label');
       await db.$executeRaw`UPDATE "Chat" SET labels=COALESCE(labels, '[]'::jsonb) || to_jsonb(${labelId}::text) WHERE "instanceId"=${senderId}`;
-      labelEntered(); await labelGate;
+      if (labelId === 'ambiguous-label') throw new Error('simulated timeout after external success');
+      assert.equal(labelId, 'synthetic-label'); labelEntered(); await labelGate;
     }));
   const server = app.listen(0, '127.0.0.1'); await once(server, 'listening');
   try {
     await store.saveCampaign({ id, name: 'Synthetic journey', audience: { sources: ['imported'], combine: 'OR' },
       templates: { en: { text: 'Test' } }, variableDefaults: {}, fallbackLanguage: 'en', participatingInstances: 'all',
       defaultDailyCap: 10, routingRules: [], cooldownDays: 0, optOutKeywords: {},
-      outcomeStatuses: [{ id: 'successful', name: 'Successful', color: '#000000', countsAsSuccess: true, labelId: 'synthetic-label' }],
+      outcomeStatuses: [{ id: 'successful', name: 'Successful', color: '#000000', countsAsSuccess: true, labelId: 'synthetic-label' },
+        { id: 'ambiguous', name: 'Ambiguous', color: '#111111', countsAsSuccess: false, labelId: 'ambiguous-label' }],
       webhook: { targetUrl: 'https://example.invalid/hooks', signingSecret: 'synthetic-only' } });
     const address = server.address(); assert.ok(address && typeof address !== 'string');
     const base = `http://127.0.0.1:${address.port}/campaigns/${id}`;
@@ -929,19 +932,13 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     await Promise.race([labelStarted, new Promise<never>((_, reject) => {
       const timer = setTimeout(() => reject(new Error('synthetic label adapter did not start')), 10000); timer.unref();
     })]);
-    const second = fetch(outcomeUrl, outcomeRequest);
-    try {
-      const deadline = Date.now() + 5000; let waiting = false;
-      while (Date.now() < deadline) {
-        const locks = await db.$queryRaw<{ waiting: boolean }[]>`SELECT EXISTS (SELECT 1 FROM pg_locks l JOIN pg_stat_activity a ON a.pid=l.pid WHERE l.locktype='advisory' AND NOT l.granted AND a.query LIKE '%1689003%') AS waiting`;
-        if (locks[0].waiting) { waiting = true; break; }
-        await new Promise(resolve => setTimeout(resolve, 20));
-      }
-      assert.ok(waiting, 'the second request must overlap and wait for the outcome lock');
-    } finally { releaseLabel(); }
-    const [marked, replay] = await Promise.all([first, second]);
-    assert.equal(marked.status, 201); assert.equal(replay.status, 201);
-    const mark = await marked.json(); assert.deepEqual(await replay.json(), mark);
+    const blocked = await fetch(outcomeUrl, outcomeRequest);
+    assert.equal(blocked.status, 409); assert.match((await blocked.json()).message, /pending or requires reconciliation/);
+    releaseLabel();
+    const marked = await first; assert.equal(marked.status, 201);
+    const mark = await marked.json();
+    const replay = await fetch(outcomeUrl, outcomeRequest); assert.equal(replay.status, 201);
+    assert.deepEqual(await replay.json(), mark);
     const chat = await db.chat.findFirstOrThrow({ where: { instanceId: senderId } });
     assert.deepEqual(chat.labels, ['synthetic-label']);
     const conflict = await fetch(outcomeUrl, { ...outcomeRequest, body: JSON.stringify({ statusId: 'successful', markedBy: 'synthetic', note: 'different' }) });
@@ -971,6 +968,21 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     const csv = await csvResponse.text(); assert.equal(csv.split('\r\n').length, 2);
     assert.ok(csv.includes('"successful"') && csv.includes('"confirmed"'));
     await worker.tick(); assert.equal((await store.listSends(id)).length, 1); assert.deepEqual(attempts, [phone]);
+
+    const ambiguousRequest = { ...outcomeRequest, headers: { ...outcomeRequest.headers, 'Idempotency-Key': 'ambiguous-outcome' },
+      body: JSON.stringify({ statusId: 'ambiguous', markedBy: 'synthetic', note: 'uncertain' }) };
+    const failed = await fetch(outcomeUrl, ambiguousRequest); assert.equal(failed.status, 503);
+    assert.match((await failed.json()).message, /requires reconciliation/);
+    const restartedStore = new PostgresCampaignStorage(db);
+    const claim = await restartedStore.getOutcomeLabelClaim(id, phone); assert.equal(claim?.change.statusId, 'ambiguous');
+    assert.equal(claim?.addLabelId, 'ambiguous-label'); assert.equal(claim?.removeLabelId, 'synthetic-label');
+    const retried = await fetch(outcomeUrl, ambiguousRequest); assert.equal(retried.status, 409);
+    assert.match((await retried.json()).message, /requires reconciliation/);
+    assert.deepEqual((await db.chat.findFirstOrThrow({ where: { instanceId: senderId } })).labels, ['synthetic-label', 'ambiguous-label']);
+    assert.equal((await store.listOutcomes(id, phone)).length, 1);
+    assert.equal((await store.listWebhookEvents(id)).filter(row => row.event === 'recipient.outcome_changed').length, 1);
+    assert.equal((await store.listSends(id)).length, 1); assert.deepEqual(attempts, [phone]);
+    const publicCampaign = await (await fetch(base)).json(); assert.equal(publicCampaign.outcomeLabelClaims, undefined);
 
   } finally {
     releaseLabel();
