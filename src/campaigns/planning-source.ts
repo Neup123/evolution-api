@@ -5,8 +5,8 @@ import type { OutreachWarmup } from '../utils/outreach-warmup';
 import { RecipientContext, SenderSnapshot } from './distribution';
 import { CampaignDefinition, CampaignRecipient } from './model';
 import type { CampaignPlanningSource } from './router';
-import { discoverVariableFields } from './variable-fields';
 import { singleZoneCountries } from './single-zone-countries';
+import { discoverVariableFields } from './variable-fields';
 
 export interface CampaignSenderPolicy {
   campaignsAllowed: boolean;
