@@ -152,7 +152,10 @@ export class CampaignDispatcher {
         this.variablesFor && campaignVariableNames(campaign).length
           ? await this.variablesFor(recipient.phone, planned.instanceId, planned.language, recipient.timezone)
           : {};
-      const resolved = resolveCampaignVariables(campaign, recipient, database);
+      const resolved = resolveCampaignVariables(campaign, recipient, database, {
+        region: context.region,
+        senderName: available.find((sender) => sender.id === planned.instanceId)?.name,
+      });
       const persisted = await this.storage.resolveRecipientDefaults({
         ...recipient,
         variables: { ...recipient.variables, ...resolved.values },
@@ -160,14 +163,18 @@ export class CampaignDispatcher {
           Object.entries(resolved.sources).filter(([, origin]) => origin !== 'missing'),
         ) as CampaignRecipient['variableOrigins'],
       });
-      // Persisted imports cannot replace sender-scoped or derived built-in values.
+      // Resolve built-ins again from the persisted recipient; imports cannot impersonate them.
+      const effectiveResolved = resolveCampaignVariables(campaign, persisted, database, {
+        region: context.region,
+        senderName: available.find((sender) => sender.id === planned.instanceId)?.name,
+      });
       const currentOrigins = { ...persisted.variableOrigins };
       const builtInValues: Record<string, string> = {};
-      for (const [name, value] of Object.entries(resolved.values)) {
+      for (const [name, value] of Object.entries(effectiveResolved.values)) {
         if (!isBuiltInCampaignVariable(name)) continue;
         builtInValues[name] = value;
         delete currentOrigins[name];
-        if (resolved.sources[name] !== 'missing') currentOrigins[name] = resolved.sources[name];
+        if (effectiveResolved.sources[name] !== 'missing') currentOrigins[name] = effectiveResolved.sources[name];
       }
       const assignment = assignRecipient(
         campaign,
@@ -181,6 +188,8 @@ export class CampaignDispatcher {
         now,
       );
       if ('excluded' in assignment) return assignment.excluded;
+      if (assignment.instanceId !== planned.instanceId || assignment.language !== planned.language)
+        return 'assignment_changed';
       const sender = assignment.instanceId;
       if ((this.nextAt.get(sender) ?? 0) > now.getTime()) return 'paced';
       const id = randomUUID();

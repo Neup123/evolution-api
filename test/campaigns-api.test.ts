@@ -4,12 +4,14 @@ import { test } from 'node:test';
 
 import express from 'express';
 
+import { CampaignDispatcher } from '../src/campaigns/dispatch';
+import { renderCampaignTemplate } from '../src/campaigns/distribution';
 import { CampaignCommand, CampaignState, nextCampaignState } from '../src/campaigns/lifecycle';
 import { CampaignDefinition, CampaignRecipient } from '../src/campaigns/model';
 import { phoneFromJid, resolveRecipientHints } from '../src/campaigns/planning-source';
 import { CampaignReplyTransport, createCampaignRouter } from '../src/campaigns/router';
 import { MemoryCampaignStorage } from '../src/campaigns/storage';
-import { discoverVariableFields } from '../src/campaigns/variable-fields';
+import { discoverVariableFields, resolveCampaignVariables } from '../src/campaigns/variable-fields';
 
 test('campaign HTTP routes validate, authorize, persist and preview without reservations', async () => {
   const storage = new MemoryCampaignStorage();
@@ -941,7 +943,7 @@ test('retro-match preview is read only and approval records historical sends wit
 
 test('variable catalog exposes only intentional fields and localized metadata', () => {
   const fields = discoverVariableFields();
-  assert.deepEqual(fields.map(field => field.name), ['contact.pushName', 'recipient.firstName', 'recipient.phone', 'chat.name', 'contact.username', 'recipient.lastWroteToUs']);
+  assert.deepEqual(fields.map(field => field.name), ['contact.pushName', 'recipient.firstName', 'recipient.phone', 'chat.name', 'contact.username', 'recipient.lastWroteToUs', 'recipient.language', 'recipient.region', 'sender.name', 'campaign.name']);
   assert.ok(fields.every(field => ['en', 'he', 'el'].every(locale => field.label[locale] && field.example[locale])));
   assert.ok(!fields.some(field => /jid|unread|lastInboundAt|timestamp/i.test(field.name)));
   assert.equal(new Set(fields.map(field => field.name)).size, fields.length);
@@ -1060,5 +1062,62 @@ test('synthetic outcome reconciles webhook event, JSON, CSV and statistics', asy
     const json = await (await fetch(base + '/results')).json(); const csv = await (await fetch(base + '/results?format=csv')).text(); const stats = await (await fetch(base + '/stats')).json();
     assert.equal(json.rows.length, 1); assert.equal(json.rows[0].outcomeStatusId, 'successful'); assert.equal(json.rows[0].note, 'confirmed');
     assert.ok(csv.includes('"successful"') && csv.includes('"confirmed"')); assert.equal(stats.totals.recipients, 1); assert.equal(stats.totals.successes, 1);
+  } finally { server.close(); }
+});
+
+test('authoritative context flows through preview, dispatch and reply without import impersonation', async () => {
+  const storage = new MemoryCampaignStorage();
+  const phone = '+12025550123';
+  const names = ['recipient.language', 'recipient.region', 'sender.name', 'campaign.name'];
+  const text = names.map(name => '{{' + name + '}}').join(' | ');
+  const campaign: CampaignDefinition = { id: 'context-values', name: 'Community', audience: { sources: ['imported'], combine: 'OR' },
+    templates: { en: { text } }, variableDefaults: Object.fromEntries(names.map(name => [name, 'FORGED DEFAULT'])),
+    fallbackLanguage: 'en', participatingInstances: 'all', defaultDailyCap: 10, routingRules: [], cooldownDays: 0, optOutKeywords: {} };
+  const person: CampaignRecipient = { campaignId: campaign.id, phone, sources: ['imported'], timezone: 'UTC', explicitLanguage: 'en',
+    variables: Object.fromEntries(names.map(name => [name, 'FORGED IMPORT'])),
+    variableOrigins: Object.fromEntries(names.map(name => [name, 'custom'])) as CampaignRecipient['variableOrigins'] };
+  const sender = { id: 'sender-id', name: 'Authorized sender', connected: true, campaignsAllowed: true, region: '', languages: ['en'], usedToday: 0 };
+  const context = { region: '+30' };
+  const { CoreCampaignPlanningSource } = await import('../src/campaigns/planning-source');
+  const core = new CoreCampaignPlanningSource({ instance: { findUnique: async ({ where, select }: any) => {
+    assert.deepEqual(select, { name: true });
+    return where.id === sender.id ? { name: sender.name } : null;
+  } } } as any, () => false, async () => undefined, async () => ({ region: '' }));
+  assert.equal(await core.senderNameFor('missing'), undefined);
+  await storage.saveCampaign(campaign);
+  await storage.upsertRecipient(person);
+  const source = {
+    snapshot: async () => ({ recipients: [], contexts: new Map([[phone, context]]), senders: [sender] }),
+    contextFor: async () => context,
+    senderNameFor: (id: string) => core.senderNameFor(id),
+    variablesFor: async () => Object.fromEntries(names.map(name => [name, 'FORGED DATABASE'])),
+  };
+  const app = express(); app.use(express.json()); app.use('/campaigns', createCampaignRouter(storage, source, (_req, _res, next) => next()));
+  const server = app.listen(0, '127.0.0.1'); await once(server, 'listening');
+  try {
+    const address = server.address(); assert.ok(address && typeof address !== 'string');
+    const base = `http://127.0.0.1:${address.port}/campaigns/${campaign.id}`;
+    const expected = 'en | +30 | Authorized sender | Community';
+    const preview = await (await fetch(base + '/preview')).json();
+    assert.equal(preview.assignments[0].template.text, expected);
+    assert.ok(names.every(name => preview.variableSources[name].database === 1));
+    assert.equal(await storage.transitionLifecycle(campaign.id, 'draft', 'start'), true);
+    const sent: string[] = [];
+    const dispatcher = new CampaignDispatcher(storage, {
+      send: async (_, __, template) => { sent.push(template.text); return { messageId: 'fake-ack' }; },
+    }, { startHour: 9, endHour: 22, minimumIntervalMs: 3000, jitterMs: 0,
+      failureThreshold: 2, breakerPauseMs: 60000, isShabbat: () => false }, () => new Date('2026-01-05T12:00:00Z'), () => 0);
+    assert.equal(await dispatcher.dispatch(campaign, person, context, [sender]), 'sent');
+    assert.deepEqual(sent, [expected]);
+    assert.equal((await storage.listSends(campaign.id))[0].state, 'sent');
+    const reply = await (await fetch(base + '/recipients/' + encodeURIComponent(phone) + '/reply-variables?sender=forged')).json();
+    assert.deepEqual(names.map(name => reply.values[name]), ['en', '+30', 'Authorized sender', 'Community']);
+    assert.ok(names.every(name => !(name in reply.imported)));
+    const unknown = { ...person, explicitLanguage: undefined };
+    const missing = resolveCampaignVariables(campaign, unknown, Object.fromEntries(names.map(name => [name, 'FORGED DATABASE'])), {});
+    assert.deepEqual(names.map(name => missing.values[name]), ['', '', '', 'Community']);
+    const rendered = renderCampaignTemplate(campaign, { ...unknown, variables: missing.values,
+      variableOrigins: { 'campaign.name': 'database' } }, 'en');
+    assert.equal(rendered.text, ' |  |  | Community');
   } finally { server.close(); }
 });

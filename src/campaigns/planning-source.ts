@@ -47,6 +47,11 @@ export class CoreCampaignPlanningSource implements CampaignPlanningSource {
     private readonly recipientContext: (phone: string) => Promise<RecipientContext>,
   ) {}
 
+  async senderNameFor(instanceId: string): Promise<string | undefined> {
+    const instance = await this.prisma.instance.findUnique({ where: { id: instanceId }, select: { name: true } });
+    return instance?.name?.trim() || undefined;
+  }
+
   async contextFor(phone: string): Promise<RecipientContext> {
     return resolveRecipientHints(phone, await this.recipientContext(phone));
   }
@@ -104,6 +109,7 @@ export class CoreCampaignPlanningSource implements CampaignPlanningSource {
       senders.push({
         ...policy,
         id: instance.id,
+        name: instance.name,
         connected: this.connected(instance.name),
       });
     }

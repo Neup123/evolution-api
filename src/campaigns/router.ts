@@ -54,6 +54,7 @@ const confirmedSend = (row: CampaignSendRecord) =>
   Boolean(row.messageId) && ['sent', 'delivered', 'read', 'replied'].includes(row.state);
 
 export interface CampaignPlanningSource {
+  senderNameFor?(instanceId: string): Promise<string | undefined>;
   contextFor?(phone: string): Promise<RecipientContext>;
   variablesFor?(
     phone: string,
@@ -821,12 +822,17 @@ export function createCampaignRouter(
       if (!source.variablesFor) return res.sendStatus(503);
       const send = sends[0];
       const fields = await source.variablesFor(recipient.phone, send.instanceId, send.language, recipient.timezone);
+      const [recipientContext, senderName] = await Promise.all([
+        source.contextFor ? source.contextFor(recipient.phone).catch(() => undefined) : undefined,
+        source.senderNameFor ? source.senderNameFor(send.instanceId).catch(() => undefined) : undefined,
+      ]);
       const catalog = discoverVariableFields();
       const names = catalog.map((field) => '{{' + field.name + '}}').join(' ');
       const resolved = resolveCampaignVariables(
         { ...campaign, templates: { catalog: { text: names } }, variableDefaults: {} },
         recipient,
         fields,
+        { region: recipientContext?.region, senderName },
       );
       const values = Object.fromEntries(catalog.map((field) => [field.name, resolved.values[field.name] ?? '']));
       let timezoneKnown = false;
@@ -1183,7 +1189,10 @@ export function createCampaignRouter(
               source.variablesFor && Object.keys(variableSources).length
                 ? await source.variablesFor(person.phone, assignment.instanceId, assignment.language, person.timezone)
                 : {};
-            const resolved = resolveCampaignVariables(campaign, person, database);
+            const resolved = resolveCampaignVariables(campaign, person, database, {
+              region: contexts.get(person.phone)?.region,
+              senderName: snapshot.senders.find((sender) => sender.id === assignment.instanceId)?.name,
+            });
             assignment.template = renderCampaignTemplate(
               campaign,
               {

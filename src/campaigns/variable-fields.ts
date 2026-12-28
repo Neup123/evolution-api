@@ -8,6 +8,7 @@ export interface VariableField {
   label: { en: string; he: string; el: string };
   example: { en: string; he: string; el: string };
   source: 'database' | 'derived';
+  contextOnly?: boolean;
 }
 
 /** The only built-in variable catalog: used by lookup, validation and the manager API. */
@@ -78,6 +79,54 @@ const variableFields: readonly VariableField[] = [
     label: { en: 'Last wrote to us', he: 'כתב לנו לאחרונה', el: 'Τελευταίο μήνυμα προς εμάς' },
     example: { en: '1 Jan 2027', he: '1 בינו׳ 2027', el: '1 Ιαν 2027' },
   },
+  {
+    name: 'recipient.language',
+    model: 'Recipient',
+    field: 'language',
+    type: 'String',
+    nullable: true,
+    source: 'derived',
+    group: 'recipient',
+    contextOnly: true,
+    label: { en: 'Recipient language', he: 'שפת הנמען', el: 'Γλώσσα παραλήπτη' },
+    example: { en: 'he', he: 'he', el: 'he' },
+  },
+  {
+    name: 'recipient.region',
+    model: 'Recipient',
+    field: 'region',
+    type: 'String',
+    nullable: true,
+    source: 'derived',
+    group: 'recipient',
+    contextOnly: true,
+    label: { en: 'Recipient routing region', he: 'אזור הניתוב של הנמען', el: 'Περιοχή δρομολόγησης παραλήπτη' },
+    example: { en: '+30', he: '+30', el: '+30' },
+  },
+  {
+    name: 'sender.name',
+    model: 'Sender',
+    field: 'name',
+    type: 'String',
+    nullable: true,
+    source: 'derived',
+    group: 'recipient',
+    contextOnly: true,
+    label: { en: 'Sender name', he: 'שם השולח', el: 'Όνομα αποστολέα' },
+    example: { en: 'Athens', he: 'אתונה', el: 'Αθήνα' },
+  },
+  {
+    name: 'campaign.name',
+    model: 'Campaign',
+    field: 'name',
+    type: 'String',
+    nullable: false,
+    source: 'derived',
+    group: 'recipient',
+    contextOnly: true,
+    label: { en: 'Campaign name', he: 'שם הקמפיין', el: 'Όνομα καμπάνιας' },
+    example: { en: 'Community update', he: 'עדכון קהילתי', el: 'Ενημέρωση κοινότητας' },
+  },
 ];
 
 export function discoverVariableFields(): VariableField[] {
@@ -91,6 +140,8 @@ const reservedCustomParts = new Set([
   'chat',
   'recipientengagement',
   'recipient',
+  'sender',
+  'campaign',
   '__proto__',
   'prototype',
   'constructor',
@@ -111,6 +162,10 @@ export function isAllowedCustomVariable(name: string): boolean {
     /^[\w.-]+$/.test(name) && name.split('.').every((part) => part && !reservedCustomParts.has(part.toLowerCase()))
   );
 }
+export function isContextOnlyVariable(name: string): boolean {
+  return variableFields.some((field) => field.name === name && field.contextOnly === true);
+}
+
 export function isBuiltInCampaignVariable(name: string): boolean {
   return builtInNames.has(name);
 }
@@ -133,14 +188,26 @@ export function resolveCampaignVariables(
   campaign: import('./model').CampaignDefinition,
   recipient: import('./model').CampaignRecipient,
   database: Readonly<Record<string, string>>,
+  context: { region?: string; senderName?: string } = {},
 ) {
   const values: Record<string, string> = Object.create(null);
   const sources: Record<string, 'custom' | 'database' | 'default' | 'unknownStored' | 'missing'> = Object.create(null);
   const pushName = database['contact.pushName']?.trim() ?? '';
   const firstName = pushName.split(/\s+/u).find((token) => token && !/^\p{N}+$/u.test(token)) ?? '';
+  const contextual: Record<string, string> = {
+    'recipient.language': recipient.explicitLanguage?.trim() ?? '',
+    'recipient.region': context.region?.trim() ?? '',
+    'sender.name': context.senderName?.trim() ?? '',
+    'campaign.name': campaign.name?.trim() ?? '',
+  };
   const derived: Record<string, string> = { 'recipient.firstName': firstName, 'recipient.phone': recipient.phone };
   for (const name of campaignVariableNames(campaign)) {
     if (!isAllowedCampaignVariable(name)) continue;
+    if (Object.prototype.hasOwnProperty.call(contextual, name)) {
+      values[name] = contextual[name];
+      sources[name] = values[name] ? 'database' : 'missing';
+      continue;
+    }
     if (name === 'recipient.lastWroteToUs') {
       const date = database[name]?.trim() ?? '';
       let timezoneKnown = false;
