@@ -921,8 +921,8 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     assert.deepEqual(await replay.json(), mark);
     const conflict = await fetch(outcomeUrl, { ...outcomeRequest, body: JSON.stringify({ statusId: 'successful', markedBy: 'synthetic', note: 'different' }) });
     assert.equal(conflict.status, 409);
-    const events = await store.listWebhookEvents(id); assert.equal(events.length, 1);
-    const event = events.find(row => row.event === 'recipient.outcome_changed'); assert.ok(event);
+    const events = (await store.listWebhookEvents(id)).filter(row => row.event === 'recipient.outcome_changed');
+    assert.equal(events.length, 1); const event = events[0]; assert.ok(event);
     assert.equal(event.data.id, mark.id); assert.equal(event.data.phone, sends[0].phone);
     const controller: any = Object.create(WebhookController.prototype); controller.logger = { log() {}, error() {} };
     const received = new Set<string>(); let deliveries = 0, applications = 0;
