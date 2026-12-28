@@ -1007,13 +1007,13 @@ test('core variable lookup stays on the selected instance and schema-approved fi
     chat: { findUnique: capture({ name: 'Chat name' }) },
     recipientEngagement: { findUnique: capture({ lastInboundAt: new Date('2026-01-01') }) },
   } as any, () => true, async () => undefined, async () => ({ region: '' }));
-  const result = await source.variablesFor('+12025550123', 'only-sender');
+  const result = await source.variablesFor('+12025550123', 'only-sender', 'en', 'UTC');
   assert.equal(result['contact.pushName'], 'Name'); assert.equal(result['chat.name'], 'Chat name');
   assert.equal(result['recipientengagement.lastInboundAt'], '2026-01-01T00:00:00.000Z');
   assert.equal(result['contact.profilePicUrl'], undefined);
   assert.equal(result['recipient.lastWroteToUs'], new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date('2026-01-01')));
   for (const language of ['he', 'el']) {
-    const localized = await source.variablesFor('+12025550123', 'only-sender', language);
+    const localized = await source.variablesFor('+12025550123', 'only-sender', language, 'UTC');
     assert.equal(localized['recipient.lastWroteToUs'], new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date('2026-01-01')));
   }
   calls.splice(3);

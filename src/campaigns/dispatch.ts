@@ -96,6 +96,7 @@ export class CampaignDispatcher {
       phone: string,
       instanceId: string,
       language: string,
+      timezone?: string,
     ) => Promise<Record<string, string>>,
   ) {
     if (
@@ -149,7 +150,7 @@ export class CampaignDispatcher {
       if ('excluded' in planned) return planned.excluded;
       const database =
         this.variablesFor && campaignVariableNames(campaign).length
-          ? await this.variablesFor(recipient.phone, planned.instanceId, planned.language)
+          ? await this.variablesFor(recipient.phone, planned.instanceId, planned.language, recipient.timezone)
           : {};
       const resolved = resolveCampaignVariables(campaign, recipient, database);
       const persisted = await this.storage.resolveRecipientDefaults({
