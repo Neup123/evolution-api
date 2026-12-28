@@ -1,332 +1,2 @@
-import { classifyOutreachRecipient } from '../utils/outreach-classification';
-import { numberCapWithWarmup, OutreachWarmup, warmupCap } from '../utils/outreach-warmup';
-import { CampaignDefinition, CampaignRecipient, CampaignSendRecord, CampaignTemplate } from './model';
-
-export interface SenderSnapshot {
-  id: string;
-  connected: boolean;
-  campaignsAllowed: boolean;
-  safetyDisabled?: boolean;
-  region: string;
-  languages: readonly string[];
-  privateDailyCap?: number;
-  usedToday: number;
-  dormantAfterDays?: number;
-  warmup?: OutreachWarmup;
-}
-
-export interface RecipientContext {
-  region: string;
-  previousInstanceId?: string;
-  previousLanguage?: string;
-  countryLanguage?: string;
-  optedOut?: boolean;
-  lastCampaignAt?: string;
-  engagementByInstance?: Readonly<
-    Record<string, { lastInboundAt?: string; lastOutreachAt?: string; pendingCold?: boolean }>
-  >;
-}
-
-/** An active reply or a cold recipient already counted in the rolling day consumes no new slot. */
-export function outreachCategory(sender: SenderSnapshot, context: RecipientContext, now: Date) {
-  const relationship = context.engagementByInstance?.[sender.id];
-  const inbound = relationship?.lastInboundAt ? new Date(relationship.lastInboundAt) : undefined;
-  return classifyOutreachRecipient(true, inbound, now, sender.dormantAfterDays ?? 180);
-}
-
-export function consumesColdOpening(sender: SenderSnapshot, context: RecipientContext, now: Date): boolean {
-  const relationship = context.engagementByInstance?.[sender.id];
-  const category = outreachCategory(sender, context, now);
-  if (category === 'ENGAGED' || relationship?.pendingCold) return false;
-  const lastOutreach = relationship?.lastOutreachAt ? Date.parse(relationship.lastOutreachAt) : NaN;
-  return !Number.isFinite(lastOutreach) || lastOutreach < now.getTime() - 86_400_000;
-}
-
-export type Assignment = { instanceId: string; language: string; template: CampaignTemplate } | { excluded: string };
-
-/** Match dispatch cooldown semantics: other campaigns' non-released, non-failed attempts count. */
-export function latestPriorCampaignTimes(campaignId: string, sends: readonly CampaignSendRecord[]) {
-  const latest = new Map<string, string>();
-  for (const send of sends) {
-    if (send.campaignId === campaignId || send.state === 'released' || send.state === 'failed') continue;
-    if (!latest.has(send.phone) || send.updatedAt > latest.get(send.phone)!) latest.set(send.phone, send.updatedAt);
-  }
-  return latest;
-}
-
-export function effectiveColdCap(campaign: CampaignDefinition, sender: SenderSnapshot, now: Date): number {
-  const numberCap = numberCapWithWarmup(sender.privateDailyCap, sender.warmup, now);
-  return Math.min(numberCap ?? campaign.defaultDailyCap, campaign.defaultDailyCap);
-}
-
-type PreviewBlocker = {
-  tier: 'global' | 'campaign' | 'number' | 'availability';
-  reason: string;
-  instanceId?: string;
-  dimension?: 'region' | 'language';
-};
-
-function recipientLanguage(campaign: CampaignDefinition, recipient: CampaignRecipient, context: RecipientContext) {
-  return [
-    recipient.explicitLanguage,
-    context.previousLanguage,
-    context.countryLanguage,
-    campaign.fallbackLanguage,
-  ].find((candidate) => candidate && Object.prototype.hasOwnProperty.call(campaign.templates, candidate));
-}
-
-/** Use the same hard eligibility checks for selection and preview explanations. */
-function senderBlockers(
-  campaign: CampaignDefinition,
-  context: RecipientContext,
-  sender: SenderSnapshot,
-  language: string,
-  now: Date,
-): PreviewBlocker[] {
-  const blockers: PreviewBlocker[] = [];
-  const add = (tier: PreviewBlocker['tier'], reason: string, dimension?: PreviewBlocker['dimension']) =>
-    blockers.push({ tier, reason, instanceId: sender.id, ...(dimension ? { dimension } : {}) });
-  if (!sender.connected) add('availability', 'disconnected');
-  if (!sender.campaignsAllowed && !sender.safetyDisabled) add('number', 'campaigns_forbidden');
-  if (sender.safetyDisabled) add('number', 'safety_tracking_disabled');
-  if (campaign.participatingInstances !== 'all' && !campaign.participatingInstances.includes(sender.id))
-    add('campaign', 'number_not_selected');
-  if (consumesColdOpening(sender, context, now)) {
-    const numberCap = numberCapWithWarmup(sender.privateDailyCap, sender.warmup, now);
-    if (numberCap !== undefined && sender.usedToday >= numberCap) add('number', 'cold_opening_cap');
-    if (sender.usedToday >= campaign.defaultDailyCap) add('campaign', 'cold_opening_cap');
-  }
-  for (const rule of campaign.routingRules) {
-    const recipientValue = rule.dimension === 'region' ? context.region : language;
-    const matches =
-      rule.dimension === 'region' ? sender.region === rule.senderValue : sender.languages.includes(rule.senderValue);
-    if (rule.enforcement === 'mandatory' && rule.recipientValue === recipientValue && !matches)
-      add('campaign', 'mandatory_routing', rule.dimension);
-  }
-  return blockers;
-}
-
-export function selectAudience(campaign: CampaignDefinition, recipients: readonly CampaignRecipient[]) {
-  const sources = [...new Set(campaign.audience.sources)];
-  const unique = new Map<string, CampaignRecipient>();
-  for (const recipient of recipients) {
-    if (recipient.campaignId !== campaign.id) continue;
-    const previous = unique.get(recipient.phone);
-    unique.set(recipient.phone, {
-      ...previous,
-      ...recipient,
-      ...(recipient.location === null && previous?.location ? { location: previous.location } : {}),
-      ...(previous?.timezoneSource === 'provided' && recipient.timezoneSource !== 'provided' ? { timezone: previous.timezone, timezoneSource: previous.timezoneSource } : {}),
-      sources: [...new Set([...(previous?.sources ?? []), ...recipient.sources])],
-      variables: { ...previous?.variables, ...recipient.variables },
-      variableOrigins: { ...previous?.variableOrigins, ...recipient.variableOrigins },
-    });
-  }
-  return [...unique.values()].filter((recipient) => {
-    if (!sources.length) return false;
-    const matches = (source: CampaignRecipient['sources'][number]) => recipient.sources.includes(source);
-    return campaign.audience.combine === 'AND' ? sources.every(matches) : sources.some(matches);
-  });
-}
-
-/** Resolve missing configured defaults without changing explicit nonblank values. */
-export function resolveVariableDefaults(campaign: CampaignDefinition, recipient: CampaignRecipient) {
-  return Object.fromEntries(
-    Object.entries(campaign.variableDefaults).map(([name, fallback]) => [
-      name,
-      Object.prototype.hasOwnProperty.call(recipient.variables, name) && recipient.variables[name]?.trim()
-        ? recipient.variables[name]
-        : fallback,
-    ]),
-  );
-}
-
-export function assignRecipient(
-  campaign: CampaignDefinition,
-  recipient: CampaignRecipient,
-  context: RecipientContext,
-  senders: readonly SenderSnapshot[],
-  now: Date,
-): Assignment {
-  if (context.optedOut) return { excluded: 'opted_out' };
-  if (context.lastCampaignAt && now.getTime() - Date.parse(context.lastCampaignAt) < campaign.cooldownDays * 86400000)
-    return { excluded: 'cooldown' };
-  const language = recipientLanguage(campaign, recipient, context);
-  if (!language) return { excluded: 'missing_template' };
-  const cap = (sender: SenderSnapshot) => effectiveColdCap(campaign, sender, now);
-  const rules = campaign.routingRules.filter(
-    (rule) => rule.recipientValue === (rule.dimension === 'region' ? context.region : language),
-  );
-  const matches = (sender: SenderSnapshot, rule: (typeof rules)[number]) =>
-    rule.dimension === 'region' ? sender.region === rule.senderValue : sender.languages.includes(rule.senderValue);
-  const eligible = senders.filter((sender) => senderBlockers(campaign, context, sender, language, now).length === 0);
-  const score = (sender: SenderSnapshot) =>
-    rules.filter((rule) => rule.enforcement === 'prefer' && matches(sender, rule)).length;
-  const selected = context.previousInstanceId
-    ? eligible.find((sender) => sender.id === context.previousInstanceId)
-    : eligible.sort(
-        (a, b) =>
-          score(b) - score(a) ||
-          Number(b.region === context.region) - Number(a.region === context.region) ||
-          Number(b.languages.includes(language)) - Number(a.languages.includes(language)) ||
-          a.usedToday / Math.max(1, cap(a)) - b.usedToday / Math.max(1, cap(b)) ||
-          a.id.localeCompare(b.id),
-      )[0];
-  if (!selected) return { excluded: context.previousInstanceId ? 'sticky_sender_unavailable' : 'no_eligible_sender' };
-  return { instanceId: selected.id, language, template: renderCampaignTemplate(campaign, recipient, language) };
-}
-
-export function renderCampaignTemplate(campaign: CampaignDefinition, recipient: CampaignRecipient, language: string) {
-  const template = campaign.templates[language];
-  const render = (text: string) =>
-    text.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (_, name: string) => {
-      const value = Object.prototype.hasOwnProperty.call(recipient.variables, name) ? recipient.variables[name] : '';
-      return value?.trim()
-        ? value
-        : Object.prototype.hasOwnProperty.call(campaign.variableDefaults, name)
-          ? campaign.variableDefaults[name]
-          : '';
-    });
-  return {
-    text: render(template.text),
-    ...(template.buttons
-      ? { buttons: template.buttons.map((button) => ({ ...button, label: render(button.label) })) }
-      : {}),
-  };
-}
-
-/** Pure preview: only local copies of counters are updated. */
-export function planCampaign(
-  campaign: CampaignDefinition,
-  recipients: readonly CampaignRecipient[],
-  contexts: ReadonlyMap<string, RecipientContext>,
-  senders: readonly SenderSnapshot[],
-  now: Date,
-) {
-  return planCampaignWithQuota(campaign, recipients, contexts, senders, now).assignments;
-}
-
-/** Planning uses a snapshot only: projected cold openings never reserve production capacity. */
-export function planCampaignWithQuota(
-  campaign: CampaignDefinition,
-  recipients: readonly CampaignRecipient[],
-  contexts: ReadonlyMap<string, RecipientContext>,
-  senders: readonly SenderSnapshot[],
-  now: Date,
-  processedPhones: ReadonlySet<string> = new Set(),
-) {
-  const snapshot = senders.map((sender) => ({ ...sender }));
-  const breakdowns = new Map<string, Map<string, { language: string; region: string | null; recipients: number }>>();
-  const assignments = selectAudience(campaign, recipients).map((recipient) => {
-    if (processedPhones.has(recipient.phone))
-      return {
-        phone: recipient.phone,
-        excluded: 'already_processed',
-        capBlocks: [],
-        blockers: [{ tier: 'campaign', reason: 'already_processed' }],
-      };
-    const context = contexts.get(recipient.phone) ?? { region: '' };
-    const assignment = assignRecipient(campaign, recipient, context, snapshot, now);
-    const assignedSender =
-      'instanceId' in assignment ? snapshot.find((candidate) => candidate.id === assignment.instanceId) : undefined;
-    const category = assignedSender ? outreachCategory(assignedSender, context, now) : undefined;
-    if ('instanceId' in assignment) {
-      const region = context.region || null;
-      const entries = breakdowns.get(assignment.instanceId) ?? new Map();
-      const key = JSON.stringify([assignment.language, region]);
-      const entry = entries.get(key) ?? { language: assignment.language, region, recipients: 0 };
-      entry.recipients++;
-      entries.set(key, entry);
-      breakdowns.set(assignment.instanceId, entries);
-      const sender = snapshot.find((candidate) => candidate.id === assignment.instanceId);
-      if (sender && consumesColdOpening(sender, context, now)) sender.usedToday++;
-    }
-    const capBlocks =
-      'excluded' in assignment && ['no_eligible_sender', 'sticky_sender_unavailable'].includes(assignment.excluded)
-        ? snapshot
-            .filter(
-              (sender) =>
-                sender.connected &&
-                sender.campaignsAllowed &&
-                (campaign.participatingInstances === 'all' || campaign.participatingInstances.includes(sender.id)) &&
-                (!context.previousInstanceId || context.previousInstanceId === sender.id) &&
-                consumesColdOpening(sender, context, now) &&
-                sender.usedToday >= effectiveColdCap(campaign, sender, now),
-            )
-            .map((sender) => ({
-              instanceId: sender.id,
-              category: outreachCategory(sender, context, now),
-              tiers: [
-                ...(numberCapWithWarmup(sender.privateDailyCap, sender.warmup, now) !== undefined &&
-                sender.usedToday >= numberCapWithWarmup(sender.privateDailyCap, sender.warmup, now)!
-                  ? ['number']
-                  : []),
-                ...(sender.usedToday >= campaign.defaultDailyCap ? ['campaign'] : []),
-              ],
-            }))
-        : [];
-    let blockers: PreviewBlocker[] = [];
-    if ('excluded' in assignment) {
-      const { excluded } = assignment;
-      if (excluded === 'opted_out') blockers = [{ tier: 'global', reason: excluded }];
-      else if (excluded === 'cooldown' || excluded === 'missing_template')
-        blockers = [{ tier: 'campaign', reason: excluded }];
-      else {
-        const candidates = context.previousInstanceId
-          ? snapshot.filter((sender) => sender.id === context.previousInstanceId)
-          : snapshot;
-        const language = recipientLanguage(campaign, recipient, context);
-        blockers = language
-          ? candidates.flatMap((sender) => senderBlockers(campaign, context, sender, language, now))
-          : [];
-        if (!candidates.length)
-          blockers = [
-            {
-              tier: 'availability',
-              reason: context.previousInstanceId ? 'sticky_sender_unavailable' : 'no_senders',
-              ...(context.previousInstanceId ? { instanceId: context.previousInstanceId } : {}),
-            },
-          ];
-      }
-    }
-    return {
-      phone: recipient.phone,
-      country: recipient.country ?? null,
-      timezone: recipient.timezone ?? null,
-      timezoneSource: recipient.timezoneSource ?? 'unknown',
-      sendBlockers: [
-        ...(!recipient.timezone ? ['timezone_unknown'] : []),
-        ...(!recipient.location ? ['coordinates_missing'] : []),
-      ],
-      ...assignment,
-      ...(category ? { outreachCategory: category } : {}),
-      capBlocks,
-      ...('excluded' in assignment ? { blockers } : {}),
-    };
-  });
-  return {
-    assignments,
-    numbers: snapshot
-      .filter((sender) => !sender.safetyDisabled)
-      .map((sender) => {
-        const used = senders.find((entry) => entry.id === sender.id)!.usedToday;
-        const effectiveCap = effectiveColdCap(campaign, sender, now);
-        const breakdown = [...(breakdowns.get(sender.id)?.values() ?? [])].sort(
-          (a, b) => a.language.localeCompare(b.language) || (a.region ?? '').localeCompare(b.region ?? ''),
-        );
-        return {
-          instanceId: sender.id,
-          plannedRecipients: breakdown.reduce((count, row) => count + row.recipients, 0),
-          breakdown,
-          privateDailyCap: sender.privateDailyCap ?? null,
-          ...(sender.warmup ? { warmupDailyCap: warmupCap(sender.warmup, now) ?? null } : {}),
-          campaignDailyCap: campaign.defaultDailyCap,
-          effectiveCap,
-          coldOpeningsUsed: used,
-          remaining: Math.max(0, effectiveCap - used),
-          projectedColdOpenings: sender.usedToday - used,
-          projectedRemaining: Math.max(0, effectiveCap - sender.usedToday),
-        };
-      }),
-  };
-}
+ž™°j¹ÔžIèÂw§½Ê'~(!¶Úi®ŒrN¬Â)e²Ú)ÂŠäŠx"žØ^ìm™¨è®÷«²*'¡ùé™'žž™¡zZg¦jÜ~Šìºšh®×r‰ßŠ
+)¶*'±¥µÁ½ÉÐì±…ÍÍ¥™å=ÕÑÉ•…¡I•¥Á¥•¹Ðô™É½´€œ¸¸½ÕÑ¥±Ì½½ÕÑÉ•… µ±…ÍÍ¥™¥…Ñ¥½¸œì)¥µÁ½ÉÐì¹Õµ‰•É…Á]¥Ñ¡]…ÉµÕÀ°=ÕÑÉ•…¡]…ÉµÕÀ°Ý…ÉµÕÁ…Àô™É½´€œ¸¸½ÕÑ¥±Ì½½ÕÑÉ•… µÝ…ÉµÕÀœì)¥µÁ½ÉÐì…µÁ…¥¹•™¥¹¥Ñ¥½¸°…µÁ…¥¹I•¥Á¥•¹Ð°…µÁ…¥¹M•¹‘I•½É°…µÁ…¥¹Q•µÁ±…Ñ”ô™É½´€œ¸½µ½‘•°œì()•áÁ½ÉÐ¥¹Ñ•É™…”M•¹‘•ÉM¹…ÁÍ¡½Ðì(€¥èÍÑÉ¥¹œì(€½¹¹•Ñ•è‰½½±•…¸ì(€…µÁ…¥¹Í±±½Ý•è‰½½±•…¸ì(€Í…™•Ñå¥Í…‰±•üè‰½½±•…¸ì(€É•¥½¸èÍÑÉ¥¹œì(€±…¹Õ…•ÌèÉ•…‘½¹±äÍÑÉ¥¹mtì(€ÁÉ¥Ù…Ñ•…¥±å…Àüè¹Õµ‰•Èì(€ÕÍ•‘Q½‘…äè¹Õµ‰•Èì(€‘½Éµ…¹Ñ™Ñ•É…åÌüè¹Õµ‰•Èì(€Ý…ÉµÕÀüè=ÕÑÉ•…¡]…ÉµÕÀì)ô()•áÁ½ÉÐ¥¹Ñ•É™…”I•¥Á¥•¹Ñ½¹Ñ•áÐì(€É•¥½¸èÍÑÉ¥¹œì(€ÁÉ•Ù¥½ÕÍ%¹ÍÑ…¹•%üèÍÑÉ¥¹œì(€ÁÉ•Ù¥½ÕÍ1…¹Õ…”üèÍÑÉ¥¹œì(€½Õ¹ÑÉå1…¹Õ…”üèÍÑÉ¥¹œì(€½ÁÑ•‘=ÕÐüè‰½½±•…¸ì(€±…ÍÑ…µÁ…¥¹ÐüèÍÑÉ¥¹œì(€•¹…•µ•¹Ñ	å%¹ÍÑ…¹”üèI•…‘½¹±äð(€€€I•½ÉñÍÑÉ¥¹œ°ì±…ÍÑ%¹‰½Õ¹‘ÐüèÍÑÉ¥¹œì±…ÍÑ=ÕÑÉ•…¡ÐüèÍÑÉ¥¹œìÁ•¹‘¥¹½±üè‰½½±•…¸ôø(€€øì)ô((¼¨¨¸…Ñ¥Ù”É•Á±ä½È„½±É•¥Á¥•¹Ð…±É•…‘ä½Õ¹Ñ•¥¸Ñ¡”É½±±¥¹œ‘…ä½¹ÍÕµ•Ì¹¼¹•ÜÍ±½Ð¸€¨¼)•áÁ½ÉÐ™Õ¹Ñ¥½¸½ÕÑÉ•…¡…Ñ•½Éä¡Í•¹‘•ÈèM•¹‘•ÉM¹…ÁÍ¡½Ð°½¹Ñ•áÐèI•¥Á¥•¹Ñ½¹Ñ•áÐ°¹½Üè…Ñ”¤ì(€½¹ÍÐÉ•±…Ñ¥½¹Í¡¥À€ô½¹Ñ•áÐ¹•¹…•µ•¹Ñ	å%¹ÍÑ…¹”ü¹mÍ•¹‘•È¹¥‘tì(€½¹ÍÐ¥¹‰½Õ¹€ôÉ•±…Ñ¥½¹Í¡¥Àü¹±…ÍÑ%¹‰½Õ¹‘Ð€ü¹•Ü…Ñ”¡É•±…Ñ¥½¹Í¡¥À¹±…ÍÑ%¹‰½Õ¹‘Ð¤€èÕ¹‘•™¥¹•ì(€É•ÑÕÉ¸±…ÍÍ¥™å=ÕÑÉ•…¡I•¥Á¥•¹Ð¡ÑÉÕ”°¥¹‰½Õ¹°¹½Ü°Í•¹‘•È¹‘½Éµ…¹Ñ™Ñ•É…åÌ€üü€ÄàÀ¤ì)ô()•áÁ½ÉÐ™Õ¹Ñ¥½¸½¹ÍÕµ•Í½±‘=Á•¹¥¹œ¡Í•¹‘•ÈèM•¹‘•ÉM¹…ÁÍ¡½Ð°½¹Ñ•áÐèI•¥Á¥•¹Ñ½¹Ñ•áÐ°¹½Üè…Ñ”¤è‰½½±•…¸ì(€½¹ÍÐÉ•±…Ñ¥½¹Í¡¥À€ô½¹Ñ•áÐ¹•¹…•µ•¹Ñ	å%¹ÍÑ…¹”ü¹mÍ•¹‘•È¹¥‘tì(€½¹ÍÐ…Ñ•½Éä€ô½ÕÑÉ•…¡…Ñ•½Éä¡Í•¹‘•È°½¹Ñ•áÐ°¹½Ü¤ì(€¥˜€¡…Ñ•½Éä€ôôô€9œñðÉ•±…Ñ¥½¹Í¡¥Àü¹Á•¹‘¥¹½±¤É•ÑÕÉ¸™…±Í”ì(€½¹ÍÐ±…ÍÑ=ÕÑÉ•… €ôÉ•±…Ñ¥½¹Í¡¥Àü¹±…ÍÑ=ÕÑÉ•…¡Ð€ü…Ñ”¹Á…ÉÍ”¡É•±…Ñ¥½¹Í¡¥À¹±…ÍÑ=ÕÑÉ•…¡Ð¤€è9…8ì(€É•ÑÕÉ¸€…9Õµ‰•È¹¥Í¥¹¥Ñ”¡±…ÍÑ=ÕÑÉ•… ¤ñð±…ÍÑ=ÕÑÉ•… €ð¹½Ü¹•ÑQ¥µ” ¤€´€àÙ|ÐÀÁ|ÀÀÀì)ô()•áÁ½ÉÐÑåÁ”ÍÍ¥¹µ•¹Ð€ôì¥¹ÍÑ…¹•%èÍÑÉ¥¹œì±…¹Õ…”èÍÑÉ¥¹œìÑ•µÁ±…Ñ”è…µÁ…¥¹Q•µÁ±…Ñ”ôðì•á±Õ‘•èÍÑÉ¥¹œôì((¼¨¨5…Ñ ‘¥ÍÁ…Ñ ½½±‘½Ý¸Í•µ…¹Ñ¥Ìè½Ñ¡•È…µÁ…¥¹Ìœ¹½¸µÉ•±•…Í•°¹½¸µ™…¥±•…ÑÑ•µÁÑÌ½Õ¹Ð¸€¨¼)•áÁ½ÉÐ™Õ¹Ñ¥½¸±…Ñ•ÍÑAÉ¥½É…µÁ…¥¹Q¥µ•Ì¡…µÁ…¥¹%èÍÑÉ¥¹œ°Í•¹‘ÌèÉ•…‘½¹±ä…µÁ…¥¹M•¹‘I•½É‘mt¤ì(€½¹ÍÐ±…Ñ•ÍÐ€ô¹•Ü5…ÀñÍÑÉ¥¹œ°ÍÑÉ¥¹œø ¤ì(€™½È€¡½¹ÍÐÍ•¹½˜Í•¹‘Ì¤ì(€€€¥˜€¡Í•¹¹…µÁ…¥¹%€ôôô…µÁ…¥¹%ñðÍ•¹¹ÍÑ…Ñ”€ôôô€É•±•…Í•œñðÍ•¹¹ÍÑ…Ñ”€ôôô€™…¥±•œ¤½¹Ñ¥¹Õ”ì(€€€¥˜€ …±…Ñ•ÍÐ¹¡…Ì¡Í•¹¹Á¡½¹”¤ñðÍ•¹¹ÕÁ‘…Ñ•‘Ð€ø±…Ñ•ÍÐ¹•Ð¡Í•¹¹Á¡½¹”¤„¤±…Ñ•ÍÐ¹Í•Ð¡Í•¹¹Á¡½¹”°Í•¹¹ÕÁ‘…Ñ•‘Ð¤ì(€ô(€É•ÑÕÉ¸±…Ñ•ÍÐì)ô()•áÁ½ÉÐ™Õ¹Ñ¥½¸•™™•Ñ¥Ù•½±‘…À¡…µÁ…¥¸è…µÁ…¥¹•™¥¹¥Ñ¥½¸°Í•¹‘•ÈèM•¹‘•ÉM¹…ÁÍ¡½Ð°¹½Üè…Ñ”¤è¹Õµ‰•Èì(€½¹ÍÐ¹Õµ‰•É…À€ô¹Õµ‰•É…Á]¥Ñ¡]…ÉµÕÀ¡Í•¹‘•È¹ÁÉ¥Ù…Ñ•…¥±å…À°Í•¹‘•È¹Ý…ÉµÕÀ°¹½Ü¤ì(€É•ÑÕÉ¸5…Ñ ¹µ¥¸¡¹Õµ‰•É…À€üü…µÁ…¥¸¹‘•™…Õ±Ñ…¥±å…À°…µÁ…¥¸¹‘•™…Õ±Ñ…¥±å…À¤ì)ô()ÑåÁ”AÉ•Ù¥•Ý	±½­•È€ôì(€Ñ¥•Èè€±½‰…°œð€…µÁ…¥¸œð€¹Õµ‰•Èœð€…Ù…¥±…‰¥±¥Ñäœì(€É•…Í½¸èÍÑÉ¥¹œì(€¥¹ÍÑ…¹•%üèÍÑÉ¥¹œì(€‘¥µ•¹Í¥½¸üè€É•¥½¸œð€±…¹Õ…”œì)ôì()™Õ¹Ñ¥½¸É•¥Á¥•¹Ñ1…¹Õ…”¡…µÁ…¥¸è…µÁ…¥¹•™¥¹¥Ñ¥½¸°É•¥Á¥•¹Ðè…µÁ…¥¹I•¥Á¥•¹Ð°½¹Ñ•áÐèI•¥Á¥•¹Ñ½¹Ñ•áÐ¤ì(€É•ÑÕÉ¸l(€€€É•¥Á¥•¹Ð¹•áÁ±¥¥Ñ1…¹Õ…”°(€€€½¹Ñ•áÐ¹ÁÉ•Ù¥½ÕÍ1…¹Õ…”°(€€€½¹Ñ•áÐ¹½Õ¹ÑÉå1…¹Õ…”°(€€€…µÁ…¥¸¹™…±±‰…­1…¹Õ…”°(€t¹™¥¹ ¡…¹‘¥‘…Ñ”¤€ôø…¹‘¥‘…Ñ”€˜˜=‰©•Ð¹ÁÉ½Ñ½ÑåÁ”¹¡…Í=Ý¹AÉ½Á•ÉÑä¹…±°¡…µÁ…¥¸¹Ñ•µÁ±…Ñ•Ì°…¹‘¥‘…Ñ”¤¤ì)ô((¼¨¨UÍ”Ñ¡”Í…µ”¡…É•±¥¥‰¥±¥Ñä¡•­Ì™½ÈÍ•±•Ñ¥½¸…¹ÁÉ•Ù¥•Ü•áÁ±…¹…Ñ¥½¹Ì¸€¨¼)™Õ¹Ñ¥½¸Í•¹‘•É	±½­•ÉÌ (€…µÁ…¥¸è…µÁ…¥¹•™¥¹¥Ñ¥½¸°(€½¹Ñ•áÐèI•¥Á¥•¹Ñ½¹Ñ•áÐ°(€Í•¹‘•ÈèM•¹‘•ÉM¹…ÁÍ¡½Ð°(€±…¹Õ…”èÍÑÉ¥¹œ°(€¹½Üè…Ñ”°(¤èAÉ•Ù¥•Ý	±½­•Émtì(€½¹ÍÐ‰±½­•ÉÌèAÉ•Ù¥•Ý	±½­•Émt€ômtì(€½¹ÍÐ…‘€ô€¡Ñ¥•ÈèAÉ•Ù¥•Ý	±½­•ÉlÑ¥•Èt°É•…Í½¸èÍÑÉ¥¹œ°‘¥µ•¹Í¥½¸üèAÉ•Ù¥•Ý	±½­•Él‘¥µ•¹Í¥½¸t¤€ôø(€€€‰±½­•ÉÌ¹ÁÕÍ ¡ìÑ¥•È°É•…Í½¸°¥¹ÍÑ…¹•%èÍ•¹‘•È¹¥°€¸¸¸¡‘¥µ•¹Í¥½¸€üì‘¥µ•¹Í¥½¸ô€èíô¤ô¤ì(€¥˜€ …Í•¹‘•È¹½¹¹•Ñ•¤…‘ …Ù…¥±…‰¥±¥Ñäœ°€‘¥Í½¹¹•Ñ•œ¤ì(€¥˜€ …Í•¹‘•È¹…µÁ…¥¹Í±±½Ý•€˜˜€…Í•¹‘•È¹Í…™•Ñå¥Í…‰±•¤…‘ ¹Õµ‰•Èœ°€…µÁ…¥¹Í}™½É‰¥‘‘•¸œ¤ì(€¥˜€¡Í•¹‘•È¹Í…™•Ñå¥Í…‰±•¤…‘ ¹Õµ‰•Èœ°€Í…™•Ñå}ÑÉ…­¥¹}‘¥Í…‰±•œ¤ì(€¥˜€¡…µÁ…¥¸¹Á…ÉÑ¥¥Á…Ñ¥¹%¹ÍÑ…¹•Ì€„ôô€…±°œ€˜˜€……µÁ…¥¸¹Á…ÉÑ¥¥Á…Ñ¥¹%¹ÍÑ…¹•Ì¹¥¹±Õ‘•Ì¡Í•¹‘•È¹¥¤¤(€€€…‘ …µÁ…¥¸œ°€¹Õµ‰•É}¹½Ñ}Í•±•Ñ•œ¤ì(€¥˜€¡½¹ÍÕµ•Í½±‘=Á•¹¥¹œ¡Í•¹‘•È°½¹Ñ•áÐ°¹½Ü¤¤ì(€€€½¹ÍÐ¹Õµ‰•É…À€ô¹Õµ‰•É…Á]¥Ñ¡]…ÉµÕÀ¡Í•¹‘•È¹ÁÉ¥Ù…Ñ•…¥±å…À°Í•¹‘•È¹Ý…ÉµÕÀ°¹½Ü¤ì(€€€¥˜€¡¹Õµ‰•É…À€„ôôÕ¹‘•™¥¹•€˜˜Í•¹‘•È¹ÕÍ•‘Q½‘…ä€øô¹Õµ‰•É…À¤…‘ ¹Õµ‰•Èœ°€½±‘}½Á•¹¥¹}…Àœ¤ì(€€€¥˜€¡Í•¹‘•È¹ÕÍ•‘Q½‘…ä€øô…µÁ…¥¸¹‘•™…Õ±Ñ…¥±å…À¤…‘ …µÁ…¥¸œ°€½±‘}½Á•¹¥¹}…Àœ¤ì(€ô(€™½È€¡½¹ÍÐÉÕ±”½˜…µÁ…¥¸¹É½ÕÑ¥¹IÕ±•Ì¤ì(€€€½¹ÍÐÉ•¥Á¥•¹ÑY…±Õ”€ôÉÕ±”¹‘¥µ•¹Í¥½¸€ôôô€É•¥½¸œ€ü½¹Ñ•áÐ¹É•¥½¸€è±…¹Õ…”ì(€€€½¹ÍÐµ…Ñ¡•Ì€ô(€€€€€ÉÕ±”¹‘¥µ•¹Í¥½¸€ôôô€É•¥½¸œ€üÍ•¹‘•È¹É•¥½¸€ôôôÉÕ±”¹Í•¹‘•ÉY…±Õ”€èÍ•¹‘•È¹±…¹Õ…•Ì¹¥¹±Õ‘•Ì¡ÉÕ±”¹Í•¹‘•ÉY…±Õ”¤ì(€€€¥˜€¡ÉÕ±”¹•¹™½É•µ•¹Ð€ôôô€µ…¹‘…Ñ½Éäœ€˜˜ÉÕ±”¹É•¥Á¥•¹ÑY…±Õ”€ôôôÉ•¥Á¥•¹ÑY…±Õ”€˜˜€…µ…Ñ¡•Ì¤(€€€€€…‘ …µÁ…¥¸œ°€µ…¹‘…Ñ½Éå}É½ÕÑ¥¹œœ°ÉÕ±”¹‘¥µ•¹Í¥½¸¤ì(€ô(€É•ÑÕÉ¸‰±½­•ÉÌì)ô()•áÁ½ÉÐ™Õ¹Ñ¥½¸Í•±•ÑÕ‘¥•¹”¡…µÁ…¥¸è…µÁ…¥¹•™¥¹¥Ñ¥½¸°É•¥Á¥•¹ÑÌèÉ•…‘½¹±ä…µÁ…¥¹I•¥Á¥•¹Ñmt¤ì(€½¹ÍÐÍ½ÕÉ•Ì€ôl¸¸¹¹•ÜM•Ð¡…µÁ…¥¸¹…Õ‘¥•¹”¹Í½ÕÉ•Ì¥tì(€½¹ÍÐÕ¹¥ÅÕ”€ô¹•Ü5…ÀñÍÑÉ¥¹œ°…µÁ…¥¹I•¥Á¥•¹Ðø ¤ì(€™½È€¡½¹ÍÐÉ•¥Á¥•¹Ð½˜É•¥Á¥•¹ÑÌ¤ì(€€€¥˜€¡É•¥Á¥•¹Ð¹…µÁ…¥¹%€„ôô…µÁ…¥¸¹¥¤½¹Ñ¥¹Õ”ì(€€€½¹ÍÐÁÉ•Ù¥½ÕÌ€ôÕ¹¥ÅÕ”¹•Ð¡É•¥Á¥•¹Ð¹Á¡½¹”¤ì(€€€Õ¹¥ÅÕ”¹Í•Ð¡É•¥Á¥•¹Ð¹Á¡½¹”°ì(€€€€€€¸¸¹ÁÉ•Ù¥½ÕÌ°(€€€€€€¸¸¹É•¥Á¥•¹Ð°(€€€€€€¸¸¸¡É•¥Á¥•¹Ð¹±½…Ñ¥½¸€ôôô¹Õ±°€˜˜ÁÉ•Ù¥½ÕÌü¹±½…Ñ¥½¸€üì±½…Ñ¥½¸èÁÉ•Ù¥½ÕÌ¹±½…Ñ¥½¸ô€èíô¤°(€€€€€€¸¸¸¡ÁÉ•Ù¥½ÕÌü¹Ñ¥µ•é½¹•M½ÕÉ”€ôôô€ÁÉ½Ù¥‘•œ€˜˜É•¥Á¥•¹Ð¹Ñ¥µ•é½¹•M½ÕÉ”€„ôô€ÁÉ½Ù¥‘•œ(€€€€€€€€üìÑ¥µ•é½¹”èÁÉ•Ù¥½ÕÌ¹Ñ¥µ•é½¹”°Ñ¥µ•é½¹•M½ÕÉ”èÁÉ•Ù¥½ÕÌ¹Ñ¥µ•é½¹•M½ÕÉ”ô(€€€€€€€€èíô¤°(€€€€€Í½ÕÉ•Ìèl¸¸¹¹•ÜM•Ð¡l¸¸¸¡ÁÉ•Ù¥½ÕÌü¹Í½ÕÉ•Ì€üümt¤°€¸¸¹É•¥Á¥•¹Ð¹Í½ÕÉ•Ít¥t°(€€€€€Ù…É¥…‰±•Ìèì€¸¸¹ÁÉ•Ù¥½ÕÌü¹Ù…É¥…‰±•Ì°€¸¸¹É•¥Á¥•¹Ð¹Ù…É¥…‰±•Ìô°(€€€€€Ù…É¥…‰±•=É¥¥¹Ìèì€¸¸¹ÁÉ•Ù¥½ÕÌü¹Ù…É¥…‰±•=É¥¥¹Ì°€¸¸¹É•¥Á¥•¹Ð¹Ù…É¥…‰±•=É¥¥¹Ìô°(€€€ô¤ì(€ô(€É•ÑÕÉ¸l¸¸¹Õ¹¥ÅÕ”¹Ù…±Õ•Ì ¥t¹™¥±Ñ•È ¡É•¥Á¥•¹Ð¤€ôøì(€€€¥˜€ …Í½ÕÉ•Ì¹±•¹Ñ ¤É•ÑÕÉ¸™…±Í”ì(€€€½¹ÍÐµ…Ñ¡•Ì€ô€¡Í½ÕÉ”è…µÁ…¥¹I•¥Á¥•¹ÑlÍ½ÕÉ•Ìum¹Õµ‰•Ét¤€ôøÉ•¥Á¥•¹Ð¹Í½ÕÉ•Ì¹¥¹±Õ‘•Ì¡Í½ÕÉ”¤ì(€€€É•ÑÕÉ¸…µÁ…¥¸¹…Õ‘¥•¹”¹½µ‰¥¹”€ôôô€9œ€üÍ½ÕÉ•Ì¹•Ù•Éä¡µ…Ñ¡•Ì¤€èÍ½ÕÉ•Ì¹Í½µ”¡µ…Ñ¡•Ì¤ì(€ô¤ì)ô((¼¨¨I•Í½±Ù”µ¥ÍÍ¥¹œ½¹™¥ÕÉ•‘•™…Õ±ÑÌÝ¥Ñ¡½ÕÐ¡…¹¥¹œ•áÁ±¥¥Ð¹½¹‰±…¹¬Ù…±Õ•Ì¸€¨¼)•áÁ½ÉÐ™Õ¹Ñ¥½¸É•Í½±Ù•Y…É¥…‰±••™…Õ±ÑÌ¡…µÁ…¥¸è…µÁ…¥¹•™¥¹¥Ñ¥½¸°É•¥Á¥•¹Ðè…µÁ…¥¹I•¥Á¥•¹Ð¤ì(€É•ÑÕÉ¸=‰©•Ð¹™É½µ¹ÑÉ¥•Ì (€€€=‰©•Ð¹•¹ÑÉ¥•Ì¡…µÁ…¥¸¹Ù…É¥…‰±••™…Õ±ÑÌ¤¹µ…À ¡m¹…µ”°™…±±‰…­t¤€ôøl(€€€€€¹…µ”°(€€€€€=‰©•Ð¹ÁÉ½Ñ½ÑåÁ”¹¡…Í=Ý¹AÉ½Á•ÉÑä¹…±°¡É•¥Á¥•¹Ð¹Ù…É¥…‰±•Ì°¹…µ”¤€˜˜É•¥Á¥•¹Ð¹Ù…É¥…‰±•Ím¹…µ•tü¹ÑÉ¥´ ¤(€€€€€€€€üÉ•¥Á¥•¹Ð¹Ù…É¥…‰±•Ím¹…µ•t(€€€€€€€€è™…±±‰…¬°(€€€t¤°(€€¤ì)ô()•áÁ½ÉÐ™Õ¹Ñ¥½¸…ÍÍ¥¹I•¥Á¥•¹Ð (€…µÁ…¥¸è…µÁ…¥¹•™¥¹¥Ñ¥½¸°(€É•¥Á¥•¹Ðè…µÁ…¥¹I•¥Á¥•¹Ð°(€½¹Ñ•áÐèI•¥Á¥•¹Ñ½¹Ñ•áÐ°(€Í•¹‘•ÉÌèÉ•…‘½¹±äM•¹‘•ÉM¹…ÁÍ¡½Ñmt°(€¹½Üè…Ñ”°(¤èÍÍ¥¹µ•¹Ðì(€¥˜€¡½¹Ñ•áÐ¹½ÁÑ•‘=ÕÐ¤É•ÑÕÉ¸ì•á±Õ‘•è€½ÁÑ•‘}½ÕÐœôì(€¥˜€¡½¹Ñ•áÐ¹±…ÍÑ…µÁ…¥¹Ð€˜˜¹½Ü¹•ÑQ¥µ” ¤€´…Ñ”¹Á…ÉÍ”¡½¹Ñ•áÐ¹±…ÍÑ…µÁ…¥¹Ð¤€ð…µÁ…¥¸¹½½±‘½Ý¹…åÌ€¨€àØÐÀÀÀÀÀ¤(€€€É•ÑÕÉ¸ì•á±Õ‘•è€½½±‘½Ý¸œôì(€½¹ÍÐ±…¹Õ…”€ôÉ•¥Á¥•¹Ñ1…¹Õ…”¡…µÁ…¥¸°É•¥Á¥•¹Ð°½¹Ñ•áÐ¤ì(€¥˜€ …±…¹Õ…”¤É•ÑÕÉ¸ì•á±Õ‘•è€µ¥ÍÍ¥¹}Ñ•µÁ±…Ñ”œôì(€½¹ÍÐ…À€ô€¡Í•¹‘•ÈèM•¹‘•ÉM¹…ÁÍ¡½Ð¤€ôø•™™•Ñ¥Ù•½±‘…À¡…µÁ…¥¸°Í•¹‘•È°¹½Ü¤ì(€½¹ÍÐÉÕ±•Ì€ô…µÁ…¥¸¹É½ÕÑ¥¹IÕ±•Ì¹™¥±Ñ•È (€€€€¡ÉÕ±”¤€ôøÉÕ±”¹É•¥Á¥•¹ÑY…±Õ”€ôôô€¡ÉÕ±”¹‘¥µ•¹Í¥½¸€ôôô€É•¥½¸œ€ü½¹Ñ•áÐ¹É•¥½¸€è±…¹Õ…”¤°(€€¤ì(€½¹ÍÐµ…Ñ¡•Ì€ô€¡Í•¹‘•ÈèM•¹‘•ÉM¹…ÁÍ¡½Ð°ÉÕ±”è€¡ÑåÁ•½˜ÉÕ±•Ì¥m¹Õµ‰•Ét¤€ôø(€€€ÉÕ±”¹‘¥µ•¹Í¥½¸€ôôô€É•¥½¸œ€üÍ•¹‘•È¹É•¥½¸€ôôôÉÕ±”¹Í•¹‘•ÉY…±Õ”€èÍ•¹‘•È¹±…¹Õ…•Ì¹¥¹±Õ‘•Ì¡ÉÕ±”¹Í•¹‘•ÉY…±Õ”¤ì(€½¹ÍÐ•±¥¥‰±”€ôÍ•¹‘•ÉÌ¹™¥±Ñ•È ¡Í•¹‘•È¤€ôøÍ•¹‘•É	±½­•ÉÌ¡…µÁ…¥¸°½¹Ñ•áÐ°Í•¹‘•È°±…¹Õ…”°¹½Ü¤¹±•¹Ñ €ôôô€À¤ì(€½¹ÍÐÍ½É”€ô€¡Í•¹‘•ÈèM•¹‘•ÉM¹…ÁÍ¡½Ð¤€ôø(€€€ÉÕ±•Ì¹™¥±Ñ•È ¡ÉÕ±”¤€ôøÉÕ±”¹•¹™½É•µ•¹Ð€ôôô€ÁÉ•™•Èœ€˜˜µ…Ñ¡•Ì¡Í•¹‘•È°ÉÕ±”¤¤¹±•¹Ñ ì(€½¹ÍÐÍ•±•Ñ•€ô½¹Ñ•áÐ¹ÁÉ•Ù¥½ÕÍ%¹ÍÑ…¹•%(€€€€ü•±¥¥‰±”¹™¥¹ ¡Í•¹‘•È¤€ôøÍ•¹‘•È¹¥€ôôô½¹Ñ•áÐ¹ÁÉ•Ù¥½ÕÍ%¹ÍÑ…¹•%¤(€€€€è•±¥¥‰±”¹Í½ÉÐ (€€€€€€€€¡„°ˆ¤€ôø(€€€€€€€€€Í½É”¡ˆ¤€´Í½É”¡„¤ñð(€€€€€€€€€9Õµ‰•È¡ˆ¹É•¥½¸€ôôô½¹Ñ•áÐ¹É•¥½¸¤€´9Õµ‰•È¡„¹É•¥½¸€ôôô½¹Ñ•áÐ¹É•¥½¸¤ñð(€€€€€€€€€9Õµ‰•È¡ˆ¹±…¹Õ…•Ì¹¥¹±Õ‘•Ì¡±…¹Õ…”¤¤€´9Õµ‰•È¡„¹±…¹Õ…•Ì¹¥¹±Õ‘•Ì¡±…¹Õ…”¤¤ñð(€€€€€€€€€„¹ÕÍ•‘Q½‘…ä€¼5…Ñ ¹µ…à Ä°…À¡„¤¤€´ˆ¹ÕÍ•‘Q½‘…ä€¼5…Ñ ¹µ…à Ä°…À¡ˆ¤¤ñð(€€€€€€€€€„¹¥¹±½…±•½µÁ…É”¡ˆ¹¥¤°(€€€€€€¥lÁtì(€¥˜€ …Í•±•Ñ•¤É•ÑÕÉ¸ì•á±Õ‘•è½¹Ñ•áÐ¹ÁÉ•Ù¥½ÕÍ%¹ÍÑ…¹•%€ü€ÍÑ¥­å}Í•¹‘•É}Õ¹…Ù…¥±…‰±”œ€è€¹½}•±¥¥‰±•}Í•¹‘•Èœôì(€É•ÑÕÉ¸ì¥¹ÍÑ…¹•%èÍ•±•Ñ•¹¥°±…¹Õ…”°Ñ•µÁ±…Ñ”èÉ•¹‘•É…µÁ…¥¹Q•µÁ±…Ñ”¡…µÁ…¥¸°É•¥Á¥•¹Ð°±…¹Õ…”¤ôì)ô()•áÁ½ÉÐ™Õ¹Ñ¥½¸É•¹‘•É…µÁ…¥¹Q•µÁ±…Ñ”¡…µÁ…¥¸è…µÁ…¥¹•™¥¹¥Ñ¥½¸°É•¥Á¥•¹Ðè…µÁ…¥¹I•¥Á¥•¹Ð°±…¹Õ…”èÍÑÉ¥¹œ¤ì(€½¹ÍÐÑ•µÁ±…Ñ”€ô…µÁ…¥¸¹Ñ•µÁ±…Ñ•Ím±…¹Õ…•tì(€½¹ÍÐÉ•¹‘•È€ô€¡Ñ•áÐèÍÑÉ¥¹œ¤€ôø(€€€Ñ•áÐ¹É•Á±…” ½qíqíqÌ¨¡mqÜ¸µt¬¥qÌ©qõqô½œ°€¡|°¹…µ”èÍÑÉ¥¹œ¤€ôøì(€€€€€½¹ÍÐÙ…±Õ”€ô=‰©•Ð¹ÁÉ½Ñ½ÑåÁ”¹¡…Í=Ý¹AÉ½Á•ÉÑä¹…±°¡É•¥Á¥•¹Ð¹Ù…É¥…‰±•Ì°¹…µ”¤€üÉ•¥Á¥•¹Ð¹Ù…É¥…‰±•Ím¹…µ•t€è€œœì(€€€€€É•ÑÕÉ¸Ù…±Õ”ü¹ÑÉ¥´ ¤(€€€€€€€€üÙ…±Õ”(€€€€€€€€è=‰©•Ð¹ÁÉ½Ñ½ÑåÁ”¹¡…Í=Ý¹AÉ½Á•ÉÑä¹…±°¡…µÁ…¥¸¹Ù…É¥…‰±••™…Õ±ÑÌ°¹…µ”¤(€€€€€€€€€€ü…µÁ…¥¸¹Ù…É¥…‰±••™…Õ±ÑÍm¹…µ•t(€€€€€€€€€€è€œœì(€€€ô¤ì(€É•ÑÕÉ¸ì(€€€Ñ•áÐèÉ•¹‘•È¡Ñ•µÁ±…Ñ”¹Ñ•áÐ¤°(€€€€¸¸¸¡Ñ•µÁ±…Ñ”¹‰ÕÑÑ½¹Ì(€€€€€€üì‰ÕÑÑ½¹ÌèÑ•µÁ±…Ñ”¹‰ÕÑÑ½¹Ì¹µ…À ¡‰ÕÑÑ½¸¤€ôø€¡ì€¸¸¹‰ÕÑÑ½¸°±…‰•°èÉ•¹‘•È¡‰ÕÑÑ½¸¹±…‰•°¤ô¤¤ô(€€€€€€èíô¤°(€ôì)ô((¼¨¨AÕÉ”ÁÉ•Ù¥•Üè½¹±ä±½…°½Á¥•Ì½˜½Õ¹Ñ•ÉÌ…É”ÕÁ‘…Ñ•¸€¨¼)•áÁ½ÉÐ™Õ¹Ñ¥½¸Á±…¹…µÁ…¥¸ (€…µÁ…¥¸è…µÁ…¥¹•™¥¹¥Ñ¥½¸°(€É•¥Á¥•¹ÑÌèÉ•…‘½¹±ä…µÁ…¥¹I•¥Á¥•¹Ñmt°(€½¹Ñ•áÑÌèI•…‘½¹±å5…ÀñÍÑÉ¥¹œ°I•¥Á¥•¹Ñ½¹Ñ•áÐø°(€Í•¹‘•ÉÌèÉ•…‘½¹±äM•¹‘•ÉM¹…ÁÍ¡½Ñmt°(€¹½Üè…Ñ”°(¤ì(€É•ÑÕÉ¸Á±…¹…µÁ…¥¹]¥Ñ¡EÕ½Ñ„¡…µÁ…¥¸°É•¥Á¥•¹ÑÌ°½¹Ñ•áÑÌ°Í•¹‘•ÉÌ°¹½Ü¤¹…ÍÍ¥¹µ•¹ÑÌì)ô((¼¨¨A±…¹¹¥¹œÕÍ•Ì„Í¹…ÁÍ¡½Ð½¹±äèÁÉ½©•Ñ•½±½Á•¹¥¹Ì¹•Ù•ÈÉ•Í•ÉÙ”ÁÉ½‘ÕÑ¥½¸…Á…¥Ñä¸€¨¼)•áÁ½ÉÐ™Õ¹Ñ¥½¸Á±…¹…µÁ…¥¹]¥Ñ¡EÕ½Ñ„ (€…µÁ…¥¸è…µÁ…¥¹•™¥¹¥Ñ¥½¸°(€É•¥Á¥•¹ÑÌèÉ•…‘½¹±ä…µÁ…¥¹I•¥Á¥•¹Ñmt°(€½¹Ñ•áÑÌèI•…‘½¹±å5…ÀñÍÑÉ¥¹œ°I•¥Á¥•¹Ñ½¹Ñ•áÐø°(€Í•¹‘•ÉÌèÉ•…‘½¹±äM•¹‘•ÉM¹…ÁÍ¡½Ñmt°(€¹½Üè…Ñ”°(€ÁÉ½•ÍÍ•‘A¡½¹•ÌèI•…‘½¹±åM•ÐñÍÑÉ¥¹œø€ô¹•ÜM•Ð ¤°(¤ì(€½¹ÍÐÍ¹…ÁÍ¡½Ð€ôÍ•¹‘•ÉÌ¹µ…À ¡Í•¹‘•È¤€ôø€¡ì€¸¸¹Í•¹‘•Èô¤¤ì(€½¹ÍÐ‰É•…­‘½Ý¹Ì€ô¹•Ü5…ÀñÍÑÉ¥¹œ°5…ÀñÍÑÉ¥¹œ°ì±…¹Õ…”èÍÑÉ¥¹œìÉ•¥½¸èÍÑÉ¥¹œð¹Õ±°ìÉ•¥Á¥•¹ÑÌè¹Õµ‰•Èôøø ¤ì(€½¹ÍÐ…ÍÍ¥¹µ•¹ÑÌ€ôÍ•±•ÑÕ‘¥•¹”¡…µÁ…¥¸°É•¥Á¥•¹ÑÌ¤¹µ…À ¡É•¥Á¥•¹Ð¤€ôøì(€€€¥˜€¡ÁÉ½•ÍÍ•‘A¡½¹•Ì¹¡…Ì¡É•¥Á¥•¹Ð¹Á¡½¹”¤¤(€€€€€É•ÑÕÉ¸ì(€€€€€€€Á¡½¹”èÉ•¥Á¥•¹Ð¹Á¡½¹”°(€€€€€€€•á±Õ‘•è€…±É•…‘å}ÁÉ½•ÍÍ•œ°(€€€€€€€…Á	±½­Ìèmt°(€€€€€€€‰±½­•ÉÌèmìÑ¥•Èè€…µÁ…¥¸œ°É•…Í½¸è€…±É•…‘å}ÁÉ½•ÍÍ•œõt°(€€€€€ôì(€€€½¹ÍÐ½¹Ñ•áÐ€ô½¹Ñ•áÑÌ¹•Ð¡É•¥Á¥•¹Ð¹Á¡½¹”¤€üüìÉ•¥½¸è€œœôì(€€€½¹ÍÐ…ÍÍ¥¹µ•¹Ð€ô…ÍÍ¥¹I•¥Á¥•¹Ð¡…µÁ…¥¸°É•¥Á¥•¹Ð°½¹Ñ•áÐ°Í¹…ÁÍ¡½Ð°¹½Ü¤ì(€€€½¹ÍÐ…ÍÍ¥¹•‘M•¹‘•È€ô(€€€€€€¥¹ÍÑ…¹•%œ¥¸…ÍÍ¥¹µ•¹Ð€üÍ¹…ÁÍ¡½Ð¹™¥¹ ¡…¹‘¥‘…Ñ”¤€ôø…¹‘¥‘…Ñ”¹¥€ôôô…ÍÍ¥¹µ•¹Ð¹¥¹ÍÑ…¹•%¤€èÕ¹‘•™¥¹•ì(€€€½¹ÍÐ…Ñ•½Éä€ô…ÍÍ¥¹•‘M•¹‘•È€ü½ÕÑÉ•…¡…Ñ•½Éä¡…ÍÍ¥¹•‘M•¹‘•È°½¹Ñ•áÐ°¹½Ü¤€èÕ¹‘•™¥¹•ì(€€€¥˜€ ¥¹ÍÑ…¹•%œ¥¸…ÍÍ¥¹µ•¹Ð¤ì(€€€€€½¹ÍÐÉ•¥½¸€ô½¹Ñ•áÐ¹É•¥½¸ñð¹Õ±°ì(€€€€€½¹ÍÐ•¹ÑÉ¥•Ì€ô‰É•…­‘½Ý¹Ì¹•Ð¡…ÍÍ¥¹µ•¹Ð¹¥¹ÍÑ…¹•%¤€üü¹•Ü5…À ¤ì(€€€€€½¹ÍÐ­•ä€ô)M=8¹ÍÑÉ¥¹¥™ä¡m…ÍÍ¥¹µ•¹Ð¹±…¹Õ…”°É•¥½¹t¤ì(€€€€€½¹ÍÐ•¹ÑÉä€ô•¹ÑÉ¥•Ì¹•Ð¡­•ä¤€üüì±…¹Õ…”è…ÍÍ¥¹µ•¹Ð¹±…¹Õ…”°É•¥½¸°É•¥Á¥•¹ÑÌè€Àôì(€€€€€•¹ÑÉä¹É•¥Á¥•¹ÑÌ¬¬ì(€€€€€•¹ÑÉ¥•Ì¹Í•Ð¡­•ä°•¹ÑÉä¤ì(€€€€€‰É•…­‘½Ý¹Ì¹Í•Ð¡…ÍÍ¥¹µ•¹Ð¹¥¹ÍÑ…¹•%°•¹ÑÉ¥•Ì¤ì(€€€€€½¹ÍÐÍ•¹‘•È€ôÍ¹…ÁÍ¡½Ð¹™¥¹ ¡…¹‘¥‘…Ñ”¤€ôø…¹‘¥‘…Ñ”¹¥€ôôô…ÍÍ¥¹µ•¹Ð¹¥¹ÍÑ…¹•%¤ì(€€€€€¥˜€¡Í•¹‘•È€˜˜½¹ÍÕµ•Í½±‘=Á•¹¥¹œ¡Í•¹‘•È°½¹Ñ•áÐ°¹½Ü¤¤Í•¹‘•È¹ÕÍ•‘Q½‘…ä¬¬ì(€€€ô(€€€½¹ÍÐ…Á	±½­Ì€ô(€€€€€€•á±Õ‘•œ¥¸…ÍÍ¥¹µ•¹Ð€˜˜l¹½}•±¥¥‰±•}Í•¹‘•Èœ°€ÍÑ¥­å}Í•¹‘•É}Õ¹…Ù…¥±…‰±”t¹¥¹±Õ‘•Ì¡…ÍÍ¥¹µ•¹Ð¹•á±Õ‘•¤(€€€€€€€€üÍ¹…ÁÍ¡½Ð(€€€€€€€€€€€€¹™¥±Ñ•È (€€€€€€€€€€€€€€¡Í•¹‘•È¤€ôø(€€€€€€€€€€€€€€€Í•¹‘•È¹½¹¹•Ñ•€˜˜(€€€€€€€€€€€€€€€Í•¹‘•È¹…µÁ…¥¹Í±±½Ý•€˜˜(€€€€€€€€€€€€€€€€¡…µÁ…¥¸¹Á…ÉÑ¥¥Á…Ñ¥¹%¹ÍÑ…¹•Ì€ôôô€…±°œñð…µÁ…¥¸¹Á…ÉÑ¥¥Á…Ñ¥¹%¹ÍÑ…¹•Ì¹¥¹±Õ‘•Ì¡Í•¹‘•È¹¥¤¤€˜˜(€€€€€€€€€€€€€€€€ …½¹Ñ•áÐ¹ÁÉ•Ù¥½ÕÍ%¹ÍÑ…¹•%ñð½¹Ñ•áÐ¹ÁÉ•Ù¥½ÕÍ%¹ÍÑ…¹•%€ôôôÍ•¹‘•È¹¥¤€˜˜(€€€€€€€€€€€€€€€½¹ÍÕµ•Í½±‘=Á•¹¥¹œ¡Í•¹‘•È°½¹Ñ•áÐ°¹½Ü¤€˜˜(€€€€€€€€€€€€€€€Í•¹‘•È¹ÕÍ•‘Q½‘…ä€øô•™™•Ñ¥Ù•½±‘…À¡…µÁ…¥¸°Í•¹‘•È°¹½Ü¤°(€€€€€€€€€€€€¤(€€€€€€€€€€€€¹µ…À ¡Í•¹‘•È¤€ôø€¡ì(€€€€€€€€€€€€€¥¹ÍÑ…¹•%èÍ•¹‘•È¹¥°(€€€€€€€€€€€€€…Ñ•½Éäè½ÕÑÉ•…¡…Ñ•½Éä¡Í•¹‘•È°½¹Ñ•áÐ°¹½Ü¤°(€€€€€€€€€€€€€Ñ¥•ÉÌèl(€€€€€€€€€€€€€€€€¸¸¸¡¹Õµ‰•É…Á]¥Ñ¡]…ÉµÕÀ¡Í•¹‘•È¹ÁÉ¥Ù…Ñ•…¥±å…À°Í•¹‘•È¹Ý…ÉµÕÀ°¹½Ü¤€„ôôÕ¹‘•™¥¹•€˜˜(€€€€€€€€€€€€€€€Í•¹‘•È¹ÕÍ•‘Q½‘…ä€øô¹Õµ‰•É…Á]¥Ñ¡]…ÉµÕÀ¡Í•¹‘•È¹ÁÉ¥Ù…Ñ•…¥±å…À°Í•¹‘•È¹Ý…ÉµÕÀ°¹½Ü¤„(€€€€€€€€€€€€€€€€€€ül¹Õµ‰•Èt(€€€€€€€€€€€€€€€€€€èmt¤°(€€€€€€€€€€€€€€€€¸¸¸¡Í•¹‘•È¹ÕÍ•‘Q½‘…ä€øô…µÁ…¥¸¹‘•™…Õ±Ñ…¥±å…À€ül…µÁ…¥¸t€èmt¤°(€€€€€€€€€€€€€t°(€€€€€€€€€€€ô¤¤(€€€€€€€€èmtì(€€€±•Ð‰±½­•ÉÌèAÉ•Ù¥•Ý	±½­•Émt€ômtì(€€€¥˜€ •á±Õ‘•œ¥¸…ÍÍ¥¹µ•¹Ð¤ì(€€€€€½¹ÍÐì•á±Õ‘•ô€ô…ÍÍ¥¹µ•¹Ðì(€€€€€¥˜€¡•á±Õ‘•€ôôô€½ÁÑ•‘}½ÕÐœ¤‰±½­•ÉÌ€ômìÑ¥•Èè€±½‰…°œ°É•…Í½¸è•á±Õ‘•õtì(€€€€€•±Í”¥˜€¡•á±Õ‘•€ôôô€½½±‘½Ý¸œñð•á±Õ‘•€ôôô€µ¥ÍÍ¥¹}Ñ•µÁ±…Ñ”œ¤(€€€€€€€‰±½­•ÉÌ€ômìÑ¥•Èè€…µÁ…¥¸œ°É•…Í½¸è•á±Õ‘•õtì(€€€€€•±Í”ì(€€€€€€€½¹ÍÐ…¹‘¥‘…Ñ•Ì€ô½¹Ñ•áÐ¹ÁÉ•Ù¥½ÕÍ%¹ÍÑ…¹•%(€€€€€€€€€€üÍ¹…ÁÍ¡½Ð¹™¥±Ñ•È ¡Í•¹‘•È¤€ôøÍ•¹‘•È¹¥€ôôô½¹Ñ•áÐ¹ÁÉ•Ù¥½ÕÍ%¹ÍÑ…¹•%¤(€€€€€€€€€€èÍ¹…ÁÍ¡½Ðì(€€€€€€€½¹ÍÐ±…¹Õ…”€ôÉ•¥Á¥•¹Ñ1…¹Õ…”¡…µÁ…¥¸°É•¥Á¥•¹Ð°½¹Ñ•áÐ¤ì(€€€€€€€‰±½­•ÉÌ€ô±…¹Õ…”(€€€€€€€€€€ü…¹‘¥‘…Ñ•Ì¹™±…Ñ5…À ¡Í•¹‘•È¤€ôøÍ•¹‘•É	±½­•ÉÌ¡…µÁ…¥¸°½¹Ñ•áÐ°Í•¹‘•È°±…¹Õ…”°¹½Ü¤¤(€€€€€€€€€€èmtì(€€€€€€€¥˜€ ……¹‘¥‘…Ñ•Ì¹±•¹Ñ ¤(€€€€€€€€€‰±½­•ÉÌ€ôl(€€€€€€€€€€€ì(€€€€€€€€€€€€€Ñ¥•Èè€…Ù…¥±…‰¥±¥Ñäœ°(€€€€€€€€€€€€€É•…Í½¸è½¹Ñ•áÐ¹ÁÉ•Ù¥½ÕÍ%¹ÍÑ…¹•%€ü€ÍÑ¥­å}Í•¹‘•É}Õ¹…Ù…¥±…‰±”œ€è€¹½}Í•¹‘•ÉÌœ°(€€€€€€€€€€€€€€¸¸¸¡½¹Ñ•áÐ¹ÁÉ•Ù¥½ÕÍ%¹ÍÑ…¹•%€üì¥¹ÍÑ…¹•%è½¹Ñ•áÐ¹ÁÉ•Ù¥½ÕÍ%¹ÍÑ…¹•%ô€èíô¤°(€€€€€€€€€€€ô°(€€€€€€€€€tì(€€€€€ô(€€€ô(€€€É•ÑÕÉ¸ì(€€€€€Á¡½¹”èÉ•¥Á¥•¹Ð¹Á¡½¹”°(€€€€€½Õ¹ÑÉäèÉ•¥Á¥•¹Ð¹½Õ¹ÑÉä€üü¹Õ±°°(€€€€€Ñ¥µ•é½¹”èÉ•¥Á¥•¹Ð¹Ñ¥µ•é½¹”€üü¹Õ±°°(€€€€€Ñ¥µ•é½¹•M½ÕÉ”èÉ•¥Á¥•¹Ð¹Ñ¥µ•é½¹•M½ÕÉ”€üü€Õ¹­¹½Ý¸œ°(€€€€€Í•¹‘	±½­•ÉÌèl(€€€€€€€€¸¸¸ …É•¥Á¥•¹Ð¹Ñ¥µ•é½¹”€ülÑ¥µ•é½¹•}Õ¹­¹½Ý¸t€èmt¤°(€€€€€€€€¸¸¸ …É•¥Á¥•¹Ð¹±½…Ñ¥½¸€ül½½É‘¥¹…Ñ•Í}µ¥ÍÍ¥¹œt€èmt¤°(€€€€€t°(€€€€€€¸¸¹…ÍÍ¥¹µ•¹Ð°(€€€€€€¸¸¸¡…Ñ•½Éä€üì½ÕÑÉ•…¡…Ñ•½Éäè…Ñ•½Éäô€èíô¤°(€€€€€…Á	±½­Ì°(€€€€€€¸¸¸ •á±Õ‘•œ¥¸…ÍÍ¥¹µ•¹Ð€üì‰±½­•ÉÌô€èíô¤°(€€€ôì(€ô¤ì(€É•ÑÕÉ¸ì(€€€…ÍÍ¥¹µ•¹ÑÌ°(€€€¹Õµ‰•ÉÌèÍ¹…ÁÍ¡½Ð(€€€€€€¹™¥±Ñ•È ¡Í•¹‘•È¤€ôø€…Í•¹‘•È¹Í…™•Ñå¥Í…‰±•¤(€€€€€€¹µ…À ¡Í•¹‘•È¤€ôøì(€€€€€€€½¹ÍÐÕÍ•€ôÍ•¹‘•ÉÌ¹™¥¹ ¡•¹ÑÉä¤€ôø•¹ÑÉä¹¥€ôôôÍ•¹‘•È¹¥¤„¹ÕÍ•‘Q½‘…äì(€€€€€€€½¹ÍÐ•™™•Ñ¥Ù•…À€ô•™™•Ñ¥Ù•½±‘…À¡…µÁ…¥¸°Í•¹‘•È°¹½Ü¤ì(€€€€€€€½¹ÍÐ‰É•…­‘½Ý¸€ôl¸¸¸¡‰É•…­‘½Ý¹Ì¹•Ð¡Í•¹‘•È¹¥¤ü¹Ù…±Õ•Ì ¤€üümt¥t¹Í½ÉÐ (€€€€€€€€€€¡„°ˆ¤€ôø„¹±…¹Õ…”¹±½…±•½µÁ…É”¡ˆ¹±…¹Õ…”¤ñð€¡„¹É•¥½¸€üü€œœ¤¹±½…±•½µÁ…É”¡ˆ¹É•¥½¸€üü€œœ¤°(€€€€€€€€¤ì(€€€€€€€É•ÑÕÉ¸ì(€€€€€€€€€¥¹ÍÑ…¹•%èÍ•¹‘•È¹¥°(€€€€€€€€€Á±…¹¹•‘I•¥Á¥•¹ÑÌè‰É•…­‘½Ý¸¹É•‘Õ” ¡½Õ¹Ð°É½Ü¤€ôø½Õ¹Ð€¬É½Ü¹É•¥Á¥•¹ÑÌ°€À¤°(€€€€€€€€€‰É•…­‘½Ý¸°(€€€€€€€€€ÁÉ¥Ù…Ñ•…¥±å…ÀèÍ•¹‘•È¹ÁÉ¥Ù…Ñ•…¥±å…À€üü¹Õ±°°(€€€€€€€€€€¸¸¸¡Í•¹‘•È¹Ý…ÉµÕÀ€üìÝ…ÉµÕÁ…¥±å…ÀèÝ…ÉµÕÁ…À¡Í•¹‘•È¹Ý…ÉµÕÀ°¹½Ü¤€üü¹Õ±°ô€èíô¤°(€€€€€€€€€…µÁ…¥¹…¥±å…Àè…µÁ…¥¸¹‘•™…Õ±Ñ…¥±å…À°(€€€€€€€€€•™™•Ñ¥Ù•…À°(€€€€€€€€€½±‘=Á•¹¥¹ÍUÍ•èÕÍ•°(€€€€€€€€€É•µ…¥¹¥¹œè5…Ñ ¹µ…à À°•™™•Ñ¥Ù•…À€´ÕÍ•¤°(€€€€€€€€€ÁÉ½©•Ñ•‘½±‘=Á•¹¥¹ÌèÍ•¹‘•È¹ÕÍ•‘Q½‘…ä€´ÕÍ•°(€€€€€€€€€ÁÉ½©•Ñ•‘I•µ…¥¹¥¹œè5…Ñ ¹µ…à À°•™™•Ñ¥Ù•…À€´Í•¹‘•È¹ÕÍ•‘Q½‘…ä¤°(€€€€€€€ôì(€€€€€ô¤°(€ôì)ô(

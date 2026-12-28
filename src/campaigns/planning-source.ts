@@ -1,129 +1,2 @@
-import type { PrismaRepository } from '@api/repository/repository.service';
-import { parsePhoneNumberFromString } from 'libphonenumber-js';
-
-import type { OutreachWarmup } from '../utils/outreach-warmup';
-import { RecipientContext, SenderSnapshot } from './distribution';
-import { CampaignDefinition, CampaignRecipient } from './model';
-import type { CampaignPlanningSource } from './router';
-import { discoverVariableFields } from './variable-fields';
-import { singleZoneCountries } from './single-zone-countries';
-
-export interface CampaignSenderPolicy {
-  campaignsAllowed: boolean;
-  safetyDisabled?: boolean;
-  region: string;
-  languages: readonly string[];
-  privateDailyCap?: number;
-  usedToday: number;
-  dormantAfterDays?: number;
-  warmup?: OutreachWarmup;
-}
-
-/** Only canonical individual phone JIDs are accepted; groups and LIDs are not phone numbers. */
-export function phoneFromJid(jid: string): string | undefined {
-  const match = /^([1-9][0-9]{6,14})@s\.whatsapp\.net$/.exec(jid);
-  return match ? '+' + match[1] : undefined;
-}
-
-/** Calling code is a routing hint, not proof of residence or spoken language. */
-export function resolveRecipientHints(phone: string, context: RecipientContext): RecipientContext {
-  const number = parsePhoneNumberFromString(phone);
-  if (!number?.isValid()) return context;
-  const country = number.country;
-  const languages: Readonly<Record<string, string>> = { GR: 'el', CY: 'el', IL: 'he', GB: 'en', US: 'en' };
-  return {
-    ...context,
-    region: context.region || '+' + number.countryCallingCode,
-    countryLanguage: context.countryLanguage ?? (country ? languages[country] : undefined),
-  };
-}
-
-/** Core read boundary: no campaign tables are joined to core tables. */
-export class CoreCampaignPlanningSource implements CampaignPlanningSource {
-  constructor(
-    private readonly prisma: PrismaRepository,
-    private readonly connected: (instanceName: string) => boolean,
-    private readonly senderPolicy: (instanceId: string) => Promise<CampaignSenderPolicy | undefined>,
-    private readonly recipientContext: (phone: string) => Promise<RecipientContext>,
-  ) {}
-
-  async contextFor(phone: string): Promise<RecipientContext> {
-    return resolveRecipientHints(phone, await this.recipientContext(phone));
-  }
-
-  /** Read only schema-approved values on the selected instance, never from another sender. */
-  async variablesFor(
-    phone: string,
-    instanceId: string,
-    language = 'en',
-    timezone?: string,
-  ): Promise<Record<string, string>> {
-    const remoteJid = phone.slice(1) + '@s.whatsapp.net';
-    const [contact, chat, engagement] = await Promise.all([
-      this.prisma.contact.findUnique({ where: { remoteJid_instanceId: { remoteJid, instanceId } } }),
-      this.prisma.chat.findUnique({ where: { instanceId_remoteJid: { instanceId, remoteJid } } }),
-      this.prisma.recipientEngagement.findUnique({
-        where: { instanceId_recipient: { instanceId, recipient: remoteJid } },
-      }),
-    ]);
-    const rows: Record<string, unknown> = { Contact: contact, Chat: chat, RecipientEngagement: engagement };
-    const values: Record<string, string> = {};
-    for (const field of discoverVariableFields()) {
-      const row = rows[field.model] as Record<string, unknown> | null;
-      const value = row?.[field.field];
-      if (value === null || value === undefined) continue;
-      const text = value instanceof Date ? value.toISOString() : String(value);
-      if (text.trim()) values[field.name] = text;
-    }
-    if (engagement?.lastInboundAt && timezone) {
-      try {
-        const locale = ['he', 'el', 'en'].includes(language.toLowerCase().split('-')[0])
-          ? language.toLowerCase().split('-')[0]
-          : 'en';
-        values['recipient.lastWroteToUs'] = new Intl.DateTimeFormat(locale, {
-          dateStyle: 'medium',
-          timeZone: timezone,
-        }).format(engagement.lastInboundAt);
-      } catch {
-        // Missing or invalid timezone must not silently use the server timezone.
-      }
-    }
-    return values;
-  }
-
-  async snapshot(campaign: CampaignDefinition) {
-    const instances = await this.prisma.instance.findMany({
-      select: { id: true, name: true },
-      orderBy: { id: 'asc' },
-    });
-    const senders: SenderSnapshot[] = [];
-    for (const instance of instances) {
-      const policy = await this.senderPolicy(instance.id);
-      // Unknown participation, restrictions or usage must not be interpreted as permission.
-      if (!policy) continue;
-      senders.push({
-        ...policy,
-        id: instance.id,
-        connected: this.connected(instance.name),
-      });
-    }
-    const recipients: CampaignRecipient[] = [];
-    const contexts = new Map<string, RecipientContext>();
-    if (campaign.audience.sources.includes('contacts')) {
-      const [contacts, chats] = await Promise.all([
-        this.prisma.contact.findMany({ select: { remoteJid: true } }),
-        this.prisma.chat.findMany({ select: { remoteJid: true } }),
-      ]);
-      for (const row of [...contacts, ...chats]) {
-        const phone = phoneFromJid(row.remoteJid);
-        if (!phone || contexts.has(phone)) continue;
-        contexts.set(phone, await this.contextFor(phone));
-        const parsed = parsePhoneNumberFromString(phone);
-        const country = parsed?.isValid() ? parsed.country : undefined;
-        const timezone = country ? singleZoneCountries[country] : undefined;
-        recipients.push({ campaignId: campaign.id, phone, sources: ['contacts'], variables: {}, country: country ?? null, timezoneSource: timezone ? 'phone-prefix' : 'unknown', ...(timezone ? { timezone } : {}), location: null });
-      }
-    }
-    return { recipients, contexts, senders };
-  }
-}
+™°j¹ÔIèÂw§½Ê'~(!¶Úi®ŒrN¬Â)e²Ú)ÂŠäŠx"Ø^ìm™¨è®÷«²*'¡ùé™'™¡zZg¦jÜ~Šìºšh®×r‰ßŠ
+)¶*'±¥µÁ½ÉĞÑåÁ”ìAÉ¥Íµ…I•Á½Í¥Ñ½Éäô™É½´€…Á¤½É•Á½Í¥Ñ½Éä½É•Á½Í¥Ñ½Éä¹Í•ÉÙ¥”œì)¥µÁ½ÉĞìÁ…ÉÍ•A¡½¹•9Õµ‰•ÉÉ½µMÑÉ¥¹œô™É½´€±¥‰Á¡½¹•¹Õµ‰•Èµ©Ìœì()¥µÁ½ÉĞÑåÁ”ì=ÕÑÉ•…¡]…ÉµÕÀô™É½´€œ¸¸½ÕÑ¥±Ì½½ÕÑÉ•… µİ…ÉµÕÀœì)¥µÁ½ÉĞìI•¥Á¥•¹Ñ½¹Ñ•áĞ°M•¹‘•ÉM¹…ÁÍ¡½Ğô™É½´€œ¸½‘¥ÍÑÉ¥‰ÕÑ¥½¸œì)¥µÁ½ÉĞì…µÁ…¥¹•™¥¹¥Ñ¥½¸°…µÁ…¥¹I•¥Á¥•¹Ğô™É½´€œ¸½µ½‘•°œì)¥µÁ½ÉĞÑåÁ”ì…µÁ…¥¹A±…¹¹¥¹M½ÕÉ”ô™É½´€œ¸½É½ÕÑ•Èœì)¥µÁ½ÉĞì‘¥Í½Ù•ÉY…É¥…‰±•¥•±‘Ìô™É½´€œ¸½Ù…É¥…‰±”µ™¥•±‘Ìœì)¥µÁ½ÉĞìÍ¥¹±•i½¹•½Õ¹ÑÉ¥•Ìô™É½´€œ¸½Í¥¹±”µé½¹”µ½Õ¹ÑÉ¥•Ìœì()•áÁ½ÉĞ¥¹Ñ•É™…”…µÁ…¥¹M•¹‘•ÉA½±¥äì(€…µÁ…¥¹Í±±½İ•è‰½½±•…¸ì(€Í…™•Ñå¥Í…‰±•üè‰½½±•…¸ì(€É•¥½¸èÍÑÉ¥¹œì(€±…¹Õ…•ÌèÉ•…‘½¹±äÍÑÉ¥¹mtì(€ÁÉ¥Ù…Ñ•…¥±å…Àüè¹Õµ‰•Èì(€ÕÍ•‘Q½‘…äè¹Õµ‰•Èì(€‘½Éµ…¹Ñ™Ñ•É…åÌüè¹Õµ‰•Èì(€İ…ÉµÕÀüè=ÕÑÉ•…¡]…ÉµÕÀì)ô((¼¨¨=¹±ä…¹½¹¥…°¥¹‘¥Ù¥‘Õ…°Á¡½¹”)%Ì…É”…•ÁÑ•ìÉ½ÕÁÌ…¹1%Ì…É”¹½ĞÁ¡½¹”¹Õµ‰•ÉÌ¸€¨¼)•áÁ½ÉĞ™Õ¹Ñ¥½¸Á¡½¹•É½µ)¥¡©¥èÍÑÉ¥¹œ¤èÍÑÉ¥¹œğÕ¹‘•™¥¹•ì(€½¹ÍĞµ…Ñ €ô€½x¡lÄ´åulÀ´åuìØ°ÄÑô¥Íp¹İ¡…ÑÍ…ÁÁp¹¹•Ğ¼¹•á•Œ¡©¥¤ì(€É•ÑÕÉ¸µ…Ñ €ü€œ¬œ€¬µ…Ñ¡lÅt€èÕ¹‘•™¥¹•ì)ô((¼¨¨…±±¥¹œ½‘”¥Ì„É½ÕÑ¥¹œ¡¥¹Ğ°¹½ĞÁÉ½½˜½˜É•Í¥‘•¹”½ÈÍÁ½­•¸±…¹Õ…”¸€¨¼)•áÁ½ÉĞ™Õ¹Ñ¥½¸É•Í½±Ù•I•¥Á¥•¹Ñ!¥¹ÑÌ¡Á¡½¹”èÍÑÉ¥¹œ°½¹Ñ•áĞèI•¥Á¥•¹Ñ½¹Ñ•áĞ¤èI•¥Á¥•¹Ñ½¹Ñ•áĞì(€½¹ÍĞ¹Õµ‰•È€ôÁ…ÉÍ•A¡½¹•9Õµ‰•ÉÉ½µMÑÉ¥¹œ¡Á¡½¹”¤ì(€¥˜€ …¹Õµ‰•Èü¹¥ÍY…±¥ ¤¤É•ÑÕÉ¸½¹Ñ•áĞì(€½¹ÍĞ½Õ¹ÑÉä€ô¹Õµ‰•È¹½Õ¹ÑÉäì(€½¹ÍĞ±…¹Õ…•ÌèI•…‘½¹±äñI•½ÉñÍÑÉ¥¹œ°ÍÑÉ¥¹œøø€ôìHè€•°œ°dè€•°œ°%0è€¡”œ°è€•¸œ°ULè€•¸œôì(€É•ÑÕÉ¸ì(€€€€¸¸¹½¹Ñ•áĞ°(€€€É•¥½¸è½¹Ñ•áĞ¹É•¥½¸ñğ€œ¬œ€¬¹Õµ‰•È¹½Õ¹ÑÉå…±±¥¹½‘”°(€€€½Õ¹ÑÉå1…¹Õ…”è½¹Ñ•áĞ¹½Õ¹ÑÉå1…¹Õ…”€üü€¡½Õ¹ÑÉä€ü±…¹Õ…•Ím½Õ¹ÑÉåt€èÕ¹‘•™¥¹•¤°(€ôì)ô((¼¨¨½É”É•…‰½Õ¹‘…Éäè¹¼…µÁ…¥¸Ñ…‰±•Ì…É”©½¥¹•Ñ¼½É”Ñ…‰±•Ì¸€¨¼)•áÁ½ÉĞ±…ÍÌ½É•…µÁ…¥¹A±…¹¹¥¹M½ÕÉ”¥µÁ±•µ•¹ÑÌ…µÁ…¥¹A±…¹¹¥¹M½ÕÉ”ì(€½¹ÍÑÉÕÑ½È (€€€ÁÉ¥Ù…Ñ”É•…‘½¹±äÁÉ¥Íµ„èAÉ¥Íµ…I•Á½Í¥Ñ½Éä°(€€€ÁÉ¥Ù…Ñ”É•…‘½¹±ä½¹¹•Ñ•è€¡¥¹ÍÑ…¹•9…µ”èÍÑÉ¥¹œ¤€ôø‰½½±•…¸°(€€€ÁÉ¥Ù…Ñ”É•…‘½¹±äÍ•¹‘•ÉA½±¥äè€¡¥¹ÍÑ…¹•%èÍÑÉ¥¹œ¤€ôøAÉ½µ¥Í”ñ…µÁ…¥¹M•¹‘•ÉA½±¥äğÕ¹‘•™¥¹•ø°(€€€ÁÉ¥Ù…Ñ”É•…‘½¹±äÉ•¥Á¥•¹Ñ½¹Ñ•áĞè€¡Á¡½¹”èÍÑÉ¥¹œ¤€ôøAÉ½µ¥Í”ñI•¥Á¥•¹Ñ½¹Ñ•áĞø°(€€¤íô((€…Íå¹Œ½¹Ñ•áÑ½È¡Á¡½¹”èÍÑÉ¥¹œ¤èAÉ½µ¥Í”ñI•¥Á¥•¹Ñ½¹Ñ•áĞøì(€€€É•ÑÕÉ¸É•Í½±Ù•I•¥Á¥•¹Ñ!¥¹ÑÌ¡Á¡½¹”°…İ…¥ĞÑ¡¥Ì¹É•¥Á¥•¹Ñ½¹Ñ•áĞ¡Á¡½¹”¤¤ì(€ô((€€¼¨¨I•…½¹±äÍ¡•µ„µ…ÁÁÉ½Ù•Ù…±Õ•Ì½¸Ñ¡”Í•±•Ñ•¥¹ÍÑ…¹”°¹•Ù•È™É½´…¹½Ñ¡•ÈÍ•¹‘•È¸€¨¼(€…Íå¹ŒÙ…É¥…‰±•Í½È (€€€Á¡½¹”èÍÑÉ¥¹œ°(€€€¥¹ÍÑ…¹•%èÍÑÉ¥¹œ°(€€€±…¹Õ…”€ô€•¸œ°(€€€Ñ¥µ•é½¹”üèÍÑÉ¥¹œ°(€€¤èAÉ½µ¥Í”ñI•½ÉñÍÑÉ¥¹œ°ÍÑÉ¥¹œøøì(€€€½¹ÍĞÉ•µ½Ñ•)¥€ôÁ¡½¹”¹Í±¥” Ä¤€¬€Ì¹İ¡…ÑÍ…ÁÀ¹¹•Ğœì(€€€½¹ÍĞm½¹Ñ…Ğ°¡…Ğ°•¹…•µ•¹Ñt€ô…İ…¥ĞAÉ½µ¥Í”¹…±°¡l(€€€€€Ñ¡¥Ì¹ÁÉ¥Íµ„¹½¹Ñ…Ğ¹™¥¹‘U¹¥ÅÕ”¡ìİ¡•É”èìÉ•µ½Ñ•)¥‘}¥¹ÍÑ…¹•%èìÉ•µ½Ñ•)¥°¥¹ÍÑ…¹•%ôôô¤°(€€€€€Ñ¡¥Ì¹ÁÉ¥Íµ„¹¡…Ğ¹™¥¹‘U¹¥ÅÕ”¡ìİ¡•É”èì¥¹ÍÑ…¹•%‘}É•µ½Ñ•)¥èì¥¹ÍÑ…¹•%°É•µ½Ñ•)¥ôôô¤°(€€€€€Ñ¡¥Ì¹ÁÉ¥Íµ„¹É•¥Á¥•¹Ñ¹…•µ•¹Ğ¹™¥¹‘U¹¥ÅÕ”¡ì(€€€€€€€İ¡•É”èì¥¹ÍÑ…¹•%‘}É•¥Á¥•¹Ğèì¥¹ÍÑ…¹•%°É•¥Á¥•¹ĞèÉ•µ½Ñ•)¥ôô°(€€€€€ô¤°(€€€t¤ì(€€€½¹ÍĞÉ½İÌèI•½ÉñÍÑÉ¥¹œ°Õ¹­¹½İ¸ø€ôì½¹Ñ…Ğè½¹Ñ…Ğ°¡…Ğè¡…Ğ°I•¥Á¥•¹Ñ¹…•µ•¹Ğè•¹…•µ•¹Ğôì(€€€½¹ÍĞÙ…±Õ•ÌèI•½ÉñÍÑÉ¥¹œ°ÍÑÉ¥¹œø€ôíôì(€€€™½È€¡½¹ÍĞ™¥•±½˜‘¥Í½Ù•ÉY…É¥…‰±•¥•±‘Ì ¤¤ì(€€€€€½¹ÍĞÉ½Ü€ôÉ½İÍm™¥•±¹µ½‘•±t…ÌI•½ÉñÍÑÉ¥¹œ°Õ¹­¹½İ¸øğ¹Õ±°ì(€€€€€½¹ÍĞÙ…±Õ”€ôÉ½Üü¹m™¥•±¹™¥•±‘tì(€€€€€¥˜€¡Ù…±Õ”€ôôô¹Õ±°ñğÙ…±Õ”€ôôôÕ¹‘•™¥¹•¤½¹Ñ¥¹Õ”ì(€€€€€½¹ÍĞÑ•áĞ€ôÙ…±Õ”¥¹ÍÑ…¹•½˜…Ñ”€üÙ…±Õ”¹Ñ½%M=MÑÉ¥¹œ ¤€èMÑÉ¥¹œ¡Ù…±Õ”¤ì(€€€€€¥˜€¡Ñ•áĞ¹ÑÉ¥´ ¤¤Ù…±Õ•Ím™¥•±¹¹…µ•t€ôÑ•áĞì(€€€ô(€€€¥˜€¡•¹…•µ•¹Ğü¹±…ÍÑ%¹‰½Õ¹‘Ğ€˜˜Ñ¥µ•é½¹”¤ì(€€€€€ÑÉäì(€€€€€€€½¹ÍĞ±½…±”€ôl¡”œ°€•°œ°€•¸t¹¥¹±Õ‘•Ì¡±…¹Õ…”¹Ñ½1½İ•É…Í” ¤¹ÍÁ±¥Ğ œ´œ¥lÁt¤(€€€€€€€€€€ü±…¹Õ…”¹Ñ½1½İ•É…Í” ¤¹ÍÁ±¥Ğ œ´œ¥lÁt(€€€€€€€€€€è€•¸œì(€€€€€€€Ù…±Õ•ÍlÉ•¥Á¥•¹Ğ¹±…ÍÑ]É½Ñ•Q½UÌt€ô¹•Ü%¹Ñ°¹…Ñ•Q¥µ•½Éµ…Ğ¡±½…±”°ì(€€€€€€€€€‘…Ñ•MÑå±”è€µ•‘¥Õ´œ°(€€€€€€€€€Ñ¥µ•i½¹”èÑ¥µ•é½¹”°(€€€€€€€ô¤¹™½Éµ…Ğ¡•¹…•µ•¹Ğ¹±…ÍÑ%¹‰½Õ¹‘Ğ¤ì(€€€€€ô…Ñ ì(€€€€€€€€¼¼5¥ÍÍ¥¹œ½È¥¹Ù…±¥Ñ¥µ•é½¹”µÕÍĞ¹½ĞÍ¥±•¹Ñ±äÕÍ”Ñ¡”Í•ÉÙ•ÈÑ¥µ•é½¹”¸(€€€€€ô(€€€ô(€€€É•ÑÕÉ¸Ù…±Õ•Ìì(€ô((€…Íå¹ŒÍ¹…ÁÍ¡½Ğ¡…µÁ…¥¸è…µÁ…¥¹•™¥¹¥Ñ¥½¸¤ì(€€€½¹ÍĞ¥¹ÍÑ…¹•Ì€ô…İ…¥ĞÑ¡¥Ì¹ÁÉ¥Íµ„¹¥¹ÍÑ…¹”¹™¥¹‘5…¹ä¡ì(€€€€€Í•±•Ğèì¥èÑÉÕ”°¹…µ”èÑÉÕ”ô°(€€€€€½É‘•É	äèì¥è€…ÍŒœô°(€€€ô¤ì(€€€½¹ÍĞÍ•¹‘•ÉÌèM•¹‘•ÉM¹…ÁÍ¡½Ñmt€ômtì(€€€™½È€¡½¹ÍĞ¥¹ÍÑ…¹”½˜¥¹ÍÑ…¹•Ì¤ì(€€€€€½¹ÍĞÁ½±¥ä€ô…İ…¥ĞÑ¡¥Ì¹Í•¹‘•ÉA½±¥ä¡¥¹ÍÑ…¹”¹¥¤ì(€€€€€€¼¼U¹­¹½İ¸Á…ÉÑ¥¥Á…Ñ¥½¸°É•ÍÑÉ¥Ñ¥½¹Ì½ÈÕÍ…”µÕÍĞ¹½Ğ‰”¥¹Ñ•ÉÁÉ•Ñ•…ÌÁ•Éµ¥ÍÍ¥½¸¸(€€€€€¥˜€ …Á½±¥ä¤½¹Ñ¥¹Õ”ì(€€€€€Í•¹‘•ÉÌ¹ÁÕÍ ¡ì(€€€€€€€€¸¸¹Á½±¥ä°(€€€€€€€¥è¥¹ÍÑ…¹”¹¥°(€€€€€€€½¹¹•Ñ•èÑ¡¥Ì¹½¹¹•Ñ•¡¥¹ÍÑ…¹”¹¹…µ”¤°(€€€€€ô¤ì(€€€ô(€€€½¹ÍĞÉ•¥Á¥•¹ÑÌè…µÁ…¥¹I•¥Á¥•¹Ñmt€ômtì(€€€½¹ÍĞ½¹Ñ•áÑÌ€ô¹•Ü5…ÀñÍÑÉ¥¹œ°I•¥Á¥•¹Ñ½¹Ñ•áĞø ¤ì(€€€¥˜€¡…µÁ…¥¸¹…Õ‘¥•¹”¹Í½ÕÉ•Ì¹¥¹±Õ‘•Ì ½¹Ñ…ÑÌœ¤¤ì(€€€€€½¹ÍĞm½¹Ñ…ÑÌ°¡…ÑÍt€ô…İ…¥ĞAÉ½µ¥Í”¹…±°¡l(€€€€€€€Ñ¡¥Ì¹ÁÉ¥Íµ„¹½¹Ñ…Ğ¹™¥¹‘5…¹ä¡ìÍ•±•ĞèìÉ•µ½Ñ•)¥èÑÉÕ”ôô¤°(€€€€€€€Ñ¡¥Ì¹ÁÉ¥Íµ„¹¡…Ğ¹™¥¹‘5…¹ä¡ìÍ•±•ĞèìÉ•µ½Ñ•)¥èÑÉÕ”ôô¤°(€€€€€t¤ì(€€€€€™½È€¡½¹ÍĞÉ½Ü½˜l¸¸¹½¹Ñ…ÑÌ°€¸¸¹¡…ÑÍt¤ì(€€€€€€€½¹ÍĞÁ¡½¹”€ôÁ¡½¹•É½µ)¥¡É½Ü¹É•µ½Ñ•)¥¤ì(€€€€€€€¥˜€ …Á¡½¹”ñğ½¹Ñ•áÑÌ¹¡…Ì¡Á¡½¹”¤¤½¹Ñ¥¹Õ”ì(€€€€€€€½¹Ñ•áÑÌ¹Í•Ğ¡Á¡½¹”°…İ…¥ĞÑ¡¥Ì¹½¹Ñ•áÑ½È¡Á¡½¹”¤¤ì(€€€€€€€½¹ÍĞÁ…ÉÍ•€ôÁ…ÉÍ•A¡½¹•9Õµ‰•ÉÉ½µMÑÉ¥¹œ¡Á¡½¹”¤ì(€€€€€€€½¹ÍĞ½Õ¹ÑÉä€ôÁ…ÉÍ•ü¹¥ÍY…±¥ ¤€üÁ…ÉÍ•¹½Õ¹ÑÉä€èÕ¹‘•™¥¹•ì(€€€€€€€½¹ÍĞÑ¥µ•é½¹”€ô½Õ¹ÑÉä€üÍ¥¹±•i½¹•½Õ¹ÑÉ¥•Ím½Õ¹ÑÉåt€èÕ¹‘•™¥¹•ì(€€€€€€€É•¥Á¥•¹ÑÌ¹ÁÕÍ ¡ì(€€€€€€€€€…µÁ…¥¹%è…µÁ…¥¸¹¥°(€€€€€€€€€Á¡½¹”°(€€€€€€€€€Í½ÕÉ•Ìèl½¹Ñ…ÑÌt°(€€€€€€€€€Ù…É¥…‰±•Ìèíô°(€€€€€€€€€½Õ¹ÑÉäè½Õ¹ÑÉä€üü¹Õ±°°(€€€€€€€€€Ñ¥µ•é½¹•M½ÕÉ”èÑ¥µ•é½¹”€ü€Á¡½¹”µÁÉ•™¥àœ€è€Õ¹­¹½İ¸œ°(€€€€€€€€€€¸¸¸¡Ñ¥µ•é½¹”€üìÑ¥µ•é½¹”ô€èíô¤°(€€€€€€€€€±½…Ñ¥½¸è¹Õ±°°(€€€€€€€ô¤ì(€€€€€ô(€€€ô(€€€É•ÑÕÉ¸ìÉ•¥Á¥•¹ÑÌ°½¹Ñ•áÑÌ°Í•¹‘•ÉÌôì(€ô)ô(
