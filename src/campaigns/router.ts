@@ -825,7 +825,7 @@ export function createCampaignRouter(
         Object.entries(recipient.variables).filter(
           ([key]) =>
             !/^(?:contact|chat|recipientengagement|recipient)\./i.test(key) &&
-            !/(?:jid|timestamp|unread|lastoutreach|lastinbound|createdat|updatedat)/i.test(key) &&
+            !/(?:jid|timestamp|unread|lastoutreach|lastinbound|lastwrote|createdat|updatedat)/i.test(key) &&
             recipient.variableOrigins?.[key] === 'custom',
         ),
       );
