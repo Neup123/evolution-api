@@ -11,6 +11,12 @@ export class MediaPreparationTimeoutError extends Error {
     super('Media preparation deadline expired before message dispatch. No message was sent.');
   }
 }
+export class PreTransportTimeoutError extends Error {
+  readonly code = 'pre_transport_timeout';
+  constructor() {
+    super('Campaign eligibility check timed out before transport. No message was sent.');
+  }
+}
 export class SendBusyError extends Error {
   readonly code = 'concurrency_limit';
   constructor() {
@@ -41,7 +47,19 @@ export class NativeSendGate {
       rejectDeadline = reject;
     });
     const pending = cooldown.then(async () => {
-      await beforeOperation?.();
+      if (beforeOperation) {
+        let guardTimer: ReturnType<typeof setTimeout>;
+        try {
+          await Promise.race([
+            beforeOperation(),
+            new Promise<never>((_, reject) => {
+              guardTimer = setTimeout(() => reject(new PreTransportTimeoutError()), timeoutMs);
+            }),
+          ]);
+        } finally {
+          clearTimeout(guardTimer!);
+        }
+      }
       timer = setTimeout(() => rejectDeadline(deadlineError()), timeoutMs);
       return operation();
     });

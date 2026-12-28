@@ -16,6 +16,7 @@ test('real Baileys queue and typing recheck after typing and native cooldown bef
   let store: MemoryCampaignStorage;
   let typingDelay = 2000;
   const waits: number[] = [];
+  let expireGuardTimer = false;
   const FakeDate = class extends OriginalDate {
     constructor(...args: any[]) { super(...(args.length ? args : [now]) as [any]); }
     static now() { return now; }
@@ -38,15 +39,16 @@ test('real Baileys queue and typing recheck after typing and native cooldown bef
   (globalThis as any).Date = FakeDate;
   Object.defineProperty(globalThis, 'performance', { configurable: true, value: { now: () => 1 } });
   (globalThis as any).setTimeout = (fn: () => void, ms: number) => {
-    if (ms < 10000) { waits.push(ms); now += ms; queueMicrotask(fn); }
+    if (ms < 10000 || (expireGuardTimer && ms === 60000)) { waits.push(ms); now += ms; queueMicrotask(fn); }
     return {};
   };
   (globalThis as any).clearTimeout = () => {};
   try {
-    for (const scenario of ['typing-crosses', 'gate-crosses', 'allowed'] as const) {
+    for (const scenario of ['typing-crosses', 'gate-crosses', 'allowed', 'stalled'] as const) {
       now = OriginalDate.parse(scenario === 'typing-crosses' ? '2026-01-05T19:59:59.000Z' : scenario === 'gate-crosses' ? '2026-01-05T19:59:58.000Z' : '2026-01-05T19:59:50.000Z');
       typingDelay = scenario === 'typing-crosses' ? 2000 : 1000;
       waits.length = 0;
+      expireGuardTimer = scenario === 'stalled';
       store = new MemoryCampaignStorage();
       const id = 'campaign-' + scenario;
       const queueId = 'queue-' + scenario;
@@ -59,6 +61,15 @@ test('real Baileys queue and typing recheck after typing and native cooldown bef
       await store.reserve({ id: 'send-' + scenario, campaignId: id, phone, instanceId, language: 'en', state: 'reserved', createdAt: at, updatedAt: at });
       await store.transition('send-' + scenario, 'reserved', 'dispatching', at);
       await store.recordQueueAdmission('send-' + scenario, queueId, at);
+      let releaseGuard: (() => void) | undefined;
+      let lifecycleChecks = 0;
+      const getLifecycle = store.getLifecycle.bind(store);
+      if (scenario === 'stalled') {
+        store.getLifecycle = async (campaignId) => {
+          if (++lifecycleChecks === 2) await new Promise<void>((resolve) => { releaseGuard = resolve; });
+          return getLifecycle(campaignId);
+        };
+      }
       const sent: any[] = [], presence: string[] = [], failed: any[] = [], deferred: any[] = [], completed: any[] = [], logs: any[] = [];
       const queued = { id: queueId, attempts: 1, recipient: phone, payload: { kind: 'text', data: { number: phone, text: 'Synthetic' }, campaignDailyCap: 45 } };
       const gate: any = new NativeSendGate();
@@ -90,7 +101,17 @@ test('real Baileys queue and typing recheck after typing and native cooldown bef
         assert.equal(failed.length, 1);
         assert.equal((await store.listSends(id))[0].state, 'uncertain');
       }
-      assert.deepEqual(waits, scenario === 'typing-crosses' ? [2000] : [1000, 1000]);
+      assert.deepEqual(waits, scenario === 'typing-crosses' ? [2000] : scenario === 'stalled' ? [1000, 1000, 60000] : [1000, 1000]);
+      if (scenario === 'stalled') {
+        assert.equal(lifecycleChecks, 2);
+        assert.equal(typeof releaseGuard, 'function');
+        expireGuardTimer = false;
+        assert.equal(await gate.run(async () => 'gate-reused', 60000, 0), 'gate-reused');
+        releaseGuard!();
+        for (let i = 0; i < 20; i++) await Promise.resolve();
+        assert.equal(sent.length, 0, 'a late eligibility result must not send');
+        assert.equal(deferred.length, 1);
+      }
       if (scenario === 'allowed') assert.equal(sent[0].at, OriginalDate.parse('2026-01-05T19:59:52.000Z'));
     }
   } finally {

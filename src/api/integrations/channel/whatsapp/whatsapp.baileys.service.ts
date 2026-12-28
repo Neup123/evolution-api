@@ -171,6 +171,7 @@ import {
   MediaPreparationTimeoutError,
   nativeMediaIdleTimeout,
   NativeSendGate,
+  PreTransportTimeoutError,
   queryFailureCode,
   SendBusyError,
 } from '@utils/native-send-gate';
@@ -3374,8 +3375,10 @@ export class BaileysStartupService extends ChannelStartupService {
       }
 
       return messageRaw;
-    } catch (error) {
+    } catch (caughtError) {
+      let error = caughtError;
       // A queue guard rejects before socket.sendMessage, even if the native gate was entered.
+      if (error instanceof PreTransportTimeoutError) error = new CampaignQueueWindowError({ kind: 'hold' });
       if (error instanceof CampaignQueueWindowError) transportStarted = false;
       if (mistakeReservation && !transportStarted) {
         try {
