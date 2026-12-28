@@ -63,6 +63,9 @@ export interface CampaignWebhookConfiguration {
 export interface CampaignDefinition {
   id: CampaignId;
   name: string;
+  startDate?: string;
+  endDate?: string;
+  sendingWindow?: { startHour: number; endHour: number };
   outcomeStatuses?: readonly CampaignOutcomeStatus[];
   webhook?: CampaignWebhookConfiguration;
   inboundTrigger?: { delayMinutes: number; existing: boolean; newRecipients: boolean };

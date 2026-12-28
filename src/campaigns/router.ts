@@ -79,6 +79,29 @@ function publicCampaign(campaign: CampaignDefinition) {
 export function validDefinition(value: unknown): value is Omit<CampaignDefinition, 'id'> {
   if (!object(value) || !string(value.name) || !string(value.fallbackLanguage)) return false;
   const { audience, templates, variableDefaults, participatingInstances, routingRules, optOutKeywords } = value;
+  const validDate = (date: unknown) =>
+    typeof date === 'string' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+    !Number.isNaN(Date.parse(date)) &&
+    new Date(date).toISOString().slice(0, 10) === date;
+  if (value.startDate !== undefined && !validDate(value.startDate)) return false;
+  if (value.endDate !== undefined && !validDate(value.endDate)) return false;
+  if (typeof value.startDate === 'string' && typeof value.endDate === 'string' && value.startDate > value.endDate)
+    return false;
+  if (value.sendingWindow !== undefined) {
+    const w = value.sendingWindow;
+    if (
+      !object(w) ||
+      !Number.isInteger(w.startHour) ||
+      !Number.isInteger(w.endHour) ||
+      (w.startHour as number) < 0 ||
+      (w.startHour as number) > 23 ||
+      (w.endHour as number) < 1 ||
+      (w.endHour as number) > 24 ||
+      (w.startHour as number) >= (w.endHour as number)
+    )
+      return false;
+  }
   if (value.outcomeStatuses !== undefined) {
     if (!Array.isArray(value.outcomeStatuses) || !value.outcomeStatuses.length) return false;
     if (
