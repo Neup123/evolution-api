@@ -908,9 +908,12 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     assert.equal((await initial.json()).assignments.length, 0);
     await db.instance.create({ data: { id: senderId, name: senderId } });
     await db.instance.create({ data: { id: otherSenderId, name: otherSenderId } });
-    await db.message.create({ data: { instanceId: senderId, remoteJid: phone.slice(1) + '@s.whatsapp.net',
-      key: { id: 'synthetic-history', fromMe: false }, message: { conversation: 'synthetic' },
-      messageType: 'conversation', source: 'web', messageTimestamp: 1700000000 } });
+    const syntheticLid = '987654321@lid', phoneJid = phone.slice(1) + '@s.whatsapp.net';
+    const storedHistory = await db.message.create({ data: { instanceId: senderId, remoteJid: syntheticLid, remoteJidAlt: phoneJid,
+      key: { id: 'synthetic-history', fromMe: false, remoteJid: syntheticLid, remoteJidAlt: phoneJid },
+      message: { conversation: 'synthetic' }, messageType: 'conversation', source: 'web', messageTimestamp: 1700000000 } });
+    const historicalMessage = await db.message.findUniqueOrThrow({ where: { id: storedHistory.id } });
+    assert.equal(historicalMessage.remoteJid, syntheticLid); assert.equal(historicalMessage.remoteJidAlt, phoneJid);
     assert.equal((await source.contextFor(phone)).previousInstanceId, senderId);
     await db.chat.create({ data: { instanceId: senderId, remoteJid: phone.slice(1) + '@s.whatsapp.net', labels: [] } });
     await db.settingsTemplate.create({ data: { id: senderId, name: senderId, settings: { campaigns: { allowed: true, region: '+1', languages: ['en'], dailyCap: 10 }, automationSafety: { enabled: true, typing: { enabled: false }, rateLimit: { minimumIntervalMs: 0 }, duplicate: { enabled: false }, outreach: { enabled: true, newOrDormantRecipientsPerDay: 10, dormantAfterDays: 180 } } } } });
