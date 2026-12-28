@@ -70,13 +70,13 @@ export class CoreCampaignPlanningSource implements CampaignPlanningSource {
     }
     if (engagement?.lastInboundAt && timezone) {
       try {
-      const locale = ['he', 'el', 'en'].includes(language.toLowerCase().split('-')[0])
-        ? language.toLowerCase().split('-')[0]
-        : 'en';
-      values['recipient.lastWroteToUs'] = new Intl.DateTimeFormat(locale, {
-        dateStyle: 'medium',
-        timeZone: timezone,
-      }).format(engagement.lastInboundAt);
+        const locale = ['he', 'el', 'en'].includes(language.toLowerCase().split('-')[0])
+          ? language.toLowerCase().split('-')[0]
+          : 'en';
+        values['recipient.lastWroteToUs'] = new Intl.DateTimeFormat(locale, {
+          dateStyle: 'medium',
+          timeZone: timezone,
+        }).format(engagement.lastInboundAt);
       } catch {
         // Missing or invalid timezone must not silently use the server timezone.
       }
