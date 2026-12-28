@@ -292,6 +292,9 @@ export function createCampaignRouter(
         'fallbackLanguage',
         'participatingInstances',
         'defaultDailyCap',
+        'startDate',
+        'endDate',
+        'sendingWindow',
         'routingRules',
         'cooldownDays',
         'optOutKeywords',
@@ -301,7 +304,7 @@ export function createCampaignRouter(
       ];
       if (!object(req.body) || Object.keys(req.body).some((key) => !allowed.includes(key))) return res.sendStatus(400);
       const updated = { ...current, ...req.body, id: current.id };
-      for (const key of ['webhook', 'inboundTrigger', 'outcomeStatuses'] as const)
+      for (const key of ['webhook', 'inboundTrigger', 'outcomeStatuses', 'startDate', 'endDate', 'sendingWindow'] as const)
         if (req.body[key] === null) delete updated[key];
       if (!validDefinition(updated)) return res.status(400).json({ message: 'Invalid campaign definition' });
       if (!(await storage.updateDraft(updated, current)))
