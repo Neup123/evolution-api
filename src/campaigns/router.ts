@@ -818,6 +818,9 @@ export function createCampaignRouter(
       } catch {
         // Invalid stored timezones remain unavailable.
       }
+      if (!timezoneKnown || /^\\d{4}-\\d{2}-\\d{2}T/.test(values['recipient.lastWroteToUs'])) {
+        values['recipient.lastWroteToUs'] = '';
+      }
       const imported = Object.fromEntries(
         Object.entries(recipient.variables).filter(
           ([key]) =>
