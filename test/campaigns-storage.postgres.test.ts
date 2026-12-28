@@ -921,11 +921,25 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
       lidJid: syntheticLid, sourceEvent: 'synthetic-other-account', validFrom: new Date('2020-01-01T00:00:00Z') } });
     assert.equal((await source.contextFor(phone)).previousInstanceId, undefined);
     const { ArchiveService } = await import('../src/api/services/archive.service');
+    const eventInput = { instanceName: senderId, event: 'lid-mapping.update', data: { pn: phoneJid, lid: syntheticLid } };
+    const disabledConfig = { get: (name: string) => name === 'ARCHIVE' ? { ENABLED: false } : name === 'DATABASE' ? { PROVIDER: 'postgresql' } : {} };
+    await new ArchiveService(db as any, disabledConfig as any).capture(eventInput);
+    assert.equal(await db.archiveIdentityMapping.count({ where: { accountId: archiveId } }), 0);
+    assert.equal(await db.archiveEvent.count({ where: { accountId: archiveId } }), 0);
+    assert.equal((await source.contextFor(phone)).previousInstanceId, undefined);
+    const excludedConfig = { get: (name: string) => name === 'ARCHIVE'
+      ? { ENABLED: true, MASTER_KEY: Buffer.alloc(32, 7).toString('base64'), DEFAULT_POLICY: { capture: { events: false } } }
+      : name === 'DATABASE' ? { PROVIDER: 'postgresql' } : {} };
+    await new ArchiveService(db as any, excludedConfig as any).capture(eventInput);
+    assert.equal(await db.archiveIdentityMapping.count({ where: { accountId: archiveId } }), 0);
+    const excludedEvents = await db.archiveEvent.findMany({ where: { accountId: archiveId } });
+    assert.equal(excludedEvents.length, 1); assert.equal(excludedEvents[0].excluded, true);
+    assert.equal((await source.contextFor(phone)).previousInstanceId, undefined);
     const archiveConfig = { get: (name: string) => name === 'ARCHIVE'
       ? { ENABLED: true, MASTER_KEY: Buffer.alloc(32, 7).toString('base64'), DEFAULT_POLICY: {} }
       : name === 'DATABASE' ? { PROVIDER: 'postgresql' } : {} };
     const archive = new ArchiveService(db as any, archiveConfig as any);
-    await archive.capture({ instanceName: senderId, event: 'lid-mapping.update', data: { pn: phoneJid, lid: syntheticLid } });
+    await archive.capture(eventInput);
     const mappings = await db.archiveIdentityMapping.findMany({ where: { accountId: archiveId, lidJid: syntheticLid } });
     assert.equal(mappings.length, 1); const identityMapping = mappings[0]; assert.equal(identityMapping.pnJid, phoneJid);
     assert.equal((await db.archiveEvent.findUniqueOrThrow({ where: { id: identityMapping.sourceEvent } })).eventType, 'lid-mapping.update');
