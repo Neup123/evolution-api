@@ -115,6 +115,8 @@ export function selectAudience(campaign: CampaignDefinition, recipients: readonl
     unique.set(recipient.phone, {
       ...previous,
       ...recipient,
+      ...(recipient.location === null && previous?.location ? { location: previous.location } : {}),
+      ...(previous?.timezoneSource === 'provided' && recipient.timezoneSource !== 'provided' ? { timezone: previous.timezone, timezoneSource: previous.timezoneSource } : {}),
       sources: [...new Set([...(previous?.sources ?? []), ...recipient.sources])],
       variables: { ...previous?.variables, ...recipient.variables },
       variableOrigins: { ...previous?.variableOrigins, ...recipient.variableOrigins },

@@ -6,6 +6,7 @@ import { RecipientContext, SenderSnapshot } from './distribution';
 import { CampaignDefinition, CampaignRecipient } from './model';
 import type { CampaignPlanningSource } from './router';
 import { discoverVariableFields } from './variable-fields';
+import { singleZoneCountries } from './single-zone-countries';
 
 export interface CampaignSenderPolicy {
   campaignsAllowed: boolean;
@@ -117,7 +118,10 @@ export class CoreCampaignPlanningSource implements CampaignPlanningSource {
         const phone = phoneFromJid(row.remoteJid);
         if (!phone || contexts.has(phone)) continue;
         contexts.set(phone, await this.contextFor(phone));
-        recipients.push({ campaignId: campaign.id, phone, sources: ['contacts'], variables: {} });
+        const parsed = parsePhoneNumberFromString(phone);
+        const country = parsed?.isValid() ? parsed.country : undefined;
+        const timezone = country ? singleZoneCountries[country] : undefined;
+        recipients.push({ campaignId: campaign.id, phone, sources: ['contacts'], variables: {}, country: country ?? null, timezoneSource: timezone ? 'phone-prefix' : 'unknown', ...(timezone ? { timezone } : {}), location: null });
       }
     }
     return { recipients, contexts, senders };
