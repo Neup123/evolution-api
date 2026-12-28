@@ -873,7 +873,7 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
   const store = new PostgresCampaignStorage(db);
   const id = randomUUID(), sourceCampaignId = randomUUID(), phone = '+12025550987';
   const { createCoreCampaignPlanningSource } = await import('../src/campaigns/core-planning-source');
-  const senderId = 'sender-' + id;
+  const senderId = 'sender-' + id, otherSenderId = 'other-' + id;
   const monitor: { waInstances: Record<string, { connectionStatus: { state: string } }> } = { waInstances: {} };
   const source = createCoreCampaignPlanningSource(db as any, monitor);
   let releaseLabel!: () => void, labelEntered!: () => void;
@@ -907,9 +907,16 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     const initial = await fetch(base + '/preview'); assert.equal(initial.status, 200);
     assert.equal((await initial.json()).assignments.length, 0);
     await db.instance.create({ data: { id: senderId, name: senderId } });
+    await db.instance.create({ data: { id: otherSenderId, name: otherSenderId } });
+    await db.message.create({ data: { instanceId: senderId, remoteJid: phone.slice(1) + '@s.whatsapp.net',
+      key: { id: 'synthetic-history', fromMe: false }, message: { conversation: 'synthetic' },
+      messageType: 'conversation', source: 'web', messageTimestamp: 1700000000 } });
+    assert.equal((await source.contextFor(phone)).previousInstanceId, senderId);
     await db.chat.create({ data: { instanceId: senderId, remoteJid: phone.slice(1) + '@s.whatsapp.net', labels: [] } });
     await db.settingsTemplate.create({ data: { id: senderId, name: senderId, settings: { campaigns: { allowed: true, region: '+1', languages: ['en'], dailyCap: 10 }, automationSafety: { enabled: true, typing: { enabled: false }, rateLimit: { minimumIntervalMs: 0 }, duplicate: { enabled: false }, outreach: { enabled: true, newOrDormantRecipientsPerDay: 10, dormantAfterDays: 180 } } } } });
     await db.settingsTemplateBinding.create({ data: { instanceId: senderId, templateId: senderId, scope: 'instance', target: '' } });
+    await db.settingsTemplateBinding.create({ data: { instanceId: otherSenderId, templateId: senderId, scope: 'instance', target: '' } });
+    monitor.waInstances[otherSenderId] = { connectionStatus: { state: 'open' } };
     const importRequest = { method: 'POST', headers: { 'content-type': 'application/json', 'Idempotency-Key': 'synthetic-import' },
       body: JSON.stringify({ recipients: [{ phone, timezone: 'UTC' }, { phone, timezone: 'UTC' }] }) };
     const imported = await fetch(base + '/recipients/import', importRequest); assert.equal(imported.status, 200);
@@ -1094,7 +1101,7 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     await db.$executeRaw`DELETE FROM campaigns.settings WHERE key='opt-out-sentences'`;
     await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${id}`;
     await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${sourceCampaignId}`;
-    await db.instance.deleteMany({ where: { id: senderId } });
+    await db.instance.deleteMany({ where: { id: { in: [senderId, otherSenderId] } } });
     await db.settingsTemplate.deleteMany({ where: { id: senderId } });
     await db.$disconnect();
   }
