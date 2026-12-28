@@ -49,6 +49,36 @@ export function withinSendingWindow(
   }
 }
 
+export function campaignWindowAllowed(
+  campaign: CampaignDefinition,
+  recipient: CampaignRecipient,
+  now: Date,
+  policy: DispatchPolicy,
+): boolean {
+  if (!recipient.timezone) return false;
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: recipient.timezone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(now);
+    const get = (type: string) => parts.find((part) => part.type === type)?.value;
+    const localDate = `${get('year')}-${get('month')}-${get('day')}`;
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(localDate) ||
+      (campaign.startDate && localDate < campaign.startDate) ||
+      (campaign.endDate && localDate > campaign.endDate)
+    )
+      return false;
+  } catch {
+    return false;
+  }
+  const window = campaign.sendingWindow ?? { startHour: 9, endHour: 22 };
+  if (!withinSendingWindow(now, recipient.timezone, { ...policy, ...window }, recipient)) return false;
+  return true;
+}
+
 /** Process-local pacing/breaker state. One dispatcher must own a sender at a time. */
 export class CampaignDispatcher {
   private readonly nextAt = new Map<string, number>();
@@ -108,28 +138,7 @@ export class CampaignDispatcher {
         return 'campaign_inactive';
       }
       const now = this.clock();
-      if (!recipient.timezone) return 'outside_window';
-      try {
-        const parts = new Intl.DateTimeFormat('en-CA', {
-          timeZone: recipient.timezone,
-          year: 'numeric',
-          month: '2-digit',
-          day: '2-digit',
-        }).formatToParts(now);
-        const get = (type: string) => parts.find((part) => part.type === type)?.value;
-        const localDate = `${get('year')}-${get('month')}-${get('day')}`;
-        if (
-          !/^\d{4}-\d{2}-\d{2}$/.test(localDate) ||
-          (campaign.startDate && localDate < campaign.startDate) ||
-          (campaign.endDate && localDate > campaign.endDate)
-        )
-          return 'outside_window';
-      } catch {
-        return 'outside_window';
-      }
-      const window = campaign.sendingWindow ?? { startHour: 9, endHour: 22 };
-      if (!withinSendingWindow(now, recipient.timezone, { ...this.policy, ...window }, recipient))
-        return 'outside_window';
+      if (!campaignWindowAllowed(campaign, recipient, now, this.policy)) return 'outside_window';
       if (await this.storage.getOptOut(recipient.phone)) return 'opted_out';
       const available = senders.filter((sender) => (this.pausedUntil.get(sender.id) ?? 0) <= now.getTime());
       const planned = assignRecipient(campaign, recipient, context, available, now);

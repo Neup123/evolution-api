@@ -7,6 +7,7 @@ import { CampaignCommand, CampaignState, nextCampaignState } from '../src/campai
 import { CampaignDefinition, CampaignRecipient } from '../src/campaigns/model';
 import { queuedCampaignOptOut, suppressInboundOptOut } from '../src/campaigns/opt-out';
 import { reconcileCampaignQueue } from '../src/campaigns/queue-reconciliation';
+import { queuedCampaignWindowBlocked } from '../src/campaigns/queue-window';
 import { MemoryCampaignStorage } from '../src/campaigns/storage';
 
 const policy: DispatchPolicy = {
@@ -54,6 +55,8 @@ test('campaign dates and hours use recipient local time and retain Shabbat block
   assert.equal(await run(true), 'outside_window');
   time = Date.parse('2026-01-06T22:30:00Z');
   assert.equal(await run(), 'outside_window');
+  const queuedStore = { findQueuedSend: async () => ({ campaignId: scheduled.id, phone: recipient(1).phone }), getLifecycle: async () => 'running', listRecipients: async () => [{ ...recipient(1), timezone: 'Europe/Athens' }], getCampaign: async () => scheduled };
+  assert.equal(await queuedCampaignWindowBlocked(queuedStore as any, 'a', 'synthetic-queue', new Date(time), true), true);
   time = Date.parse('2026-01-06T19:00:00Z');
   assert.equal(await run(), 'sent'); assert.equal(calls, 1);
 });

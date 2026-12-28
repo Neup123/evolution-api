@@ -1,10 +1,10 @@
-import { withinSendingWindow } from './dispatch';
+import { campaignWindowAllowed } from './dispatch';
 import { productionCampaignPolicy } from './production-dispatch';
 import type { CampaignStorage } from './storage';
 
 /** A delayed campaign must still satisfy current scheduling intent and its recipient's window. */
 export async function queuedCampaignWindowBlocked(
-  storage: Pick<CampaignStorage, 'findQueuedSend' | 'getLifecycle' | 'listRecipients'>,
+  storage: Pick<CampaignStorage, 'findQueuedSend' | 'getLifecycle' | 'listRecipients' | 'getCampaign'>,
   instanceId: string,
   queueId: string,
   at = new Date(),
@@ -16,7 +16,8 @@ export async function queuedCampaignWindowBlocked(
   if ((await storage.getLifecycle(send.campaignId)) !== 'running') return true;
   const recipient = (await storage.listRecipients(send.campaignId)).find((row) => row.phone === send.phone);
   if (!recipient) return true;
-  return !withinSendingWindow(at, recipient.timezone, productionCampaignPolicy(), recipient);
+  const campaign = await storage.getCampaign(send.campaignId);
+  return !campaign || !campaignWindowAllowed(campaign, recipient, at, productionCampaignPolicy());
 }
 
 /** A queued campaign must not retain a cap that is higher than its current definition. */
