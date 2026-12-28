@@ -317,6 +317,8 @@ export class MemoryCampaignStorage implements CampaignStorage {
         copy({
           ...old,
           ...row,
+          ...(row.location === null && old?.location ? { location: old.location } : {}),
+          ...(old?.timezoneSource === 'provided' && row.timezoneSource !== 'provided' ? { timezone: old.timezone, timezoneSource: old.timezoneSource } : {}),
           sources: [...new Set([...(old?.sources ?? []), ...row.sources])],
           variables: { ...old?.variables, ...row.variables },
           variableOrigins: { ...old?.variableOrigins, ...row.variableOrigins },
@@ -359,6 +361,8 @@ export class MemoryCampaignStorage implements CampaignStorage {
       copy({
         ...previous,
         ...value,
+        ...(value.location === null && previous?.location ? { location: previous.location } : {}),
+        ...(previous?.timezoneSource === 'provided' && value.timezoneSource !== 'provided' ? { timezone: previous.timezone, timezoneSource: previous.timezoneSource } : {}),
         sources: [...new Set([...(previous?.sources ?? []), ...value.sources])],
         variables: { ...previous?.variables, ...value.variables },
         variableOrigins: { ...previous?.variableOrigins, ...value.variableOrigins },

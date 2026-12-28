@@ -501,7 +501,9 @@ export class PostgresCampaignStorage implements CampaignStorage {
        SELECT claimed.campaign_id, row->>'phone', row
        FROM claimed CROSS JOIN jsonb_array_elements($4::jsonb) AS items(row)
        ON CONFLICT(campaign_id,phone) DO UPDATE SET payload =
-         r.payload || EXCLUDED.payload || jsonb_build_object(
+         r.payload || ((CASE WHEN EXCLUDED.payload->'location' = 'null'::jsonb THEN EXCLUDED.payload - 'location' ELSE EXCLUDED.payload END) -
+           (CASE WHEN r.payload->>'timezoneSource' = 'provided' AND COALESCE(EXCLUDED.payload->>'timezoneSource', '') <> 'provided'
+             THEN ARRAY['timezone', 'timezoneSource'] ELSE ARRAY[]::text[] END)) || jsonb_build_object(
            'sources', (SELECT jsonb_agg(DISTINCT s) FROM jsonb_array_elements(
              (r.payload->'sources') || (EXCLUDED.payload->'sources')) AS t(s)),
            'variables', (r.payload->'variables') || (EXCLUDED.payload->'variables'),
@@ -545,7 +547,9 @@ export class PostgresCampaignStorage implements CampaignStorage {
     await this.db.$executeRawUnsafe(
       `INSERT INTO campaigns.recipients AS r(campaign_id,phone,payload) VALUES ($1,$2,$3::jsonb)
        ON CONFLICT(campaign_id,phone) DO UPDATE SET payload =
-       r.payload || EXCLUDED.payload || jsonb_build_object(
+       r.payload || ((CASE WHEN EXCLUDED.payload->'location' = 'null'::jsonb THEN EXCLUDED.payload - 'location' ELSE EXCLUDED.payload END) -
+           (CASE WHEN r.payload->>'timezoneSource' = 'provided' AND COALESCE(EXCLUDED.payload->>'timezoneSource', '') <> 'provided'
+             THEN ARRAY['timezone', 'timezoneSource'] ELSE ARRAY[]::text[] END)) || jsonb_build_object(
          'sources', (SELECT jsonb_agg(DISTINCT s) FROM jsonb_array_elements(
            (r.payload->'sources') || (EXCLUDED.payload->'sources')) AS t(s)),
          'variables', (r.payload->'variables') || (EXCLUDED.payload->'variables'),

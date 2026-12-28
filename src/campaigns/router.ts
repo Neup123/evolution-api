@@ -415,6 +415,13 @@ export function createCampaignRouter(
           (item.variables !== undefined && !dictionary(item.variables))
         )
           return res.sendStatus(400);
+        if (typeof item.timezone === 'string') {
+          try {
+            new Intl.DateTimeFormat('en', { timeZone: item.timezone });
+          } catch {
+            return res.sendStatus(400);
+          }
+        }
         const variables: Record<string, string> = Object.create(null);
         for (const [name, value] of Object.entries(item.variables ?? {})) {
           if (typeof value !== 'string') return res.sendStatus(400);
