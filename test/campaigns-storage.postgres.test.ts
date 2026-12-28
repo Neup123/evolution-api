@@ -871,7 +871,7 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
   const url = process.env.CAMPAIGNS_TEST_DATABASE_URL; assert.ok(url);
   const db = new PrismaClient({ datasourceUrl: url });
   const store = new PostgresCampaignStorage(db);
-  const id = randomUUID(), sourceCampaignId = randomUUID(), phone = '+12025550987';
+  const id = randomUUID(), sourceCampaignId = randomUUID(), fallbackCampaignId = randomUUID(), phone = '+12025550987';
   const { createCoreCampaignPlanningSource } = await import('../src/campaigns/core-planning-source');
   const senderId = 'sender-' + id, otherSenderId = 'other-' + id, archiveId = randomUUID(), otherArchiveId = randomUUID();
   const monitor: { waInstances: Record<string, { connectionStatus: { state: string } }> } = { waInstances: {} };
@@ -936,6 +936,27 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     await db.settingsTemplateBinding.create({ data: { instanceId: senderId, templateId: senderId, scope: 'instance', target: '' } });
     await db.settingsTemplateBinding.create({ data: { instanceId: otherSenderId, templateId: senderId, scope: 'instance', target: '' } });
     monitor.waInstances[otherSenderId] = { connectionStatus: { state: 'open' } };
+    await db.archiveIdentityMapping.update({ where: { id: identityMapping.id }, data: { validTo: new Date('2021-01-01T00:00:00Z') } });
+    assert.equal((await source.contextFor(phone)).previousInstanceId, undefined);
+    await store.saveCampaign({ ...sourceDefinition, id: fallbackCampaignId, name: 'Synthetic unmapped fallback', cooldownDays: 0 });
+    await store.upsertRecipient({ campaignId: fallbackCampaignId, phone, sources: ['imported'], variables: {}, timezone: 'UTC' });
+    const fallbackBase = `http://127.0.0.1:${address.port}/campaigns/${fallbackCampaignId}`;
+    const fallbackPreview = await fetch(fallbackBase + '/preview'); assert.equal(fallbackPreview.status, 200);
+    const fallbackAssignments = (await fallbackPreview.json()).assignments;
+    assert.equal(fallbackAssignments.length, 1); assert.equal(fallbackAssignments[0].instanceId, otherSenderId);
+    assert.equal((await fetch(fallbackBase + '/start', { method: 'POST', headers: { 'Idempotency-Key': 'fallback-start' } })).status, 200);
+    const fallbackCalls: string[] = [];
+    const fallbackWorker = new CampaignDispatchWorker(store, source, { send: async (instanceId, number) => {
+      fallbackCalls.push(instanceId + ':' + number); return { messageId: 'synthetic-fallback-ack' };
+    } }, { startHour: 0, endHour: 24, minimumIntervalMs: 0, jitterMs: 0, failureThreshold: 1, breakerPauseMs: 1000, isShabbat: () => false },
+    () => new Date('2025-01-06T12:00:00Z'));
+    await fallbackWorker.tick(); await fallbackWorker.tick();
+    assert.deepEqual(fallbackCalls, [otherSenderId + ':' + phone]);
+    const fallbackSends = await new PostgresCampaignStorage(db).listSends(fallbackCampaignId);
+    assert.equal(fallbackSends.length, 1); assert.equal(fallbackSends[0].instanceId, otherSenderId); assert.equal(fallbackSends[0].state, 'sent');
+    assert.equal((await db.archiveIdentityMapping.findMany({ where: { accountId: otherArchiveId, lidJid: syntheticLid } })).length, 1);
+    assert.equal((await db.message.findUniqueOrThrow({ where: { id: storedHistory.id } })).instanceId, senderId);
+    await db.archiveIdentityMapping.update({ where: { id: identityMapping.id }, data: { validTo: null } });
     const importRequest = { method: 'POST', headers: { 'content-type': 'application/json', 'Idempotency-Key': 'synthetic-import' },
       body: JSON.stringify({ recipients: [{ phone, timezone: 'UTC' }, { phone, timezone: 'UTC' }] }) };
     const imported = await fetch(base + '/recipients/import', importRequest); assert.equal(imported.status, 200);
@@ -1113,13 +1134,17 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     await db.$executeRaw`DELETE FROM campaigns.webhook_events WHERE campaign_id=${id}`;
     await db.$executeRaw`DELETE FROM campaigns.sends WHERE campaign_id=${id}`;
     await db.$executeRaw`DELETE FROM campaigns.sends WHERE campaign_id=${sourceCampaignId}`;
+    await db.$executeRaw`DELETE FROM campaigns.sends WHERE campaign_id=${fallbackCampaignId}`;
     await db.$executeRaw`DELETE FROM campaigns.recipients WHERE campaign_id=${id}`;
     await db.$executeRaw`DELETE FROM campaigns.recipients WHERE campaign_id=${sourceCampaignId}`;
+    await db.$executeRaw`DELETE FROM campaigns.recipients WHERE campaign_id=${fallbackCampaignId}`;
     await db.$executeRaw`DELETE FROM campaigns.requests WHERE campaign_id=${id}`;
     await db.$executeRaw`DELETE FROM campaigns.suppressions WHERE phone=${phone}`;
     await db.$executeRaw`DELETE FROM campaigns.settings WHERE key='opt-out-sentences'`;
     await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${id}`;
     await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${sourceCampaignId}`;
+    await db.$executeRaw`DELETE FROM campaigns.requests WHERE campaign_id=${fallbackCampaignId}`;
+    await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${fallbackCampaignId}`;
     await db.archiveIdentityMapping.deleteMany({ where: { accountId: { in: [archiveId, otherArchiveId] } } });
     await db.archiveAccount.deleteMany({ where: { id: { in: [archiveId, otherArchiveId] } } });
     await db.instance.deleteMany({ where: { id: { in: [senderId, otherSenderId] } } });
