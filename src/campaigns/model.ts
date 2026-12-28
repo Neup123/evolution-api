@@ -86,7 +86,9 @@ export interface CampaignRecipient {
   variables: Readonly<Record<string, string>>;
   variableOrigins?: Readonly<Record<string, 'custom' | 'database' | 'default' | 'unknownStored'>>;
   timezone?: string;
-  location?: { latitude: number; longitude: number };
+  location?: { latitude: number; longitude: number } | null;
+  country?: string | null;
+  timezoneSource?: 'phone-prefix' | 'provided' | 'unknown';
 }
 
 /**

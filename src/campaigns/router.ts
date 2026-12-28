@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 
 import { RequestHandler, Router } from 'express';
+import { parsePhoneNumberFromString } from 'libphonenumber-js';
 
 import {
   latestPriorCampaignTimes,
@@ -21,6 +22,7 @@ import {
 } from './model';
 import { resolveRecipientHints } from './planning-source';
 import { CampaignStorage, outcomeLabelClaimId } from './storage';
+import { singleZoneCountries } from './single-zone-countries';
 import { campaignVariableNames, discoverVariableFields, resolveCampaignVariables } from './variable-fields';
 
 export interface RetroMatchCandidate {
@@ -380,17 +382,22 @@ export function createCampaignRouter(
           if (typeof value !== 'string') return res.sendStatus(400);
           variables[name] = value;
         }
+        const parsed = parsePhoneNumberFromString(item.phone);
+        const country = parsed?.isValid() ? parsed.country : undefined;
+        const derivedTimezone = country ? singleZoneCountries[country] : undefined;
         rows.push({
           campaignId: campaign.id,
           phone: item.phone,
+          country: country ?? null,
+          timezoneSource: typeof item.timezone === 'string' ? 'provided' : derivedTimezone ? 'phone-prefix' : 'unknown',
           sources: ['imported'],
           variables,
           variableOrigins: Object.fromEntries(Object.keys(variables).map((name) => [name, 'custom' as const])),
           ...(typeof item.explicitLanguage === 'string' ? { explicitLanguage: item.explicitLanguage } : {}),
-          ...(typeof item.timezone === 'string' ? { timezone: item.timezone } : {}),
-          ...(object(item.location)
-            ? { location: { latitude: item.location.latitude as number, longitude: item.location.longitude as number } }
-            : {}),
+          ...(typeof item.timezone === 'string' ? { timezone: item.timezone } : derivedTimezone ? { timezone: derivedTimezone } : {}),
+          location: object(item.location)
+            ? { latitude: item.location.latitude as number, longitude: item.location.longitude as number }
+            : null,
         });
       }
       if (!storage.importRecipients) return res.sendStatus(503);
@@ -403,6 +410,10 @@ export function createCampaignRouter(
             rows.map((row) => {
               const normalized = { ...row };
               delete normalized.variableOrigins;
+              delete normalized.country;
+              if (normalized.timezoneSource !== 'provided') delete normalized.timezone;
+              delete normalized.timezoneSource;
+              if (normalized.location === null) delete normalized.location;
               return {
                 ...normalized,
                 variables: Object.fromEntries(Object.entries(row.variables).sort(([a], [b]) => a.localeCompare(b))),

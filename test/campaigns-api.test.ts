@@ -117,7 +117,7 @@ test('campaign HTTP routes validate, authorize, persist and preview without rese
     assert.equal((await keyedImport({ recipients: [{ ...row, variables: { name: 'changed' } }] }, 'batch-1')).status, 409);
     assert.deepEqual(await storage.listRecipients(campaign.id), [{
       campaignId: campaign.id, phone: importedPhone, sources: ['imported'],
-      variableOrigins: { name: 'custom' }, variables: { name: 'Custom' }, explicitLanguage: 'en', timezone: 'Asia/Jerusalem', location: { latitude: 31.8, longitude: 35.2 },
+      variableOrigins: { name: 'custom' }, variables: { name: 'Custom' }, explicitLanguage: 'en', country: 'US', timezoneSource: 'provided', timezone: 'Asia/Jerusalem', location: { latitude: 31.8, longitude: 35.2 },
     }]);
     const preview = async () => {
       const response = await fetch(base + '/' + campaign.id + '/preview', { headers });

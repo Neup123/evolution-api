@@ -287,6 +287,13 @@ export function planCampaignWithQuota(
     }
     return {
       phone: recipient.phone,
+      country: recipient.country ?? null,
+      timezone: recipient.timezone ?? null,
+      timezoneSource: recipient.timezoneSource ?? 'unknown',
+      sendBlockers: [
+        ...(!recipient.timezone ? ['timezone_unknown'] : []),
+        ...(!recipient.location ? ['coordinates_missing'] : []),
+      ],
       ...assignment,
       ...(category ? { outreachCategory: category } : {}),
       capBlocks,
