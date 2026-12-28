@@ -329,6 +329,13 @@ export class OutboundSafetyService {
           }
         | null
         | undefined;
+      // Campaign accounting depends on the number-level tracker being active.
+      // Do not let a campaign cap synthesize an enabled policy from disabled settings.
+      if (campaignCap !== undefined) {
+        const numberPolicy = normalizeAutomationSafety(numberSettings?.automationSafety);
+        if (!numberPolicy.enabled || !numberPolicy.outreach.enabled)
+          return { allowed: false, code: 'campaign_safety_disabled' };
+      }
       const effectivePolicy = applyNumberOutreachLimit(
         rawPolicy,
         numberSettings?.automationSafety,

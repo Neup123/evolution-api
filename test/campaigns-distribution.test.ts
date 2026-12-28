@@ -343,6 +343,12 @@ test('warm-up shares number caps, respects active replies and projects increasin
     },
   };
   const service = new OutboundSafetyService(repository);
+  binding.Template.settings.automationSafety.enabled = false;
+  assert.deepEqual(await service.begin('number', '15550000009@s.whatsapp.net', {}, { enabled: true }, 45), { allowed: false, code: 'campaign_safety_disabled' });
+  binding.Template.settings.automationSafety.enabled = true;
+  binding.Template.settings.automationSafety.outreach.enabled = false;
+  assert.deepEqual(await service.begin('number', '15550000009@s.whatsapp.net', {}, { enabled: true }, 45), { allowed: false, code: 'campaign_safety_disabled' });
+  binding.Template.settings.automationSafety.outreach.enabled = true;
   const first = await service.begin('number', '15550000001@s.whatsapp.net', {});
   assert.equal(first.allowed, true);
   if (first.allowed) await service.sent('number', first.auditId);
