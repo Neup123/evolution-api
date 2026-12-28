@@ -946,6 +946,16 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     assert.equal(restartedSuppression?.phone, phone); assert.equal(restartedSuppression?.sourceCampaignId, sourceCampaignId); assert.notEqual(sourceCampaignId, id);
     await worker.tick(); assert.deepEqual(attempts, []); assert.equal((await store.listSends(id)).length, 0);
     await db.$executeRaw`DELETE FROM campaigns.suppressions WHERE phone=${phone}`;
+    await store.saveOptOutSentences({ en: ['STOP'] });
+    const inbound = { key: { remoteJid: phone.slice(1) + '@s.whatsapp.net', fromMe: false },
+      message: { conversation: 'Please STOP now' } };
+    await suppressInboundOptOut(store, 'messages.upsert', inbound, '2026-01-05T11:30:00Z');
+    await suppressInboundOptOut(store, 'messages.upsert', inbound, '2026-01-05T11:31:00Z');
+    const inboundSuppression = await new PostgresCampaignStorage(db).getOptOut(phone);
+    assert.equal(inboundSuppression?.phone, phone); assert.equal(inboundSuppression?.optedOutAt, '2026-01-05T11:30:00Z');
+    await worker.tick(); assert.deepEqual(attempts, []); assert.equal((await store.listSends(id)).length, 0);
+    await db.$executeRaw`DELETE FROM campaigns.suppressions WHERE phone=${phone}`;
+    await db.$executeRaw`DELETE FROM campaigns.settings WHERE key='opt-out-sentences'`;
     await worker.tick(); await worker.tick(); assert.deepEqual(attempts, [phone]);
     const sends = await store.listSends(id); assert.equal(sends.length, 1); assert.equal(sends[0].state, 'sent'); assert.equal(sends[0].phone, phone);
     assert.deepEqual(await store.listWebhookEvents(id), []); assert.deepEqual(await store.listWebhookAttempts(id), []);
@@ -1066,6 +1076,7 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     await db.$executeRaw`DELETE FROM campaigns.recipients WHERE campaign_id=${id}`;
     await db.$executeRaw`DELETE FROM campaigns.requests WHERE campaign_id=${id}`;
     await db.$executeRaw`DELETE FROM campaigns.suppressions WHERE phone=${phone}`;
+    await db.$executeRaw`DELETE FROM campaigns.settings WHERE key='opt-out-sentences'`;
     await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${id}`;
     await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${sourceCampaignId}`;
     await db.instance.deleteMany({ where: { id: senderId } });
