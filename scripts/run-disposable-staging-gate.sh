@@ -18,8 +18,10 @@ finish() {
     rm -rf -- "$root" || result=1
   fi
   echo "STAGING_EXIT=$result"
-  sleep 900 &
-  wait $! || true
+  if [[ "${STAGING_KEEPALIVE:-1}" == 1 ]]; then
+    sleep 900 &
+    wait $! || true
+  fi
   exit "$result"
 }
 trap finish EXIT
