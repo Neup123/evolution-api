@@ -1037,7 +1037,7 @@ test('synthetic outcome reconciles webhook event, JSON, CSV and statistics', asy
     webhook: { targetUrl: 'https://example.invalid/hooks', signingSecret: 'synthetic-only' } };
   const phone = '+12025550123', at = '2026-01-05T12:00:00Z';
   await store.saveCampaign(campaign);
-  await store.upsertRecipient({ campaignId: campaign.id, phone, sources: ['imported'], variables: { custom: 'Imported' }, timezone: 'Europe/Athens' });
+  await store.upsertRecipient({ campaignId: campaign.id, phone, sources: ['imported'], variables: { custom: 'Imported', remoteJid: 'private', lastInboundAt: '2026-01-05T00:00:00.000Z' }, timezone: 'Europe/Athens' });
   await store.reserve({ id: 'send', campaignId: campaign.id, phone, instanceId: 'original', language: 'en', state: 'reserved', createdAt: at, updatedAt: at });
   await store.transition('send', 'reserved', 'dispatching', at); await store.transition('send', 'dispatching', 'sent', at, 'message');
   const app = express(); app.use(express.json());
@@ -1047,7 +1047,7 @@ test('synthetic outcome reconciles webhook event, JSON, CSV and statistics', asy
     const address = server.address(); assert.ok(address && typeof address !== 'string');
     const base = `http://127.0.0.1:${address.port}/campaigns/${campaign.id}`;
     const resolved = await (await fetch(base + '/recipients/' + encodeURIComponent(phone) + '/reply-variables?sender=forged&language=he')).json();
-    assert.equal(resolved.imported.custom, 'Imported'); assert.equal(resolved.values['recipient.firstName'], 'David'); assert.equal(resolved.values['recipient.lastWroteToUs'], 'Jan 5, 2026');
+    assert.deepEqual(resolved.imported, { custom: 'Imported' }); assert.equal(resolved.values['recipient.firstName'], 'David'); assert.equal(resolved.values['recipient.lastWroteToUs'], 'Jan 5, 2026');
     const marked = await fetch(base + '/recipients/' + encodeURIComponent(phone) + '/outcome', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ statusId: 'successful', markedBy: 'operator', note: 'confirmed' }) });
     assert.equal(marked.status, 201);
     const event = (await store.listWebhookEvents(campaign.id)).find(row => row.event === 'recipient.outcome_changed'); assert.ok(event);
