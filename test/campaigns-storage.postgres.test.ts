@@ -939,6 +939,11 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     assert.equal((await vetoed.json()).assignedCount, 0);
     await worker.tick(); assert.deepEqual(attempts, []); assert.equal((await store.listSends(id)).length, 0);
     await db.$executeRaw`UPDATE "SettingsTemplate" SET settings=jsonb_set(settings, '{campaigns,allowed}', 'true'::jsonb) WHERE id=${senderId}`;
+    await store.optOut({ phone, optedOutAt: '2026-01-05T11:00:00Z', sourceCampaignId: id });
+    const restartedSuppression = await new PostgresCampaignStorage(db).getOptOut(phone);
+    assert.equal(restartedSuppression?.phone, phone); assert.equal(restartedSuppression?.sourceCampaignId, id);
+    await worker.tick(); assert.deepEqual(attempts, []); assert.equal((await store.listSends(id)).length, 0);
+    await db.$executeRaw`DELETE FROM campaigns.suppressions WHERE phone=${phone}`;
     await worker.tick(); await worker.tick(); assert.deepEqual(attempts, [phone]);
     const sends = await store.listSends(id); assert.equal(sends.length, 1); assert.equal(sends[0].state, 'sent'); assert.equal(sends[0].phone, phone);
     assert.deepEqual(await store.listWebhookEvents(id), []); assert.deepEqual(await store.listWebhookAttempts(id), []);
@@ -1058,6 +1063,7 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     await db.$executeRaw`DELETE FROM campaigns.sends WHERE campaign_id=${id}`;
     await db.$executeRaw`DELETE FROM campaigns.recipients WHERE campaign_id=${id}`;
     await db.$executeRaw`DELETE FROM campaigns.requests WHERE campaign_id=${id}`;
+    await db.$executeRaw`DELETE FROM campaigns.suppressions WHERE phone=${phone}`;
     await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${id}`;
     await db.instance.deleteMany({ where: { id: senderId } });
     await db.settingsTemplate.deleteMany({ where: { id: senderId } });
