@@ -152,6 +152,21 @@ test('campaign HTTP routes validate, authorize, persist and preview without rese
     const afterRelease = await (await fetch(base + '/' + campaign.id + '/preview', { headers })).json();
     assert.equal(afterRelease.assignedCount, 2);
     assert.equal(afterRelease.numbers[0].plannedRecipients, 2);
+    const derivedRows = [{ phone: '+306944444444' }, { phone: '+14155552671' }, { phone: '+999123456789' }];
+    assert.equal((await keyedImport({ recipients: derivedRows }, 'timezone-fixture')).status, 200);
+    assert.equal((await keyedImport({ recipients: derivedRows }, 'timezone-fixture')).status, 200);
+    const storedHints = await storage.listRecipients(campaign.id);
+    const greek = storedHints.find((entry) => entry.phone === derivedRows[0].phone);
+    const american = storedHints.find((entry) => entry.phone === derivedRows[1].phone);
+    const unknown = storedHints.find((entry) => entry.phone === derivedRows[2].phone);
+    assert.equal(greek?.country, 'GR'); assert.equal(greek?.timezone, 'Europe/Athens');
+    assert.equal(greek?.timezoneSource, 'phone-prefix'); assert.equal(greek?.location, null);
+    assert.equal(american?.country, 'US'); assert.equal(american?.timezone, undefined); assert.equal(american?.timezoneSource, 'unknown');
+    assert.equal(unknown?.country, null); assert.equal(unknown?.timezoneSource, 'unknown');
+    const hintPreview = await preview();
+    const greekPreview = hintPreview.find((entry: { phone: string }) => entry.phone === derivedRows[0].phone);
+    assert.equal(greekPreview.timezone, 'Europe/Athens'); assert.ok(greekPreview.sendBlockers.includes('coordinates_missing'));
+
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }

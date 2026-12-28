@@ -21,8 +21,8 @@ import {
   defaultOutcomeStatuses,
 } from './model';
 import { resolveRecipientHints } from './planning-source';
-import { CampaignStorage, outcomeLabelClaimId } from './storage';
 import { singleZoneCountries } from './single-zone-countries';
+import { CampaignStorage, outcomeLabelClaimId } from './storage';
 import { campaignVariableNames, discoverVariableFields, resolveCampaignVariables } from './variable-fields';
 
 export interface RetroMatchCandidate {
@@ -394,7 +394,11 @@ export function createCampaignRouter(
           variables,
           variableOrigins: Object.fromEntries(Object.keys(variables).map((name) => [name, 'custom' as const])),
           ...(typeof item.explicitLanguage === 'string' ? { explicitLanguage: item.explicitLanguage } : {}),
-          ...(typeof item.timezone === 'string' ? { timezone: item.timezone } : derivedTimezone ? { timezone: derivedTimezone } : {}),
+          ...(typeof item.timezone === 'string'
+            ? { timezone: item.timezone }
+            : derivedTimezone
+              ? { timezone: derivedTimezone }
+              : {}),
           location: object(item.location)
             ? { latitude: item.location.latitude as number, longitude: item.location.longitude as number }
             : null,
