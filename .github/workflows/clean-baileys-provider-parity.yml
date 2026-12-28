@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   provider-parity:
-    if: (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || (github.ref == 'refs/heads/upgrade/baileys-724' || (github.ref == 'refs/heads/fix/baileys-catalog-724' || github.ref == 'refs/heads/fix/catalog-contract-564')))) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'integration/baileys-clean-v5.5.2' || startsWith(github.head_ref, 'fix/baileys-721-') || (github.head_ref == 'test/baileys-721-combined-evidence' || (github.head_ref == 'upgrade/baileys-722' || (github.head_ref == 'upgrade/baileys-724' || (github.head_ref == 'fix/baileys-catalog-724' || github.head_ref == 'fix/catalog-contract-564'))))))
+    if: (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'campaigns-168') || (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || (github.ref == 'refs/heads/upgrade/baileys-724' || (github.ref == 'refs/heads/fix/baileys-catalog-724' || github.ref == 'refs/heads/fix/catalog-contract-564')))) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'integration/baileys-clean-v5.5.2' || startsWith(github.head_ref, 'fix/baileys-721-') || (github.head_ref == 'test/baileys-721-combined-evidence' || (github.head_ref == 'upgrade/baileys-722' || (github.head_ref == 'upgrade/baileys-724' || (github.head_ref == 'fix/baileys-catalog-724' || github.head_ref == 'fix/catalog-contract-564'))))))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     container:
@@ -85,7 +85,7 @@ jobs:
 
 
   existing-database-upgrade:
-    if: (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || (github.ref == 'refs/heads/upgrade/baileys-724' || (github.ref == 'refs/heads/fix/baileys-catalog-724' || github.ref == 'refs/heads/fix/catalog-contract-564')))) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'test/baileys-721-combined-evidence' || (github.head_ref == 'upgrade/baileys-722' || (github.head_ref == 'upgrade/baileys-724' || (github.head_ref == 'fix/baileys-catalog-724' || github.head_ref == 'fix/catalog-contract-564')))))
+    if: (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'campaigns-168') || (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || (github.ref == 'refs/heads/upgrade/baileys-724' || (github.ref == 'refs/heads/fix/baileys-catalog-724' || github.ref == 'refs/heads/fix/catalog-contract-564')))) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'test/baileys-721-combined-evidence' || (github.head_ref == 'upgrade/baileys-722' || (github.head_ref == 'upgrade/baileys-724' || (github.head_ref == 'fix/baileys-catalog-724' || github.head_ref == 'fix/catalog-contract-564')))))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -96,8 +96,47 @@ jobs:
       - uses: actions/checkout@v5
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
           persist-credentials: false
+      - uses: actions/setup-node@v5
+        if: github.event_name == 'pull_request' && github.head_ref == 'campaigns-168'
+        with:
+          node-version: 24
+      - name: Run disposable upgrade fixture without building an image
+        if: github.event_name == 'pull_request' && github.head_ref == 'campaigns-168'
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+          PROVIDER: ${{ matrix.provider }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test ! -e .env
+          node_dir="$(dirname "$(dirname "$(command -v node)")")"
+          if [[ "$PROVIDER" == postgres ]]; then
+            image=postgres:17-bookworm
+            fixture_provider=postgresql
+          else
+            image=mysql:8.4
+            fixture_provider=mysql
+          fi
+          docker run --rm --entrypoint /bin/bash \
+            -v "$GITHUB_WORKSPACE:/evolution-test" -v "$node_dir:/opt/node:ro" \
+            -w /evolution-test -e TEST_SOURCE_REVISION="$EXPECTED_SHA" \
+            -e EVOLUTION_FIXTURE_EVIDENCE_HOLD=0 "$image" -ceu '
+              export PATH="/opt/node/bin:$PATH"
+              if [[ "$1" == postgresql ]]; then
+                apt-get update -qq
+                apt-get install -y --no-install-recommends git ffmpeg redis-server ca-certificates
+              else
+                microdnf install -y git openssl ca-certificates
+              fi
+              git config --global --add safe.directory /evolution-test
+              npm ci --no-audit --no-fund
+              bash scripts/run-disposable-baseline-upgrade.sh "$1"
+            ' _ "$fixture_provider" | tee "upgrade-$PROVIDER.log"
+          grep -qx 'BASELINE_UPGRADE_EXIT=0' "upgrade-$PROVIDER.log"
       - name: Run existing-database fixture on the exact candidate
+        if: github.event_name != 'pull_request' || github.head_ref != 'campaigns-168'
         env:
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           PROVIDER: ${{ matrix.provider }}

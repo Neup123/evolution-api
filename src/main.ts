@@ -26,6 +26,9 @@ import cors from 'cors';
 import express, { json, NextFunction, Request, Response, urlencoded } from 'express';
 import { join } from 'path';
 
+import { PostgresCampaignStorage } from './campaigns/postgres-storage';
+import { CampaignWebhookWorker, webhookWorkerOptions } from './campaigns/webhook-worker';
+
 async function initWA() {
   await waMonitor.loadInstance();
 }
@@ -157,7 +160,21 @@ async function bootstrap() {
     Sentry.setupExpressErrorHandler(app);
   }
 
-  server.listen(httpServer.PORT, () => logger.log(httpServer.TYPE.toUpperCase() + ' - ON: ' + httpServer.PORT));
+  const workerOptions = webhookWorkerOptions(process.env);
+  const campaignWebhookWorker = workerOptions
+    ? new CampaignWebhookWorker(
+        new PostgresCampaignStorage(prismaRepository),
+        eventManager.webhook,
+        workerOptions,
+        () => logger.error('Campaign webhook worker operation failed'),
+      )
+    : undefined;
+
+  server.once('close', () => campaignWebhookWorker?.stop());
+  server.listen(httpServer.PORT, () => {
+    logger.log(httpServer.TYPE.toUpperCase() + ' - ON: ' + httpServer.PORT);
+    campaignWebhookWorker?.start();
+  });
 
   initWA().catch((error) => {
     logger.error('Error loading instances: ' + error);

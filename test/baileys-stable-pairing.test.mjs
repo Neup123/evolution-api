@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFile } from 'node:fs/promises';
 import { patchStablePairing, patchStableMediaTransport, patchStableRevokeTarget, patchStableJoinRequestPushName, installBaileysGuards } from '../scripts/patch-baileys-stable-pairing.mjs';
+import { installBusinessCatalogPatch, patchCatalogMedia } from '../scripts/patch-baileys-business-catalog.mjs';
 
 const nativeReceive = [
   "buildAckStanza(node, errorCode, authState.creds.me?.id);",
@@ -27,7 +29,21 @@ test('missing native fixes or unexpected artifact fail closed', () => {
 });
 
 
-test('installed 7.2.4 artifact is compatible and install guard is idempotent', async () => { await installBaileysGuards(); await installBaileysGuards(); });
+test('installed 7.3.1 artifact is compatible and install guard is idempotent', async () => { await installBaileysGuards(); await installBaileysGuards(); });
+
+test('7.3 media and catalog guards retain proxy selection and private completed file writes', async () => {
+  await installBusinessCatalogPatch();
+  await installBusinessCatalogPatch();
+  const media = await readFile('node_modules/baileys/lib/Utils/messages-media.js', 'utf8');
+  assert.ok(media.includes('const uploadAgent = fetchAgent ?? agent ?? options?.agent;'));
+  assert.ok(media.includes('agent: uploadAgent'));
+  assert.equal(patchStableMediaTransport(media), media);
+  assert.throws(() => patchStableMediaTransport(media.replace('return uploadWithDispatcher(params)', 'return undefined')), /transport/);
+  const catalog = await readFile('node_modules/baileys/lib/Utils/business.js', 'utf8');
+  assert.ok(catalog.includes("fs.open(filePath, 'wx', 0o600)"));
+  assert.ok(catalog.includes("if (!directPath) throw new Boom('Catalog image upload returned no direct path'"));
+  assert.equal(patchCatalogMedia(catalog), catalog);
+});
 
 test('stable media transport selects the matching Node agent and remains idempotent', () => {
   const source = [

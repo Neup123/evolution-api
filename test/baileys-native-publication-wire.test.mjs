@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import { Readable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 // Adapted from stable v7.2.0's newsletter-media, hd-association and
@@ -13,7 +14,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 const require=createRequire(import.meta.url);
 const root=dirname(require.resolve('baileys/package.json'));
 const lib=name=>pathToFileURL(join(root,'lib',name)).href;
-assert.equal(require('baileys/package.json').version,'7.2.4');
+assert.equal(require('baileys/package.json').version,'7.3.1');
 const {proto}=await import('protococktail');
 const {getBinaryNodeChild,getBinaryNodeChildBuffer,getBinaryNodeChildren}=await import(lib('WABinary/index.js'));
 const {unpadRandomMax16}=await import(lib('Utils/generics.js'));
@@ -28,13 +29,16 @@ function setup(t,autoAck=true,timeout=400){
   const nodes=[],uploads=[],cleanup=[],connectionCleanup=[],ev=new EventEmitter(),ws=new EventEmitter();
   const raw=Buffer.from('synthetic media');
   const mediaConn={auth:'fixture',ttl:60,hosts:[{hostname:'upload.example.test',maxContentLengthBytes:1024}],fetchDate:new Date()};
-  const original=Object.getOwnPropertyDescriptor(process.versions,'bun');
-  Object.defineProperty(process.versions,'bun',{value:'test-runtime',configurable:true});
-  t.mock.method(globalThis,'fetch',async(input,init)=>{
-    assert.equal(new URL(String(input)).hostname,'upload.example.test');
-    uploads.push({url:String(input),body:Buffer.from(await new Response(init?.body).arrayBuffer())});
-    return Response.json({direct_path:'/fixture-media',handle:'fixture-handle'});
-  });
+  const fetchAgent={
+    dispatch(){ throw Error('fixture uses the dispatcher request interface'); },
+    async request({origin,path,body}){
+      assert.equal(new URL(origin).hostname,'upload.example.test');
+      const chunks=[];
+      for await(const chunk of body)chunks.push(Buffer.from(chunk));
+      uploads.push({url:origin+path,body:Buffer.concat(chunks)});
+      return {statusCode:200,headers:{},body:Readable.from([Buffer.from(JSON.stringify({direct_path:'/fixture-media',handle:'fixture-handle'}))])};
+    },
+  };
   const ack=(node,attrs={})=>ws.emit('CB:ack,class:message',{tag:'ack',attrs:{from:node.attrs.to,id:node.attrs.id,class:'message',...attrs}});
   active={base:{
     authState:{creds:{me:{id:me}},keys:{get:async(type,ids)=>type==='tctoken'?Object.fromEntries(ids.map(id=>[id,{senderTimestamp:Math.floor(Date.now()/1000)}])):{},set:async()=>{},transaction:async fn=>fn()}},
@@ -45,8 +49,8 @@ function setup(t,autoAck=true,timeout=400){
     sendNode:async node=>{nodes.push(node);if(autoAck)ack(node,node.attrs.to===channel?{server_id:'42'}:{});},
     messageSecretStore:{remember(){},get:async()=>undefined,forget:async()=>{}},
   }};
-  const sock=makeMessagesRecvSocket({...DEFAULT_CONNECTION_CONFIG,emitOwnEvents:false,defaultQueryTimeoutMs:timeout,logger});
-  t.after(async()=>{for(const fn of cleanup)await fn();if(original)Object.defineProperty(process.versions,'bun',original);else delete process.versions.bun;});
+  const sock=makeMessagesRecvSocket({...DEFAULT_CONNECTION_CONFIG,emitOwnEvents:false,defaultQueryTimeoutMs:timeout,logger,fetchAgent});
+  t.after(async()=>{for(const fn of cleanup)await fn();});
   return {sock,nodes,uploads,ack,raw,ev};
 }
 const groupPayload=node=>proto.Message.decode(unpadRandomMax16(getBinaryNodeChildBuffer(node,'enc')));
@@ -132,7 +136,7 @@ test('native channel publish ACK timeout and rejected ACK do not return a confir
 
 test('installed group status wire separates post, reaction and revoke',async t=>{
   const f=setup(t,true);
-  await f.sock.userDevicesCache.set('11111',[]);
+  await f.sock.userDevicesCache.set('11111@s.whatsapp.net',[]);
   const post=await f.sock.sendMessage(group,{text:'fixture status'},{groupStatus:true,messageId:'group-post'});
   assert.equal(post.isGroupStatus,true);
   assert.equal(getBinaryNodeChild(f.nodes[0],'meta').attrs.is_group_status,'true');
@@ -150,7 +154,7 @@ test('installed group status wire separates post, reaction and revoke',async t=>
 
 test('installed linked album, HD and image poll use original parent identity on wire',async t=>{
   const f=setup(t,true);
-  await f.sock.userDevicesCache.set('11111',[]);
+  await f.sock.userDevicesCache.set('11111@s.whatsapp.net',[]);
   const album=await f.sock.sendMessage(group,{album:{expectedImageCount:2,expectedVideoCount:0}},{messageId:'album'});
   assert.equal(groupPayload(f.nodes[0]).albumMessage.expectedImageCount,2);
   await f.sock.sendMessage(group,{image:f.raw,association:{type:'MEDIA_ALBUM',parent:album.key}});
@@ -176,7 +180,7 @@ test('installed linked album, HD and image poll use original parent identity on 
 
 test('installed HD video associates only its original video parent',async t=>{
   const f=setup(t,true);
-  await f.sock.userDevicesCache.set('11111',[]);
+  await f.sock.userDevicesCache.set('11111@s.whatsapp.net',[]);
   const parent=await f.sock.sendMessage(group,{video:f.raw},{messageId:'standard-video'});
   await f.sock.sendMessage(group,{video:f.raw,association:{type:'HD_VIDEO_DUAL_UPLOAD',parent:parent.key}});
   const child=groupPayload(f.nodes[1]);
@@ -189,7 +193,7 @@ test('installed HD video associates only its original video parent',async t=>{
 test('installed personal status publishes bounded mention metadata and independent group/user notices',async t=>{
   const f=setup(t,true);
   const viewer='55555@s.whatsapp.net',otherGroup='44444@g.us';
-  for(const user of ['11111','55555'])await f.sock.userDevicesCache.set(user,[]);
+  for(const user of ['11111','55555'])await f.sock.userDevicesCache.set(user+'@s.whatsapp.net',[]);
   const status=await f.sock.sendMessage('status@broadcast',{text:'fixture'},{statusJidList:[viewer],statusMentions:[otherGroup,viewer]});
   const node=f.nodes.find(n=>n.attrs.to==='status@broadcast');
   const mentions=getBinaryNodeChild(getBinaryNodeChild(node,'meta'),'mentioned_users');

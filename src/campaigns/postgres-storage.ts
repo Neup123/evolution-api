@@ -1,0 +1,769 @@
+import { randomUUID } from 'node:crypto';
+
+import type { InboundTrigger } from './inbound-trigger';
+import { CampaignCommand, CampaignState, lifecycleWebhookEvents, nextCampaignState } from './lifecycle';
+import {
+  CampaignDefinition,
+  CampaignIdempotencyRecord,
+  CampaignOptOut,
+  CampaignOutcomeChange,
+  CampaignRecipient,
+  CampaignReply,
+  CampaignSendRecord,
+  CampaignWebhookAttempt,
+  CampaignWebhookClaim,
+  CampaignWebhookDeliveryResult,
+  CampaignWebhookEvent,
+  SendState,
+  sendTransitions,
+  sendWebhookEvents,
+} from './model';
+import type { CampaignReceipt, PendingCampaignReceipt } from './receipt-correlation';
+import {
+  CampaignOutcomeLabelClaim,
+  CampaignOutcomeLabelResolution,
+  CampaignStorage,
+  defaultOptOutSentences,
+  mergeImportRows,
+} from './storage';
+
+/** Inject a PostgreSQL-backed Prisma client; no dependency on core models. */
+export interface CampaignDatabase {
+  $queryRawUnsafe<T>(sql: string, ...args: unknown[]): Promise<T>;
+  $executeRawUnsafe(sql: string, ...args: unknown[]): Promise<number>;
+  $transaction?<T>(
+    action: (tx: CampaignDatabase) => Promise<T>,
+    options?: { timeout?: number; maxWait?: number },
+  ): Promise<T>;
+}
+
+export class PostgresCampaignStorage implements CampaignStorage {
+  constructor(private readonly db: CampaignDatabase) {}
+
+  async withOutcomeLock<T>(
+    campaignId: string,
+    phone: string,
+    action: (storage: CampaignStorage) => Promise<T>,
+  ): Promise<T> {
+    if (!this.db.$transaction) throw new Error('Campaign outcome transaction unavailable');
+    return this.db.$transaction(
+      async (tx) => {
+        await tx.$queryRawUnsafe(
+          'SELECT pg_advisory_xact_lock(hashtextextended($1, 1689003))::text',
+          JSON.stringify([campaignId, phone]),
+        );
+        return action(new PostgresCampaignStorage(tx));
+      },
+      { timeout: 30000, maxWait: 10000 },
+    );
+  }
+
+  private async rows<T>(sql: string, ...args: unknown[]): Promise<T[]> {
+    const rows = await this.db.$queryRawUnsafe<{ payload: T }[]>(sql, ...args);
+    return rows.map((row) => row.payload);
+  }
+
+  async scheduleInboundTrigger(event: Omit<InboundTrigger, 'campaignId' | 'dueAt'>): Promise<void> {
+    await this.db.$executeRawUnsafe(
+      `INSERT INTO campaigns.inbound_triggers(campaign_id,phone,instance_id,message_id,received_at,due_at)
+       SELECT id,$1,$2,$3,$4::timestamptz,$4::timestamptz +
+         ((payload->'inboundTrigger'->>'delayMinutes')::integer * interval '1 minute')
+       FROM campaigns.definitions WHERE payload->>'lifecycle'='running'
+         AND jsonb_typeof(payload->'inboundTrigger')='object'
+       ON CONFLICT(campaign_id,phone) DO NOTHING`,
+      event.phone,
+      event.instanceId,
+      event.messageId,
+      event.receivedAt,
+    );
+  }
+
+  async pendingInboundTriggers(campaignId: string): Promise<InboundTrigger[]> {
+    return this.db.$queryRawUnsafe<InboundTrigger[]>(
+      `SELECT campaign_id AS "campaignId", phone, instance_id AS "instanceId", message_id AS "messageId",
+       to_char(received_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "receivedAt",
+       to_char(due_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "dueAt"
+       FROM campaigns.inbound_triggers WHERE campaign_id=$1 AND completed_at IS NULL ORDER BY due_at`,
+      campaignId,
+    );
+  }
+
+  async finishInboundTrigger(campaignId: string, phone: string): Promise<void> {
+    const changed = await this.db.$executeRawUnsafe(
+      'UPDATE campaigns.inbound_triggers SET completed_at=now() WHERE campaign_id=$1 AND phone=$2 AND completed_at IS NULL',
+      campaignId,
+      phone,
+    );
+    if (changed !== 1) throw new Error('Inbound trigger completion could not be recorded');
+  }
+
+  /** Retain only receipts that could belong to an existing or in-flight campaign send. */
+  async recordCampaignReceipt(value: CampaignReceipt): Promise<void> {
+    await this.db.$executeRawUnsafe(
+      `INSERT INTO campaigns.receipt_inbox(instance_id,jid,message_id,kind,occurred_at)
+       SELECT $1,$2,$3,$4,$5::timestamptz WHERE EXISTS (
+         SELECT 1 FROM campaigns.sends s WHERE s.payload->>'instanceId'=$1
+         AND (s.payload->>'messageId'=$3 OR (s.payload->>'state' IN ('dispatching','uncertain') AND s.payload->>'messageId' IS NULL))
+         AND $5::timestamptz + interval '1 second' >= (s.payload->>'createdAt')::timestamptz
+         AND (CASE WHEN $2 LIKE '%@s.whatsapp.net' THEN s.phone='+' || split_part($2,'@',1) ELSE true END)
+       ) ON CONFLICT(instance_id,jid,message_id,kind) DO NOTHING`,
+      value.instanceId,
+      value.jid,
+      value.messageId,
+      value.kind,
+      value.occurredAt,
+    );
+  }
+
+  async listPendingCampaignReceipts(limit: number): Promise<PendingCampaignReceipt[]> {
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000) throw new Error('Invalid receipt batch size');
+    return this.db.$queryRawUnsafe<PendingCampaignReceipt[]>(
+      `SELECT id::text AS id, instance_id AS "instanceId", jid, message_id AS "messageId", kind,
+       to_char(occurred_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "occurredAt"
+       FROM campaigns.receipt_inbox WHERE processed_at IS NULL AND next_attempt_at<=now() ORDER BY id LIMIT $1`,
+      limit,
+    );
+  }
+
+  /** Match all exact campaign references and atomically update state, outbox, and inbox. */
+  async applyCampaignReceipt(id: string, phone?: string): Promise<boolean> {
+    const rows = await this.db.$queryRawUnsafe<{ applied: boolean }[]>(
+      `WITH evidence AS MATERIALIZED (
+         SELECT * FROM campaigns.receipt_inbox WHERE id=$1::bigint AND processed_at IS NULL FOR UPDATE SKIP LOCKED
+       ), matched AS MATERIALIZED (
+         SELECT s.id,s.campaign_id,s.payload AS old,e.kind,e.occurred_at
+         FROM campaigns.sends s CROSS JOIN evidence e
+         WHERE s.phone=$2 AND s.payload->>'instanceId'=e.instance_id AND s.payload->>'messageId'=e.message_id
+           AND s.payload->>'state' IN ('sent','delivered','read','replied')
+           AND e.occurred_at + interval '1 second' >= (s.payload->>'createdAt')::timestamptz FOR UPDATE OF s
+       ), changed AS (
+         UPDATE campaigns.sends s SET payload=s.payload || jsonb_build_object(
+           'state', CASE WHEN s.payload->>'state'='replied' THEN 'replied'
+             WHEN m.kind='read' THEN 'read'
+             WHEN s.payload->>'state'='sent' THEN 'delivered' ELSE s.payload->>'state' END,
+           'updatedAt', to_char(GREATEST((s.payload->>'updatedAt')::timestamptz,m.occurred_at) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')) ||
+           CASE WHEN m.kind='read' AND s.payload->>'readAt' IS NULL THEN jsonb_build_object('readAt',to_char(m.occurred_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
+                WHEN m.kind='delivered' AND s.payload->>'deliveredAt' IS NULL THEN jsonb_build_object('deliveredAt',to_char(m.occurred_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
+                ELSE '{}'::jsonb END
+         FROM matched m WHERE s.id=m.id RETURNING s.id,s.campaign_id,s.payload,m.old,m.kind,m.occurred_at
+       ), queued AS (
+         INSERT INTO campaigns.webhook_events(campaign_id,id,payload)
+         SELECT c.campaign_id, 'send:'||c.id||':'||c.kind, jsonb_build_object(
+           'id','send:'||c.id||':'||c.kind,'campaignId',c.campaign_id,'event','recipient.'||c.kind,
+           'occurredAt',to_char(c.occurred_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'data',c.payload)
+         FROM changed c JOIN campaigns.definitions d ON d.id=c.campaign_id
+         WHERE jsonb_typeof(d.payload->'webhook')='object'
+           AND CASE WHEN c.kind='read' THEN c.old->>'readAt' IS NULL ELSE c.old->>'deliveredAt' IS NULL END
+         ON CONFLICT DO NOTHING
+       ), done AS (
+         UPDATE campaigns.receipt_inbox i SET processed_at=CASE WHEN EXISTS(SELECT 1 FROM matched) THEN now() ELSE NULL END,
+           next_attempt_at=now()+interval '60 seconds' FROM evidence e WHERE i.id=e.id RETURNING i.processed_at IS NOT NULL AS applied
+       ) SELECT applied FROM done`,
+      id,
+      phone ?? null,
+    );
+    return rows[0]?.applied ?? false;
+  }
+
+  /** Database-clock leases fence concurrent workers; expired claims are recoverable. */
+  async claimWebhook(leaseMs: number): Promise<CampaignWebhookClaim | undefined> {
+    if (!Number.isSafeInteger(leaseMs) || leaseMs <= 0) throw new Error('Invalid webhook lease');
+    // If a worker recorded a successful HTTP response but died before finishing its lease,
+    // settle the expired claim instead of replaying the delivery or leaving it pending forever.
+    await this.db.$executeRawUnsafe(
+      `UPDATE campaigns.webhook_events e SET delivery_result='delivered',claim_token=NULL,lease_until=NULL
+       WHERE e.delivery_result IS NULL AND (e.lease_until IS NULL OR e.lease_until<=now())
+         AND EXISTS (SELECT 1 FROM campaigns.webhook_attempts a WHERE a.campaign_id=e.campaign_id
+           AND a.event_id=e.id AND (a.payload->>'statusCode')::integer BETWEEN 200 AND 299
+           AND a.payload->>'error' IS NULL)`,
+    );
+    const token = randomUUID();
+    const rows = await this.db.$queryRawUnsafe<{ event: CampaignWebhookEvent; token: string }[]>(
+      `WITH candidate AS (
+         SELECT e.campaign_id,e.id FROM campaigns.webhook_events e
+         JOIN campaigns.definitions d ON d.id=e.campaign_id
+         WHERE e.delivery_result IS NULL AND e.next_attempt_at<=now() AND (e.lease_until IS NULL OR e.lease_until<=now())
+           AND jsonb_typeof(d.payload->'webhook')='object'
+           AND NOT EXISTS (
+             SELECT 1 FROM campaigns.webhook_attempts a
+             WHERE a.campaign_id=e.campaign_id AND a.event_id=e.id
+               AND (a.payload->>'statusCode')::integer BETWEEN 200 AND 299
+               AND a.payload->>'error' IS NULL
+           )
+         ORDER BY e.payload->>'occurredAt',e.campaign_id,e.id
+         LIMIT 1 FOR UPDATE OF e SKIP LOCKED
+       )
+       UPDATE campaigns.webhook_events e
+       SET claim_token=$1,lease_until=now()+($2::bigint * interval '1 millisecond')
+       FROM candidate c WHERE e.campaign_id=c.campaign_id AND e.id=c.id
+       RETURNING e.payload AS event,e.claim_token AS token`,
+      token,
+      leaseMs,
+    );
+    return rows[0];
+  }
+
+  async renewWebhook(claim: CampaignWebhookClaim, leaseMs: number): Promise<boolean> {
+    if (!Number.isSafeInteger(leaseMs) || leaseMs <= 0) throw new Error('Invalid webhook lease');
+    const changed = await this.db.$executeRawUnsafe(
+      `UPDATE campaigns.webhook_events SET lease_until=now()+($4::bigint * interval '1 millisecond')
+       WHERE campaign_id=$1 AND id=$2 AND claim_token=$3 AND delivery_result IS NULL AND lease_until>now()`,
+      claim.event.campaignId,
+      claim.event.id,
+      claim.token,
+      leaseMs,
+    );
+    return changed === 1;
+  }
+
+  async finishWebhook(claim: CampaignWebhookClaim, result: CampaignWebhookDeliveryResult): Promise<boolean> {
+    const changed = await this.db.$executeRawUnsafe(
+      `UPDATE campaigns.webhook_events SET
+         delivery_failures=delivery_failures + CASE WHEN $4='failed' THEN 1 ELSE 0 END,
+         delivery_result=CASE WHEN $4='failed' AND delivery_failures + 1 < 5 THEN NULL ELSE $4 END,
+         next_attempt_at=CASE WHEN $4='failed' AND delivery_failures + 1 < 5
+           THEN now() + (LEAST(3600,30 * power(2,LEAST(delivery_failures,7))) * interval '1 second')
+           ELSE next_attempt_at END,
+         claim_token=NULL,lease_until=NULL
+       WHERE campaign_id=$1 AND id=$2 AND claim_token=$3 AND delivery_result IS NULL AND lease_until>now()`,
+      claim.event.campaignId,
+      claim.event.id,
+      claim.token,
+      result,
+    );
+    return changed === 1;
+  }
+
+  async recordWebhookAttempt(attempt: CampaignWebhookAttempt): Promise<boolean> {
+    return (
+      (await this.db.$executeRawUnsafe(
+        `INSERT INTO campaigns.webhook_attempts(campaign_id,event_id,id,payload)
+         SELECT campaign_id,id,$3,$4::jsonb FROM campaigns.webhook_events
+         WHERE campaign_id=$1 AND id=$2 ON CONFLICT DO NOTHING`,
+        attempt.campaignId,
+        attempt.eventId,
+        attempt.id,
+        JSON.stringify(attempt),
+      )) === 1
+    );
+  }
+
+  async listWebhookAttempts(campaignId: string) {
+    return this.rows<CampaignWebhookAttempt>(
+      "SELECT payload FROM campaigns.webhook_attempts WHERE campaign_id=$1 ORDER BY payload->>'attemptedAt',id",
+      campaignId,
+    );
+  }
+
+  async enqueueWebhook(event: CampaignWebhookEvent): Promise<boolean> {
+    return (
+      (await this.db.$executeRawUnsafe(
+        'INSERT INTO campaigns.webhook_events(campaign_id,id,payload) VALUES ($1,$2,$3::jsonb) ON CONFLICT DO NOTHING',
+        event.campaignId,
+        event.id,
+        JSON.stringify(event),
+      )) === 1
+    );
+  }
+
+  async listWebhookEvents(campaignId: string) {
+    return this.rows<CampaignWebhookEvent>(
+      'SELECT payload FROM campaigns.webhook_events WHERE campaign_id=$1 ORDER BY id',
+      campaignId,
+    );
+  }
+
+  async getOutcomeLabelClaim(campaignId: string, phone: string) {
+    const rows = await this.db.$queryRawUnsafe<{ claim: CampaignOutcomeLabelClaim | null }[]>(
+      "SELECT payload->'outcomeLabelClaims'->$2::text AS claim FROM campaigns.definitions WHERE id=$1",
+      campaignId,
+      phone,
+    );
+    return rows[0]?.claim ?? undefined;
+  }
+
+  async claimOutcomeLabel(claim: CampaignOutcomeLabelClaim) {
+    return (
+      (await this.db.$executeRawUnsafe(
+        `UPDATE campaigns.definitions SET payload=jsonb_set(payload, '{outcomeLabelClaims}',
+       COALESCE(payload->'outcomeLabelClaims','{}'::jsonb) || jsonb_build_object($2::text,$3::jsonb))
+       WHERE id=$1 AND NOT (COALESCE(payload->'outcomeLabelClaims','{}'::jsonb) ? $2)`,
+        claim.change.campaignId,
+        claim.change.phone,
+        JSON.stringify(claim),
+      )) === 1
+    );
+  }
+
+  async releaseOutcomeLabel(campaignId: string, phone: string, outcomeId: string, claimId: string) {
+    return (
+      (await this.db.$executeRawUnsafe(
+        `UPDATE campaigns.definitions SET payload=jsonb_set(payload, '{outcomeLabelClaims}', (payload->'outcomeLabelClaims') - $2::text)
+       WHERE id=$1 AND payload->'outcomeLabelClaims'->$2::text->'change'->>'id'=$3
+         AND COALESCE(payload->'outcomeLabelClaims'->$2::text->>'claimId', 'legacy:' || $3::text)=$4`,
+        campaignId,
+        phone,
+        outcomeId,
+        claimId,
+      )) === 1
+    );
+  }
+
+  async recordOutcomeLabelResolution(campaignId: string, resolution: CampaignOutcomeLabelResolution) {
+    const count = await this.db.$executeRawUnsafe(
+      `UPDATE campaigns.definitions SET payload=jsonb_set(payload, '{outcomeLabelResolutions}',
+       COALESCE(payload->'outcomeLabelResolutions','[]'::jsonb) || jsonb_build_array($2::jsonb)) WHERE id=$1`,
+      campaignId,
+      JSON.stringify(resolution),
+    );
+    if (count !== 1) throw new Error('Campaign not found');
+  }
+
+  async appendOutcome(value: Omit<CampaignOutcomeChange, 'previousStatusId'>): Promise<CampaignOutcomeChange> {
+    const rows = await this.db.$queryRawUnsafe<{ change: CampaignOutcomeChange }[]>(
+      `WITH changed AS (UPDATE campaigns.definitions
+       SET payload = jsonb_set(payload, '{outcomeHistory}',
+         COALESCE(payload->'outcomeHistory', '[]'::jsonb) || jsonb_build_array(
+           $2::jsonb || jsonb_build_object('previousStatusId', (
+             SELECT entry->>'statusId' FROM jsonb_array_elements(COALESCE(payload->'outcomeHistory', '[]'::jsonb))
+               WITH ORDINALITY AS h(entry, position)
+             WHERE entry->>'phone'=$3 ORDER BY position DESC LIMIT 1
+           ))))
+       WHERE id=$1 AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(payload->'outcomeHistory', '[]'::jsonb)) AS entry WHERE entry->>'id'=$4)
+       RETURNING id, payload->'outcomeHistory'->-1 AS change, payload->'webhook' AS webhook
+       ), queued AS (
+         INSERT INTO campaigns.webhook_events(campaign_id,id,payload)
+         SELECT id, 'outcome:' || (change->>'id'), jsonb_build_object(
+           'id', 'outcome:' || (change->>'id'),
+           'campaignId', id,
+           'event', 'recipient.outcome_changed',
+           'occurredAt', change->>'markedAt',
+           'data', change)
+         FROM changed WHERE jsonb_typeof(webhook)='object'
+         ON CONFLICT DO NOTHING
+       )
+       SELECT change FROM changed`,
+      value.campaignId,
+      JSON.stringify(value),
+      value.phone,
+      value.id,
+    );
+    if (rows.length) return rows[0].change;
+    const existing = (await this.listOutcomes(value.campaignId, value.phone)).find((item) => item.id === value.id);
+    if (!existing) throw new Error('Campaign not found');
+    return existing;
+  }
+
+  async listOutcomes(campaignId: string, phone: string) {
+    return this.rows<CampaignOutcomeChange>(
+      `SELECT entry AS payload FROM campaigns.definitions,
+       jsonb_array_elements(COALESCE(payload->'outcomeHistory', '[]'::jsonb)) WITH ORDINALITY AS h(entry, position)
+       WHERE id=$1 AND entry->>'phone'=$2 ORDER BY position`,
+      campaignId,
+      phone,
+    );
+  }
+
+  async saveCampaign(value: CampaignDefinition) {
+    await this.db.$executeRawUnsafe(
+      "INSERT INTO campaigns.definitions(id,payload) VALUES ($1,$2::jsonb) ON CONFLICT(id) DO UPDATE SET payload=EXCLUDED.payload || jsonb_build_object('lifecycle', COALESCE(campaigns.definitions.payload->>'lifecycle', 'draft'), 'startKey', campaigns.definitions.payload->>'startKey', 'startOrder', campaigns.definitions.payload->'startOrder', 'outcomeHistory', COALESCE(campaigns.definitions.payload->'outcomeHistory', '[]'::jsonb), 'outcomeLabelClaims', COALESCE(campaigns.definitions.payload->'outcomeLabelClaims', '{}'::jsonb), 'outcomeLabelResolutions', COALESCE(campaigns.definitions.payload->'outcomeLabelResolutions', '[]'::jsonb))",
+      value.id,
+      JSON.stringify(value),
+    );
+  }
+
+  async listCampaigns() {
+    return this.rows<CampaignDefinition>(
+      "SELECT payload FROM campaigns.definitions WHERE COALESCE(payload->>'lifecycle','draft') <> 'deleted' ORDER BY (payload->>'startOrder')::bigint NULLS LAST, id",
+    );
+  }
+
+  async getCampaign(id: string) {
+    return (
+      await this.rows<CampaignDefinition>(
+        "SELECT payload FROM campaigns.definitions WHERE id=$1 AND COALESCE(payload->>'lifecycle','draft') <> 'deleted'",
+        id,
+      )
+    )[0];
+  }
+
+  async updateDraft(value: CampaignDefinition, expected: CampaignDefinition): Promise<boolean> {
+    const changed = await this.db.$executeRawUnsafe(
+      `UPDATE campaigns.definitions SET payload=$2::jsonb || jsonb_build_object('lifecycle','draft',
+       'outcomeHistory',COALESCE(payload->'outcomeHistory','[]'::jsonb), 'outcomeLabelClaims',COALESCE(payload->'outcomeLabelClaims','{}'::jsonb), 'outcomeLabelResolutions',COALESCE(payload->'outcomeLabelResolutions','[]'::jsonb))
+       WHERE id=$1 AND COALESCE(payload->>'lifecycle','draft')='draft' AND payload=$3::jsonb
+         AND NOT EXISTS (SELECT 1 FROM campaigns.sends s WHERE s.campaign_id=$1)`,
+      value.id,
+      JSON.stringify(value),
+      JSON.stringify(expected),
+    );
+    return changed === 1;
+  }
+
+  /** A tombstone retains related records and global suppression; start/update cannot revive it. */
+  async deleteDraft(id: string): Promise<boolean> {
+    const changed = await this.db.$executeRawUnsafe(
+      `UPDATE campaigns.definitions SET payload=jsonb_set(payload,'{lifecycle}','"deleted"'::jsonb)
+       WHERE id=$1 AND COALESCE(payload->>'lifecycle','draft')='draft'
+         AND NOT EXISTS (SELECT 1 FROM campaigns.sends s WHERE s.campaign_id=$1)`,
+      id,
+    );
+    return changed === 1;
+  }
+
+  /** Existing definitions without a lifecycle field are drafts. No schema change is required. */
+  async getLifecycle(id: string): Promise<CampaignState | undefined> {
+    const rows = await this.db.$queryRawUnsafe<{ state: CampaignState }[]>(
+      "SELECT COALESCE(payload->>'lifecycle', 'draft') AS state FROM campaigns.definitions WHERE id=$1 AND COALESCE(payload->>'lifecycle','draft') <> 'deleted'",
+      id,
+    );
+    return rows[0]?.state;
+  }
+
+  /** Compare-and-set: concurrent commands cannot both advance the same state. */
+  async transitionLifecycle(id: string, expected: CampaignState, command: CampaignCommand): Promise<boolean> {
+    const next = nextCampaignState(expected, command);
+    if (!next) return false;
+    return (
+      (
+        await this.db.$queryRawUnsafe<{ id: string }[]>(
+          `WITH changed AS (
+           UPDATE campaigns.definitions
+           SET payload = jsonb_set(payload, '{lifecycle}', to_jsonb($3::text)) ||
+             CASE WHEN $7::text = 'start' THEN jsonb_build_object('startOrder', nextval('campaigns.start_order')::text)
+               ELSE '{}'::jsonb END
+           WHERE id=$1 AND COALESCE(payload->>'lifecycle', 'draft')=$2
+           RETURNING id, payload->'webhook' AS webhook
+         ), queued AS (
+           INSERT INTO campaigns.webhook_events(campaign_id,id,payload)
+           SELECT id, $4, jsonb_build_object(
+             'id', $4::text, 'campaignId', id, 'event', $5::text, 'occurredAt', $6::text,
+             'data', jsonb_build_object('previousState', $2::text, 'state', $3::text))
+           FROM changed WHERE $5::text IS NOT NULL AND jsonb_typeof(webhook)='object'
+         )
+         SELECT id FROM changed`,
+          id,
+          expected,
+          next,
+          randomUUID(),
+          lifecycleWebhookEvents[command] ?? null,
+          new Date().toISOString(),
+          command,
+        )
+      ).length === 1
+    );
+  }
+
+  /** Atomically persist the start receipt alongside the state in the same locked row. */
+  async startIdempotent(id: string, key: string): Promise<'started' | 'missing' | 'conflict'> {
+    const changed = await this.db.$queryRawUnsafe<{ id: string }[]>(
+      `WITH changed AS (
+         UPDATE campaigns.definitions
+         SET payload = payload || jsonb_build_object('lifecycle', 'running', 'startKey', $2::text,
+           'startOrder', nextval('campaigns.start_order')::text)
+         WHERE id=$1 AND COALESCE(payload->>'lifecycle', 'draft')='draft'
+         RETURNING id, payload->'webhook' AS webhook
+       ), queued AS (
+         INSERT INTO campaigns.webhook_events(campaign_id,id,payload)
+         SELECT id, $3, jsonb_build_object(
+           'id', $3::text, 'campaignId', id, 'event', $4::text, 'occurredAt', $5::text,
+           'data', jsonb_build_object('previousState', 'draft', 'state', 'running'))
+         FROM changed WHERE jsonb_typeof(webhook)='object'
+       )
+       SELECT id FROM changed`,
+      id,
+      key,
+      randomUUID(),
+      lifecycleWebhookEvents.start,
+      new Date().toISOString(),
+    );
+    if (changed.length === 1) return 'started';
+    const rows = await this.db.$queryRawUnsafe<{ matches: boolean }[]>(
+      "SELECT COALESCE(payload->>'startKey'=$2, false) AS matches FROM campaigns.definitions WHERE id=$1 AND COALESCE(payload->>'lifecycle','draft') <> 'deleted'",
+      id,
+      key,
+    );
+    if (!rows.length) return 'missing';
+    return rows[0].matches ? 'started' : 'conflict';
+  }
+
+  async importRecipients(
+    request: CampaignIdempotencyRecord,
+    rows: CampaignRecipient[],
+  ): Promise<'imported' | 'conflict'> {
+    // The receipt and all recipient writes share a single atomic PostgreSQL statement.
+    await this.db.$executeRawUnsafe(
+      `WITH claimed AS (
+         INSERT INTO campaigns.requests(campaign_id,operation,key,payload)
+         VALUES ($1,'import',$2,$3::jsonb) ON CONFLICT DO NOTHING RETURNING campaign_id
+       )
+       INSERT INTO campaigns.recipients AS r(campaign_id,phone,payload)
+       SELECT claimed.campaign_id, row->>'phone', row
+       FROM claimed CROSS JOIN jsonb_array_elements($4::jsonb) AS items(row)
+       ON CONFLICT(campaign_id,phone) DO UPDATE SET payload =
+         r.payload || EXCLUDED.payload || jsonb_build_object(
+           'sources', (SELECT jsonb_agg(DISTINCT s) FROM jsonb_array_elements(
+             (r.payload->'sources') || (EXCLUDED.payload->'sources')) AS t(s)),
+           'variables', (r.payload->'variables') || (EXCLUDED.payload->'variables'),
+           'variableOrigins', COALESCE(r.payload->'variableOrigins','{}'::jsonb) || COALESCE(EXCLUDED.payload->'variableOrigins','{}'::jsonb))`,
+      request.campaignId,
+      request.key,
+      JSON.stringify(request),
+      JSON.stringify(mergeImportRows(rows)),
+    );
+    // A separate statement sees the committed winner even after a concurrent insert conflict.
+    const [existing] = await this.rows<CampaignIdempotencyRecord>(
+      "SELECT payload FROM campaigns.requests WHERE campaign_id=$1 AND operation='import' AND key=$2",
+      request.campaignId,
+      request.key,
+    );
+    return existing?.requestFingerprint === request.requestFingerprint ? 'imported' : 'conflict';
+  }
+
+  async resolveRecipientDefaults(value: CampaignRecipient): Promise<CampaignRecipient> {
+    const [resolved] = await this.rows<CampaignRecipient>(
+      `INSERT INTO campaigns.recipients AS r(campaign_id,phone,payload) VALUES ($1,$2,$3::jsonb)
+       ON CONFLICT(campaign_id,phone) DO UPDATE SET payload =
+         EXCLUDED.payload || r.payload || jsonb_build_object(
+           'sources', (SELECT jsonb_agg(DISTINCT s) FROM jsonb_array_elements(
+             (r.payload->'sources') || (EXCLUDED.payload->'sources')) AS t(s)),
+           'variables', (EXCLUDED.payload->'variables') || COALESCE((
+             SELECT jsonb_object_agg(k,v) FROM jsonb_each_text(r.payload->'variables') AS entries(k,v)
+             WHERE v ~ '[^[:space:]]'), '{}'::jsonb),
+           'variableOrigins', COALESCE(EXCLUDED.payload->'variableOrigins','{}'::jsonb) || COALESCE((
+             SELECT jsonb_object_agg(k, COALESCE(r.payload->'variableOrigins'->k, '"unknownStored"'::jsonb))
+             FROM jsonb_each_text(r.payload->'variables') AS entries(k,v) WHERE v ~ '[^[:space:]]'), '{}'::jsonb))
+       RETURNING payload`,
+      value.campaignId,
+      value.phone,
+      JSON.stringify(value),
+    );
+    return resolved;
+  }
+
+  async upsertRecipient(value: CampaignRecipient) {
+    await this.db.$executeRawUnsafe(
+      `INSERT INTO campaigns.recipients AS r(campaign_id,phone,payload) VALUES ($1,$2,$3::jsonb)
+       ON CONFLICT(campaign_id,phone) DO UPDATE SET payload =
+       r.payload || EXCLUDED.payload || jsonb_build_object(
+         'sources', (SELECT jsonb_agg(DISTINCT s) FROM jsonb_array_elements(
+           (r.payload->'sources') || (EXCLUDED.payload->'sources')) AS t(s)),
+         'variables', (r.payload->'variables') || (EXCLUDED.payload->'variables'),
+           'variableOrigins', COALESCE(r.payload->'variableOrigins','{}'::jsonb) || COALESCE(EXCLUDED.payload->'variableOrigins','{}'::jsonb))`,
+      value.campaignId,
+      value.phone,
+      JSON.stringify(value),
+    );
+  }
+
+  async listRecipients(campaignId: string) {
+    return this.rows<CampaignRecipient>('SELECT payload FROM campaigns.recipients WHERE campaign_id=$1', campaignId);
+  }
+
+  async recordRetroMatch(value: CampaignSendRecord) {
+    if (value.state !== 'sent' || value.source !== 'retro-matched' || !value.messageId) return false;
+    return (
+      (await this.db.$executeRawUnsafe(
+        `WITH recipient AS (
+           INSERT INTO campaigns.recipients(campaign_id,phone,payload)
+           VALUES ($2,$3,jsonb_build_object('campaignId',$2::text,'phone',$3::text,'sources',jsonb_build_array('imported'),'variables','{}'::jsonb))
+           ON CONFLICT DO NOTHING
+         )
+         INSERT INTO campaigns.sends(id,campaign_id,phone,payload)
+         VALUES ($1,$2,$3,$4::jsonb) ON CONFLICT DO NOTHING`,
+        value.id,
+        value.campaignId,
+        value.phone,
+        JSON.stringify(value),
+      )) === 1
+    );
+  }
+
+  async reserve(value: CampaignSendRecord) {
+    if (value.state !== 'reserved') return false;
+    return (
+      (await this.db.$executeRawUnsafe(
+        `INSERT INTO campaigns.sends(id,campaign_id,phone,payload)
+         SELECT $1,$2,$3,$4::jsonb WHERE NOT EXISTS (SELECT 1 FROM campaigns.suppressions WHERE phone=$3)
+         ON CONFLICT DO NOTHING`,
+        value.id,
+        value.campaignId,
+        value.phone,
+        JSON.stringify(value),
+      )) === 1
+    );
+  }
+
+  async transition(id: string, expected: SendState, next: SendState, at: string, messageId?: string) {
+    if (!(sendTransitions[expected] as readonly SendState[]).includes(next)) return false;
+    const changed = await this.db.$queryRawUnsafe<{ id: string }[]>(
+      `WITH changed AS (
+         UPDATE campaigns.sends SET payload=payload || $3::jsonb
+         WHERE id=$1 AND payload->>'state'=$2
+         AND ($4::text IS NULL OR payload->>'messageId' IS NULL OR payload->>'messageId'=$4)
+         RETURNING id, campaign_id, payload
+       ), queued AS (
+         INSERT INTO campaigns.webhook_events(campaign_id,id,payload)
+         SELECT c.campaign_id, $5, jsonb_build_object(
+           'id', $5::text, 'campaignId', c.campaign_id, 'event', $6::text,
+           'occurredAt', c.payload->>'updatedAt', 'data', c.payload)
+         FROM changed c JOIN campaigns.definitions d ON d.id=c.campaign_id
+         WHERE $6::text IS NOT NULL AND jsonb_typeof(d.payload->'webhook')='object'
+         ON CONFLICT DO NOTHING
+       )
+       SELECT id FROM changed`,
+      id,
+      expected,
+      JSON.stringify({
+        state: next,
+        updatedAt: at,
+        messageId,
+        ...(next === 'delivered' ? { deliveredAt: at } : {}),
+        ...(next === 'read' ? { readAt: at } : {}),
+      }),
+      messageId ?? null,
+      'send:' + id + ':' + next,
+      sendWebhookEvents[next] ?? null,
+    );
+    return changed.length === 1;
+  }
+
+  async reconcileQueueFailure(id: string, queueId: string, at: string): Promise<boolean> {
+    const rows = await this.db.$queryRawUnsafe<{ id: string }[]>(
+      `WITH changed AS (
+         UPDATE campaigns.sends SET payload=payload || $3::jsonb
+         WHERE id=$1 AND payload->>'queueId'=$2 AND payload->>'state'='uncertain'
+         RETURNING id,campaign_id,payload
+       ), queued AS (
+         INSERT INTO campaigns.webhook_events(campaign_id,id,payload)
+         SELECT c.campaign_id,$4,jsonb_build_object(
+           'id',$4::text,'campaignId',c.campaign_id,'event',$5::text,
+           'occurredAt',c.payload->>'updatedAt','data',c.payload)
+         FROM changed c JOIN campaigns.definitions d ON d.id=c.campaign_id
+         WHERE jsonb_typeof(d.payload->'webhook')='object' ON CONFLICT DO NOTHING
+       ) SELECT id FROM changed`,
+      id,
+      queueId,
+      JSON.stringify({ state: 'failed', updatedAt: at }),
+      'send:' + id + ':failed',
+      sendWebhookEvents.failed,
+    );
+    return rows.length === 1;
+  }
+
+  async findQueuedSend(instanceId: string, queueId: string) {
+    const rows = await this.rows<CampaignSendRecord>(
+      "SELECT payload FROM campaigns.sends WHERE payload->>'instanceId'=$1 AND payload->>'queueId'=$2 LIMIT 1",
+      instanceId,
+      queueId,
+    );
+    return rows[0];
+  }
+
+  async recordQueueAdmission(id: string, queueId: string, at: string): Promise<boolean> {
+    if (!queueId) return false;
+    const changed = await this.db.$executeRawUnsafe(
+      "UPDATE campaigns.sends SET payload=payload || $2::jsonb WHERE id=$1 AND payload->>'state'='dispatching'",
+      id,
+      JSON.stringify({ state: 'uncertain', queueId, updatedAt: at }),
+    );
+    return changed === 1;
+  }
+
+  async listSends(campaignId: string) {
+    return this.rows<CampaignSendRecord>('SELECT payload FROM campaigns.sends WHERE campaign_id=$1', campaignId);
+  }
+
+  async saveReply(value: CampaignReply) {
+    const inserted = await this.db.$queryRawUnsafe<{ campaign_id: string }[]>(
+      `WITH inserted AS (
+         INSERT INTO campaigns.replies(campaign_id,instance_id,message_id,payload)
+         VALUES ($1,$2,$3,$4::jsonb) ON CONFLICT DO NOTHING RETURNING campaign_id,payload
+       ), queued AS (
+         INSERT INTO campaigns.webhook_events(campaign_id,id,payload)
+         SELECT r.campaign_id, $5, jsonb_build_object(
+           'id', $5::text, 'campaignId', r.campaign_id, 'event', 'recipient.reply_received',
+           'occurredAt', r.payload->>'createdAt', 'data', r.payload || jsonb_build_object('language', (
+             SELECT s.payload->>'language' FROM campaigns.sends s
+             WHERE s.campaign_id=r.campaign_id AND s.phone=r.payload->>'phone'
+               AND s.payload->>'instanceId'=r.payload->>'instanceId'
+             ORDER BY (s.payload->>'state'='released'), s.payload->>'createdAt' DESC, s.id LIMIT 1
+           )))
+         FROM inserted r JOIN campaigns.definitions d ON d.id=r.campaign_id
+         WHERE r.payload->>'direction'='inbound' AND jsonb_typeof(d.payload->'webhook')='object'
+         ON CONFLICT DO NOTHING
+       )
+       SELECT campaign_id FROM inserted`,
+      value.campaignId,
+      value.instanceId,
+      value.messageId,
+      JSON.stringify(value),
+      'reply:' + JSON.stringify([value.campaignId, value.instanceId, value.messageId]),
+    );
+    return inserted.length === 1;
+  }
+
+  async listReplies(campaignId: string) {
+    return this.rows<CampaignReply>('SELECT payload FROM campaigns.replies WHERE campaign_id=$1', campaignId);
+  }
+
+  async getOptOutSentences() {
+    const rows = await this.rows<Record<string, string[]>>(
+      "SELECT payload FROM campaigns.settings WHERE key='opt-out-sentences'",
+    );
+    return rows[0] ?? defaultOptOutSentences();
+  }
+
+  async saveOptOutSentences(value: Record<string, string[]>) {
+    await this.db.$executeRawUnsafe(
+      "INSERT INTO campaigns.settings(key,payload) VALUES ('opt-out-sentences',$1::jsonb) ON CONFLICT(key) DO UPDATE SET payload=EXCLUDED.payload",
+      JSON.stringify(value),
+    );
+  }
+
+  async optOut(value: CampaignOptOut) {
+    await this.db.$executeRawUnsafe(
+      `WITH suppressed AS (
+         INSERT INTO campaigns.suppressions(phone,payload) VALUES ($1,$2::jsonb)
+         ON CONFLICT DO NOTHING RETURNING phone,payload
+       )
+       INSERT INTO campaigns.webhook_events(campaign_id,id,payload)
+       SELECT d.id, 'opt-out:' || o.phone, jsonb_build_object(
+         'id', 'opt-out:' || o.phone, 'campaignId', d.id, 'event', 'recipient.opt_out',
+         'occurredAt', o.payload->>'optedOutAt', 'data', o.payload || jsonb_build_object(
+           'instanceId', s.payload->>'instanceId', 'language', s.payload->>'language'))
+       FROM suppressed o CROSS JOIN campaigns.definitions d
+       LEFT JOIN LATERAL (
+         SELECT payload FROM campaigns.sends
+         WHERE campaign_id=d.id AND phone=o.phone AND payload->>'state'<>'released'
+         ORDER BY payload->>'createdAt' DESC, id LIMIT 1
+       ) s ON true
+       WHERE jsonb_typeof(d.payload->'webhook')='object' AND (
+         d.id=o.payload->>'sourceCampaignId' OR s.payload IS NOT NULL OR EXISTS (
+           SELECT 1 FROM campaigns.recipients r WHERE r.campaign_id=d.id AND r.phone=o.phone
+         ))
+       ON CONFLICT DO NOTHING`,
+      value.phone,
+      JSON.stringify(value),
+    );
+  }
+
+  async getOptOut(phone: string) {
+    return (await this.rows<CampaignOptOut>('SELECT payload FROM campaigns.suppressions WHERE phone=$1', phone))[0];
+  }
+
+  async recordIdempotency(value: CampaignIdempotencyRecord) {
+    const [existing] = await this.rows<CampaignIdempotencyRecord>(
+      `INSERT INTO campaigns.requests AS r(campaign_id,operation,key,payload) VALUES ($1,$2,$3,$4::jsonb)
+       ON CONFLICT(campaign_id,operation,key) DO UPDATE SET payload=r.payload RETURNING payload`,
+      value.campaignId,
+      value.operation,
+      value.key,
+      JSON.stringify(value),
+    );
+    if (existing.requestFingerprint !== value.requestFingerprint) {
+      throw new Error('Idempotency key reused with different request');
+    }
+    return existing;
+  }
+}

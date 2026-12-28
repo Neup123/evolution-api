@@ -54,7 +54,7 @@ try {
   const schemaResult = spawnSync('git', ['show', baseline + ':prisma/mysql-schema.prisma'], { cwd: root, env });
   assert.equal(schemaResult.status, 0);
   writeFileSync(schema, schemaResult.stdout);
-  const expectedPending = ['20261211010000_direct_receipt_played_at', '20261211020000_archive_provider_parity', '20261211030000_group_history_import_ledger', '20261212010000_outbound_audit_millisecond_precision','20261214010000_linked_media_dispatch','20261214020000_message_status_kind','20261218010000_contact_username'];
+  const expectedPending = ['20261211010000_direct_receipt_played_at', '20261211020000_archive_provider_parity', '20261211030000_group_history_import_ledger', '20261212010000_outbound_audit_millisecond_precision','20261214010000_linked_media_dispatch','20261214020000_message_status_kind','20261218010000_contact_username','20261225210000_outbound_outreach_claims'];
   for (const mode of ['canonical', 'simulated-legacy-checksums']) {
     const db = 'evolution_upgrade_' + randomBytes(8).toString('hex');
     assert(/^evolution_upgrade_[a-f0-9]{16}$/.test(db));
@@ -89,6 +89,7 @@ try {
     assert.equal(mysql("SELECT `id`, COALESCE(`statusKind`,'<null>') FROM `Message` WHERE `instanceId`='upgrade-sentinel' ORDER BY `id`",db),"group-v1\tgroup\ngroup-v2\tgroup\nordinary\t<null>\npersonal-key\tpersonal\npersonal-remote\tpersonal",'Status migration must classify only unambiguous historical rows');
     assert.equal(mysql("SELECT remoteJid,pushName,COALESCE(username,'<null>') FROM Contact WHERE id='contact-fixture'",db),"15550000001@s.whatsapp.net\tOld contact\t<null>");
     mysql("UPDATE Contact SET username='fixture_username' WHERE id='contact-fixture'",db);
+    assert.equal(mysql("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='OutboundOutreachClaim'",db),'1');
     const fixture = run('./node_modules/.bin/tsx', ['test/provider-parity.integration.test.ts'], e);
     assert.match(fixture, /durable history claim passed/);
     run('npm', ['run', 'db:deploy'], e);
@@ -101,6 +102,7 @@ try {
     const restore = spawnSync('mysql',['--protocol=socket','--socket='+socket,'--user=root',restored],{cwd:root,env,input:backup,encoding:'utf8',timeout:300000,maxBuffer:8*1024*1024});
     assert.equal(restore.status,0,'Baseline restore failed');
     assert.deepEqual(history(restored),before);
+    assert.equal(mysql("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='OutboundOutreachClaim'",restored),'0');
     assert.equal(mysql("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='Contact' AND column_name='username'",restored),'0');
     assert.equal(mysql("SELECT remoteJid,pushName FROM Contact WHERE id='contact-fixture'",restored),"15550000001@s.whatsapp.net\tOld contact");
     assert.equal(mysql("SELECT COUNT(*) FROM Message WHERE instanceId='upgrade-sentinel'",restored),'5');

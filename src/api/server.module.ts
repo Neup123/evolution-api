@@ -3,6 +3,10 @@ import { Chatwoot, configService, ProviderSession } from '@config/env.config';
 import { eventEmitter } from '@config/event.config';
 import { Logger } from '@config/logger.config';
 
+import { captureInboundTriggers } from '../campaigns/inbound-trigger';
+import { suppressInboundOptOut } from '../campaigns/opt-out';
+import { PostgresCampaignStorage } from '../campaigns/postgres-storage';
+import { captureCampaignReceipts, reconcileCampaignReceipts } from '../campaigns/receipt-correlation';
 import { BusinessController } from './controllers/business.controller';
 import { CallController } from './controllers/call.controller';
 import { ChatController } from './controllers/chat.controller';
@@ -42,6 +46,7 @@ import { ProviderFiles } from './provider/sessions';
 import { PrismaRepository } from './repository/repository.service';
 import { ArchiveService } from './services/archive.service';
 import { CacheService } from './services/cache.service';
+import { resolveCampaignReceiptLid } from './services/campaign-receipt-identity';
 import { LocalReadService } from './services/local-read.service';
 import { WAMonitoringService } from './services/monitor.service';
 import { ProxyService } from './services/proxy.service';
@@ -116,7 +121,57 @@ export const businessController = new BusinessController(waMonitor);
 export const groupController = new GroupController(waMonitor, localReadService);
 export const labelController = new LabelController(waMonitor);
 
-export const eventManager = new EventManager(prismaRepository, waMonitor, archiveService);
+const campaignOptOutStorage = new PostgresCampaignStorage(prismaRepository);
+const reconcileCampaignReceiptInbox = () =>
+  reconcileCampaignReceipts(campaignOptOutStorage, (instanceId, jid, messageId) =>
+    resolveCampaignReceiptLid(prismaRepository, instanceId, jid, messageId),
+  );
+if ((process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql') {
+  const timer = setInterval(() => {
+    void reconcileCampaignReceiptInbox().catch(() => logger.warn('Campaign receipt reconciliation failed'));
+  }, 15000);
+  timer.unref?.();
+}
+export const eventManager = new EventManager(
+  prismaRepository,
+  waMonitor,
+  archiveService,
+  (process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql'
+    ? async (event, data, at, instanceName) => {
+        await suppressInboundOptOut(campaignOptOutStorage, event, data, at);
+        if (
+          process.env.CAMPAIGN_DISPATCH_ENABLED === 'true' &&
+          event.toLowerCase().replace(/_/g, '.') === 'messages.upsert'
+        ) {
+          try {
+            const instanceId =
+              waMonitor.waInstances[instanceName]?.instanceId ??
+              (await prismaRepository.instance.findUnique({ where: { name: instanceName }, select: { id: true } }))?.id;
+            if (instanceId) await captureInboundTriggers(campaignOptOutStorage, instanceId, event, data, new Date());
+          } catch {
+            logger.warn('Campaign inbound trigger capture failed');
+          }
+        }
+        const eventName = event
+          .toLowerCase()
+          .replace(/_/g, '.')
+          .replace(/^message\.receipt\.update$/, 'message-receipt.update');
+        if (!['messages.update', 'message-receipt.update'].includes(eventName)) return;
+        try {
+          const instanceId =
+            waMonitor.waInstances[instanceName]?.instanceId ??
+            (await prismaRepository.instance.findUnique({ where: { name: instanceName }, select: { id: true } }))?.id;
+          if (instanceId) {
+            // Channel webhook dateTime is local-clock formatted with a Z suffix; use actual UTC here.
+            await captureCampaignReceipts(campaignOptOutStorage, instanceId, event, data, new Date().toISOString());
+            void reconcileCampaignReceiptInbox().catch(() => logger.warn('Campaign receipt reconciliation failed'));
+          }
+        } catch {
+          logger.warn('Campaign receipt capture failed');
+        }
+      }
+    : undefined,
+);
 export const chatbotController = new ChatbotController(prismaRepository, waMonitor);
 export const channelController = new ChannelController(prismaRepository, waMonitor);
 

@@ -2,7 +2,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-export const STABLE = '7.2.4';
+export const STABLE = '7.3.1';
 const anchor = "if (linkCodeCompanionReg?.attrs.stage !== 'primary_hello')\n                    break;";
 const guard = "if (!linkCodeCompanionReg || !getBinaryNodeChildBuffer(linkCodeCompanionReg, 'primary_identity_pub') || !getBinaryNodeChildBuffer(linkCodeCompanionReg, 'link_code_pairing_ref') || !getBinaryNodeChildBuffer(linkCodeCompanionReg, 'link_code_pairing_wrapped_primary_ephemeral_pub')) { break; }";
 
@@ -36,6 +36,30 @@ export function patchStableMediaTransport(source) {
   const end = source.indexOf('const getMediaRetryKey = ', start);
   if (start < 0 || end < 0) throw new Error('Unsupported stable media upload source');
   const body = source.slice(start, end);
+  // 7.3.0 supports both dispatchers and Node agents natively. Preserve the
+  // socket's top-level agent when no fetch dispatcher was supplied.
+  const upstream730 = 'const agent = fetchAgent ?? options?.agent;';
+  const guarded730 = 'const uploadAgent = fetchAgent ?? agent ?? options?.agent;';
+  if (body.includes(upstream730) || body.includes(guarded730)) {
+    for (const token of ['isFetchDispatcher(params.agent)', 'return uploadWithDispatcher(params)',
+      'return uploadWithNodeHttp(params)', 'return uploadWithFetch(params)']) {
+      if (!source.includes(token)) throw new Error('Unsupported stable media upload transport');
+    }
+    const config730 = '{ customUploadHosts, agent, fetchAgent, logger, options }';
+    if (body.includes(guarded730)) {
+      if (!source.slice(start, end).includes(config730) || !body.includes('assertUsableAgent(uploadAgent)') ||
+          !body.includes('agent: uploadAgent')) throw new Error('Incomplete stable upload agent guard');
+      return source;
+    }
+    if (body.split(upstream730).length !== 2 || body.split('assertUsableAgent(agent)').length !== 2 ||
+        !/\n\s+agent\s*\n\s+\}, logger\)/.test(body)) throw new Error('Unexpected stable upload agent anchor');
+    const patched = body.replace('{ customUploadHosts, fetchAgent, logger, options }', config730)
+      .replace(upstream730, guarded730)
+      .replace('assertUsableAgent(agent)', 'assertUsableAgent(uploadAgent)')
+      .replace(/\n(\s+)agent(\s*\n\s+\}, logger\))/, '\n$1agent: uploadAgent$2');
+    if (!patched.includes(config730) || !patched.includes('agent: uploadAgent')) throw new Error('Unexpected stable upload agent anchor');
+    return source.slice(0, start) + patched + source.slice(end);
+  }
   const oldConfig = /\{\s*customUploadHosts,\s*fetchAgent,\s*logger,\s*options\s*\}/;
   const newConfig = /\{\s*customUploadHosts,\s*agent,\s*fetchAgent,\s*logger,\s*options\s*\}/;
   const oldAgent = 'agent: fetchAgent';

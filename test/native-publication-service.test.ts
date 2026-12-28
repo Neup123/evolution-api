@@ -24,7 +24,9 @@ class QueueRefusal extends Error {
 function fixture() {
   const env = { EVOLUTION_NATIVE_STATUS: 'true', EVOLUTION_NATIVE_LINKED_MEDIA: 'true', EVOLUTION_NATIVE_NEWSLETTER: 'true' };
   const Fixture = fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts', 'BaileysStartupService', ['sendRawBaileysMessageWithSafety','sendLegacyLinkedPublication','mediaMessage','pollMessage','processOutboundQueue','parseOutboundSafetyError','serializeBaileysApiValue','deserializeBaileysApiValue'], {
-    process: { env }, BAILEYS_VERSION: '7.2.4', TARGET_NATIVE_BAILEYS_VERSION: '7.2.4', BadRequestException: Error, TooManyRequestsException: QueueRefusal,
+    process: { env }, BAILEYS_VERSION: '7.3.1', TARGET_NATIVE_BAILEYS_VERSION: '7.3.1', BadRequestException: Error, TooManyRequestsException: QueueRefusal,
+    PostgresCampaignStorage: class {}, queuedCampaignOptOut: async () => false, queuedCampaignWindowBlocked: async () => false,
+    queuedCampaignLimit: async () => ({ kind: 'ordinary' }),
     canonicalGroupStatusTarget, validateStatusOptions, canonicalMediaParent, hasLegacyImagePoll, hasLegacyLinkedMedia, isLinkedMedia, legacyImagePollContent, legacyLinkedMediaContent, normalizeLinkedMedia, validateLinkedMedia, canonicalNewsletterKey,
     newsletterMutationKey, validateNewsletterPublication, isJidNewsletter, jidNormalizedUser,
     claimLinkedMediaPart, linkedMediaParentPart, linkedMediaPart, linkedMediaLedger,
@@ -39,6 +41,7 @@ function fixture() {
   const service = Object.assign(new Fixture(), {
     stateConnection: { state: 'open' },
     outboundMessageQueue: { assertLinkedNotQueued: async () => {} },
+    campaignQueueFinalizer: () => undefined,
     startOutboundQueueWorker: () => {},
     scheduleNextOutboundQueueRun: () => {},
     instanceId: 'fixture', localSettings: {}, settingsTemplates: { resolve: async () => undefined },
@@ -160,7 +163,7 @@ test('native channel supported modes and subscriber option pass through safety w
   }
 });
 
-test('channel edit failure does not project an original post failure or dispatch twice', async () => {
+test('channel edit transport failure remains uncertain and does not dispatch twice', async () => {
   const f = fixture();
   const key = { id: 'post', fromMe: true, remoteJid: '1@newsletter' };
   const msg = { text: 'updated', edit: key };
@@ -172,8 +175,8 @@ test('channel edit failure does not project an original post failure or dispatch
   assert.deepEqual(f.calls, []);
   f.state.row.key.remoteJid = '1@newsletter';
   f.state.sendError = Error('rejected mutation');
-  await assert.rejects(f.service.sendRawBaileysMessageWithSafety('1@newsletter', msg), /rejected mutation/);
-  assert.deepEqual(f.calls, ['begin', 'send', 'failed']);
+  await assert.rejects(f.service.sendRawBaileysMessageWithSafety('1@newsletter', msg), DeliveryUnknownError);
+  assert.deepEqual(f.calls, ['begin', 'send', 'uncertain']);
   assert.deepEqual((f.sent[0] as any).msg.edit, f.state.row.key);
 });
 

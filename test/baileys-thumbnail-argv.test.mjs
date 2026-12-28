@@ -13,8 +13,8 @@ let invocation;
 mock.module('child_process', { namedExports: {
   ...childProcess,
   exec: () => { throw new Error('Shell invocation forbidden'); },
-  execFile: (binary, args, callback) => {
-    invocation = { binary, args };
+  execFile: (binary, args, options, callback) => {
+    invocation = { binary, args, options };
     writeFileSync(args.at(-1), 'thumbnail fixture');
     callback(null);
   },
@@ -24,7 +24,10 @@ test('installed thumbnail passes special characters as one argument without shel
   const filename = 'video clip; final.mp4';
   const result = await generateThumbnail(filename, 'video', {});
   assert.equal(invocation.binary, 'ffmpeg');
-  assert.equal(invocation.args[invocation.args.indexOf('-i') + 1], filename);
+  assert.equal(invocation.args[invocation.args.indexOf('-i') + 1], 'file:' + filename);
+  assert.equal(invocation.args[invocation.args.indexOf('-protocol_whitelist') + 1], 'file');
+  assert.equal(invocation.options.timeout, 60000);
+  assert.equal(invocation.options.shell, undefined);
   assert.ok(invocation.args.at(-1).endsWith('.jpg'));
   assert.equal(result.thumbnail, Buffer.from('thumbnail fixture').toString('base64'));
 });

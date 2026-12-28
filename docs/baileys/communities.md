@@ -110,6 +110,10 @@ Response `result` structure:
       "type": "boolean",
       "description": "boolean"
     },
+    "allowAdminReports": {
+      "type": "boolean",
+      "description": "boolean"
+    },
     "memberAddMode": {
       "type": "boolean",
       "description": "boolean"
@@ -126,6 +130,10 @@ Response `result` structure:
         "all_member_share_toggle_on"
       ],
       "description": "GroupMemberShareHistoryMode"
+    },
+    "suspended": {
+      "type": "boolean",
+      "description": "boolean"
     },
     "isCommunity": {
       "type": "boolean",
@@ -287,6 +295,10 @@ Response `result` structure:
       "type": "boolean",
       "description": "boolean"
     },
+    "allowAdminReports": {
+      "type": "boolean",
+      "description": "boolean"
+    },
     "memberAddMode": {
       "type": "boolean",
       "description": "boolean"
@@ -303,6 +315,10 @@ Response `result` structure:
         "all_member_share_toggle_on"
       ],
       "description": "GroupMemberShareHistoryMode"
+    },
+    "suspended": {
+      "type": "boolean",
+      "description": "boolean"
     },
     "isCommunity": {
       "type": "boolean",
@@ -465,6 +481,10 @@ Response `result` structure:
       "type": "boolean",
       "description": "boolean"
     },
+    "allowAdminReports": {
+      "type": "boolean",
+      "description": "boolean"
+    },
     "memberAddMode": {
       "type": "boolean",
       "description": "boolean"
@@ -481,6 +501,10 @@ Response `result` structure:
         "all_member_share_toggle_on"
       ],
       "description": "GroupMemberShareHistoryMode"
+    },
+    "suspended": {
+      "type": "boolean",
+      "description": "boolean"
     },
     "isCommunity": {
       "type": "boolean",
@@ -1054,6 +1078,10 @@ Response `result` structure:
       "type": "boolean",
       "description": "boolean"
     },
+    "allowAdminReports": {
+      "type": "boolean",
+      "description": "boolean"
+    },
     "memberAddMode": {
       "type": "boolean",
       "description": "boolean"
@@ -1070,6 +1098,10 @@ Response `result` structure:
         "all_member_share_toggle_on"
       ],
       "description": "GroupMemberShareHistoryMode"
+    },
+    "suspended": {
+      "type": "boolean",
+      "description": "boolean"
     },
     "isCommunity": {
       "type": "boolean",

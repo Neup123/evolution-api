@@ -74,7 +74,16 @@ export async function saveOnWhatsappCache(data: ISaveOnWhatsappCacheParams[], in
       }
 
       if (existingRecord?.jidOptions) {
-        existingRecord.jidOptions.split(',').forEach((jid) => finalJidOptions.add(jid));
+        const replacedPhone =
+          resolvedLid &&
+          existingRecord.lid === resolvedLid &&
+          existingRecord.remoteJid?.endsWith('@s.whatsapp.net') &&
+          remoteJid.endsWith('@s.whatsapp.net') &&
+          existingRecord.remoteJid !== remoteJid;
+        const staleAliases = new Set(replacedPhone ? getAvailableNumbers(existingRecord.remoteJid) : []);
+        existingRecord.jidOptions.split(',').forEach((jid) => {
+          if (!staleAliases.has(jid)) finalJidOptions.add(jid);
+        });
       }
 
       // 3. Prepare the final payload.

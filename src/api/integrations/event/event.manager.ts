@@ -25,6 +25,12 @@ export class EventManager {
     prismaRepository: PrismaRepository,
     waMonitor: WAMonitoringService,
     private readonly archiveService?: ArchiveService,
+    private readonly campaignInbound?: (
+      event: string,
+      data: unknown,
+      at: string,
+      instanceName: string,
+    ) => Promise<void>,
   ) {
     this.prisma = prismaRepository;
     this.monitor = waMonitor;
@@ -130,6 +136,7 @@ export class EventManager {
     integration?: string[];
     extra?: Record<string, any>;
   }): Promise<void> {
+    await this.campaignInbound?.(eventData.event, eventData.data, eventData.dateTime, eventData.instanceName);
     await this.archiveService?.capture(eventData);
     await this.websocket.emit(eventData);
     await this.rabbitmq.emit(eventData);

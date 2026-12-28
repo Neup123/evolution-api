@@ -109,6 +109,10 @@ export const BAILEYS_METHOD_METADATA = {
           type: 'boolean',
           description: 'boolean',
         },
+        allowAdminReports: {
+          type: 'boolean',
+          description: 'boolean',
+        },
         memberAddMode: {
           type: 'boolean',
           description: 'boolean',
@@ -121,6 +125,10 @@ export const BAILEYS_METHOD_METADATA = {
           type: 'string',
           enum: ['admin_share', 'all_member_share', 'all_member_share_toggle_on'],
           description: 'GroupMemberShareHistoryMode',
+        },
+        suspended: {
+          type: 'boolean',
+          description: 'boolean',
         },
         isCommunity: {
           type: 'boolean',
@@ -283,6 +291,10 @@ export const BAILEYS_METHOD_METADATA = {
           type: 'boolean',
           description: 'boolean',
         },
+        allowAdminReports: {
+          type: 'boolean',
+          description: 'boolean',
+        },
         memberAddMode: {
           type: 'boolean',
           description: 'boolean',
@@ -295,6 +307,10 @@ export const BAILEYS_METHOD_METADATA = {
           type: 'string',
           enum: ['admin_share', 'all_member_share', 'all_member_share_toggle_on'],
           description: 'GroupMemberShareHistoryMode',
+        },
+        suspended: {
+          type: 'boolean',
+          description: 'boolean',
         },
         isCommunity: {
           type: 'boolean',
@@ -471,6 +487,10 @@ export const BAILEYS_METHOD_METADATA = {
           type: 'boolean',
           description: 'boolean',
         },
+        allowAdminReports: {
+          type: 'boolean',
+          description: 'boolean',
+        },
         memberAddMode: {
           type: 'boolean',
           description: 'boolean',
@@ -483,6 +503,10 @@ export const BAILEYS_METHOD_METADATA = {
           type: 'string',
           enum: ['admin_share', 'all_member_share', 'all_member_share_toggle_on'],
           description: 'GroupMemberShareHistoryMode',
+        },
+        suspended: {
+          type: 'boolean',
+          description: 'boolean',
         },
         isCommunity: {
           type: 'boolean',
@@ -1215,6 +1239,10 @@ export const BAILEYS_METHOD_METADATA = {
           type: 'boolean',
           description: 'boolean',
         },
+        allowAdminReports: {
+          type: 'boolean',
+          description: 'boolean',
+        },
         memberAddMode: {
           type: 'boolean',
           description: 'boolean',
@@ -1227,6 +1255,10 @@ export const BAILEYS_METHOD_METADATA = {
           type: 'string',
           enum: ['admin_share', 'all_member_share', 'all_member_share_toggle_on'],
           description: 'GroupMemberShareHistoryMode',
+        },
+        suspended: {
+          type: 'boolean',
+          description: 'boolean',
         },
         isCommunity: {
           type: 'boolean',
@@ -3730,6 +3762,9 @@ export const BAILEYS_METHOD_METADATA = {
               description: 'RequestPhoneNumber & ViewOnce & AssociableMessage',
             },
             {
+              description: 'RequestLocation & ViewOnce & AssociableMessage',
+            },
+            {
               description: '{ forward: WAMessage; force?: boolean; } & AssociableMessage',
             },
             {
@@ -3742,6 +3777,174 @@ export const BAILEYS_METHOD_METADATA = {
               required: ['delete'],
               additionalProperties: false,
               description: '{ delete: WAMessageKey; }',
+            },
+            {
+              type: 'object',
+              properties: {
+                addPollOption: {
+                  type: 'object',
+                  properties: {
+                    key: {
+                      description: 'WAMessageKey',
+                    },
+                    optionName: {
+                      type: 'string',
+                      description: 'string',
+                    },
+                    messageSecret: {
+                      oneOf: [
+                        {
+                          type: 'string',
+                        },
+                        {
+                          type: 'object',
+                          properties: {
+                            $base64: {
+                              type: 'string',
+                              format: 'byte',
+                            },
+                          },
+                          required: ['$base64'],
+                          additionalProperties: false,
+                        },
+                      ],
+                      description: 'Uint8Array<ArrayBufferLike>',
+                    },
+                  },
+                  required: ['key', 'optionName'],
+                  additionalProperties: false,
+                  description: 'PollAddOptionOptions',
+                },
+              },
+              required: ['addPollOption'],
+              additionalProperties: false,
+              description: '{ addPollOption: PollAddOptionOptions; }',
+            },
+            {
+              type: 'object',
+              properties: {
+                pollVote: {
+                  type: 'object',
+                  properties: {
+                    key: {
+                      description: 'WAMessageKey',
+                    },
+                    selectedOptions: {
+                      oneOf: [
+                        {
+                          type: 'string',
+                        },
+                        {
+                          type: 'object',
+                          properties: {
+                            $base64: {
+                              type: 'string',
+                              format: 'byte',
+                            },
+                          },
+                          required: ['$base64'],
+                          additionalProperties: false,
+                        },
+                      ],
+                      description: '(string | Uint8Array<ArrayBufferLike>)[]',
+                    },
+                    messageSecret: {
+                      oneOf: [
+                        {
+                          type: 'string',
+                        },
+                        {
+                          type: 'object',
+                          properties: {
+                            $base64: {
+                              type: 'string',
+                              format: 'byte',
+                            },
+                          },
+                          required: ['$base64'],
+                          additionalProperties: false,
+                        },
+                      ],
+                      description: 'Uint8Array<ArrayBufferLike>',
+                    },
+                  },
+                  required: ['key', 'selectedOptions'],
+                  additionalProperties: false,
+                  description: 'PollVoteOptions',
+                },
+              },
+              required: ['pollVote'],
+              additionalProperties: false,
+              description: '{ pollVote: PollVoteOptions; }',
+            },
+            {
+              type: 'object',
+              properties: {
+                eventResponse: {
+                  type: 'object',
+                  properties: {
+                    key: {
+                      description: 'WAMessageKey',
+                    },
+                    response: {
+                      type: 'string',
+                      enum: ['going', 'notGoing', 'maybe'],
+                      description: '"going" | "notGoing" | "maybe"',
+                    },
+                    extraGuestCount: {
+                      type: 'number',
+                      description: 'number',
+                    },
+                    messageSecret: {
+                      oneOf: [
+                        {
+                          type: 'string',
+                        },
+                        {
+                          type: 'object',
+                          properties: {
+                            $base64: {
+                              type: 'string',
+                              format: 'byte',
+                            },
+                          },
+                          required: ['$base64'],
+                          additionalProperties: false,
+                        },
+                      ],
+                      description: 'Uint8Array<ArrayBufferLike>',
+                    },
+                  },
+                  required: ['key', 'response'],
+                  additionalProperties: false,
+                  description: 'EventResponseOptions',
+                },
+              },
+              required: ['eventResponse'],
+              additionalProperties: false,
+              description: '{ eventResponse: EventResponseOptions; }',
+            },
+            {
+              type: 'object',
+              properties: {
+                keep: {
+                  description: 'WAMessageKey',
+                },
+              },
+              required: ['keep'],
+              additionalProperties: false,
+              description: '{ keep: WAMessageKey; }',
+            },
+            {
+              type: 'object',
+              properties: {
+                unkeep: {
+                  description: 'WAMessageKey',
+                },
+              },
+              required: ['unkeep'],
+              additionalProperties: false,
+              description: '{ unkeep: WAMessageKey; }',
             },
             {
               type: 'object',
@@ -4864,6 +5067,10 @@ export const BAILEYS_METHOD_METADATA = {
           type: 'boolean',
           description: 'boolean',
         },
+        allowAdminReports: {
+          type: 'boolean',
+          description: 'boolean',
+        },
         memberAddMode: {
           type: 'boolean',
           description: 'boolean',
@@ -4876,6 +5083,10 @@ export const BAILEYS_METHOD_METADATA = {
           type: 'string',
           enum: ['admin_share', 'all_member_share', 'all_member_share_toggle_on'],
           description: 'GroupMemberShareHistoryMode',
+        },
+        suspended: {
+          type: 'boolean',
+          description: 'boolean',
         },
         isCommunity: {
           type: 'boolean',
@@ -5059,6 +5270,10 @@ export const BAILEYS_METHOD_METADATA = {
           type: 'boolean',
           description: 'boolean',
         },
+        allowAdminReports: {
+          type: 'boolean',
+          description: 'boolean',
+        },
         memberAddMode: {
           type: 'boolean',
           description: 'boolean',
@@ -5071,6 +5286,10 @@ export const BAILEYS_METHOD_METADATA = {
           type: 'string',
           enum: ['admin_share', 'all_member_share', 'all_member_share_toggle_on'],
           description: 'GroupMemberShareHistoryMode',
+        },
+        suspended: {
+          type: 'boolean',
+          description: 'boolean',
         },
         isCommunity: {
           type: 'boolean',
@@ -5671,6 +5890,10 @@ export const BAILEYS_METHOD_METADATA = {
           type: 'boolean',
           description: 'boolean',
         },
+        allowAdminReports: {
+          type: 'boolean',
+          description: 'boolean',
+        },
         memberAddMode: {
           type: 'boolean',
           description: 'boolean',
@@ -5683,6 +5906,10 @@ export const BAILEYS_METHOD_METADATA = {
           type: 'string',
           enum: ['admin_share', 'all_member_share', 'all_member_share_toggle_on'],
           description: 'GroupMemberShareHistoryMode',
+        },
+        suspended: {
+          type: 'boolean',
+          description: 'boolean',
         },
         isCommunity: {
           type: 'boolean',

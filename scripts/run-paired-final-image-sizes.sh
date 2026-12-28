@@ -33,6 +33,22 @@ for version in baseline candidate; do
       if(!Number.isSafeInteger(i.Size)||i.Size<=0)throw Error("missing image size");
       console.log("PAIRED_IMAGE "+JSON.stringify({role,revision,imageId:i.Id,bytes:i.Size,os:i.Os,arch:i.Architecture,layers:i.RootFS.Layers.length,repoDigests:i.RepoDigests||[]}));
     });
-  ' "$revision" "$version"
+  ' "$revision" "$version" | tee "$tmp/$version.size.log"
 done
+node - "$tmp/baseline.size.log" "$tmp/candidate.size.log" <<'NODE'
+const fs = require('node:fs');
+const read = file => {
+  const line = fs.readFileSync(file, 'utf8').trim();
+  if (!line.startsWith('PAIRED_IMAGE ')) throw Error('missing image measurement');
+  return JSON.parse(line.slice('PAIRED_IMAGE '.length));
+};
+const baseline = read(process.argv[2]);
+const candidate = read(process.argv[3]);
+if (baseline.role !== 'baseline' || candidate.role !== 'candidate') throw Error('invalid image roles');
+console.log('PAIRED_IMAGE_DELTA ' + JSON.stringify({
+  baselineBytes: baseline.bytes, candidateBytes: candidate.bytes,
+  deltaBytes: candidate.bytes - baseline.bytes,
+  deltaPercent: (candidate.bytes - baseline.bytes) * 100 / baseline.bytes,
+}));
+NODE
 echo PAIRED_IMAGE_SIZE_EXIT=0

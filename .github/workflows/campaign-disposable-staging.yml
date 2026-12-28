@@ -1,0 +1,26 @@
+name: Campaign disposable startup and API
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  disposable-startup:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'campaigns-168'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Build and run isolated API fixture
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -o pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          cat Dockerfile scripts/staging-alpine-overlay.Dockerfile > /tmp/campaign-staging.Dockerfile
+          docker build --build-arg SOURCE_REVISION="$EXPECTED_SHA" -f /tmp/campaign-staging.Dockerfile -t campaign-disposable-staging .
+          docker run --rm --network none -e SOURCE_REVISION="$EXPECTED_SHA" -e STAGING_KEEPALIVE=0 campaign-disposable-staging | tee /tmp/campaign-staging.log
+          grep -q '^STAGING_HTTP_GATE_OK ' /tmp/campaign-staging.log
+          grep -qx 'STAGING_EXIT=0' /tmp/campaign-staging.log

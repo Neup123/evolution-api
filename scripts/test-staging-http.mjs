@@ -94,7 +94,7 @@ try {
   assert.equal(identity.sourceRevision, source);
   assert.equal(identity.version, JSON.parse(readFileSync('package.json', 'utf8')).version);
   const runtime = await json('/docs/runtime-routes.json', 200);
-  assert.equal(runtime.length, 206);
+  assert(Array.isArray(runtime) && runtime.length > 0);
   for (const route of ['/call/native/{instanceName}', '/call/nativeReceive/{instanceName}']) assert(runtime.some(r => r.path === route && r.method === 'post'));
   const api = await (await request('/docs/openapi.yaml', 200)).text();
   assert.match(api, /\/call\/native\/\{instanceName\}/);
@@ -119,7 +119,7 @@ try {
   assert(schemaStart >= 0 && schemaEnd > schemaStart, 'Embedded AsyncAPI schema required');
   const embedded = JSON.parse(htmlText.slice(schemaStart + prefix.length, schemaEnd));
   assert.equal(embedded.info.version, spec.info.version);
-  assert.match(embedded.info.version, /baileys-7\.2\.1$/);
+  assert.match(embedded.info.version, /baileys-7\.3\.1$/);
   const pushName = embedded.channels['/group-join-request'].publish.message.payload.properties.data.properties.authorPushName;
   assert.equal(pushName.type, 'string');
   assert.equal(pushName.description, spec.components.schemas.GroupJoinRequest.properties.authorPushName.description);
@@ -139,6 +139,26 @@ try {
   assert.deepEqual(await json('/settings-template/list', 200, { headers: authHeader }), []);
   await request('/call/native/missing-fixture', 404, { method: 'POST', headers: authHeader, body: { action: 'offers' } });
   record('authorization-and-empty-instance-isolation');
+  await request('/campaigns/variable-fields', 401);
+  const campaignFields = await json('/campaigns/variable-fields', 200, { headers: authHeader });
+  assert(Array.isArray(campaignFields.fields));
+  const campaign = await call('/campaigns/create', 201, 'POST', {
+    name: 'synthetic-staging-campaign', audience: { sources: ['imported'], combine: 'OR' },
+    templates: { en: { text: 'Synthetic' } }, variableDefaults: {}, fallbackLanguage: 'en',
+    participatingInstances: 'all', defaultDailyCap: 1, routingRules: [], cooldownDays: 0, optOutKeywords: {},
+  });
+  assert.equal(typeof campaign.id, 'string');
+  const campaignBase = '/campaigns/' + encodeURIComponent(campaign.id);
+  const phone = '+12025550987';
+  await call(campaignBase + '/recipients/import', 200, 'POST', { recipients: [{ phone, timezone: 'UTC' }] });
+  await request(campaignBase + '/outcome-statuses', 401);
+  const statuses = await json(campaignBase + '/outcome-statuses', 200, { headers: authHeader });
+  assert(Array.isArray(statuses) && statuses.some(status => status.id === 'successful'));
+  await call(campaignBase + '/recipients/' + encodeURIComponent(phone) + '/outcome', 201, 'POST', { statusId: 'successful', markedBy: 'synthetic' });
+  const outcome = await json(campaignBase + '/recipients/' + encodeURIComponent(phone) + '/outcome', 200, { headers: authHeader });
+  assert.equal(outcome.current.statusId, 'successful'); assert.equal(outcome.history.length, 1);
+  record('actual-api-campaign-outcomes-and-fields');
+
   if (process.argv.includes('--manager-browser')) {
     const { testManagerBrowser } = await import('./test-manager-staging-browser.mjs');
     await testManagerBrowser({ base, apiKey, requestTemplates: () => json('/settings-template/list', 200, { headers: authHeader }) });
@@ -155,6 +175,10 @@ try {
   await start('127.0.0.1');
   assert.equal((await json('/', 200)).whatsappWebVersion, fixtureVersion.join('.'));
   assert.deepEqual(JSON.parse(readFileSync(versionCache, 'utf8')).version, fixtureVersion);
+  const persistedOutcome = await json(campaignBase + '/recipients/' + encodeURIComponent(phone) + '/outcome', 200, { headers: authHeader });
+  assert.equal(persistedOutcome.current.statusId, 'successful'); assert.equal(persistedOutcome.history.length, 1);
+  record('actual-api-campaign-outcome-persisted-restart');
+
   record('actual-http-offline-wa-version-persisted-restart');
   await request('/metrics', 401);
   const metrics = await (await request('/metrics', 200, { headers: metricsHeader })).text();

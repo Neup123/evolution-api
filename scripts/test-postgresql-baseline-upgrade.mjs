@@ -58,20 +58,27 @@ try {
   run('npm',['run','db:deploy'],e);
   const after=history(db);
   assert.deepEqual(after.filter(([name])=>before.some(([old])=>old===name)),before);
-  assert.deepEqual(after.filter(([name])=>!before.some(([old])=>old===name)).map(([name])=>name),['20261211010000_direct_receipt_played_at','20261211030000_group_history_import_ledger','20261214010000_linked_media_dispatch','20261214020000_message_status_kind','20261218010000_contact_username']);
+  assert.deepEqual(after.filter(([name])=>!before.some(([old])=>old===name)).map(([name])=>name),['20261211010000_direct_receipt_played_at','20261211030000_group_history_import_ledger','20261214010000_linked_media_dispatch','20261214020000_message_status_kind','20261218010000_contact_username','20261224020000_campaigns_storage','20261224030000_campaign_opt_out_settings','20261224040000_campaign_webhook_events','20261224050000_campaign_webhook_attempts','20261224060000_campaign_webhook_claims','20261225210000_outbound_outreach_claims','20261226050000_campaign_start_priority','20261226150000_campaign_receipt_correlation','20261226230000_campaign_inbound_triggers','20261227000000_campaign_mistake_streams','20261227010000_campaign_webhook_retry']);
   assert.equal(psql(db,"SELECT name FROM \"Instance\" WHERE id='upgrade-sentinel'"),'synthetic-upgrade-sentinel');
   assert.equal(psql(db,"SELECT \"id\", COALESCE(\"statusKind\",'<null>') FROM \"Message\" WHERE \"instanceId\"='upgrade-sentinel' ORDER BY \"id\""),"group-v1\tgroup\ngroup-v2\tgroup\nordinary\t<null>\npersonal-key\tpersonal\npersonal-remote\tpersonal",'Status migration must classify only unambiguous historical rows');
   assert.equal(psql(db,"SELECT \"remoteJid\",\"pushName\",COALESCE(username,'<null>') FROM \"Contact\" WHERE id='contact-fixture'"),"15550000001@s.whatsapp.net\tOld contact\t<null>");
   psql(db,"UPDATE \"Contact\" SET username='fixture_username' WHERE id='contact-fixture'");
+  // Campaign data is created only after the baseline database has been upgraded.
+  psql(db,`INSERT INTO campaigns.definitions(id,payload) VALUES ('upgrade-campaign','{"name":"synthetic"}'::jsonb)`);
+  psql(db,`INSERT INTO campaigns.recipients(campaign_id,phone,payload) VALUES ('upgrade-campaign','+12025550123','{"sources":["imported"]}'::jsonb)`);
+
   run('npm',['run','db:generate'],e);
   const fixture=run('./node_modules/.bin/tsx',['test/provider-parity.integration.test.ts'],e);
   assert.match(fixture,/durable history claim passed/);
   assert.match(fixture,/POLL_V6_PROVIDER_OK/);
   run('npm',['run','db:deploy'],e);assert.deepEqual(history(db),after);
+  assert.equal(psql(db,"SELECT payload->>'name' FROM campaigns.definitions WHERE id='upgrade-campaign'"),'synthetic');
+  assert.equal(psql(db,"SELECT phone FROM campaigns.recipients WHERE campaign_id='upgrade-campaign'"),'+12025550123');
   assert.equal(psql(db,"SELECT username FROM \"Contact\" WHERE id='contact-fixture'"),'fixture_username');
   // Restore the pre-upgrade backup into a NEW database, not in place.
   run('pg_restore',['-h',socket,'-U','postgres','-d',restored,'--exit-on-error',backup]);
   assert.deepEqual(history(restored),before);
+  assert.equal(psql(restored,"SELECT count(*) FROM information_schema.schemata WHERE schema_name='campaigns'"),'0');
   assert.equal(psql(restored,"SELECT name FROM \"Instance\" WHERE id='upgrade-sentinel'"),'synthetic-upgrade-sentinel');
   assert.equal(psql(restored,"SELECT count(*) FROM \"Message\" WHERE \"instanceId\"='upgrade-sentinel'"),'5');
   assert.equal(psql(restored,"SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='Message' AND column_name='statusKind'"),'0');

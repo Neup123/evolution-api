@@ -6,8 +6,14 @@ import { ChatbotRouter } from '@api/integrations/chatbot/chatbot.router';
 import { EventRouter } from '@api/integrations/event/event.router';
 import { StorageRouter } from '@api/integrations/storage/storage.router';
 import { ArchiveRouter } from '@api/routes/archive.router';
-import { waMonitor } from '@api/server.module';
+import { archiveService, prismaRepository, waMonitor } from '@api/server.module';
+import {
+  createSimilarityFingerprint,
+  extractOutboundText,
+  fingerprintSimilarityPercent,
+} from '@api/services/outbound-safety.service';
 import { configService, Database, Facebook } from '@config/env.config';
+import type { Prisma } from '@prisma/client';
 import { fetchConfiguredWaWebVersion } from '@utils/fetchLatestWaWebVersion';
 import { metricsPeerAllowed } from '@utils/metrics-peer-allowed';
 import { NextFunction, Request, Response, Router } from 'express';
@@ -17,6 +23,17 @@ import path from 'path';
 import swaggerUi from 'swagger-ui-express';
 import YAML from 'yaml';
 
+import { createCoreCampaignPlanningSource } from '../../campaigns/core-planning-source';
+import { PostgresCampaignStorage } from '../../campaigns/postgres-storage';
+import {
+  CampaignDispatchWorker,
+  createCoreCampaignTransport,
+  productionCampaignPolicy,
+  runCampaignTickWithLock,
+  startCampaignDispatchWorker,
+} from '../../campaigns/production-dispatch';
+import { createCampaignRouter, RetroMatchCandidate } from '../../campaigns/router';
+import { readCampaignThread } from '../../campaigns/thread-history';
 import { BusinessRouter } from './business.router';
 import { CallRouter } from './call.router';
 import { ChatRouter } from './chat.router';
@@ -269,5 +286,131 @@ router
   .use('', new EventRouter(configService, ...guards).router)
   .use('', new ChatbotRouter(...guards).router)
   .use('', new StorageRouter(...guards).router);
+
+// Campaign storage currently supports PostgreSQL only. Keep other providers unaffected.
+if ((process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql') {
+  const campaignStorage = new PostgresCampaignStorage(prismaRepository);
+  const campaignSource = createCoreCampaignPlanningSource(prismaRepository, waMonitor);
+  if (process.env.CAMPAIGN_DISPATCH_ENABLED === 'true') {
+    const transport = createCoreCampaignTransport(async (instanceId) => {
+      const instance = await prismaRepository.instance.findUnique({
+        where: { id: instanceId },
+        select: { name: true },
+      });
+      const service = instance && waMonitor.waInstances[instance.name];
+      if (!service || typeof service.sendCampaignMessage !== 'function') return undefined;
+      return {
+        connected: service.connectionStatus?.state === 'open',
+        sendCampaignMessage: (phone, template, sendId, campaignDailyCap) =>
+          service.sendCampaignMessage(phone, template, sendId, campaignDailyCap),
+      };
+    });
+    const worker = new CampaignDispatchWorker(campaignStorage, campaignSource, transport, productionCampaignPolicy());
+    startCampaignDispatchWorker(worker, Number(process.env.CAMPAIGN_DISPATCH_POLL_MS ?? 1000), async () => {
+      await runCampaignTickWithLock(prismaRepository, worker);
+    });
+  }
+  router.use(
+    '/campaigns',
+    createCampaignRouter(
+      campaignStorage,
+      campaignSource,
+      authGuard['apikey'],
+      {
+        send: async (instanceId, phone, text) => {
+          const instance = await prismaRepository.instance.findUnique({
+            where: { id: instanceId },
+            select: { name: true },
+          });
+          const service = instance && waMonitor.waInstances[instance.name];
+          if (!service || service.connectionStatus?.state !== 'open' || typeof service.textMessage !== 'function') {
+            throw new Error('Original campaign sending instance unavailable');
+          }
+          const result = await service.textMessage({ number: phone.slice(1), text });
+          const messageId = result?.key?.id;
+          if (typeof messageId !== 'string' || !messageId) {
+            throw new Error('Campaign reply acknowledgement missing');
+          }
+          return { messageId };
+        },
+      },
+      async (instanceId, phone, labelId, action) => {
+        const instance = await prismaRepository.instance.findUnique({
+          where: { id: instanceId },
+          select: { name: true },
+        });
+        const service = instance && waMonitor.waInstances[instance.name];
+        if (!service || typeof service.handleLabel !== 'function')
+          throw new Error('Campaign label service unavailable');
+        await service.handleLabel({ number: phone.slice(1), labelId, action });
+      },
+      async (instanceId, phone, messageId, fromMe) => {
+        const jid = phone.slice(1) + '@s.whatsapp.net';
+        const instance = await prismaRepository.instance.findUnique({
+          where: { id: instanceId },
+          select: { name: true },
+        });
+        if (!instance) return undefined;
+        return archiveService.campaignMessageTimestamp(instance.name, messageId, jid, fromMe);
+      },
+      async (campaign, since, threshold) => {
+        const templates = Object.entries(campaign.templates).map(([language, template]) => ({
+          language,
+          fingerprint: createSimilarityFingerprint(template.text),
+        }));
+        const messages = await prismaRepository.message.findMany({
+          where: {
+            messageTimestamp: { gte: Math.floor(since.getTime() / 1000) },
+            // This branch is PostgreSQL-only; the MySQL-generated client uses a different JSON-path type.
+            key: { path: ['fromMe'], equals: true } as unknown as Prisma.MessageWhereInput['key'],
+            ...(campaign.participatingInstances === 'all'
+              ? {}
+              : { instanceId: { in: [...campaign.participatingInstances] } }),
+          },
+          select: {
+            instanceId: true,
+            waMessageId: true,
+            remoteJid: true,
+            remoteJidAlt: true,
+            messageTimestamp: true,
+            message: true,
+          },
+          orderBy: { messageTimestamp: 'desc' },
+        });
+        const candidates: RetroMatchCandidate[] = [];
+        for (const message of messages) {
+          const jid = [message.remoteJid, message.remoteJidAlt].find(
+            (value) => value && /^[1-9][0-9]{1,14}@s\.whatsapp\.net$/.test(value),
+          );
+          if (!jid || !message.waMessageId) continue;
+          const fingerprint = createSimilarityFingerprint(extractOutboundText(message.message));
+          if (!fingerprint) continue;
+          for (const template of templates) {
+            if (!template.fingerprint) continue;
+            const similarity = fingerprintSimilarityPercent(fingerprint, template.fingerprint);
+            if (similarity >= threshold)
+              candidates.push({
+                phone: '+' + jid.split('@')[0],
+                instanceId: message.instanceId,
+                messageId: message.waMessageId,
+                language: template.language,
+                sentAt: new Date(message.messageTimestamp * 1000).toISOString(),
+                similarity,
+              });
+          }
+        }
+        return candidates;
+      },
+      async (instanceId, phone, messageId, limit, cursor) => {
+        const instance = await prismaRepository.instance.findUnique({
+          where: { id: instanceId },
+          select: { name: true },
+        });
+        if (!instance) throw new Error('Campaign sender unavailable');
+        return readCampaignThread(prismaRepository, instance.name, phone, messageId, limit, cursor);
+      },
+    ),
+  );
+}
 
 export { HttpStatus, router };
