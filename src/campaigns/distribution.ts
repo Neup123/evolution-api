@@ -87,7 +87,7 @@ function senderBlockers(
   const add = (tier: PreviewBlocker['tier'], reason: string, dimension?: PreviewBlocker['dimension']) =>
     blockers.push({ tier, reason, instanceId: sender.id, ...(dimension ? { dimension } : {}) });
   if (!sender.connected) add('availability', 'disconnected');
-  if (!sender.campaignsAllowed) add('number', 'campaigns_forbidden');
+  if (!sender.campaignsAllowed && !sender.safetyDisabled) add('number', 'campaigns_forbidden');
   if (sender.safetyDisabled) add('number', 'safety_tracking_disabled');
   if (campaign.participatingInstances !== 'all' && !campaign.participatingInstances.includes(sender.id))
     add('campaign', 'number_not_selected');

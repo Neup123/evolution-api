@@ -36,7 +36,13 @@ export function createCoreCampaignPlanningSource(
       // Reject before applying campaign limits, which otherwise enable the effective policy.
       const numberSafety = normalizeAutomationSafety(settings?.automationSafety);
       if (!numberSafety.enabled || !numberSafety.outreach.enabled)
-        return { campaignsAllowed: policy.allowed, region: policy.region, languages: policy.languages, usedToday: 0, safetyDisabled: true };
+        return {
+          campaignsAllowed: false,
+          region: policy.region,
+          languages: policy.languages,
+          usedToday: 0,
+          safetyDisabled: true,
+        };
       const warmup = validateOutreachWarmup(policy.warmup) ? policy.warmup : undefined;
       if (policy.warmup !== undefined && !warmup) return undefined;
       const outreach = await readOutreachSnapshot(
