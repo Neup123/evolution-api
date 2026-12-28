@@ -46,7 +46,7 @@ test('campaign dates and hours use recipient local time and retain Shabbat block
   const scheduled = { ...campaign, startDate: '2026-01-05', endDate: '2026-01-06', sendingWindow: { startHour: 9, endHour: 22 } };
   await store.saveCampaign(scheduled); await store.upsertRecipient(recipient(1));
   await store.transitionLifecycle(scheduled.id, 'draft', 'start');
-  let time = Date.parse('2026-01-05T07:00:00Z'); let calls = 0;
+  let time = Date.parse('2026-01-05T06:00:00Z'); let calls = 0;
   const transport = { send: async () => { calls++; return { messageId: 'synthetic' }; } };
   const run = (isShabbat = false) => new CampaignDispatcher(store, transport, { ...policy, isShabbat: () => isShabbat }, () => new Date(time)).dispatch(scheduled, { ...recipient(1), timezone: 'Europe/Athens' }, { region: '+1' }, [a]);
   assert.equal(await run(), 'outside_window');
