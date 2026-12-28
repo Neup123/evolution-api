@@ -899,8 +899,7 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
       defaultDailyCap: 10, routingRules: [], cooldownDays: 0, optOutKeywords: {},
       outcomeStatuses: [{ id: 'successful', name: 'Successful', color: '#000000', countsAsSuccess: true, labelId: 'synthetic-label' },
         { id: 'ambiguous', name: 'Ambiguous', color: '#111111', countsAsSuccess: false, labelId: 'ambiguous-label' },
-        { id: 'third', name: 'Third', color: '#222222', countsAsSuccess: false, labelId: 'third-label' }],
-      webhook: { targetUrl: 'https://example.invalid/hooks', signingSecret: 'synthetic-only' } });
+        { id: 'third', name: 'Third', color: '#222222', countsAsSuccess: false, labelId: 'third-label' }] });
     const address = server.address(); assert.ok(address && typeof address !== 'string');
     const base = `http://127.0.0.1:${address.port}/campaigns/${id}`;
     const initial = await fetch(base + '/preview'); assert.equal(initial.status, 200);
@@ -931,6 +930,10 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     await db.$executeRaw`UPDATE "SettingsTemplate" SET settings=jsonb_set(settings, '{campaigns,allowed}', 'true'::jsonb) WHERE id=${senderId}`;
     await worker.tick(); await worker.tick(); assert.deepEqual(attempts, [phone]);
     const sends = await store.listSends(id); assert.equal(sends.length, 1); assert.equal(sends[0].state, 'sent'); assert.equal(sends[0].phone, phone);
+    assert.deepEqual(await store.listWebhookEvents(id), []); assert.deepEqual(await store.listWebhookAttempts(id), []);
+    const sentCampaign = await store.getCampaign(id); assert.ok(sentCampaign);
+    await store.saveCampaign({ ...sentCampaign, webhook: { targetUrl: 'https://example.invalid/hooks', signingSecret: 'synthetic-only' } });
+    assert.deepEqual(await store.listWebhookEvents(id), []);
     const outcomeUrl = base + '/recipients/' + encodeURIComponent(phone) + '/outcome';
     const outcomeRequest = { method: 'POST', headers: { 'content-type': 'application/json', 'Idempotency-Key': 'synthetic-outcome' },
       body: JSON.stringify({ statusId: 'successful', markedBy: 'synthetic', note: 'confirmed' }) };
