@@ -1016,6 +1016,10 @@ test('core variable lookup stays on the selected instance and schema-approved fi
     const localized = await source.variablesFor('+12025550123', 'only-sender', language, 'UTC');
     assert.equal(localized['recipient.lastWroteToUs'], new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date('2026-01-01')));
   }
+  const local = await source.variablesFor('+12025550123', 'only-sender', 'en', 'America/Los_Angeles');
+  assert.equal(local['recipient.lastWroteToUs'], new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeZone: 'America/Los_Angeles' }).format(new Date('2026-01-01')));
+  const missingZone = await source.variablesFor('+12025550123', 'only-sender', 'en');
+  assert.equal(missingZone['recipient.lastWroteToUs'], undefined);
   calls.splice(3);
   assert.deepEqual(calls, [
     { where: { remoteJid_instanceId: { remoteJid: '12025550123@s.whatsapp.net', instanceId: 'only-sender' } } },
