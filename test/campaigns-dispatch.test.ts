@@ -458,11 +458,11 @@ test('synthetic campaign transport combines calculated typing delay and dispatch
   const safety = normalizeAutomationSafety({ enabled: true, typing: { enabled: true, charactersPerSecond: 8, minMs: 500, maxMs: 10000, jitterPercent: 20, presence: 'composing' } });
   const transport = createCoreCampaignTransport(async () => ({ connected: true, sendCampaignMessage: async (_phone, template) => {
     const delay = calculateTypingDelay(Array.from(template.text).length, safety, () => 0.5);
-    observed.push(delay); return { messageId: 'synthetic-' + observed.length };
+    observed.push(delay); time += delay; return { messageId: 'synthetic-' + observed.length };
   } }));
   const dispatcher = new CampaignDispatcher(store, transport, { ...productionCampaignPolicy({}), jitterMs: 0, isShabbat: () => false }, () => new Date(time), () => 0.5);
   const run = (n: number) => dispatcher.dispatch(definition, recipient(n), { region: '+1' }, [a]);
-  assert.equal(await run(1), 'sent'); assert.deepEqual(observed, [5000]);
+  assert.equal(await run(1), 'sent'); assert.deepEqual(observed, [5000]); assert.equal(time, noon + 5000);
   time += 2999; assert.equal(await run(2), 'paced'); assert.deepEqual(observed, [5000]);
-  time += 1; assert.equal(await run(2), 'sent'); assert.deepEqual(observed, [5000, 5000]);
+  time += 1; assert.equal(await run(2), 'sent'); assert.deepEqual(observed, [5000, 5000]); assert.equal(time, noon + 13000);
 });
