@@ -1005,6 +1005,19 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     const worker = new CampaignDispatchWorker(store, source, { send: async (_id, number) => { attempts.push(number); return { messageId: 'synthetic-ack' }; } },
       { startHour: 0, endHour: 24, minimumIntervalMs: 0, jitterMs: 0, failureThreshold: 1, breakerPauseMs: 1000, isShabbat: () => false },
       () => new Date(workerNow));
+    // Fill the persisted rolling private-outreach budget and exercise the real worker.
+    // Use the reader's clock because outreach is a rolling 24-hour counter.
+    const capRecipients = Array.from({ length: 50 }, (_, index) => `1999000${String(index).padStart(4, '0')}@s.whatsapp.net`);
+    await db.recipientEngagement.createMany({ data: capRecipients.map((recipient) => ({
+      instanceId: senderId, recipient, lastOutreachAt: new Date(),
+    })) });
+    await db.$executeRaw`UPDATE "SettingsTemplate" SET settings=jsonb_set(jsonb_set(settings, '{campaigns,dailyCap}', '50'::jsonb), '{automationSafety,outreach,newOrDormantRecipientsPerDay}', '50'::jsonb) WHERE id=${senderId}`;
+    const cappedSender = (await source.snapshot(sourceDefinition)).senders.find((entry) => entry.id === senderId);
+    assert.equal(cappedSender?.privateDailyCap, 50); assert.equal(cappedSender?.usedToday, 50);
+    await worker.tick(); assert.deepEqual(attempts, []); assert.equal((await store.listSends(id)).length, 0);
+    assert.equal(await db.recipientEngagement.count({ where: { instanceId: senderId, recipient: { in: capRecipients } } }), 50);
+    await db.recipientEngagement.deleteMany({ where: { instanceId: senderId, recipient: { in: capRecipients } } });
+    await db.$executeRaw`UPDATE "SettingsTemplate" SET settings=jsonb_set(jsonb_set(settings, '{campaigns,dailyCap}', '10'::jsonb), '{automationSafety,outreach,newOrDormantRecipientsPerDay}', '10'::jsonb) WHERE id=${senderId}`;
     await db.$executeRaw`UPDATE "SettingsTemplate" SET settings=jsonb_set(settings, '{campaigns,allowed}', 'false'::jsonb) WHERE id=${senderId}`;
     const vetoed = await fetch(base + '/preview'); assert.equal(vetoed.status, 200);
     assert.equal((await vetoed.json()).assignedCount, 0);
