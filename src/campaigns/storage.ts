@@ -87,6 +87,8 @@ export function mergeImportRows(rows: CampaignRecipient[]): CampaignRecipient[] 
     unique.set(row.phone, {
       ...previous,
       ...row,
+      ...(row.location === null && previous?.location ? { location: previous.location } : {}),
+      ...(previous?.timezoneSource === 'provided' && row.timezoneSource !== 'provided' ? { timezone: previous.timezone, timezoneSource: previous.timezoneSource } : {}),
       variables: { ...previous?.variables, ...row.variables },
       variableOrigins: { ...previous?.variableOrigins, ...row.variableOrigins },
     });
