@@ -1,2 +1,551 @@
-™°j¹ÔIèÂw§½Ê'~(!¶Úi®ŒrN¬Â)e²Ú)ÂŠäŠx"Ø^ìm™¨è®÷«²*'¡ùé™'™¡zZg¦jÜ~Šìºšh®×r‰ßŠ
-)¶*'±¥µÁ½ÉĞìÉ…¹‘½µUU%ô™É½´€¹½‘”éÉåÁÑ¼œì()¥µÁ½ÉĞÑåÁ”ì%¹‰½Õ¹‘QÉ¥•Èô™É½´€œ¸½¥¹‰½Õ¹µÑÉ¥•Èœì)¥µÁ½ÉĞì…µÁ…¥¹½µµ…¹°…µÁ…¥¹MÑ…Ñ”°±¥™•å±•]•‰¡½½­Ù•¹ÑÌ°¹•áÑ…µÁ…¥¹MÑ…Ñ”ô™É½´€œ¸½±¥™•å±”œì)¥µÁ½ÉĞì(€…µÁ…¥¹•™¥¹¥Ñ¥½¸°(€…µÁ…¥¹%‘•µÁ½Ñ•¹åI•½É°(€…µÁ…¥¹=ÁÑ=ÕĞ°(€…µÁ…¥¹=ÕÑ½µ•¡…¹”°(€…µÁ…¥¹I•¥Á¥•¹Ğ°(€…µÁ…¥¹I•Á±ä°(€…µÁ…¥¹M•¹‘I•½É°(€…µÁ…¥¹]•‰¡½½­ÑÑ•µÁĞ°(€…µÁ…¥¹]•‰¡½½­Ù•¹Ğ°(€M•¹‘MÑ…Ñ”°(€Í•¹‘QÉ…¹Í¥Ñ¥½¹Ì°(€Í•¹‘]•‰¡½½­Ù•¹ÑÌ°)ô™É½´€œ¸½µ½‘•°œì()•áÁ½ÉĞ¥¹Ñ•É™…”…µÁ…¥¹=ÕÑ½µ•1…‰•±±…¥´ì(€±…¥µ%üèÍÑÉ¥¹œì(€¡…¹”è=µ¥Ğñ…µÁ…¥¹=ÕÑ½µ•¡…¹”°€ÁÉ•Ù¥½ÕÍMÑ…ÑÕÍ%œøì(€¥¹ÍÑ…¹•%èÍÑÉ¥¹œì(€…‘‘1…‰•±%üèÍÑÉ¥¹œì(€É•µ½Ù•1…‰•±%üèÍÑÉ¥¹œì)ô()•áÁ½ÉĞ¥¹Ñ•É™…”…µÁ…¥¹=ÕÑ½µ•1…‰•±I•Í½±ÕÑ¥½¸ì(€±…¥µ%èÍÑÉ¥¹œì(€½ÕÑ½µ•%èÍÑÉ¥¹œì(€Á¡½¹”èÍÑÉ¥¹œì(€É•Í½±ÕÑ¥½¸è€…ÁÁ±¥•œğ€É•ÑÉå…‰±”œì(€½Á•É…Ñ½ÈèÍÑÉ¥¹œì(€•Ù¥‘•¹”èÍÑÉ¥¹œì(€É•Í½±Ù•‘ĞèÍÑÉ¥¹œì)ô()•áÁ½ÉĞ½¹ÍĞ½ÕÑ½µ•1…‰•±±…¥µ%€ô€¡±…¥´è…µÁ…¥¹=ÕÑ½µ•1…‰•±±…¥´¤€ôø±…¥´¹±…¥µ%€üü€±•…äèœ€¬±…¥´¹¡…¹”¹¥ì((¼¨¨%µÁ±•µ•¹Ñ…Ñ¥½¹ÌµÕÍĞµ…­”É•Í•ÉÙ…Ñ¥½¸°ÑÉ…¹Í¥Ñ¥½¸…¹¥‘•µÁ½Ñ•¹äİÉ¥Ñ•Ì…Ñ½µ¥Œ¸€¨¼)•áÁ½ÉĞ¥¹Ñ•É™…”…µÁ…¥¹MÑ½É…”ì(€É•½É‘]•‰¡½½­ÑÑ•µÁĞü¡…ÑÑ•µÁĞè…µÁ…¥¹]•‰¡½½­ÑÑ•µÁĞ¤èAÉ½µ¥Í”ñ‰½½±•…¸øì(€±¥ÍÑ]•‰¡½½­ÑÑ•µÁÑÌü¡…µÁ…¥¹%èÍÑÉ¥¹œ¤èAÉ½µ¥Í”ñ…µÁ…¥¹]•‰¡½½­ÑÑ•µÁÑmtøì(€•¹ÅÕ•Õ•]•‰¡½½¬ü¡•Ù•¹Ğè…µÁ…¥¹]•‰¡½½­Ù•¹Ğ¤èAÉ½µ¥Í”ñ‰½½±•…¸øì(€±¥ÍÑ]•‰¡½½­Ù•¹ÑÌü¡…µÁ…¥¹%èÍÑÉ¥¹œ¤èAÉ½µ¥Í”ñ…µÁ…¥¹]•‰¡½½­Ù•¹Ñmtøì(€…ÁÁ•¹‘=ÕÑ½µ”ü¡Ù…±Õ”è=µ¥Ğñ…µÁ…¥¹=ÕÑ½µ•¡…¹”°€ÁÉ•Ù¥½ÕÍMÑ…ÑÕÍ%œø¤èAÉ½µ¥Í”ñ…µÁ…¥¹=ÕÑ½µ•¡…¹”øì(€±¥ÍÑ=ÕÑ½µ•Ìü¡…µÁ…¥¹%èÍÑÉ¥¹œ°Á¡½¹”èÍÑÉ¥¹œ¤èAÉ½µ¥Í”ñ…µÁ…¥¹=ÕÑ½µ•¡…¹•mtøì(€•Ñ=ÕÑ½µ•1…‰•±±…¥´ü¡…µÁ…¥¹%èÍÑÉ¥¹œ°Á¡½¹”èÍÑÉ¥¹œ¤èAÉ½µ¥Í”ñ…µÁ…¥¹=ÕÑ½µ•1…‰•±±…¥´ğÕ¹‘•™¥¹•øì(€±…¥µ=ÕÑ½µ•1…‰•°ü¡±…¥´è…µÁ…¥¹=ÕÑ½µ•1…‰•±±…¥´¤èAÉ½µ¥Í”ñ‰½½±•…¸øì(€É•±•…Í•=ÕÑ½µ•1…‰•°ü¡…µÁ…¥¹%èÍÑÉ¥¹œ°Á¡½¹”èÍÑÉ¥¹œ°½ÕÑ½µ•%èÍÑÉ¥¹œ°±…¥µ%èÍÑÉ¥¹œ¤èAÉ½µ¥Í”ñ‰½½±•…¸øì(€É•½É‘=ÕÑ½µ•1…‰•±I•Í½±ÕÑ¥½¸ü¡…µÁ…¥¹%èÍÑÉ¥¹œ°É•Í½±ÕÑ¥½¸è…µÁ…¥¹=ÕÑ½µ•1…‰•±I•Í½±ÕÑ¥½¸¤èAÉ½µ¥Í”ñÙ½¥øì(€İ¥Ñ¡=ÕÑ½µ•1½¬üñPø¡…µÁ…¥¹%èÍÑÉ¥¹œ°Á¡½¹”èÍÑÉ¥¹œ°…Ñ¥½¸è€¡ÍÑ½É…”è…µÁ…¥¹MÑ½É…”¤€ôøAÉ½µ¥Í”ñPø¤èAÉ½µ¥Í”ñPøì(€±¥ÍÑ…µÁ…¥¹Ìü ¤èAÉ½µ¥Í”ñ…µÁ…¥¹•™¥¹¥Ñ¥½¹mtøì(€Á•¹‘¥¹%¹‰½Õ¹‘QÉ¥•ÉÌü¡…µÁ…¥¹%èÍÑÉ¥¹œ¤èAÉ½µ¥Í”ñ%¹‰½Õ¹‘QÉ¥•Émtøì(€™¥¹¥Í¡%¹‰½Õ¹‘QÉ¥•Èü¡…µÁ…¥¹%èÍÑÉ¥¹œ°Á¡½¹”èÍÑÉ¥¹œ¤èAÉ½µ¥Í”ñÙ½¥øì(€Í…Ù•…µÁ…¥¸¡Ù…±Õ”è…µÁ…¥¹•™¥¹¥Ñ¥½¸¤èAÉ½µ¥Í”ñÙ½¥øì(€•Ñ…µÁ…¥¸¡¥èÍÑÉ¥¹œ¤èAÉ½µ¥Í”ñ…µÁ…¥¹•™¥¹¥Ñ¥½¸ğÕ¹‘•™¥¹•øì(€ÕÁ‘…Ñ•É…™Ğ¡Ù…±Õ”è…µÁ…¥¹•™¥¹¥Ñ¥½¸°•áÁ•Ñ•è…µÁ…¥¹•™¥¹¥Ñ¥½¸¤èAÉ½µ¥Í”ñ‰½½±•…¸øì(€‘•±•Ñ•É…™Ğ¡¥èÍÑÉ¥¹œ¤èAÉ½µ¥Í”ñ‰½½±•…¸øì(€•Ñ1¥™•å±”¡¥èÍÑÉ¥¹œ¤èAÉ½µ¥Í”ñ…µÁ…¥¹MÑ…Ñ”ğÕ¹‘•™¥¹•øì(€ÑÉ…¹Í¥Ñ¥½¹1¥™•å±”¡¥èÍÑÉ¥¹œ°•áÁ•Ñ•è…µÁ…¥¹MÑ…Ñ”°½µµ…¹è…µÁ…¥¹½µµ…¹¤èAÉ½µ¥Í”ñ‰½½±•…¸øì(€ÍÑ…ÉÑ%‘•µÁ½Ñ•¹Ğ¡¥èÍÑÉ¥¹œ°­•äèÍÑÉ¥¹œ¤èAÉ½µ¥Í”ğÍÑ…ÉÑ•œğ€µ¥ÍÍ¥¹œœğ€½¹™±¥Ğœøì(€ÕÁÍ•ÉÑI•¥Á¥•¹Ğ¡Ù…±Õ”è…µÁ…¥¹I•¥Á¥•¹Ğ¤èAÉ½µ¥Í”ñÙ½¥øì(€É•Í½±Ù•I•¥Á¥•¹Ñ•™…Õ±ÑÌ¡Ù…±Õ”è…µÁ…¥¹I•¥Á¥•¹Ğ¤èAÉ½µ¥Í”ñ…µÁ…¥¹I•¥Á¥•¹Ğøì(€¥µÁ½ÉÑI•¥Á¥•¹ÑÌü¡É•ÅÕ•ÍĞè…µÁ…¥¹%‘•µÁ½Ñ•¹åI•½É°É½İÌè…µÁ…¥¹I•¥Á¥•¹Ñmt¤èAÉ½µ¥Í”ğ¥µÁ½ÉÑ•œğ€½¹™±¥Ğœøì(€±¥ÍÑI•¥Á¥•¹ÑÌ¡…µÁ…¥¹%èÍÑÉ¥¹œ¤èAÉ½µ¥Í”ñ…µÁ…¥¹I•¥Á¥•¹Ñmtøì(€É•½É‘I•ÑÉ½5…Ñ ü¡Ù…±Õ”è…µÁ…¥¹M•¹‘I•½É¤èAÉ½µ¥Í”ñ‰½½±•…¸øì(€É•Í•ÉÙ”¡Ù…±Õ”è…µÁ…¥¹M•¹‘I•½É¤èAÉ½µ¥Í”ñ‰½½±•…¸øì(€ÑÉ…¹Í¥Ñ¥½¸¡¥èÍÑÉ¥¹œ°•áÁ•Ñ•èM•¹‘MÑ…Ñ”°¹•áĞèM•¹‘MÑ…Ñ”°…ĞèÍÑÉ¥¹œ°µ•ÍÍ…•%üèÍÑÉ¥¹œ¤èAÉ½µ¥Í”ñ‰½½±•…¸øì(€É•½¹¥±•EÕ•Õ•…¥±ÕÉ”¡¥èÍÑÉ¥¹œ°ÅÕ•Õ•%èÍÑÉ¥¹œ°…ĞèÍÑÉ¥¹œ¤èAÉ½µ¥Í”ñ‰½½±•…¸øì(€™¥¹‘EÕ•Õ•‘M•¹¡¥¹ÍÑ…¹•%èÍÑÉ¥¹œ°ÅÕ•Õ•%èÍÑÉ¥¹œ¤èAÉ½µ¥Í”ñ…µÁ…¥¹M•¹‘I•½ÉğÕ¹‘•™¥¹•øì(€É•½É‘EÕ•Õ•‘µ¥ÍÍ¥½¸¡¥èÍÑÉ¥¹œ°ÅÕ•Õ•%èÍÑÉ¥¹œ°…ĞèÍÑÉ¥¹œ¤èAÉ½µ¥Í”ñ‰½½±•…¸øì(€±¥ÍÑM•¹‘Ì¡…µÁ…¥¹%èÍÑÉ¥¹œ¤èAÉ½µ¥Í”ñ…µÁ…¥¹M•¹‘I•½É‘mtøì(€Í…Ù•I•Á±ä¡Ù…±Õ”è…µÁ…¥¹I•Á±ä¤èAÉ½µ¥Í”ñ‰½½±•…¸øì(€±¥ÍÑI•Á±¥•Ì¡…µÁ…¥¹%èÍÑÉ¥¹œ¤èAÉ½µ¥Í”ñ…µÁ…¥¹I•Á±åmtøì(€•Ñ=ÁÑ=ÕÑM•¹Ñ•¹•Ìü ¤èAÉ½µ¥Í”ñI•½ÉñÍÑÉ¥¹œ°ÍÑÉ¥¹mtøøì(€Í…Ù•=ÁÑ=ÕÑM•¹Ñ•¹•Ìü¡Ù…±Õ”èI•½ÉñÍÑÉ¥¹œ°ÍÑÉ¥¹mtø¤èAÉ½µ¥Í”ñÙ½¥øì(€½ÁÑ=ÕĞ¡Ù…±Õ”è…µÁ…¥¹=ÁÑ=ÕĞ¤èAÉ½µ¥Í”ñÙ½¥øì(€•Ñ=ÁÑ=ÕĞ¡Á¡½¹”èÍÑÉ¥¹œ¤èAÉ½µ¥Í”ñ…µÁ…¥¹=ÁÑ=ÕĞğÕ¹‘•™¥¹•øì(€É•½É‘%‘•µÁ½Ñ•¹ä¡Ù…±Õ”è…µÁ…¥¹%‘•µÁ½Ñ•¹åI•½É¤èAÉ½µ¥Í”ñ…µÁ…¥¹%‘•µÁ½Ñ•¹åI•½Éøì)ô()•áÁ½ÉĞ™Õ¹Ñ¥½¸µ•É•%µÁ½ÉÑI½İÌ¡É½İÌè…µÁ…¥¹I•¥Á¥•¹Ñmt¤è…µÁ…¥¹I•¥Á¥•¹Ñmtì(€½¹ÍĞÕ¹¥ÅÕ”€ô¹•Ü5…ÀñÍÑÉ¥¹œ°…µÁ…¥¹I•¥Á¥•¹Ğø ¤ì(€™½È€¡½¹ÍĞÉ½Ü½˜É½İÌ¤ì(€€€½¹ÍĞÁÉ•Ù¥½ÕÌ€ôÕ¹¥ÅÕ”¹•Ğ¡É½Ü¹Á¡½¹”¤ì(€€€Õ¹¥ÅÕ”¹Í•Ğ¡É½Ü¹Á¡½¹”°ì(€€€€€€¸¸¹ÁÉ•Ù¥½ÕÌ°(€€€€€€¸¸¹É½Ü°(€€€€€€¸¸¸¡É½Ü¹±½…Ñ¥½¸€ôôô¹Õ±°€˜˜ÁÉ•Ù¥½ÕÌü¹±½…Ñ¥½¸€üì±½…Ñ¥½¸èÁÉ•Ù¥½ÕÌ¹±½…Ñ¥½¸ô€èíô¤°(€€€€€€¸¸¸¡ÁÉ•Ù¥½ÕÌü¹Ñ¥µ•é½¹•M½ÕÉ”€ôôô€ÁÉ½Ù¥‘•œ€˜˜É½Ü¹Ñ¥µ•é½¹•M½ÕÉ”€„ôô€ÁÉ½Ù¥‘•œ(€€€€€€€€üìÑ¥µ•é½¹”èÁÉ•Ù¥½ÕÌ¹Ñ¥µ•é½¹”°Ñ¥µ•é½¹•M½ÕÉ”èÁÉ•Ù¥½ÕÌ¹Ñ¥µ•é½¹•M½ÕÉ”ô(€€€€€€€€èíô¤°(€€€€€Ù…É¥…‰±•Ìèì€¸¸¹ÁÉ•Ù¥½ÕÌü¹Ù…É¥…‰±•Ì°€¸¸¹É½Ü¹Ù…É¥…‰±•Ìô°(€€€€€Ù…É¥…‰±•=É¥¥¹Ìèì€¸¸¹ÁÉ•Ù¥½ÕÌü¹Ù…É¥…‰±•=É¥¥¹Ì°€¸¸¹É½Ü¹Ù…É¥…‰±•=É¥¥¹Ìô°(€€€ô¤ì(€ô(€É•ÑÕÉ¸l¸¸¹Õ¹¥ÅÕ”¹Ù…±Õ•Ì ¥tì)ô()½¹ÍĞ­•ä€ô€ ¸¸¹Á…ÉÑÌèÍÑÉ¥¹mt¤€ôø)M=8¹ÍÑÉ¥¹¥™ä¡Á…ÉÑÌ¤ì)½¹ÍĞ½Áä€ô€ñPø¡Ù…±Õ”èP¤èP€ôøÍÑÉÕÑÕÉ•‘±½¹”¡Ù…±Õ”¤ì((¼¨¨•™…Õ±ÑÌ…ÁÁ±ä½¹±äİ¡•¸¹¼±½‰…°½ÁĞµ½ÕĞÍ•ÑÑ¥¹Ì¡…Ù”‰••¸Í…Ù•¸€¨¼)•áÁ½ÉĞ½¹ÍĞ‘•™…Õ±Ñ=ÁÑ=ÕÑM•¹Ñ•¹•Ì€ô€ ¤èI•½ÉñÍÑÉ¥¹œ°ÍÑÉ¥¹mtø€ôø€¡ì(€•¸èlMQ=@t°(€¡”èlŸ^S^‡^ t°(€•°èlŸ>:Ç>7>:Üt°)ô¤ì((¼¨¨I•™•É•¹”…‘…ÁÑ•È™½È¥Í½±…Ñ•Õ¹¥ĞÑ•ÍÑÌ½¹±äì¹½Ğ‘ÕÉ…‰±”…É½ÍÌÉ•ÍÑ…ÉÑÌ¸€¨¼)•áÁ½ÉĞ±…ÍÌ5•µ½Éå…µÁ…¥¹MÑ½É…”¥µÁ±•µ•¹ÑÌ…µÁ…¥¹MÑ½É…”ì(€ÁÉ¥Ù…Ñ”İ•‰¡½½­Ù•¹ÑÌ€ô¹•Ü5…ÀñÍÑÉ¥¹œ°…µÁ…¥¹]•‰¡½½­Ù•¹Ğø ¤ì(€ÁÉ¥Ù…Ñ”İ•‰¡½½­ÑÑ•µÁÑÌ€ô¹•Ü5…ÀñÍÑÉ¥¹œ°…µÁ…¥¹]•‰¡½½­ÑÑ•µÁĞø ¤ì((€…Íå¹ŒÉ•½É‘]•‰¡½½­ÑÑ•µÁĞ¡…ÑÑ•µÁĞè…µÁ…¥¹]•‰¡½½­ÑÑ•µÁĞ¤èAÉ½µ¥Í”ñ‰½½±•…¸øì(€€€½¹ÍĞ¥€ô­•ä¡…ÑÑ•µÁĞ¹…µÁ…¥¹%°…ÑÑ•µÁĞ¹•Ù•¹Ñ%°…ÑÑ•µÁĞ¹¥¤ì(€€€¥˜€ …Ñ¡¥Ì¹İ•‰¡½½­Ù•¹ÑÌ¹¡…Ì¡­•ä¡…ÑÑ•µÁĞ¹…µÁ…¥¹%°…ÑÑ•µÁĞ¹•Ù•¹Ñ%¤¤ñğÑ¡¥Ì¹İ•‰¡½½­ÑÑ•µÁÑÌ¹¡…Ì¡¥¤¤É•ÑÕÉ¸™…±Í”ì(€€€Ñ¡¥Ì¹İ•‰¡½½­ÑÑ•µÁÑÌ¹Í•Ğ¡¥°½Áä¡…ÑÑ•µÁĞ¤¤ì(€€€É•ÑÕÉ¸ÑÉÕ”ì(€ô((€…Íå¹Œ±¥ÍÑ]•‰¡½½­ÑÑ•µÁÑÌ¡…µÁ…¥¹%èÍÑÉ¥¹œ¤ì(€€€É•ÑÕÉ¸½Áä¡l¸¸¹Ñ¡¥Ì¹İ•‰¡½½­ÑÑ•µÁÑÌ¹Ù…±Õ•Ì ¥t¹™¥±Ñ•È ¡…ÑÑ•µÁĞ¤€ôø…ÑÑ•µÁĞ¹…µÁ…¥¹%€ôôô…µÁ…¥¹%¤¤ì(€ô((€…Íå¹Œ•¹ÅÕ•Õ•]•‰¡½½¬¡•Ù•¹Ğè…µÁ…¥¹]•‰¡½½­Ù•¹Ğ¤èAÉ½µ¥Í”ñ‰½½±•…¸øì(€€€½¹ÍĞ¥€ô­•ä¡•Ù•¹Ğ¹…µÁ…¥¹%°•Ù•¹Ğ¹¥¤ì(€€€¥˜€¡Ñ¡¥Ì¹İ•‰¡½½­Ù•¹ÑÌ¹¡…Ì¡¥¤¤É•ÑÕÉ¸™…±Í”ì(€€€Ñ¡¥Ì¹İ•‰¡½½­Ù•¹ÑÌ¹Í•Ğ¡¥°½Áä¡•Ù•¹Ğ¤¤ì(€€€É•ÑÕÉ¸ÑÉÕ”ì(€ô((€…Íå¹Œ±¥ÍÑ]•‰¡½½­Ù•¹ÑÌ¡…µÁ…¥¹%èÍÑÉ¥¹œ¤ì(€€€É•ÑÕÉ¸½Áä¡l¸¸¹Ñ¡¥Ì¹İ•‰¡½½­Ù•¹ÑÌ¹Ù…±Õ•Ì ¥t¹™¥±Ñ•È ¡•Ù•¹Ğ¤€ôø•Ù•¹Ğ¹…µÁ…¥¹%€ôôô…µÁ…¥¹%¤¤ì(€ô((€ÁÉ¥Ù…Ñ”½ÕÑ½µ•1½­Ì€ô¹•Ü5…ÀñÍÑÉ¥¹œ°AÉ½µ¥Í”ñÙ½¥øø ¤ì((€…Íå¹Œİ¥Ñ¡=ÕÑ½µ•1½¬ñPø (€€€…µÁ…¥¹%èÍÑÉ¥¹œ°(€€€Á¡½¹”èÍÑÉ¥¹œ°(€€€…Ñ¥½¸è€¡ÍÑ½É…”è…µÁ…¥¹MÑ½É…”¤€ôøAÉ½µ¥Í”ñPø°(€€¤èAÉ½µ¥Í”ñPøì(€€€½¹ÍĞ¥€ô­•ä¡…µÁ…¥¹%°Á¡½¹”¤ì(€€€½¹ÍĞÁÉ•Ù¥½ÕÌ€ôÑ¡¥Ì¹½ÕÑ½µ•1½­Ì¹•Ğ¡¥¤€üüAÉ½µ¥Í”¹É•Í½±Ù” ¤ì(€€€±•ĞÉ•±•…Í”„è€ ¤€ôøÙ½¥ì(€€€½¹ÍĞÕÉÉ•¹Ğ€ô¹•ÜAÉ½µ¥Í”ñÙ½¥ø ¡É•Í½±Ù”¤€ôøì(€€€€€É•±•…Í”€ôÉ•Í½±Ù”ì(€€€ô¤ì(€€€Ñ¡¥Ì¹½ÕÑ½µ•1½­Ì¹Í•Ğ¡¥°ÕÉÉ•¹Ğ¤ì(€€€…İ…¥ĞÁÉ•Ù¥½ÕÌì(€€€ÑÉäì(€€€€€É•ÑÕÉ¸…İ…¥Ğ…Ñ¥½¸¡Ñ¡¥Ì¤ì(€€€ô™¥¹…±±äì(€€€€€É•±•…Í” ¤ì(€€€€€¥˜€¡Ñ¡¥Ì¹½ÕÑ½µ•1½­Ì¹•Ğ¡¥¤€ôôôÕÉÉ•¹Ğ¤Ñ¡¥Ì¹½ÕÑ½µ•1½­Ì¹‘•±•Ñ”¡¥¤ì(€€€ô(€ô((€ÁÉ¥Ù…Ñ”½ÕÑ½µ•1…‰•±±…¥µÌ€ô¹•Ü5…ÀñÍÑÉ¥¹œ°…µÁ…¥¹=ÕÑ½µ•1…‰•±±…¥´ø ¤ì((€…Íå¹Œ•Ñ=ÕÑ½µ•1…‰•±±…¥´¡…µÁ…¥¹%èÍÑÉ¥¹œ°Á¡½¹”èÍÑÉ¥¹œ¤ì(€€€½¹ÍĞ±…¥´€ôÑ¡¥Ì¹½ÕÑ½µ•1…‰•±±…¥µÌ¹•Ğ¡­•ä¡…µÁ…¥¹%°Á¡½¹”¤¤ì(€€€É•ÑÕÉ¸±…¥´€ü½Áä¡±…¥´¤€èÕ¹‘•™¥¹•ì(€ô((€…Íå¹Œ±…¥µ=ÕÑ½µ•1…‰•°¡±…¥´è…µÁ…¥¹=ÕÑ½µ•1…‰•±±…¥´¤ì(€€€½¹ÍĞ¥€ô­•ä¡±…¥´¹¡…¹”¹…µÁ…¥¹%°±…¥´¹¡…¹”¹Á¡½¹”¤ì(€€€¥˜€¡Ñ¡¥Ì¹½ÕÑ½µ•1…‰•±±…¥µÌ¹¡…Ì¡¥¤¤É•ÑÕÉ¸™…±Í”ì(€€€Ñ¡¥Ì¹½ÕÑ½µ•1…‰•±±…¥µÌ¹Í•Ğ¡¥°½Áä¡±…¥´¤¤ì(€€€É•ÑÕÉ¸ÑÉÕ”ì(€ô((€ÁÉ¥Ù…Ñ”½ÕÑ½µ•1…‰•±I•Í½±ÕÑ¥½¹Ì€ô¹•Ü5…ÀñÍÑÉ¥¹œ°…µÁ…¥¹=ÕÑ½µ•1…‰•±I•Í½±ÕÑ¥½¹mtø ¤ì((€…Íå¹ŒÉ•½É‘=ÕÑ½µ•1…‰•±I•Í½±ÕÑ¥½¸¡…µÁ…¥¹%èÍÑÉ¥¹œ°É•Í½±ÕÑ¥½¸è…µÁ…¥¹=ÕÑ½µ•1…‰•±I•Í½±ÕÑ¥½¸¤ì(€€€Ñ¡¥Ì¹½ÕÑ½µ•1…‰•±I•Í½±ÕÑ¥½¹Ì¹Í•Ğ¡…µÁ…¥¹%°l(€€€€€€¸¸¸¡Ñ¡¥Ì¹½ÕÑ½µ•1…‰•±I•Í½±ÕÑ¥½¹Ì¹•Ğ¡…µÁ…¥¹%¤€üümt¤°(€€€€€½Áä¡É•Í½±ÕÑ¥½¸¤°(€€€t¤ì(€ô((€…Íå¹ŒÉ•±•…Í•=ÕÑ½µ•1…‰•°¡…µÁ…¥¹%èÍÑÉ¥¹œ°Á¡½¹”èÍÑÉ¥¹œ°½ÕÑ½µ•%èÍÑÉ¥¹œ°±…¥µ%èÍÑÉ¥¹œ¤ì(€€€½¹ÍĞ¥€ô­•ä¡…µÁ…¥¹%°Á¡½¹”¤ì(€€€½¹ÍĞ±…¥´€ôÑ¡¥Ì¹½ÕÑ½µ•1…‰•±±…¥µÌ¹•Ğ¡¥¤ì(€€€¥˜€ …±…¥´ñğ±…¥´¹¡…¹”¹¥€„ôô½ÕÑ½µ•%ñğ½ÕÑ½µ•1…‰•±±…¥µ%¡±…¥´¤€„ôô±…¥µ%¤É•ÑÕÉ¸™…±Í”ì(€€€É•ÑÕÉ¸Ñ¡¥Ì¹½ÕÑ½µ•1…‰•±±…¥µÌ¹‘•±•Ñ”¡¥¤ì(€ô((€ÁÉ¥Ù…Ñ”½ÕÑ½µ•Ì€ô¹•Ü5…ÀñÍÑÉ¥¹œ°…µÁ…¥¹=ÕÑ½µ•¡…¹•mtø ¤ì(€ÁÉ¥Ù…Ñ”…µÁ…¥¹Ì€ô¹•Ü5…ÀñÍÑÉ¥¹œ°…µÁ…¥¹•™¥¹¥Ñ¥½¸ø ¤ì(€ÁÉ¥Ù…Ñ”±¥™•å±”€ô¹•Ü5…ÀñÍÑÉ¥¹œ°…µÁ…¥¹MÑ…Ñ”ø ¤ì(€ÁÉ¥Ù…Ñ”ÍÑ…ÉÑ-•åÌ€ô¹•Ü5…ÀñÍÑÉ¥¹œ°ÍÑÉ¥¹œø ¤ì(€ÁÉ¥Ù…Ñ”ÍÑ…ÉÑ=É‘•È€ô¹•Ü5…ÀñÍÑÉ¥¹œ°¹Õµ‰•Èø ¤ì(€ÁÉ¥Ù…Ñ”¹•áÑMÑ…ÉÑ=É‘•È€ô€Àì(€ÁÉ¥Ù…Ñ”É•¥Á¥•¹ÑÌ€ô¹•Ü5…ÀñÍÑÉ¥¹œ°…µÁ…¥¹I•¥Á¥•¹Ğø ¤ì(€ÁÉ¥Ù…Ñ”Í•¹‘Ì€ô¹•Ü5…ÀñÍÑÉ¥¹œ°…µÁ…¥¹M•¹‘I•½Éø ¤ì(€ÁÉ¥Ù…Ñ”É•Á±¥•Ì€ô¹•Ü5…ÀñÍÑÉ¥¹œ°…µÁ…¥¹I•Á±äø ¤ì(€ÁÉ¥Ù…Ñ”½ÁÑ=ÕÑM•¹Ñ•¹•ÌèI•½ÉñÍÑÉ¥¹œ°ÍÑÉ¥¹mtøğÕ¹‘•™¥¹•ì(€ÁÉ¥Ù…Ñ”ÍÕÁÁÉ•ÍÍ¥½¹Ì€ô¹•Ü5…ÀñÍÑÉ¥¹œ°…µÁ…¥¹=ÁÑ=ÕĞø ¤ì(€ÁÉ¥Ù…Ñ”É•ÅÕ•ÍÑÌ€ô¹•Ü5…ÀñÍÑÉ¥¹œ°…µÁ…¥¹%‘•µÁ½Ñ•¹åI•½Éø ¤ì((€…Íå¹Œ…ÁÁ•¹‘=ÕÑ½µ”¡Ù…±Õ”è=µ¥Ğñ…µÁ…¥¹=ÕÑ½µ•¡…¹”°€ÁÉ•Ù¥½ÕÍMÑ…ÑÕÍ%œø¤ì(€€€½¹ÍĞ¥€ô­•ä¡Ù…±Õ”¹…µÁ…¥¹%°Ù…±Õ”¹Á¡½¹”¤ì(€€€½¹ÍĞ¡¥ÍÑ½Éä€ôÑ¡¥Ì¹½ÕÑ½µ•Ì¹•Ğ¡¥¤€üümtì(€€€½¹ÍĞ•á¥ÍÑ¥¹œ€ô¡¥ÍÑ½Éä¹™¥¹ ¡¥Ñ•´¤€ôø¥Ñ•´¹¥€ôôôÙ…±Õ”¹¥¤ì(€€€¥˜€¡•á¥ÍÑ¥¹œ¤É•ÑÕÉ¸½Áä¡•á¥ÍÑ¥¹œ¤ì(€€€½¹ÍĞ¡…¹”€ôì€¸¸¹Ù…±Õ”°ÁÉ•Ù¥½ÕÍMÑ…ÑÕÍ%è¡¥ÍÑ½Éåm¡¥ÍÑ½Éä¹±•¹Ñ €´€Åtü¹ÍÑ…ÑÕÍ%€üü¹Õ±°ôì(€€€Ñ¡¥Ì¹½ÕÑ½µ•Ì¹Í•Ğ¡¥°l¸¸¹¡¥ÍÑ½Éä°½Áä¡¡…¹”¥t¤ì(€€€½¹ÍĞ…µÁ…¥¸€ôÑ¡¥Ì¹…µÁ…¥¹Ì¹•Ğ¡Ù…±Õ”¹…µÁ…¥¹%¤ì(€€€¥˜€¡…µÁ…¥¸ü¹İ•‰¡½½¬¤ì(€€€€€½¹ÍĞ•Ù•¹Ğè…µÁ…¥¹]•‰¡½½­Ù•¹Ğ€ôì(€€€€€€€¥è€½ÕÑ½µ”èœ€¬¡…¹”¹¥°(€€€€€€€…µÁ…¥¹%è¡…¹”¹…µÁ…¥¹%°(€€€€€€€•Ù•¹Ğè€É•¥Á¥•¹Ğ¹½ÕÑ½µ•}¡…¹•œ°(€€€€€€€½ÕÉÉ•‘Ğè¡…¹”¹µ…É­•‘Ğ°(€€€€€€€‘…Ñ„è¡…¹”°(€€€€€ôì(€€€€€Ñ¡¥Ì¹İ•‰¡½½­Ù•¹ÑÌ¹Í•Ğ¡­•ä¡•Ù•¹Ğ¹…µÁ…¥¹%°•Ù•¹Ğ¹¥¤°½Áä¡•Ù•¹Ğ¤¤ì(€€€ô(€€€É•ÑÕÉ¸½Áä¡¡…¹”¤ì(€ô((€…Íå¹Œ±¥ÍÑ=ÕÑ½µ•Ì¡…µÁ…¥¹%èÍÑÉ¥¹œ°Á¡½¹”èÍÑÉ¥¹œ¤ì(€€€É•ÑÕÉ¸½Áä¡Ñ¡¥Ì¹½ÕÑ½µ•Ì¹•Ğ¡­•ä¡…µÁ…¥¹%°Á¡½¹”¤¤€üümt¤ì(€ô((€…Íå¹Œ±¥ÍÑ…µÁ…¥¹Ì ¤ì(€€€É•ÑÕÉ¸½Áä (€€€€€l¸¸¹Ñ¡¥Ì¹…µÁ…¥¹Ì¹Ù…±Õ•Ì ¥t¹Í½ÉĞ (€€€€€€€€¡„°ˆ¤€ôø(€€€€€€€€€€¡Ñ¡¥Ì¹ÍÑ…ÉÑ=É‘•È¹•Ğ¡„¹¥¤€üü9Õµ‰•È¹5a}M}%9QH¤€´(€€€€€€€€€€€€¡Ñ¡¥Ì¹ÍÑ…ÉÑ=É‘•È¹•Ğ¡ˆ¹¥¤€üü9Õµ‰•È¹5a}M}%9QH¤ñğ„¹¥¹±½…±•½µÁ…É”¡ˆ¹¥¤°(€€€€€€¤°(€€€€¤ì(€ô((€…Íå¹ŒÍ…Ù•…µÁ…¥¸¡Ù…±Õ”è…µÁ…¥¹•™¥¹¥Ñ¥½¸¤ì(€€€Ñ¡¥Ì¹…µÁ…¥¹Ì¹Í•Ğ¡Ù…±Õ”¹¥°½Áä¡Ù…±Õ”¤¤ì(€€€¥˜€ …Ñ¡¥Ì¹±¥™•å±”¹¡…Ì¡Ù…±Õ”¹¥¤¤Ñ¡¥Ì¹±¥™•å±”¹Í•Ğ¡Ù…±Õ”¹¥°€‘É…™Ğœ¤ì(€ô((€…Íå¹Œ•Ñ…µÁ…¥¸¡¥èÍÑÉ¥¹œ¤ì(€€€É•ÑÕÉ¸½Áä¡Ñ¡¥Ì¹…µÁ…¥¹Ì¹•Ğ¡¥¤¤ì(€ô((€…Íå¹ŒÕÁ‘…Ñ•É…™Ğ¡Ù…±Õ”è…µÁ…¥¹•™¥¹¥Ñ¥½¸°•áÁ•Ñ•è…µÁ…¥¹•™¥¹¥Ñ¥½¸¤èAÉ½µ¥Í”ñ‰½½±•…¸øì(€€€¥˜€ (€€€€€Ñ¡¥Ì¹±¥™•å±”¹•Ğ¡Ù…±Õ”¹¥¤€„ôô€‘É…™Ğœñğ(€€€€€)M=8¹ÍÑÉ¥¹¥™ä¡Ñ¡¥Ì¹…µÁ…¥¹Ì¹•Ğ¡Ù…±Õ”¹¥¤¤€„ôô)M=8¹ÍÑÉ¥¹¥™ä¡•áÁ•Ñ•¤ñğ(€€€€€l¸¸¹Ñ¡¥Ì¹Í•¹‘Ì¹Ù…±Õ•Ì ¥t¹Í½µ” ¡É½Ü¤€ôøÉ½Ü¹…µÁ…¥¹%€ôôôÙ…±Õ”¹¥¤(€€€€¤(€€€€€É•ÑÕÉ¸™…±Í”ì(€€€Ñ¡¥Ì¹…µÁ…¥¹Ì¹Í•Ğ¡Ù…±Õ”¹¥°½Áä¡Ù…±Õ”¤¤ì(€€€É•ÑÕÉ¸ÑÉÕ”ì(€ô((€…Íå¹Œ‘•±•Ñ•É…™Ğ¡¥èÍÑÉ¥¹œ¤èAÉ½µ¥Í”ñ‰½½±•…¸øì(€€€¥˜€¡Ñ¡¥Ì¹±¥™•å±”¹•Ğ¡¥¤€„ôô€‘É…™Ğœñğl¸¸¹Ñ¡¥Ì¹Í•¹‘Ì¹Ù…±Õ•Ì ¥t¹Í½µ” ¡É½Ü¤€ôøÉ½Ü¹…µÁ…¥¹%€ôôô¥¤¤(€€€€€É•ÑÕÉ¸™…±Í”ì(€€€Ñ¡¥Ì¹…µÁ…¥¹Ì¹‘•±•Ñ”¡¥¤ì(€€€Ñ¡¥Ì¹±¥™•å±”¹‘•±•Ñ”¡¥¤ì(€€€É•ÑÕÉ¸ÑÉÕ”ì(€ô((€…Íå¹Œ•Ñ1¥™•å±”¡¥èÍÑÉ¥¹œ¤èAÉ½µ¥Í”ñ…µÁ…¥¹MÑ…Ñ”ğÕ¹‘•™¥¹•øì(€€€É•ÑÕÉ¸Ñ¡¥Ì¹±¥™•å±”¹•Ğ¡¥¤ì(€ô((€…Íå¹ŒÑÉ…¹Í¥Ñ¥½¹1¥™•å±”¡¥èÍÑÉ¥¹œ°•áÁ•Ñ•è…µÁ…¥¹MÑ…Ñ”°½µµ…¹è…µÁ…¥¹½µµ…¹¤èAÉ½µ¥Í”ñ‰½½±•…¸øì(€€€¥˜€¡Ñ¡¥Ì¹±¥™•å±”¹•Ğ¡¥¤€„ôô•áÁ•Ñ•¤É•ÑÕÉ¸™…±Í”ì(€€€½¹ÍĞ¹•áĞ€ô¹•áÑ…µÁ…¥¹MÑ…Ñ”¡•áÁ•Ñ•°½µµ…¹¤ì(€€€¥˜€ …¹•áĞ¤É•ÑÕÉ¸™…±Í”ì(€€€Ñ¡¥Ì¹±¥™•å±”¹Í•Ğ¡¥°¹•áĞ¤ì(€€€¥˜€¡½µµ…¹€ôôô€ÍÑ…ÉĞœ¤Ñ¡¥Ì¹ÍÑ…ÉÑ=É‘•È¹Í•Ğ¡¥°€¬­Ñ¡¥Ì¹¹•áÑMÑ…ÉÑ=É‘•È¤ì(€€€Ñ¡¥Ì¹É•½É‘1¥™•å±•]•‰¡½½¬¡¥°•áÁ•Ñ•°¹•áĞ°½µµ…¹¤ì(€€€É•ÑÕÉ¸ÑÉÕ”ì(€ô((€…Íå¹ŒÍÑ…ÉÑ%‘•µÁ½Ñ•¹Ğ¡¥èÍÑÉ¥¹œ°­•äèÍÑÉ¥¹œ¤èAÉ½µ¥Í”ğÍÑ…ÉÑ•œğ€µ¥ÍÍ¥¹œœğ€½¹™±¥Ğœøì(€€€¥˜€ …Ñ¡¥Ì¹±¥™•å±”¹¡…Ì¡¥¤¤É•ÑÕÉ¸€µ¥ÍÍ¥¹œœì(€€€¥˜€¡Ñ¡¥Ì¹ÍÑ…ÉÑ-•åÌ¹•Ğ¡¥¤€ôôô­•ä¤É•ÑÕÉ¸€ÍÑ…ÉÑ•œì(€€€¥˜€¡Ñ¡¥Ì¹±¥™•å±”¹•Ğ¡¥¤€„ôô€‘É…™Ğœ¤É•ÑÕÉ¸€½¹™±¥Ğœì(€€€Ñ¡¥Ì¹±¥™•å±”¹Í•Ğ¡¥°€ÉÕ¹¹¥¹œœ¤ì(€€€Ñ¡¥Ì¹ÍÑ…ÉÑ=É‘•È¹Í•Ğ¡¥°€¬­Ñ¡¥Ì¹¹•áÑMÑ…ÉÑ=É‘•È¤ì(€€€Ñ¡¥Ì¹ÍÑ…ÉÑ-•åÌ¹Í•Ğ¡¥°­•ä¤ì(€€€Ñ¡¥Ì¹É•½É‘1¥™•å±•]•‰¡½½¬¡¥°€‘É…™Ğœ°€ÉÕ¹¹¥¹œœ°€ÍÑ…ÉĞœ¤ì(€€€É•ÑÕÉ¸€ÍÑ…ÉÑ•œì(€ô((€ÁÉ¥Ù…Ñ”É•½É‘1¥™•å±•]•‰¡½½¬ (€€€¥èÍÑÉ¥¹œ°(€€€ÁÉ•Ù¥½ÕÍMÑ…Ñ”è…µÁ…¥¹MÑ…Ñ”°(€€€ÍÑ…Ñ”è…µÁ…¥¹MÑ…Ñ”°(€€€½µµ…¹è…µÁ…¥¹½µµ…¹°(€€¤ì(€€€½¹ÍĞ¹…µ”€ô±¥™•å±•]•‰¡½½­Ù•¹ÑÍm½µµ…¹‘tì(€€€¥˜€ …¹…µ”ñğ€…Ñ¡¥Ì¹…µÁ…¥¹Ì¹•Ğ¡¥¤ü¹İ•‰¡½½¬¤É•ÑÕÉ¸ì(€€€½¹ÍĞ•Ù•¹Ğè…µÁ…¥¹]•‰¡½½­Ù•¹Ğ€ôì(€€€€€¥èÉ…¹‘½µUU% ¤°(€€€€€…µÁ…¥¹%è¥°(€€€€€•Ù•¹Ğè¹…µ”°(€€€€€½ÕÉÉ•‘Ğè¹•Ü…Ñ” ¤¹Ñ½%M=MÑÉ¥¹œ ¤°(€€€€€‘…Ñ„èìÁÉ•Ù¥½ÕÍMÑ…Ñ”°ÍÑ…Ñ”ô°(€€€ôì(€€€Ñ¡¥Ì¹İ•‰¡½½­Ù•¹ÑÌ¹Í•Ğ¡­•ä¡¥°•Ù•¹Ğ¹¥¤°½Áä¡•Ù•¹Ğ¤¤ì(€ô((€…Íå¹Œ¥µÁ½ÉÑI•¥Á¥•¹ÑÌ¡É•ÅÕ•ÍĞè…µÁ…¥¹%‘•µÁ½Ñ•¹åI•½É°É½İÌè…µÁ…¥¹I•¥Á¥•¹Ñmt¤ì(€€€½¹ÍĞ¥€ô­•ä¡É•ÅÕ•ÍĞ¹…µÁ…¥¹%°É•ÅÕ•ÍĞ¹½Á•É…Ñ¥½¸°É•ÅÕ•ÍĞ¹­•ä¤ì(€€€½¹ÍĞÁÉ•Ù¥½ÕÌ€ôÑ¡¥Ì¹É•ÅÕ•ÍÑÌ¹•Ğ¡¥¤ì(€€€¥˜€¡ÁÉ•Ù¥½ÕÌ¤É•ÑÕÉ¸ÁÉ•Ù¥½ÕÌ¹É•ÅÕ•ÍÑ¥¹•ÉÁÉ¥¹Ğ€ôôôÉ•ÅÕ•ÍĞ¹É•ÅÕ•ÍÑ¥¹•ÉÁÉ¥¹Ğ€ü€¥µÁ½ÉÑ•œ€è€½¹™±¥Ğœì(€€€½¹ÍĞµ•É•€ôµ•É•%µÁ½ÉÑI½İÌ¡É½İÌ¤ì(€€€€¼¼9¼…İ…¥Ğ‰•Ñİ••¸É••¥ÁĞ…¹İÉ¥Ñ•Ì¥¸Ñ¡”É•™•É•¹”…‘…ÁÑ•È¸(€€€™½È€¡½¹ÍĞÉ½Ü½˜µ•É•¤ì(€€€€€½¹ÍĞÉ•¥Á¥•¹Ñ-•ä€ô­•ä¡É½Ü¹…µÁ…¥¹%°É½Ü¹Á¡½¹”¤ì(€€€€€½¹ÍĞ½±€ôÑ¡¥Ì¹É•¥Á¥•¹ÑÌ¹•Ğ¡É•¥Á¥•¹Ñ-•ä¤ì(€€€€€Ñ¡¥Ì¹É•¥Á¥•¹ÑÌ¹Í•Ğ (€€€€€€€É•¥Á¥•¹Ñ-•ä°(€€€€€€€½Áä¡ì(€€€€€€€€€€¸¸¹½±°(€€€€€€€€€€¸¸¹É½Ü°(€€€€€€€€€€¸¸¸¡É½Ü¹±½…Ñ¥½¸€ôôô¹Õ±°€˜˜½±ü¹±½…Ñ¥½¸€üì±½…Ñ¥½¸è½±¹±½…Ñ¥½¸ô€èíô¤°(€€€€€€€€€€¸¸¸¡½±ü¹Ñ¥µ•é½¹•M½ÕÉ”€ôôô€ÁÉ½Ù¥‘•œ€˜˜É½Ü¹Ñ¥µ•é½¹•M½ÕÉ”€„ôô€ÁÉ½Ù¥‘•œ(€€€€€€€€€€€€üìÑ¥µ•é½¹”è½±¹Ñ¥µ•é½¹”°Ñ¥µ•é½¹•M½ÕÉ”è½±¹Ñ¥µ•é½¹•M½ÕÉ”ô(€€€€€€€€€€€€èíô¤°(€€€€€€€€€Í½ÕÉ•Ìèl¸¸¹¹•ÜM•Ğ¡l¸¸¸¡½±ü¹Í½ÕÉ•Ì€üümt¤°€¸¸¹É½Ü¹Í½ÕÉ•Ít¥t°(€€€€€€€€€Ù…É¥…‰±•Ìèì€¸¸¹½±ü¹Ù…É¥…‰±•Ì°€¸¸¹É½Ü¹Ù…É¥…‰±•Ìô°(€€€€€€€€€Ù…É¥…‰±•=É¥¥¹Ìèì€¸¸¹½±ü¹Ù…É¥…‰±•=É¥¥¹Ì°€¸¸¹É½Ü¹Ù…É¥…‰±•=É¥¥¹Ìô°(€€€€€€€ô¤°(€€€€€€¤ì(€€€ô(€€€Ñ¡¥Ì¹É•ÅÕ•ÍÑÌ¹Í•Ğ¡¥°½Áä¡É•ÅÕ•ÍĞ¤¤ì(€€€É•ÑÕÉ¸€¥µÁ½ÉÑ•œì(€ô((€…Íå¹ŒÉ•Í½±Ù•I•¥Á¥•¹Ñ•™…Õ±ÑÌ¡Ù…±Õ”è…µÁ…¥¹I•¥Á¥•¹Ğ¤èAÉ½µ¥Í”ñ…µÁ…¥¹I•¥Á¥•¹Ğøì(€€€½¹ÍĞ¥€ô­•ä¡Ù…±Õ”¹…µÁ…¥¹%°Ù…±Õ”¹Á¡½¹”¤ì(€€€½¹ÍĞÁÉ•Ù¥½ÕÌ€ôÑ¡¥Ì¹É•¥Á¥•¹ÑÌ¹•Ğ¡¥¤ì(€€€½¹ÍĞÉ•Í½±Ù•€ô½Áä¡ì(€€€€€€¸¸¹Ù…±Õ”°(€€€€€€¸¸¹ÁÉ•Ù¥½ÕÌ°(€€€€€Í½ÕÉ•Ìèl¸¸¹¹•ÜM•Ğ¡l¸¸¸¡ÁÉ•Ù¥½ÕÌü¹Í½ÕÉ•Ì€üümt¤°€¸¸¹Ù…±Õ”¹Í½ÕÉ•Ít¥t°(€€€€€Ù…É¥…‰±•Ìèì(€€€€€€€€¸¸¹Ù…±Õ”¹Ù…É¥…‰±•Ì°(€€€€€€€€¸¸¹=‰©•Ğ¹™É½µ¹ÑÉ¥•Ì¡=‰©•Ğ¹•¹ÑÉ¥•Ì¡ÁÉ•Ù¥½ÕÌü¹Ù…É¥…‰±•Ì€üüíô¤¹™¥±Ñ•È ¡l°Ñ•áÑt¤€ôøÑ•áĞ¹ÑÉ¥´ ¤¤¤°(€€€€€ô°(€€€€€Ù…É¥…‰±•=É¥¥¹Ìèì(€€€€€€€€¸¸¹Ù…±Õ”¹Ù…É¥…‰±•=É¥¥¹Ì°(€€€€€€€€¸¸¹=‰©•Ğ¹™É½µ¹ÑÉ¥•Ì (€€€€€€€€€=‰©•Ğ¹•¹ÑÉ¥•Ì¡ÁÉ•Ù¥½ÕÌü¹Ù…É¥…‰±•Ì€üüíô¤(€€€€€€€€€€€€¹™¥±Ñ•È ¡l°Ñ•áÑt¤€ôøÑ•áĞ¹ÑÉ¥´ ¤¤(€€€€€€€€€€€€¹µ…À ¡m¹…µ•t¤€ôøm¹…µ”°ÁÉ•Ù¥½ÕÌü¹Ù…É¥…‰±•=É¥¥¹Ìü¹m¹…µ•t€üü€Õ¹­¹½İ¹MÑ½É•t¤°(€€€€€€€€¤°(€€€€€ô°(€€€ô¤ì(€€€Ñ¡¥Ì¹É•¥Á¥•¹ÑÌ¹Í•Ğ¡¥°É•Í½±Ù•¤ì(€€€É•ÑÕÉ¸½Áä¡É•Í½±Ù•¤ì(€ô((€…Íå¹ŒÕÁÍ•ÉÑI•¥Á¥•¹Ğ¡Ù…±Õ”è…µÁ…¥¹I•¥Á¥•¹Ğ¤ì(€€€½¹ÍĞ¥€ô­•ä¡Ù…±Õ”¹…µÁ…¥¹%°Ù…±Õ”¹Á¡½¹”¤ì(€€€½¹ÍĞÁÉ•Ù¥½ÕÌ€ôÑ¡¥Ì¹É•¥Á¥•¹ÑÌ¹•Ğ¡¥¤ì(€€€Ñ¡¥Ì¹É•¥Á¥•¹ÑÌ¹Í•Ğ (€€€€€¥°(€€€€€½Áä¡ì(€€€€€€€€¸¸¹ÁÉ•Ù¥½ÕÌ°(€€€€€€€€¸¸¹Ù…±Õ”°(€€€€€€€€¸¸¸¡Ù…±Õ”¹±½…Ñ¥½¸€ôôô¹Õ±°€˜˜ÁÉ•Ù¥½ÕÌü¹±½…Ñ¥½¸€üì±½…Ñ¥½¸èÁÉ•Ù¥½ÕÌ¹±½…Ñ¥½¸ô€èíô¤°(€€€€€€€€¸¸¸¡ÁÉ•Ù¥½ÕÌü¹Ñ¥µ•é½¹•M½ÕÉ”€ôôô€ÁÉ½Ù¥‘•œ€˜˜Ù…±Õ”¹Ñ¥µ•é½¹•M½ÕÉ”€„ôô€ÁÉ½Ù¥‘•œ(€€€€€€€€€€üìÑ¥µ•é½¹”èÁÉ•Ù¥½ÕÌ¹Ñ¥µ•é½¹”°Ñ¥µ•é½¹•M½ÕÉ”èÁÉ•Ù¥½ÕÌ¹Ñ¥µ•é½¹•M½ÕÉ”ô(€€€€€€€€€€èíô¤°(€€€€€€€Í½ÕÉ•Ìèl¸¸¹¹•ÜM•Ğ¡l¸¸¸¡ÁÉ•Ù¥½ÕÌü¹Í½ÕÉ•Ì€üümt¤°€¸¸¹Ù…±Õ”¹Í½ÕÉ•Ít¥t°(€€€€€€€Ù…É¥…‰±•Ìèì€¸¸¹ÁÉ•Ù¥½ÕÌü¹Ù…É¥…‰±•Ì°€¸¸¹Ù…±Õ”¹Ù…É¥…‰±•Ìô°(€€€€€€€Ù…É¥…‰±•=É¥¥¹Ìèì€¸¸¹ÁÉ•Ù¥½ÕÌü¹Ù…É¥…‰±•=É¥¥¹Ì°€¸¸¹Ù…±Õ”¹Ù…É¥…‰±•=É¥¥¹Ìô°(€€€€€ô¤°(€€€€¤ì(€ô((€…Íå¹Œ±¥ÍÑI•¥Á¥•¹ÑÌ¡…µÁ…¥¹%èÍÑÉ¥¹œ¤ì(€€€É•ÑÕÉ¸½Áä¡l¸¸¹Ñ¡¥Ì¹É•¥Á¥•¹ÑÌ¹Ù…±Õ•Ì ¥t¹™¥±Ñ•È ¡É½Ü¤€ôøÉ½Ü¹…µÁ…¥¹%€ôôô…µÁ…¥¹%¤¤ì(€ô((€…Íå¹ŒÉ•½É‘I•ÑÉ½5…Ñ ¡Ù…±Õ”è…µÁ…¥¹M•¹‘I•½É¤ì(€€€¥˜€¡Ù…±Õ”¹ÍÑ…Ñ”€„ôô€Í•¹ĞœñğÙ…±Õ”¹Í½ÕÉ”€„ôô€É•ÑÉ¼µµ…Ñ¡•œñğ€…Ù…±Õ”¹µ•ÍÍ…•%¤É•ÑÕÉ¸™…±Í”ì(€€€¥˜€¡Ñ¡¥Ì¹Í•¹‘Ì¹¡…Ì¡Ù…±Õ”¹¥¤¤É•ÑÕÉ¸™…±Í”ì(€€€¥˜€ (€€€€€l¸¸¹Ñ¡¥Ì¹Í•¹‘Ì¹Ù…±Õ•Ì ¥t¹Í½µ” (€€€€€€€€¡É½Ü¤€ôøÉ½Ü¹…µÁ…¥¹%€ôôôÙ…±Õ”¹…µÁ…¥¹%€˜˜É½Ü¹Á¡½¹”€ôôôÙ…±Õ”¹Á¡½¹”€˜˜É½Ü¹ÍÑ…Ñ”€„ôô€É•±•…Í•œ°(€€€€€€¤(€€€€¤(€€€€€É•ÑÕÉ¸™…±Í”ì(€€€½¹ÍĞÉ•¥Á¥•¹Ñ-•ä€ô­•ä¡Ù…±Õ”¹…µÁ…¥¹%°Ù…±Õ”¹Á¡½¹”¤ì(€€€¥˜€ …Ñ¡¥Ì¹É•¥Á¥•¹ÑÌ¹¡…Ì¡É•¥Á¥•¹Ñ-•ä¤¤ì(€€€€€Ñ¡¥Ì¹É•¥Á¥•¹ÑÌ¹Í•Ğ¡É•¥Á¥•¹Ñ-•ä°ì(€€€€€€€…µÁ…¥¹%èÙ…±Õ”¹…µÁ…¥¹%°(€€€€€€€Á¡½¹”èÙ…±Õ”¹Á¡½¹”°(€€€€€€€Í½ÕÉ•Ìèl¥µÁ½ÉÑ•t°(€€€€€€€Ù…É¥…‰±•Ìèíô°(€€€€€ô¤ì(€€€ô(€€€Ñ¡¥Ì¹Í•¹‘Ì¹Í•Ğ¡Ù…±Õ”¹¥°½Áä¡Ù…±Õ”¤¤ì(€€€É•ÑÕÉ¸ÑÉÕ”ì(€ô((€…Íå¹ŒÉ•Í•ÉÙ”¡Ù…±Õ”è…µÁ…¥¹M•¹‘I•½É¤ì(€€€¥˜€¡Ù…±Õ”¹ÍÑ…Ñ”€„ôô€É•Í•ÉÙ•œñğÑ¡¥Ì¹Í•¹‘Ì¹¡…Ì¡Ù…±Õ”¹¥¤¤É•ÑÕÉ¸™…±Í”ì(€€€¥˜€¡Ñ¡¥Ì¹ÍÕÁÁÉ•ÍÍ¥½¹Ì¹¡…Ì¡Ù…±Õ”¹Á¡½¹”¤¤É•ÑÕÉ¸™…±Í”ì(€€€¥˜€ (€€€€€l¸¸¹Ñ¡¥Ì¹Í•¹‘Ì¹Ù…±Õ•Ì ¥t¹Í½µ” (€€€€€€€€¡É½Ü¤€ôøÉ½Ü¹…µÁ…¥¹%€ôôôÙ…±Õ”¹…µÁ…¥¹%€˜˜É½Ü¹Á¡½¹”€ôôôÙ…±Õ”¹Á¡½¹”€˜˜É½Ü¹ÍÑ…Ñ”€„ôô€É•±•…Í•œ°(€€€€€€¤(€€€€¤(€€€€€É•ÑÕÉ¸™…±Í”ì(€€€Ñ¡¥Ì¹Í•¹‘Ì¹Í•Ğ¡Ù…±Õ”¹¥°½Áä¡Ù…±Õ”¤¤ì(€€€É•ÑÕÉ¸ÑÉÕ”ì(€ô((€…Íå¹ŒÑÉ…¹Í¥Ñ¥½¸¡¥èÍÑÉ¥¹œ°•áÁ•Ñ•èM•¹‘MÑ…Ñ”°¹•áĞèM•¹‘MÑ…Ñ”°…ĞèÍÑÉ¥¹œ°µ•ÍÍ…•%üèÍÑÉ¥¹œ¤ì(€€€½¹ÍĞÉ½Ü€ôÑ¡¥Ì¹Í•¹‘Ì¹•Ğ¡¥¤ì(€€€¥˜€ …É½ÜñğÉ½Ü¹ÍÑ…Ñ”€„ôô•áÁ•Ñ•ñğ€„¡Í•¹‘QÉ…¹Í¥Ñ¥½¹Ím•áÁ•Ñ•‘t…ÌÉ•…‘½¹±äM•¹‘MÑ…Ñ•mt¤¹¥¹±Õ‘•Ì¡¹•áĞ¤¤(€€€€€É•ÑÕÉ¸™…±Í”ì(€€€¥˜€¡É½Ü¹µ•ÍÍ…•%€˜˜µ•ÍÍ…•%€˜˜É½Ü¹µ•ÍÍ…•%€„ôôµ•ÍÍ…•%¤É•ÑÕÉ¸™…±Í”ì(€€€½¹ÍĞÕÁ‘…Ñ•€ôì(€€€€€€¸¸¹É½Ü°(€€€€€ÍÑ…Ñ”è¹•áĞ°(€€€€€ÕÁ‘…Ñ•‘Ğè…Ğ°(€€€€€µ•ÍÍ…•%èÉ½Ü¹µ•ÍÍ…•%€üüµ•ÍÍ…•%°(€€€€€€¸¸¸¡¹•áĞ€ôôô€‘•±¥Ù•É•œ€üì‘•±¥Ù•É•‘ĞèÉ½Ü¹‘•±¥Ù•É•‘Ğ€üü…Ğô€èíô¤°(€€€€€€¸¸¸¡¹•áĞ€ôôô€É•…œ€üìÉ•…‘ĞèÉ½Ü¹É•…‘Ğ€üü…Ğô€èíô¤°(€€€ôì(€€€Ñ¡¥Ì¹Í•¹‘Ì¹Í•Ğ¡¥°ÕÁ‘…Ñ•¤ì(€€€½¹ÍĞ¹…µ”€ôÍ•¹‘]•‰¡½½­Ù•¹ÑÍm¹•áÑtì(€€€¥˜€¡¹…µ”€˜˜Ñ¡¥Ì¹…µÁ…¥¹Ì¹•Ğ¡É½Ü¹…µÁ…¥¹%¤ü¹İ•‰¡½½¬¤ì(€€€€€½¹ÍĞ•Ù•¹Ğè…µÁ…¥¹]•‰¡½½­Ù•¹Ğ€ôì(€€€€€€€¥è€Í•¹èœ€¬¥€¬€œèœ€¬¹•áĞ°(€€€€€€€…µÁ…¥¹%èÉ½Ü¹…µÁ…¥¹%°(€€€€€€€•Ù•¹Ğè¹…µ”°(€€€€€€€½ÕÉÉ•‘Ğè…Ğ°(€€€€€€€‘…Ñ„èÕÁ‘…Ñ•°(€€€€€ôì(€€€€€Ñ¡¥Ì¹İ•‰¡½½­Ù•¹ÑÌ¹Í•Ğ¡­•ä¡•Ù•¹Ğ¹…µÁ…¥¹%°•Ù•¹Ğ¹¥¤°½Áä¡•Ù•¹Ğ¤¤ì(€€€ô(€€€É•ÑÕÉ¸ÑÉÕ”ì(€ô((€…Íå¹ŒÉ•½¹¥±•EÕ•Õ•…¥±ÕÉ”¡¥èÍÑÉ¥¹œ°ÅÕ•Õ•%èÍÑÉ¥¹œ°…ĞèÍÑÉ¥¹œ¤èAÉ½µ¥Í”ñ‰½½±•…¸øì(€€€½¹ÍĞÉ½Ü€ôÑ¡¥Ì¹Í•¹‘Ì¹•Ğ¡¥¤ì(€€€¥˜€ …É½ÜñğÉ½Ü¹ÍÑ…Ñ”€„ôô€Õ¹•ÉÑ…¥¸œñğÉ½Ü¹ÅÕ•Õ•%€„ôôÅÕ•Õ•%¤É•ÑÕÉ¸™…±Í”ì(€€€½¹ÍĞÕÁ‘…Ñ•è…µÁ…¥¹M•¹‘I•½É€ôì€¸¸¹É½Ü°ÍÑ…Ñ”è€™…¥±•œ°ÕÁ‘…Ñ•‘Ğè…Ğôì(€€€Ñ¡¥Ì¹Í•¹‘Ì¹Í•Ğ¡¥°ÕÁ‘…Ñ•¤ì(€€€¥˜€¡Ñ¡¥Ì¹…µÁ…¥¹Ì¹•Ğ¡É½Ü¹…µÁ…¥¹%¤ü¹İ•‰¡½½¬¤ì(€€€€€½¹ÍĞ•Ù•¹Ğè…µÁ…¥¹]•‰¡½½­Ù•¹Ğ€ôì(€€€€€€€¥è€Í•¹èœ€¬¥€¬€œé™…¥±•œ°(€€€€€€€…µÁ…¥¹%èÉ½Ü¹…µÁ…¥¹%°(€€€€€€€•Ù•¹ĞèÍ•¹‘]•‰¡½½­Ù•¹ÑÌ¹™…¥±•„°(€€€€€€€½ÕÉÉ•‘Ğè…Ğ°(€€€€€€€‘…Ñ„èÕÁ‘…Ñ•°(€€€€€ôì(€€€€€Ñ¡¥Ì¹İ•‰¡½½­Ù•¹ÑÌ¹Í•Ğ¡­•ä¡•Ù•¹Ğ¹…µÁ…¥¹%°•Ù•¹Ğ¹¥¤°½Áä¡•Ù•¹Ğ¤¤ì(€€€ô(€€€É•ÑÕÉ¸ÑÉÕ”ì(€ô((€…Íå¹Œ™¥¹‘EÕ•Õ•‘M•¹¡¥¹ÍÑ…¹•%èÍÑÉ¥¹œ°ÅÕ•Õ•%èÍÑÉ¥¹œ¤ì(€€€É•ÑÕÉ¸½Áä¡l¸¸¹Ñ¡¥Ì¹Í•¹‘Ì¹Ù…±Õ•Ì ¥t¹™¥¹ ¡É½Ü¤€ôøÉ½Ü¹¥¹ÍÑ…¹•%€ôôô¥¹ÍÑ…¹•%€˜˜É½Ü¹ÅÕ•Õ•%€ôôôÅÕ•Õ•%¤¤ì(€ô((€…Íå¹ŒÉ•½É‘EÕ•Õ•‘µ¥ÍÍ¥½¸¡¥èÍÑÉ¥¹œ°ÅÕ•Õ•%èÍÑÉ¥¹œ°…ĞèÍÑÉ¥¹œ¤èAÉ½µ¥Í”ñ‰½½±•…¸øì(€€€½¹ÍĞÉ½Ü€ôÑ¡¥Ì¹Í•¹‘Ì¹•Ğ¡¥¤ì(€€€¥˜€ …ÅÕ•Õ•%ñğ€…É½ÜñğÉ½Ü¹ÍÑ…Ñ”€„ôô€‘¥ÍÁ…Ñ¡¥¹œœ¤É•ÑÕÉ¸™…±Í”ì(€€€Ñ¡¥Ì¹Í•¹‘Ì¹Í•Ğ¡¥°ì€¸¸¹É½Ü°ÍÑ…Ñ”è€Õ¹•ÉÑ…¥¸œ°ÅÕ•Õ•%°ÕÁ‘…Ñ•‘Ğè…Ğô¤ì(€€€É•ÑÕÉ¸ÑÉÕ”ì(€ô((€…Íå¹Œ±¥ÍÑM•¹‘Ì¡…µÁ…¥¹%èÍÑÉ¥¹œ¤ì(€€€É•ÑÕÉ¸½Áä¡l¸¸¹Ñ¡¥Ì¹Í•¹‘Ì¹Ù…±Õ•Ì ¥t¹™¥±Ñ•È ¡É½Ü¤€ôøÉ½Ü¹…µÁ…¥¹%€ôôô…µÁ…¥¹%¤¤ì(€ô((€…Íå¹ŒÍ…Ù•I•Á±ä¡Ù…±Õ”è…µÁ…¥¹I•Á±ä¤ì(€€€½¹ÍĞ¥€ô­•ä¡Ù…±Õ”¹…µÁ…¥¹%°Ù…±Õ”¹¥¹ÍÑ…¹•%°Ù…±Õ”¹µ•ÍÍ…•%¤ì(€€€¥˜€¡Ñ¡¥Ì¹É•Á±¥•Ì¹¡…Ì¡¥¤¤É•ÑÕÉ¸™…±Í”ì(€€€Ñ¡¥Ì¹É•Á±¥•Ì¹Í•Ğ¡¥°½Áä¡Ù…±Õ”¤¤ì(€€€¥˜€¡Ù…±Õ”¹‘¥É•Ñ¥½¸€ôôô€¥¹‰½Õ¹œ€˜˜Ñ¡¥Ì¹…µÁ…¥¹Ì¹•Ğ¡Ù…±Õ”¹…µÁ…¥¹%¤ü¹İ•‰¡½½¬¤ì(€€€€€½¹ÍĞÍ•¹€ôl¸¸¹Ñ¡¥Ì¹Í•¹‘Ì¹Ù…±Õ•Ì ¥t¹™¥¹ (€€€€€€€€¡É½Ü¤€ôø(€€€€€€€€€É½Ü¹…µÁ…¥¹%€ôôôÙ…±Õ”¹…µÁ…¥¹%€˜˜É½Ü¹Á¡½¹”€ôôôÙ…±Õ”¹Á¡½¹”€˜˜É½Ü¹¥¹ÍÑ…¹•%€ôôôÙ…±Õ”¹¥¹ÍÑ…¹•%°(€€€€€€¤ì(€€€€€½¹ÍĞ•Ù•¹Ğè…µÁ…¥¹]•‰¡½½­Ù•¹Ğ€ôì(€€€€€€€¥è€É•Á±äèœ€¬¥°(€€€€€€€…µÁ…¥¹%èÙ…±Õ”¹…µÁ…¥¹%°(€€€€€€€•Ù•¹Ğè€É•¥Á¥•¹Ğ¹É•Á±å}É••¥Ù•œ°(€€€€€€€½ÕÉÉ•‘ĞèÙ…±Õ”¹É•…Ñ•‘Ğ°(€€€€€€€‘…Ñ„èì€¸¸¹Ù…±Õ”°±…¹Õ…”èÍ•¹ü¹±…¹Õ…”€üü¹Õ±°ô°(€€€€€ôì(€€€€€Ñ¡¥Ì¹İ•‰¡½½­Ù•¹ÑÌ¹Í•Ğ¡­•ä¡•Ù•¹Ğ¹…µÁ…¥¹%°•Ù•¹Ğ¹¥¤°½Áä¡•Ù•¹Ğ¤¤ì(€€€ô(€€€É•ÑÕÉ¸ÑÉÕ”ì(€ô((€…Íå¹Œ±¥ÍÑI•Á±¥•Ì¡…µÁ…¥¹%èÍÑÉ¥¹œ¤ì(€€€É•ÑÕÉ¸½Áä¡l¸¸¹Ñ¡¥Ì¹É•Á±¥•Ì¹Ù…±Õ•Ì ¥t¹™¥±Ñ•È ¡É½Ü¤€ôøÉ½Ü¹…µÁ…¥¹%€ôôô…µÁ…¥¹%¤¤ì(€ô((€…Íå¹Œ•Ñ=ÁÑ=ÕÑM•¹Ñ•¹•Ì ¤ì(€€€É•ÑÕÉ¸½Áä¡Ñ¡¥Ì¹½ÁÑ=ÕÑM•¹Ñ•¹•Ì€üü‘•™…Õ±Ñ=ÁÑ=ÕÑM•¹Ñ•¹•Ì ¤¤ì(€ô((€…Íå¹ŒÍ…Ù•=ÁÑ=ÕÑM•¹Ñ•¹•Ì¡Ù…±Õ”èI•½ÉñÍÑÉ¥¹œ°ÍÑÉ¥¹mtø¤ì(€€€Ñ¡¥Ì¹½ÁÑ=ÕÑM•¹Ñ•¹•Ì€ô½Áä¡Ù…±Õ”¤ì(€ô((€…Íå¹Œ½ÁÑ=ÕĞ¡Ù…±Õ”è…µÁ…¥¹=ÁÑ=ÕĞ¤ì(€€€¥˜€¡Ñ¡¥Ì¹ÍÕÁÁÉ•ÍÍ¥½¹Ì¹¡…Ì¡Ù…±Õ”¹Á¡½¹”¤¤É•ÑÕÉ¸ì(€€€Ñ¡¥Ì¹ÍÕÁÁÉ•ÍÍ¥½¹Ì¹Í•Ğ¡Ù…±Õ”¹Á¡½¹”°½Áä¡Ù…±Õ”¤¤ì(€€€™½È€¡½¹ÍĞ…µÁ…¥¸½˜Ñ¡¥Ì¹…µÁ…¥¹Ì¹Ù…±Õ•Ì ¤¤ì(€€€€€¥˜€ ……µÁ…¥¸¹İ•‰¡½½¬¤½¹Ñ¥¹Õ”ì(€€€€€½¹ÍĞÉ•¥Á¥•¹Ğ€ôÑ¡¥Ì¹É•¥Á¥•¹ÑÌ¹•Ğ¡­•ä¡…µÁ…¥¸¹¥°Ù…±Õ”¹Á¡½¹”¤¤ì(€€€€€½¹ÍĞÍ•¹€ôl¸¸¹Ñ¡¥Ì¹Í•¹‘Ì¹Ù…±Õ•Ì ¥t(€€€€€€€€¹™¥±Ñ•È ¡É½Ü¤€ôøÉ½Ü¹…µÁ…¥¹%€ôôô…µÁ…¥¸¹¥€˜˜É½Ü¹Á¡½¹”€ôôôÙ…±Õ”¹Á¡½¹”€˜˜É½Ü¹ÍÑ…Ñ”€„ôô€É•±•…Í•œ¤(€€€€€€€€¹Í½ÉĞ ¡„°ˆ¤€ôøˆ¹É•…Ñ•‘Ğ¹±½…±•½µÁ…É”¡„¹É•…Ñ•‘Ğ¤¥lÁtì(€€€€€¥˜€ …É•¥Á¥•¹Ğ€˜˜€…Í•¹€˜˜…µÁ…¥¸¹¥€„ôôÙ…±Õ”¹Í½ÕÉ•…µÁ…¥¹%¤½¹Ñ¥¹Õ”ì(€€€€€½¹ÍĞ•Ù•¹Ğè…µÁ…¥¹]•‰¡½½­Ù•¹Ğ€ôì(€€€€€€€¥è€½ÁĞµ½ÕĞèœ€¬Ù…±Õ”¹Á¡½¹”°(€€€€€€€…µÁ…¥¹%è…µÁ…¥¸¹¥°(€€€€€€€•Ù•¹Ğè€É•¥Á¥•¹Ğ¹½ÁÑ}½ÕĞœ°(€€€€€€€½ÕÉÉ•‘ĞèÙ…±Õ”¹½ÁÑ•‘=ÕÑĞ°(€€€€€€€‘…Ñ„èì€¸¸¹Ù…±Õ”°¥¹ÍÑ…¹•%èÍ•¹ü¹¥¹ÍÑ…¹•%€üü¹Õ±°°±…¹Õ…”èÍ•¹ü¹±…¹Õ…”€üü¹Õ±°ô°(€€€€€ôì(€€€€€Ñ¡¥Ì¹İ•‰¡½½­Ù•¹ÑÌ¹Í•Ğ¡­•ä¡…µÁ…¥¸¹¥°•Ù•¹Ğ¹¥¤°½Áä¡•Ù•¹Ğ¤¤ì(€€€ô(€ô((€…Íå¹Œ•Ñ=ÁÑ=ÕĞ¡Á¡½¹”èÍÑÉ¥¹œ¤ì(€€€É•ÑÕÉ¸½Áä¡Ñ¡¥Ì¹ÍÕÁÁÉ•ÍÍ¥½¹Ì¹•Ğ¡Á¡½¹”¤¤ì(€ô((€…Íå¹ŒÉ•½É‘%‘•µÁ½Ñ•¹ä¡Ù…±Õ”è…µÁ…¥¹%‘•µÁ½Ñ•¹åI•½É¤ì(€€€½¹ÍĞ¥€ô­•ä¡Ù…±Õ”¹…µÁ…¥¹%°Ù…±Õ”¹½Á•É…Ñ¥½¸°Ù…±Õ”¹­•ä¤ì(€€€½¹ÍĞ•á¥ÍÑ¥¹œ€ôÑ¡¥Ì¹É•ÅÕ•ÍÑÌ¹•Ğ¡¥¤ì(€€€¥˜€¡•á¥ÍÑ¥¹œ€˜˜•á¥ÍÑ¥¹œ¹É•ÅÕ•ÍÑ¥¹•ÉÁÉ¥¹Ğ€„ôôÙ…±Õ”¹É•ÅÕ•ÍÑ¥¹•ÉÁÉ¥¹Ğ¤ì(€€€€€Ñ¡É½Ü¹•ÜÉÉ½È %‘•µÁ½Ñ•¹ä­•äÉ•ÕÍ•İ¥Ñ ‘¥™™•É•¹ĞÉ•ÅÕ•ÍĞœ¤ì(€€€ô(€€€¥˜€ …•á¥ÍÑ¥¹œ¤Ñ¡¥Ì¹É•ÅÕ•ÍÑÌ¹Í•Ğ¡¥°½Áä¡Ù…±Õ”¤¤ì(€€€É•ÑÕÉ¸½Áä¡Ñ¡¥Ì¹É•ÅÕ•ÍÑÌ¹•Ğ¡¥¤„¤ì(€ô)ô
+import { randomUUID } from 'node:crypto';
+
+import type { InboundTrigger } from './inbound-trigger';
+import { CampaignCommand, CampaignState, lifecycleWebhookEvents, nextCampaignState } from './lifecycle';
+import {
+  CampaignDefinition,
+  CampaignIdempotencyRecord,
+  CampaignOptOut,
+  CampaignOutcomeChange,
+  CampaignRecipient,
+  CampaignReply,
+  CampaignSendRecord,
+  CampaignWebhookAttempt,
+  CampaignWebhookEvent,
+  SendState,
+  sendTransitions,
+  sendWebhookEvents,
+} from './model';
+
+export interface CampaignOutcomeLabelClaim {
+  claimId?: string;
+  change: Omit<CampaignOutcomeChange, 'previousStatusId'>;
+  instanceId: string;
+  addLabelId?: string;
+  removeLabelId?: string;
+}
+
+export interface CampaignOutcomeLabelResolution {
+  claimId: string;
+  outcomeId: string;
+  phone: string;
+  resolution: 'applied' | 'retryable';
+  operator: string;
+  evidence: string;
+  resolvedAt: string;
+}
+
+export const outcomeLabelClaimId = (claim: CampaignOutcomeLabelClaim) => claim.claimId ?? 'legacy:' + claim.change.id;
+
+/** Implementations must make reservation, transition and idempotency writes atomic. */
+export interface CampaignStorage {
+  recordWebhookAttempt?(attempt: CampaignWebhookAttempt): Promise<boolean>;
+  listWebhookAttempts?(campaignId: string): Promise<CampaignWebhookAttempt[]>;
+  enqueueWebhook?(event: CampaignWebhookEvent): Promise<boolean>;
+  listWebhookEvents?(campaignId: string): Promise<CampaignWebhookEvent[]>;
+  appendOutcome?(value: Omit<CampaignOutcomeChange, 'previousStatusId'>): Promise<CampaignOutcomeChange>;
+  listOutcomes?(campaignId: string, phone: string): Promise<CampaignOutcomeChange[]>;
+  getOutcomeLabelClaim?(campaignId: string, phone: string): Promise<CampaignOutcomeLabelClaim | undefined>;
+  claimOutcomeLabel?(claim: CampaignOutcomeLabelClaim): Promise<boolean>;
+  releaseOutcomeLabel?(campaignId: string, phone: string, outcomeId: string, claimId: string): Promise<boolean>;
+  recordOutcomeLabelResolution?(campaignId: string, resolution: CampaignOutcomeLabelResolution): Promise<void>;
+  withOutcomeLock?<T>(campaignId: string, phone: string, action: (storage: CampaignStorage) => Promise<T>): Promise<T>;
+  listCampaigns?(): Promise<CampaignDefinition[]>;
+  pendingInboundTriggers?(campaignId: string): Promise<InboundTrigger[]>;
+  finishInboundTrigger?(campaignId: string, phone: string): Promise<void>;
+  saveCampaign(value: CampaignDefinition): Promise<void>;
+  getCampaign(id: string): Promise<CampaignDefinition | undefined>;
+  updateDraft(value: CampaignDefinition, expected: CampaignDefinition): Promise<boolean>;
+  deleteDraft(id: string): Promise<boolean>;
+  getLifecycle(id: string): Promise<CampaignState | undefined>;
+  transitionLifecycle(id: string, expected: CampaignState, command: CampaignCommand): Promise<boolean>;
+  startIdempotent(id: string, key: string): Promise<'started' | 'missing' | 'conflict'>;
+  upsertRecipient(value: CampaignRecipient): Promise<void>;
+  resolveRecipientDefaults(value: CampaignRecipient): Promise<CampaignRecipient>;
+  importRecipients?(request: CampaignIdempotencyRecord, rows: CampaignRecipient[]): Promise<'imported' | 'conflict'>;
+  listRecipients(campaignId: string): Promise<CampaignRecipient[]>;
+  recordRetroMatch?(value: CampaignSendRecord): Promise<boolean>;
+  reserve(value: CampaignSendRecord): Promise<boolean>;
+  transition(id: string, expected: SendState, next: SendState, at: string, messageId?: string): Promise<boolean>;
+  reconcileQueueFailure(id: string, queueId: string, at: string): Promise<boolean>;
+  findQueuedSend(instanceId: string, queueId: string): Promise<CampaignSendRecord | undefined>;
+  recordQueueAdmission(id: string, queueId: string, at: string): Promise<boolean>;
+  listSends(campaignId: string): Promise<CampaignSendRecord[]>;
+  saveReply(value: CampaignReply): Promise<boolean>;
+  listReplies(campaignId: string): Promise<CampaignReply[]>;
+  getOptOutSentences?(): Promise<Record<string, string[]>>;
+  saveOptOutSentences?(value: Record<string, string[]>): Promise<void>;
+  optOut(value: CampaignOptOut): Promise<void>;
+  getOptOut(phone: string): Promise<CampaignOptOut | undefined>;
+  recordIdempotency(value: CampaignIdempotencyRecord): Promise<CampaignIdempotencyRecord>;
+}
+
+export function mergeImportRows(rows: CampaignRecipient[]): CampaignRecipient[] {
+  const unique = new Map<string, CampaignRecipient>();
+  for (const row of rows) {
+    const previous = unique.get(row.phone);
+    unique.set(row.phone, {
+      ...previous,
+      ...row,
+      ...(row.location === null && previous?.location ? { location: previous.location } : {}),
+      ...(previous?.timezoneSource === 'provided' &&
+      (row.timezoneSource === 'phone-prefix' || row.timezoneSource === 'unknown')
+        ? { timezone: previous.timezone, timezoneSource: previous.timezoneSource }
+        : {}),
+      variables: { ...previous?.variables, ...row.variables },
+      variableOrigins: { ...previous?.variableOrigins, ...row.variableOrigins },
+    });
+  }
+  return [...unique.values()];
+}
+
+const key = (...parts: string[]) => JSON.stringify(parts);
+const copy = <T>(value: T): T => structuredClone(value);
+
+/** Defaults apply only when no global opt-out settings have been saved. */
+export const defaultOptOutSentences = (): Record<string, string[]> => ({
+  en: ['STOP'],
+  he: ['×”×¡×¨'],
+  el: ['Ï€Î±ÏÏƒÎ·'],
+});
+
+/** Reference adapter for isolated unit tests only; not durable across restarts. */
+export class MemoryCampaignStorage implements CampaignStorage {
+  private webhookEvents = new Map<string, CampaignWebhookEvent>();
+  private webhookAttempts = new Map<string, CampaignWebhookAttempt>();
+
+  async recordWebhookAttempt(attempt: CampaignWebhookAttempt): Promise<boolean> {
+    const id = key(attempt.campaignId, attempt.eventId, attempt.id);
+    if (!this.webhookEvents.has(key(attempt.campaignId, attempt.eventId)) || this.webhookAttempts.has(id)) return false;
+    this.webhookAttempts.set(id, copy(attempt));
+    return true;
+  }
+
+  async listWebhookAttempts(campaignId: string) {
+    return copy([...this.webhookAttempts.values()].filter((attempt) => attempt.campaignId === campaignId));
+  }
+
+  async enqueueWebhook(event: CampaignWebhookEvent): Promise<boolean> {
+    const id = key(event.campaignId, event.id);
+    if (this.webhookEvents.has(id)) return false;
+    this.webhookEvents.set(id, copy(event));
+    return true;
+  }
+
+  async listWebhookEvents(campaignId: string) {
+    return copy([...this.webhookEvents.values()].filter((event) => event.campaignId === campaignId));
+  }
+
+  private outcomeLocks = new Map<string, Promise<void>>();
+
+  async withOutcomeLock<T>(
+    campaignId: string,
+    phone: string,
+    action: (storage: CampaignStorage) => Promise<T>,
+  ): Promise<T> {
+    const id = key(campaignId, phone);
+    const previous = this.outcomeLocks.get(id) ?? Promise.resolve();
+    let release!: () => void;
+    const current = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    this.outcomeLocks.set(id, current);
+    await previous;
+    try {
+      return await action(this);
+    } finally {
+      release();
+      if (this.outcomeLocks.get(id) === current) this.outcomeLocks.delete(id);
+    }
+  }
+
+  private outcomeLabelClaims = new Map<string, CampaignOutcomeLabelClaim>();
+
+  async getOutcomeLabelClaim(campaignId: string, phone: string) {
+    const claim = this.outcomeLabelClaims.get(key(campaignId, phone));
+    return claim ? copy(claim) : undefined;
+  }
+
+  async claimOutcomeLabel(claim: CampaignOutcomeLabelClaim) {
+    const id = key(claim.change.campaignId, claim.change.phone);
+    if (this.outcomeLabelClaims.has(id)) return false;
+    this.outcomeLabelClaims.set(id, copy(claim));
+    return true;
+  }
+
+  private outcomeLabelResolutions = new Map<string, CampaignOutcomeLabelResolution[]>();
+
+  async recordOutcomeLabelResolution(campaignId: string, resolution: CampaignOutcomeLabelResolution) {
+    this.outcomeLabelResolutions.set(campaignId, [
+      ...(this.outcomeLabelResolutions.get(campaignId) ?? []),
+      copy(resolution),
+    ]);
+  }
+
+  async releaseOutcomeLabel(campaignId: string, phone: string, outcomeId: string, claimId: string) {
+    const id = key(campaignId, phone);
+    const claim = this.outcomeLabelClaims.get(id);
+    if (!claim || claim.change.id !== outcomeId || outcomeLabelClaimId(claim) !== claimId) return false;
+    return this.outcomeLabelClaims.delete(id);
+  }
+
+  private outcomes = new Map<string, CampaignOutcomeChange[]>();
+  private campaigns = new Map<string, CampaignDefinition>();
+  private lifecycle = new Map<string, CampaignState>();
+  private startKeys = new Map<string, string>();
+  private startOrder = new Map<string, number>();
+  private nextStartOrder = 0;
+  private recipients = new Map<string, CampaignRecipient>();
+  private sends = new Map<string, CampaignSendRecord>();
+  private replies = new Map<string, CampaignReply>();
+  private optOutSentences: Record<string, string[]> | undefined;
+  private suppressions = new Map<string, CampaignOptOut>();
+  private requests = new Map<string, CampaignIdempotencyRecord>();
+
+  async appendOutcome(value: Omit<CampaignOutcomeChange, 'previousStatusId'>) {
+    const id = key(value.campaignId, value.phone);
+    const history = this.outcomes.get(id) ?? [];
+    const existing = history.find((item) => item.id === value.id);
+    if (existing) return copy(existing);
+    const change = { ...value, previousStatusId: history[history.length - 1]?.statusId ?? null };
+    this.outcomes.set(id, [...history, copy(change)]);
+    const campaign = this.campaigns.get(value.campaignId);
+    if (campaign?.webhook) {
+      const event: CampaignWebhookEvent = {
+        id: 'outcome:' + change.id,
+        campaignId: change.campaignId,
+        event: 'recipient.outcome_changed',
+        occurredAt: change.markedAt,
+        data: change,
+      };
+      this.webhookEvents.set(key(event.campaignId, event.id), copy(event));
+    }
+    return copy(change);
+  }
+
+  async listOutcomes(campaignId: string, phone: string) {
+    return copy(this.outcomes.get(key(campaignId, phone)) ?? []);
+  }
+
+  async listCampaigns() {
+    return copy(
+      [...this.campaigns.values()].sort(
+        (a, b) =>
+          (this.startOrder.get(a.id) ?? Number.MAX_SAFE_INTEGER) -
+            (this.startOrder.get(b.id) ?? Number.MAX_SAFE_INTEGER) || a.id.localeCompare(b.id),
+      ),
+    );
+  }
+
+  async saveCampaign(value: CampaignDefinition) {
+    this.campaigns.set(value.id, copy(value));
+    if (!this.lifecycle.has(value.id)) this.lifecycle.set(value.id, 'draft');
+  }
+
+  async getCampaign(id: string) {
+    return copy(this.campaigns.get(id));
+  }
+
+  async updateDraft(value: CampaignDefinition, expected: CampaignDefinition): Promise<boolean> {
+    if (
+      this.lifecycle.get(value.id) !== 'draft' ||
+      JSON.stringify(this.campaigns.get(value.id)) !== JSON.stringify(expected) ||
+      [...this.sends.values()].some((row) => row.campaignId === value.id)
+    )
+      return false;
+    this.campaigns.set(value.id, copy(value));
+    return true;
+  }
+
+  async deleteDraft(id: string): Promise<boolean> {
+    if (this.lifecycle.get(id) !== 'draft' || [...this.sends.values()].some((row) => row.campaignId === id))
+      return false;
+    this.campaigns.delete(id);
+    this.lifecycle.delete(id);
+    return true;
+  }
+
+  async getLifecycle(id: string): Promise<CampaignState | undefined> {
+    return this.lifecycle.get(id);
+  }
+
+  async transitionLifecycle(id: string, expected: CampaignState, command: CampaignCommand): Promise<boolean> {
+    if (this.lifecycle.get(id) !== expected) return false;
+    const next = nextCampaignState(expected, command);
+    if (!next) return false;
+    this.lifecycle.set(id, next);
+    if (command === 'start') this.startOrder.set(id, ++this.nextStartOrder);
+    this.recordLifecycleWebhook(id, expected, next, command);
+    return true;
+  }
+
+  async startIdempotent(id: string, key: string): Promise<'started' | 'missing' | 'conflict'> {
+    if (!this.lifecycle.has(id)) return 'missing';
+    if (this.startKeys.get(id) === key) return 'started';
+    if (this.lifecycle.get(id) !== 'draft') return 'conflict';
+    this.lifecycle.set(id, 'running');
+    this.startOrder.set(id, ++this.nextStartOrder);
+    this.startKeys.set(id, key);
+    this.recordLifecycleWebhook(id, 'draft', 'running', 'start');
+    return 'started';
+  }
+
+  private recordLifecycleWebhook(
+    id: string,
+    previousState: CampaignState,
+    state: CampaignState,
+    command: CampaignCommand,
+  ) {
+    const name = lifecycleWebhookEvents[command];
+    if (!name || !this.campaigns.get(id)?.webhook) return;
+    const event: CampaignWebhookEvent = {
+      id: randomUUID(),
+      campaignId: id,
+      event: name,
+      occurredAt: new Date().toISOString(),
+      data: { previousState, state },
+    };
+    this.webhookEvents.set(key(id, event.id), copy(event));
+  }
+
+  async importRecipients(request: CampaignIdempotencyRecord, rows: CampaignRecipient[]) {
+    const id = key(request.campaignId, request.operation, request.key);
+    const previous = this.requests.get(id);
+    if (previous) return previous.requestFingerprint === request.requestFingerprint ? 'imported' : 'conflict';
+    const merged = mergeImportRows(rows);
+    // No await between receipt and writes in the reference adapter.
+    for (const row of merged) {
+      const recipientKey = key(row.campaignId, row.phone);
+      const old = this.recipients.get(recipientKey);
+      this.recipients.set(
+        recipientKey,
+        copy({
+          ...old,
+          ...row,
+          ...(row.location === null && old?.location ? { location: old.location } : {}),
+          ...(old?.timezoneSource === 'provided' &&
+          (row.timezoneSource === 'phone-prefix' || row.timezoneSource === 'unknown')
+            ? { timezone: old.timezone, timezoneSource: old.timezoneSource }
+            : {}),
+          sources: [...new Set([...(old?.sources ?? []), ...row.sources])],
+          variables: { ...old?.variables, ...row.variables },
+          variableOrigins: { ...old?.variableOrigins, ...row.variableOrigins },
+        }),
+      );
+    }
+    this.requests.set(id, copy(request));
+    return 'imported';
+  }
+
+  async resolveRecipientDefaults(value: CampaignRecipient): Promise<CampaignRecipient> {
+    const id = key(value.campaignId, value.phone);
+    const previous = this.recipients.get(id);
+    const resolved = copy({
+      ...value,
+      ...previous,
+      sources: [...new Set([...(previous?.sources ?? []), ...value.sources])],
+      variables: {
+        ...value.variables,
+        ...Object.fromEntries(Object.entries(previous?.variables ?? {}).filter(([, text]) => text.trim())),
+      },
+      variableOrigins: {
+        ...value.variableOrigins,
+        ...Object.fromEntries(
+          Object.entries(previous?.variables ?? {})
+            .filter(([, text]) => text.trim())
+            .map(([name]) => [name, previous?.variableOrigins?.[name] ?? 'unknownStored']),
+        ),
+      },
+    });
+    this.recipients.set(id, resolved);
+    return copy(resolved);
+  }
+
+  async upsertRecipient(value: CampaignRecipient) {
+    const id = key(value.campaignId, value.phone);
+    const previous = this.recipients.get(id);
+    this.recipients.set(
+      id,
+      copy({
+        ...previous,
+        ...value,
+        ...(value.location === null && previous?.location ? { location: previous.location } : {}),
+        ...(previous?.timezoneSource === 'provided' &&
+        (value.timezoneSource === 'phone-prefix' || value.timezoneSource === 'unknown')
+          ? { timezone: previous.timezone, timezoneSource: previous.timezoneSource }
+          : {}),
+        sources: [...new Set([...(previous?.sources ?? []), ...value.sources])],
+        variables: { ...previous?.variables, ...value.variables },
+        variableOrigins: { ...previous?.variableOrigins, ...value.variableOrigins },
+      }),
+    );
+  }
+
+  async listRecipients(campaignId: string) {
+    return copy([...this.recipients.values()].filter((row) => row.campaignId === campaignId));
+  }
+
+  async recordRetroMatch(value: CampaignSendRecord) {
+    if (value.state !== 'sent' || value.source !== 'retro-matched' || !value.messageId) return false;
+    if (this.sends.has(value.id)) return false;
+    if (
+      [...this.sends.values()].some(
+        (row) => row.campaignId === value.campaignId && row.phone === value.phone && row.state !== 'released',
+      )
+    )
+      return false;
+    const recipientKey = key(value.campaignId, value.phone);
+    if (!this.recipients.has(recipientKey)) {
+      this.recipients.set(recipientKey, {
+        campaignId: value.campaignId,
+        phone: value.phone,
+        sources: ['imported'],
+        variables: {},
+      });
+    }
+    this.sends.set(value.id, copy(value));
+    return true;
+  }
+
+  async reserve(value: CampaignSendRecord) {
+    if (value.state !== 'reserved' || this.sends.has(value.id)) return false;
+    if (this.suppressions.has(value.phone)) return false;
+    if (
+      [...this.sends.values()].some(
+        (row) => row.campaignId === value.campaignId && row.phone === value.phone && row.state !== 'released',
+      )
+    )
+      return false;
+    this.sends.set(value.id, copy(value));
+    return true;
+  }
+
+  async transition(id: string, expected: SendState, next: SendState, at: string, messageId?: string) {
+    const row = this.sends.get(id);
+    if (!row || row.state !== expected || !(sendTransitions[expected] as readonly SendState[]).includes(next))
+      return false;
+    if (row.messageId && messageId && row.messageId !== messageId) return false;
+    const updated = {
+      ...row,
+      state: next,
+      updatedAt: at,
+      messageId: row.messageId ?? messageId,
+      ...(next === 'delivered' ? { deliveredAt: row.deliveredAt ?? at } : {}),
+      ...(next === 'read' ? { readAt: row.readAt ?? at } : {}),
+    };
+    this.sends.set(id, updated);
+    const name = sendWebhookEvents[next];
+    if (name && this.campaigns.get(row.campaignId)?.webhook) {
+      const event: CampaignWebhookEvent = {
+        id: 'send:' + id + ':' + next,
+        campaignId: row.campaignId,
+        event: name,
+        occurredAt: at,
+        data: updated,
+      };
+      this.webhookEvents.set(key(event.campaignId, event.id), copy(event));
+    }
+    return true;
+  }
+
+  async reconcileQueueFailure(id: string, queueId: string, at: string): Promise<boolean> {
+    const row = this.sends.get(id);
+    if (!row || row.state !== 'uncertain' || row.queueId !== queueId) return false;
+    const updated: CampaignSendRecord = { ...row, state: 'failed', updatedAt: at };
+    this.sends.set(id, updated);
+    if (this.campaigns.get(row.campaignId)?.webhook) {
+      const event: CampaignWebhookEvent = {
+        id: 'send:' + id + ':failed',
+        campaignId: row.campaignId,
+        event: sendWebhookEvents.failed!,
+        occurredAt: at,
+        data: updated,
+      };
+      this.webhookEvents.set(key(event.campaignId, event.id), copy(event));
+    }
+    return true;
+  }
+
+  async findQueuedSend(instanceId: string, queueId: string) {
+    return copy([...this.sends.values()].find((row) => row.instanceId === instanceId && row.queueId === queueId));
+  }
+
+  async recordQueueAdmission(id: string, queueId: string, at: string): Promise<boolean> {
+    const row = this.sends.get(id);
+    if (!queueId || !row || row.state !== 'dispatching') return false;
+    this.sends.set(id, { ...row, state: 'uncertain', queueId, updatedAt: at });
+    return true;
+  }
+
+  async listSends(campaignId: string) {
+    return copy([...this.sends.values()].filter((row) => row.campaignId === campaignId));
+  }
+
+  async saveReply(value: CampaignReply) {
+    const id = key(value.campaignId, value.instanceId, value.messageId);
+    if (this.replies.has(id)) return false;
+    this.replies.set(id, copy(value));
+    if (value.direction === 'inbound' && this.campaigns.get(value.campaignId)?.webhook) {
+      const send = [...this.sends.values()].find(
+        (row) =>
+          row.campaignId === value.campaignId && row.phone === value.phone && row.instanceId === value.instanceId,
+      );
+      const event: CampaignWebhookEvent = {
+        id: 'reply:' + id,
+        campaignId: value.campaignId,
+        event: 'recipient.reply_received',
+        occurredAt: value.createdAt,
+        data: { ...value, language: send?.language ?? null },
+      };
+      this.webhookEvents.set(key(event.campaignId, event.id), copy(event));
+    }
+    return true;
+  }
+
+  async listReplies(campaignId: string) {
+    return copy([...this.replies.values()].filter((row) => row.campaignId === campaignId));
+  }
+
+  async getOptOutSentences() {
+    return copy(this.optOutSentences ?? defaultOptOutSentences());
+  }
+
+  async saveOptOutSentences(value: Record<string, string[]>) {
+    this.optOutSentences = copy(value);
+  }
+
+  async optOut(value: CampaignOptOut) {
+    if (this.suppressions.has(value.phone)) return;
+    this.suppressions.set(value.phone, copy(value));
+    for (const campaign of this.campaigns.values()) {
+      if (!campaign.webhook) continue;
+      const recipient = this.recipients.get(key(campaign.id, value.phone));
+      const send = [...this.sends.values()]
+        .filter((row) => row.campaignId === campaign.id && row.phone === value.phone && row.state !== 'released')
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+      if (!recipient && !send && campaign.id !== value.sourceCampaignId) continue;
+      const event: CampaignWebhookEvent = {
+        id: 'opt-out:' + value.phone,
+        campaignId: campaign.id,
+        event: 'recipient.opt_out',
+        occurredAt: value.optedOutAt,
+        data: { ...value, instanceId: send?.instanceId ?? null, language: send?.language ?? null },
+      };
+      this.webhookEvents.set(key(campaign.id, event.id), copy(event));
+    }
+  }
+
+  async getOptOut(phone: string) {
+    return copy(this.suppressions.get(phone));
+  }
+
+  async recordIdempotency(value: CampaignIdempotencyRecord) {
+    const id = key(value.campaignId, value.operation, value.key);
+    const existing = this.requests.get(id);
+    if (existing && existing.requestFingerprint !== value.requestFingerprint) {
+      throw new Error('Idempotency key reused with different request');
+    }
+    if (!existing) this.requests.set(id, copy(value));
+    return copy(this.requests.get(id)!);
+  }
+}
