@@ -4,7 +4,7 @@ import { assignRecipient, RecipientContext, selectAudience, SenderSnapshot } fro
 import { CampaignState } from './lifecycle';
 import { CampaignDefinition, CampaignRecipient, CampaignTemplate } from './model';
 import { CampaignStorage } from './storage';
-import { campaignVariableNames, resolveCampaignVariables } from './variable-fields';
+import { campaignVariableNames, isBuiltInCampaignVariable, resolveCampaignVariables } from './variable-fields';
 
 export interface DispatchPolicy {
   startHour: number;
@@ -160,7 +160,26 @@ export class CampaignDispatcher {
           Object.entries(resolved.sources).filter(([, origin]) => origin !== 'missing'),
         ) as CampaignRecipient['variableOrigins'],
       });
-      const assignment = assignRecipient(campaign, persisted, context, available, now);
+      // Persisted imports cannot replace sender-scoped or derived built-in values.
+      const currentOrigins = { ...persisted.variableOrigins };
+      const builtInValues: Record<string, string> = {};
+      for (const [name, value] of Object.entries(resolved.values)) {
+        if (!isBuiltInCampaignVariable(name)) continue;
+        builtInValues[name] = value;
+        delete currentOrigins[name];
+        if (resolved.sources[name] !== 'missing') currentOrigins[name] = resolved.sources[name];
+      }
+      const assignment = assignRecipient(
+        campaign,
+        {
+          ...persisted,
+          variables: { ...persisted.variables, ...builtInValues },
+          variableOrigins: currentOrigins,
+        },
+        context,
+        available,
+        now,
+      );
       if ('excluded' in assignment) return assignment.excluded;
       const sender = assignment.instanceId;
       if ((this.nextAt.get(sender) ?? 0) > now.getTime()) return 'paced';

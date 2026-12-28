@@ -68,7 +68,7 @@ export class CoreCampaignPlanningSource implements CampaignPlanningSource {
     ]);
     const rows: Record<string, unknown> = { Contact: contact, Chat: chat, RecipientEngagement: engagement };
     const values: Record<string, string> = {};
-    for (const field of discoverVariableFields()) {
+    for (const field of discoverVariableFields().filter((field) => field.source === 'database')) {
       const row = rows[field.model] as Record<string, unknown> | null;
       const value = row?.[field.field];
       if (value === null || value === undefined) continue;

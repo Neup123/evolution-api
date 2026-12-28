@@ -23,7 +23,13 @@ import {
 import { resolveRecipientHints } from './planning-source';
 import { singleZoneCountries } from './single-zone-countries';
 import { CampaignStorage, outcomeLabelClaimId } from './storage';
-import { campaignVariableNames, discoverVariableFields, resolveCampaignVariables } from './variable-fields';
+import {
+  campaignVariableNames,
+  discoverVariableFields,
+  isAllowedCampaignVariable,
+  isAllowedCustomVariable,
+  resolveCampaignVariables,
+} from './variable-fields';
 
 export interface RetroMatchCandidate {
   phone: string;
@@ -162,7 +168,16 @@ export function validDefinition(value: unknown): value is Omit<CampaignDefinitio
     })
   )
     return false;
-  if (!dictionary(variableDefaults)) return false;
+  if (!dictionary(variableDefaults) || !Object.keys(variableDefaults).every(isAllowedCampaignVariable)) return false;
+  const typedTemplates = templates as Record<string, { text: string; buttons?: { label: string }[] }>;
+  if (
+    Object.values(typedTemplates).some((template) =>
+      [template.text, ...(template.buttons ?? []).map((button) => button.label)].some((text) =>
+        [...text.matchAll(/\{\{\s*([\w.-]+)\s*\}\}/g)].some((match) => !isAllowedCampaignVariable(match[1])),
+      ),
+    )
+  )
+    return false;
   if (participatingInstances !== 'all' && !strings(participatingInstances)) return false;
   if (!nonnegative(value.defaultDailyCap) || !nonnegative(value.cooldownDays)) return false;
   if (
@@ -806,16 +821,14 @@ export function createCampaignRouter(
       if (!source.variablesFor) return res.sendStatus(503);
       const send = sends[0];
       const fields = await source.variablesFor(recipient.phone, send.instanceId, send.language, recipient.timezone);
-      const name = fields['contact.pushName']?.trim() ?? '';
-      const firstName = name && !/^\p{N}+$/u.test(name) ? name.split(/\s+/u)[0] : '';
-      const values = {
-        'contact.pushName': name,
-        'recipient.firstName': firstName,
-        'recipient.phone': recipient.phone,
-        'chat.name': fields['chat.name'] ?? '',
-        'contact.username': fields['contact.username'] ?? '',
-        'recipient.lastWroteToUs': fields['recipient.lastWroteToUs'] ?? '',
-      };
+      const catalog = discoverVariableFields();
+      const names = catalog.map((field) => '{{' + field.name + '}}').join(' ');
+      const resolved = resolveCampaignVariables(
+        { ...campaign, templates: { catalog: { text: names } }, variableDefaults: {} },
+        recipient,
+        fields,
+      );
+      const values = Object.fromEntries(catalog.map((field) => [field.name, resolved.values[field.name] ?? '']));
       let timezoneKnown = false;
       try {
         if (recipient.timezone) {
@@ -825,15 +838,10 @@ export function createCampaignRouter(
       } catch {
         // Invalid stored timezones remain unavailable.
       }
-      if (!timezoneKnown || /^\d{4}-\d{2}-\d{2}(?:T|$)/.test(values['recipient.lastWroteToUs'])) {
-        values['recipient.lastWroteToUs'] = '';
-      }
+      if (!timezoneKnown) values['recipient.lastWroteToUs'] = '';
       const imported = Object.fromEntries(
         Object.entries(recipient.variables).filter(
-          ([key]) =>
-            !/^(?:contact|chat|recipientengagement|recipient)\./i.test(key) &&
-            !/(?:jid|timestamp|unread|lastoutreach|lastinbound|lastwrote|createdat|updatedat)/i.test(key) &&
-            recipient.variableOrigins?.[key] === 'custom',
+          ([key]) => isAllowedCustomVariable(key) && recipient.variableOrigins?.[key] === 'custom',
         ),
       );
       return res.json({ values, imported, timezoneKnown });
@@ -1159,7 +1167,7 @@ export function createCampaignRouter(
           unassigned: number;
         }
       > = Object.create(null);
-      for (const name of campaignVariableNames(campaign))
+      for (const name of campaignVariableNames(campaign).filter(isAllowedCampaignVariable))
         variableSources[name] = { custom: 0, database: 0, default: 0, unknownStored: 0, missing: 0, unassigned: 0 };
       const audience = new Map(selectAudience(campaign, recipients).map((row) => [row.phone, row]));
       // Bound concurrent core reads; preview never reserves recipients or sender capacity.
@@ -1178,7 +1186,13 @@ export function createCampaignRouter(
             const resolved = resolveCampaignVariables(campaign, person, database);
             assignment.template = renderCampaignTemplate(
               campaign,
-              { ...person, variables: { ...person.variables, ...resolved.values } },
+              {
+                ...person,
+                variables: { ...person.variables, ...resolved.values },
+                variableOrigins: Object.fromEntries(
+                  Object.entries(resolved.sources).filter(([, origin]) => origin !== 'missing'),
+                ) as CampaignRecipient['variableOrigins'],
+              },
               assignment.language,
             );
             for (const [name, origin] of Object.entries(resolved.sources)) variableSources[name][origin]++;

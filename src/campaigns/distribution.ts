@@ -1,6 +1,7 @@
 import { classifyOutreachRecipient } from '../utils/outreach-classification';
 import { numberCapWithWarmup, OutreachWarmup, warmupCap } from '../utils/outreach-warmup';
 import { CampaignDefinition, CampaignRecipient, CampaignSendRecord, CampaignTemplate } from './model';
+import { isAllowedCampaignVariable } from './variable-fields';
 
 export interface SenderSnapshot {
   id: string;
@@ -182,6 +183,8 @@ export function renderCampaignTemplate(campaign: CampaignDefinition, recipient: 
   const template = campaign.templates[language];
   const render = (text: string) =>
     text.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (_, name: string) => {
+      if (!isAllowedCampaignVariable(name)) return '';
+      if (name === 'recipient.lastWroteToUs' && recipient.variableOrigins?.[name] !== 'database') return '';
       const value = Object.prototype.hasOwnProperty.call(recipient.variables, name) ? recipient.variables[name] : '';
       return value?.trim()
         ? value

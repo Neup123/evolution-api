@@ -56,6 +56,8 @@ test('campaign HTTP routes validate, authorize, persist and preview without rese
     const fieldsResponse = await fetch(fieldsUrl, { headers });
     assert.equal(fieldsResponse.status, 200);
     assert.deepEqual((await fieldsResponse.json()).fields, discoverVariableFields());
+    assert.equal((await post({ ...definition, templates: { en: { text: '{{contact.remoteJid}}' } } })).status, 400);
+    assert.equal((await post({ ...definition, variableDefaults: { 'chat.unreadCount': '1' } })).status, 400);
     const settingsUrl = base + '/opt-out-sentences';
     const putSentences = (body: unknown, authorized = true) => fetch(settingsUrl, {
       method: 'PUT', headers: authorized ? headers : { 'Content-Type': 'application/json' },
@@ -937,16 +939,12 @@ test('retro-match preview is read only and approval records historical sends wit
   }
 });
 
-test('variable picker metadata derives from existing Prisma models and respects exposure policy', () => {
+test('variable catalog exposes only intentional fields and localized metadata', () => {
   const fields = discoverVariableFields();
-  assert.ok(fields.some(field => field.name === 'contact.pushName' && field.type === 'String' && field.nullable));
-  assert.ok(fields.some(field => field.name === 'chat.name'));
-  assert.ok(fields.some(field => field.name === 'recipientengagement.lastInboundAt' && field.type === 'DateTime'));
-  assert.ok(!fields.some(field => ['id', 'instanceId', 'profilePicUrl', 'Instance', 'labels'].includes(field.field)));
+  assert.deepEqual(fields.map(field => field.name), ['contact.pushName', 'recipient.firstName', 'recipient.phone', 'chat.name', 'contact.username', 'recipient.lastWroteToUs']);
+  assert.ok(fields.every(field => ['en', 'he', 'el'].every(locale => field.label[locale] && field.example[locale])));
+  assert.ok(!fields.some(field => /jid|unread|lastInboundAt|timestamp/i.test(field.name)));
   assert.equal(new Set(fields.map(field => field.name)).size, fields.length);
-  const restricted = discoverVariableFields({ models: ['Contact'], types: ['String'], excludedFields: ['pushName'] });
-  assert.ok(restricted.some(field => field.field === 'username'));
-  assert.ok(restricted.every(field => field.model === 'Contact' && field.type === 'String' && field.field !== 'pushName'));
 });
 
 test('draft CRUD and variable source preview are authenticated and non-reserving', async () => {
@@ -1009,7 +1007,7 @@ test('core variable lookup stays on the selected instance and schema-approved fi
   } as any, () => true, async () => undefined, async () => ({ region: '' }));
   const result = await source.variablesFor('+12025550123', 'only-sender', 'en', 'UTC');
   assert.equal(result['contact.pushName'], 'Name'); assert.equal(result['chat.name'], 'Chat name');
-  assert.equal(result['recipientengagement.lastInboundAt'], '2026-01-01T00:00:00.000Z');
+  assert.equal(result['recipientengagement.lastInboundAt'], undefined);
   assert.equal(result['contact.profilePicUrl'], undefined);
   assert.equal(result['recipient.lastWroteToUs'], new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date('2026-01-01')));
   for (const language of ['he', 'el']) {

@@ -466,3 +466,22 @@ test('synthetic campaign transport combines calculated typing delay and dispatch
   time += 2999; assert.equal(await run(2), 'paced'); assert.deepEqual(observed, [5000]);
   time += 1; assert.equal(await run(2), 'sent'); assert.deepEqual(observed, [5000, 5000]); assert.equal(time, noon + 13000);
 });
+
+test('dispatch uses catalog values instead of stored imported built-in impersonations', async () => {
+  const store = new MemoryCampaignStorage();
+  const definition: CampaignDefinition = { ...campaign, templates: { en: { text: '{{recipient.firstName}} | {{recipient.lastWroteToUs}}' } } };
+  const person: CampaignRecipient = { ...recipient(1), variables: {
+    'recipient.firstName': 'Forged', 'recipient.lastWroteToUs': '2026-01-05T00:00:00.000Z',
+  }, variableOrigins: { 'recipient.firstName': 'custom', 'recipient.lastWroteToUs': 'custom' } };
+  await store.saveCampaign(definition);
+  await store.upsertRecipient(person);
+  assert.equal(await store.transitionLifecycle(definition.id, 'draft', 'start'), true);
+  const sent: string[] = [];
+  const dispatcher = new CampaignDispatcher(store, {
+    send: async (_, __, template) => { sent.push(template.text); return { messageId: 'synthetic' }; },
+  }, policy, () => new Date(noon), () => 0, async () => ({
+    'contact.pushName': '123 Miriam Cohen', 'recipient.lastWroteToUs': 'Jan 5, 2026',
+  }));
+  assert.equal(await dispatcher.dispatch(definition, person, { region: '+1' }, [a]), 'sent');
+  assert.deepEqual(sent, ['Miriam | Jan 5, 2026']);
+});
