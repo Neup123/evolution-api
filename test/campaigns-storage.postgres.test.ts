@@ -926,12 +926,14 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     const outcomeRequest = { method: 'POST', headers: { 'content-type': 'application/json', 'Idempotency-Key': 'synthetic-outcome' },
       body: JSON.stringify({ statusId: 'successful', markedBy: 'synthetic', note: 'confirmed' }) };
     const first = fetch(outcomeUrl, outcomeRequest);
-    await labelStarted;
+    await Promise.race([labelStarted, new Promise<never>((_, reject) => {
+      const timer = setTimeout(() => reject(new Error('synthetic label adapter did not start')), 10000); timer.unref();
+    })]);
     const second = fetch(outcomeUrl, outcomeRequest);
     try {
       const deadline = Date.now() + 5000; let waiting = false;
       while (Date.now() < deadline) {
-        const locks = await db.$queryRaw<{ waiting: boolean }[]>`SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted) AS waiting`;
+        const locks = await db.$queryRaw<{ waiting: boolean }[]>`SELECT EXISTS (SELECT 1 FROM pg_locks l JOIN pg_stat_activity a ON a.pid=l.pid WHERE l.locktype='advisory' AND NOT l.granted AND a.query LIKE '%1689003%') AS waiting`;
         if (locks[0].waiting) { waiting = true; break; }
         await new Promise(resolve => setTimeout(resolve, 20));
       }
