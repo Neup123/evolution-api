@@ -881,7 +881,8 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
   try {
     await store.saveCampaign({ id, name: 'Synthetic journey', audience: { sources: ['imported'], combine: 'OR' },
       templates: { en: { text: 'Test' } }, variableDefaults: {}, fallbackLanguage: 'en', participatingInstances: 'all',
-      defaultDailyCap: 10, routingRules: [], cooldownDays: 0, optOutKeywords: {} });
+      defaultDailyCap: 10, routingRules: [], cooldownDays: 0, optOutKeywords: {},
+      webhook: { targetUrl: 'https://example.invalid/hooks', signingSecret: 'synthetic-only' } });
     const address = server.address(); assert.ok(address && typeof address !== 'string');
     const base = `http://127.0.0.1:${address.port}/campaigns/${id}`;
     const initial = await fetch(base + '/preview'); assert.equal(initial.status, 200);
@@ -911,8 +912,38 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     await db.$executeRaw`UPDATE "SettingsTemplate" SET settings=jsonb_set(settings, '{campaigns,allowed}', 'true'::jsonb) WHERE id=${senderId}`;
     await worker.tick(); await worker.tick(); assert.deepEqual(attempts, [phone]);
     const sends = await store.listSends(id); assert.equal(sends.length, 1); assert.equal(sends[0].state, 'sent'); assert.equal(sends[0].phone, phone);
+    const marked = await fetch(base + '/recipients/' + encodeURIComponent(phone) + '/outcome', { method: 'POST',
+      headers: { 'content-type': 'application/json' }, body: JSON.stringify({ statusId: 'successful', markedBy: 'synthetic', note: 'confirmed' }) });
+    assert.equal(marked.status, 201);
+    const mark = await marked.json();
+    const event = (await store.listWebhookEvents(id)).find(row => row.event === 'recipient.outcome_changed'); assert.ok(event);
+    assert.equal(event.data.id, mark.id); assert.equal(event.data.phone, sends[0].phone);
+    const controller: any = Object.create(WebhookController.prototype); controller.logger = { log() {}, error() {} };
+    const received = new Set<string>(); let deliveries = 0, applications = 0;
+    controller.retryWebhookRequest = async (_client: unknown, body: string, _origin: unknown, _base: unknown, _server: unknown,
+      _max: unknown, _delay: unknown, headers: any, observe: any) => {
+      const message = JSON.parse(body); assert.equal(headers['Idempotency-Key'], event.id);
+      assert.equal(message.id, event.id); assert.equal(message.data.id, mark.id); deliveries++;
+      if (!received.has(message.id)) { received.add(message.id); applications++; }
+      await observe(204, null);
+    };
+    await controller.deliverStoredCampaignEvent({} as any, 'synthetic-only', store, id, event.id);
+    await controller.deliverStoredCampaignEvent({} as any, 'synthetic-only', store, id, event.id);
+    assert.equal(deliveries, 2); assert.equal(applications, 1);
+    assert.equal((await store.listWebhookAttempts(id)).filter(row => row.eventId === event.id).length, 2);
+    const history = await store.listOutcomes(id, phone); assert.equal(history.length, 1); assert.equal(history[0].id, mark.id);
+    const exported = await fetch(base + '/results'); assert.equal(exported.status, 200);
+    const rows = (await exported.json()).rows; assert.equal(rows.length, 1);
+    assert.equal(rows[0].phone, sends[0].phone); assert.equal(rows[0].instanceId, sends[0].instanceId);
+    assert.equal(rows[0].sendStatus, 'sent'); assert.equal(rows[0].outcomeStatusId, mark.statusId); assert.equal(rows[0].note, 'confirmed');
+    const csv = await (await fetch(base + '/results?format=csv')).text(); assert.ok(csv.includes('"successful"') && csv.includes('"confirmed"'));
+    await worker.tick(); assert.equal((await store.listSends(id)).length, 1); assert.deepEqual(attempts, [phone]);
+
   } finally {
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    await db.$executeRaw`DELETE FROM campaigns.webhook_attempts WHERE campaign_id=${id}`;
+    await db.$executeRaw`DELETE FROM campaigns.webhook_events WHERE campaign_id=${id}`;
+    await db.$executeRaw`DELETE FROM campaigns.outcomes WHERE campaign_id=${id}`;
     await db.$executeRaw`DELETE FROM campaigns.sends WHERE campaign_id=${id}`;
     await db.$executeRaw`DELETE FROM campaigns.recipients WHERE campaign_id=${id}`;
     await db.$executeRaw`DELETE FROM campaigns.requests WHERE campaign_id=${id}`;
