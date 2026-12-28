@@ -226,6 +226,7 @@ test('queued campaign delivery rechecks Shabbat, lifecycle and missing location'
   assert.deepEqual(await queuedCampaignLimit(store, 'original', 'other', 3), { kind: 'ordinary' });
   assert.deepEqual(await queuedCampaignLimit(store, 'original', 'queue', 3), { kind: 'campaign', cap: 3 });
   assert.deepEqual(await queuedCampaignLimit(store, 'original', 'queue', 20), { kind: 'campaign', cap: 10 });
+  assert.deepEqual(await queuedCampaignLimit(store, 'original', 'queue'), { kind: 'campaign', cap: 10 });
   assert.deepEqual(await queuedCampaignLimit(store, 'original', 'queue', -1), { kind: 'hold' });
   assert.equal(await queuedCampaignWindowBlocked(store, 'original', 'other', new Date(at), true), false);
   assert.equal(await queuedCampaignWindowBlocked(store, 'original', 'queue', new Date(at), false), true);
