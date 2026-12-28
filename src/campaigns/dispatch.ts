@@ -108,7 +108,28 @@ export class CampaignDispatcher {
         return 'campaign_inactive';
       }
       const now = this.clock();
-      if (!withinSendingWindow(now, recipient.timezone, this.policy, recipient)) return 'outside_window';
+      if (!recipient.timezone) return 'outside_window';
+      try {
+        const parts = new Intl.DateTimeFormat('en-CA', {
+          timeZone: recipient.timezone,
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+        }).formatToParts(now);
+        const get = (type: string) => parts.find((part) => part.type === type)?.value;
+        const localDate = `${get('year')}-${get('month')}-${get('day')}`;
+        if (
+          !/^\d{4}-\d{2}-\d{2}$/.test(localDate) ||
+          (campaign.startDate && localDate < campaign.startDate) ||
+          (campaign.endDate && localDate > campaign.endDate)
+        )
+          return 'outside_window';
+      } catch {
+        return 'outside_window';
+      }
+      const window = campaign.sendingWindow ?? { startHour: 9, endHour: 22 };
+      if (!withinSendingWindow(now, recipient.timezone, { ...this.policy, ...window }, recipient))
+        return 'outside_window';
       if (await this.storage.getOptOut(recipient.phone)) return 'opted_out';
       const available = senders.filter((sender) => (this.pausedUntil.get(sender.id) ?? 0) <= now.getTime());
       const planned = assignRecipient(campaign, recipient, context, available, now);
