@@ -913,6 +913,11 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     const imported = await fetch(base + '/recipients/import', importRequest); assert.equal(imported.status, 200);
     const importedAgain = await fetch(base + '/recipients/import', importRequest); assert.equal(importedAgain.status, 200);
     assert.deepEqual(await importedAgain.json(), await imported.json());
+    const conflictingImport = await fetch(base + '/recipients/import', { ...importRequest,
+      body: JSON.stringify({ recipients: [{ phone, timezone: 'Europe/Athens' }] }) });
+    assert.equal(conflictingImport.status, 409);
+    const persistedRecipients = await store.listRecipients(id); assert.equal(persistedRecipients.length, 1);
+    assert.equal(persistedRecipients[0].timezone, 'UTC');
     const importRows = await db.$queryRaw<{ count: bigint }[]>`SELECT count(*) AS count FROM campaigns.requests WHERE campaign_id=${id} AND operation='import'`;
     assert.equal(Number(importRows[0].count), 1); assert.equal((await store.listRecipients(id)).length, 1);
     monitor.waInstances[senderId] = { connectionStatus: { state: 'close' } };
