@@ -51,11 +51,24 @@ export function createCoreCampaignPlanningSource(
     },
     async (phone) => {
       const jid = phone.slice(1) + '@s.whatsapp.net';
-      const previous = await prisma.message.findFirst({
-        where: { OR: [{ remoteJid: jid }, { remoteJidAlt: jid }] },
-        orderBy: [{ messageTimestamp: 'desc' }, { id: 'asc' }],
-        select: { instanceId: true },
-      });
+      // Archive mappings are account-scoped and historical: never treat a LID as a permanent global alias.
+      const [previous] = await prisma.$queryRawUnsafe<{ instanceId: string }[]>(
+        `SELECT m."instanceId" FROM "Message" m
+         WHERE m."remoteJid"=$1 OR m."remoteJidAlt"=$1 OR (
+           m."remoteJid" LIKE '%@lid' AND m."remoteJidAlt" IS NULL AND EXISTS (
+             SELECT 1 FROM "Instance" i JOIN "ArchiveAccount" a ON a."instanceName"=i.name
+             JOIN "ArchiveIdentityMapping" mapping ON mapping."accountId"=a.id
+             WHERE i.id=m."instanceId" AND mapping."lidJid"=m."remoteJid" AND mapping."pnJid"=$1
+               AND mapping."validFrom"<=to_timestamp(m."messageTimestamp")
+               AND (mapping."validTo" IS NULL OR mapping."validTo">to_timestamp(m."messageTimestamp"))
+               AND NOT EXISTS (SELECT 1 FROM "ArchiveIdentityMapping" conflicting
+                 WHERE conflicting."accountId"=a.id AND conflicting."lidJid"=m."remoteJid"
+                   AND conflicting."validFrom"<=to_timestamp(m."messageTimestamp")
+                   AND (conflicting."validTo" IS NULL OR conflicting."validTo">to_timestamp(m."messageTimestamp"))
+                   AND conflicting."pnJid" IS DISTINCT FROM $1)
+           )) ORDER BY m."messageTimestamp" DESC, m.id ASC LIMIT 1`,
+        jid,
+      );
       const [engagements, queued] = await Promise.all([
         prisma.recipientEngagement.findMany({
           where: { recipient: jid },
