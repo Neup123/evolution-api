@@ -3,6 +3,8 @@ import { test } from 'node:test';
 
 import { CampaignDispatcher, DispatchPolicy, withinSendingWindow } from '../src/campaigns/dispatch';
 import { SenderSnapshot } from '../src/campaigns/distribution';
+import { calculateTypingDelay, normalizeAutomationSafety } from '../src/api/services/outbound-safety.service';
+import { productionCampaignPolicy, createCoreCampaignTransport } from '../src/campaigns/production-dispatch';
 import { CampaignCommand, CampaignState, nextCampaignState } from '../src/campaigns/lifecycle';
 import { CampaignDefinition, CampaignRecipient } from '../src/campaigns/model';
 import { queuedCampaignOptOut, suppressInboundOptOut } from '../src/campaigns/opt-out';
@@ -442,4 +444,25 @@ test('sender-scoped DB variables resolve between custom values and defaults befo
     { 'contact.pushName': 'Database', custom: 'Personal', missing: 'Fallback' });
   assert.deepEqual((await store.listRecipients(definition.id))[0].variableOrigins,
     { 'contact.pushName': 'database', custom: 'custom', missing: 'default' });
+});
+
+
+test('synthetic campaign transport combines calculated typing delay and dispatcher pacing', async () => {
+  const store = new MemoryCampaignStorage();
+  const text = 'x'.repeat(40);
+  const definition = { ...campaign, templates: { en: { text } } };
+  await store.saveCampaign(definition);
+  for (const n of [1, 2]) await store.upsertRecipient(recipient(n));
+  await store.transitionLifecycle(definition.id, 'draft', 'start');
+  let time = noon; const observed: number[] = [];
+  const safety = normalizeAutomationSafety({ enabled: true, typing: { enabled: true, charactersPerSecond: 8, minMs: 500, maxMs: 10000, jitterPercent: 20, presence: 'composing' } });
+  const transport = createCoreCampaignTransport(async () => ({ connected: true, sendCampaignMessage: async (_phone, template) => {
+    const delay = calculateTypingDelay(Array.from(template.text).length, safety, () => 0.5);
+    observed.push(delay); return { messageId: 'synthetic-' + observed.length };
+  } }));
+  const dispatcher = new CampaignDispatcher(store, transport, { ...productionCampaignPolicy({}), jitterMs: 0, isShabbat: () => false }, () => new Date(time), () => 0.5);
+  const run = (n: number) => dispatcher.dispatch(definition, recipient(n), { region: '+1' }, [a]);
+  assert.equal(await run(1), 'sent'); assert.deepEqual(observed, [5000]);
+  time += 2999; assert.equal(await run(2), 'paced'); assert.deepEqual(observed, [5000]);
+  time += 1; assert.equal(await run(2), 'sent'); assert.deepEqual(observed, [5000, 5000]);
 });
