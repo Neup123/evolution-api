@@ -1149,6 +1149,19 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     const publicCampaign = await (await fetch(base)).json(); assert.equal(publicCampaign.outcomeLabelClaims, undefined);
     assert.equal(publicCampaign.outcomeLabelResolutions, undefined);
 
+    await archive.capture({ instanceName: senderId, event: 'LID_MAPPING_UPDATE', data: { pnJid: phoneJid, lidJid: syntheticLid } });
+    const replayMappings = await db.archiveIdentityMapping.findMany({ where: { accountId: archiveId, lidJid: syntheticLid } });
+    assert.equal(replayMappings.length, 2);
+    const alternateMapping = replayMappings.find(row => row.id !== identityMapping.id); assert.ok(alternateMapping);
+    assert.equal(alternateMapping.pnJid, phoneJid);
+    const alternateEvent = await db.archiveEvent.findUniqueOrThrow({ where: { id: alternateMapping.sourceEvent } });
+    assert.equal(alternateEvent.accountId, archiveId); assert.equal(alternateEvent.eventType, 'LID_MAPPING_UPDATE');
+    const mappingValidTime = Math.floor(Math.max(identityMapping.validFrom.getTime(), alternateMapping.validFrom.getTime()) / 1000) + 1;
+    await db.message.update({ where: { id: storedHistory.id }, data: { messageTimestamp: mappingValidTime } });
+    assert.equal((await source.contextFor(phone)).previousInstanceId, senderId);
+    const persistedSends = await new PostgresCampaignStorage(db).listSends(id);
+    assert.equal(persistedSends.length, 1); assert.equal(persistedSends[0].instanceId, senderId); assert.equal(persistedSends[0].state, 'sent');
+
   } finally {
     releaseLabel();
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
