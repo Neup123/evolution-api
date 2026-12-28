@@ -932,10 +932,10 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     const start = await fetch(base + '/start', { method: 'POST', headers: { 'Idempotency-Key': 'synthetic-start' } }); assert.ok(start.ok);
     const startReplay = await fetch(base + '/start', { method: 'POST', headers: { 'Idempotency-Key': 'synthetic-start' } }); assert.equal(startReplay.status, 200);
     assert.deepEqual(await startReplay.json(), await start.json()); assert.equal(await store.getLifecycle(id), 'running');
-    const attempts: string[] = [];
+    const attempts: string[] = []; let workerNow = '2026-01-05T12:00:00Z';
     const worker = new CampaignDispatchWorker(store, source, { send: async (_id, number) => { attempts.push(number); return { messageId: 'synthetic-ack' }; } },
       { startHour: 0, endHour: 24, minimumIntervalMs: 0, jitterMs: 0, failureThreshold: 1, breakerPauseMs: 1000, isShabbat: () => false },
-      () => new Date('2026-01-05T12:00:00Z'));
+      () => new Date(workerNow));
     await db.$executeRaw`UPDATE "SettingsTemplate" SET settings=jsonb_set(settings, '{campaigns,allowed}', 'false'::jsonb) WHERE id=${senderId}`;
     const vetoed = await fetch(base + '/preview'); assert.equal(vetoed.status, 200);
     assert.equal((await vetoed.json()).assignedCount, 0);
@@ -965,8 +965,11 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     const priorSends = await new PostgresCampaignStorage(db).listSends(sourceCampaignId);
     assert.equal(priorSends.length, 1); assert.equal(priorSends[0].state, 'sent');
     await worker.tick(); assert.deepEqual(attempts, []); assert.equal((await store.listSends(id)).length, 0);
-    await db.$executeRaw`DELETE FROM campaigns.sends WHERE campaign_id=${sourceCampaignId} AND id=${priorId}`;
+    workerNow = '2026-01-19T12:00:00Z';
+    const retainedPrior = await new PostgresCampaignStorage(db).listSends(sourceCampaignId);
+    assert.equal(retainedPrior.length, 1); assert.equal(retainedPrior[0].id, priorId); assert.equal(retainedPrior[0].state, 'sent');
     await worker.tick(); await worker.tick(); assert.deepEqual(attempts, [phone]);
+    assert.equal((await new PostgresCampaignStorage(db).listSends(sourceCampaignId))[0].id, priorId);
     const sends = await store.listSends(id); assert.equal(sends.length, 1); assert.equal(sends[0].state, 'sent'); assert.equal(sends[0].phone, phone);
     assert.deepEqual(await store.listWebhookEvents(id), []); assert.deepEqual(await store.listWebhookAttempts(id), []);
     const sentCampaign = await store.getCampaign(id); assert.ok(sentCampaign);
