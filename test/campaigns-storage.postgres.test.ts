@@ -908,9 +908,13 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     await db.chat.create({ data: { instanceId: senderId, remoteJid: phone.slice(1) + '@s.whatsapp.net', labels: [] } });
     await db.settingsTemplate.create({ data: { id: senderId, name: senderId, settings: { campaigns: { allowed: true, region: '+1', languages: ['en'], dailyCap: 10 }, automationSafety: { enabled: true, typing: { enabled: false }, rateLimit: { minimumIntervalMs: 0 }, duplicate: { enabled: false }, outreach: { enabled: true, newOrDormantRecipientsPerDay: 10, dormantAfterDays: 180 } } } } });
     await db.settingsTemplateBinding.create({ data: { instanceId: senderId, templateId: senderId, scope: 'instance', target: '' } });
-    const imported = await fetch(base + '/recipients/import', { method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ recipients: [{ phone, timezone: 'UTC' }] }) }); assert.equal(imported.status, 200);
-    assert.equal((await store.listRecipients(id)).length, 1);
+    const importRequest = { method: 'POST', headers: { 'content-type': 'application/json', 'Idempotency-Key': 'synthetic-import' },
+      body: JSON.stringify({ recipients: [{ phone, timezone: 'UTC' }, { phone, timezone: 'UTC' }] }) };
+    const imported = await fetch(base + '/recipients/import', importRequest); assert.equal(imported.status, 200);
+    const importedAgain = await fetch(base + '/recipients/import', importRequest); assert.equal(importedAgain.status, 200);
+    assert.deepEqual(await importedAgain.json(), await imported.json());
+    const importRows = await db.$queryRaw<{ count: bigint }[]>`SELECT count(*) AS count FROM campaigns.requests WHERE campaign_id=${id} AND operation='import'`;
+    assert.equal(Number(importRows[0].count), 1); assert.equal((await store.listRecipients(id)).length, 1);
     monitor.waInstances[senderId] = { connectionStatus: { state: 'close' } };
     const closed = await fetch(base + '/preview'); assert.equal(closed.status, 200);
     assert.equal((await closed.json()).assignedCount, 0);
@@ -919,6 +923,8 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     const assignments = (await preview.json()).assignments; assert.equal(assignments.length, 1);
     assert.equal(assignments[0].phone, phone); assert.equal(assignments[0].instanceId, senderId);
     const start = await fetch(base + '/start', { method: 'POST', headers: { 'Idempotency-Key': 'synthetic-start' } }); assert.ok(start.ok);
+    const startReplay = await fetch(base + '/start', { method: 'POST', headers: { 'Idempotency-Key': 'synthetic-start' } }); assert.equal(startReplay.status, 200);
+    assert.deepEqual(await startReplay.json(), await start.json()); assert.equal(await store.getLifecycle(id), 'running');
     const attempts: string[] = [];
     const worker = new CampaignDispatchWorker(store, source, { send: async (_id, number) => { attempts.push(number); return { messageId: 'synthetic-ack' }; } },
       { startHour: 0, endHour: 24, minimumIntervalMs: 0, jitterMs: 0, failureThreshold: 1, breakerPauseMs: 1000, isShabbat: () => false },
