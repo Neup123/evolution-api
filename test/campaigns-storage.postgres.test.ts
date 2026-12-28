@@ -904,6 +904,11 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     const worker = new CampaignDispatchWorker(store, source, { send: async (_id, number) => { attempts.push(number); return { messageId: 'synthetic-ack' }; } },
       { startHour: 0, endHour: 24, minimumIntervalMs: 0, jitterMs: 0, failureThreshold: 1, breakerPauseMs: 1000, isShabbat: () => false },
       () => new Date('2026-01-05T12:00:00Z'));
+    await db.$executeRaw`UPDATE "SettingsTemplate" SET settings=jsonb_set(settings, '{campaigns,allowed}', 'false'::jsonb) WHERE id=${senderId}`;
+    const vetoed = await fetch(base + '/preview'); assert.equal(vetoed.status, 200);
+    assert.equal((await vetoed.json()).assignedCount, 0);
+    await worker.tick(); assert.deepEqual(attempts, []); assert.equal((await store.listSends(id)).length, 0);
+    await db.$executeRaw`UPDATE "SettingsTemplate" SET settings=jsonb_set(settings, '{campaigns,allowed}', 'true'::jsonb) WHERE id=${senderId}`;
     await worker.tick(); await worker.tick(); assert.deepEqual(attempts, [phone]);
     const sends = await store.listSends(id); assert.equal(sends.length, 1); assert.equal(sends[0].state, 'sent'); assert.equal(sends[0].phone, phone);
   } finally {
