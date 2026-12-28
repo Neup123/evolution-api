@@ -349,6 +349,8 @@ test('warm-up shares number caps, respects active replies and projects increasin
   binding.Template.settings.automationSafety.outreach.enabled = false;
   assert.deepEqual(await service.begin('number', '15550000009@s.whatsapp.net', {}, { enabled: true }, 45), { allowed: false, code: 'campaign_safety_disabled' });
   binding.Template.settings.automationSafety.outreach.enabled = true;
+  assert.deepEqual(await service.begin('number', '15550000009@s.whatsapp.net', {}, { enabled: false }, 45), { allowed: false, code: 'campaign_safety_disabled' });
+  assert.deepEqual(await service.begin('number', '15550000009@s.whatsapp.net', {}, { enabled: true, outreach: { enabled: false } }, 45), { allowed: false, code: 'campaign_safety_disabled' });
   const first = await service.begin('number', '15550000001@s.whatsapp.net', {});
   assert.equal(first.allowed, true);
   if (first.allowed) await service.sent('number', first.auditId);

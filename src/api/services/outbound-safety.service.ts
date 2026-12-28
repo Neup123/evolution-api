@@ -333,7 +333,8 @@ export class OutboundSafetyService {
       // Do not let a campaign cap synthesize an enabled policy from disabled settings.
       if (campaignCap !== undefined) {
         const numberPolicy = normalizeAutomationSafety(numberSettings?.automationSafety);
-        if (!numberPolicy.enabled || !numberPolicy.outreach.enabled)
+        const scopedPolicy = rawPolicy == null ? numberPolicy : normalizeAutomationSafety(rawPolicy);
+        if (!numberPolicy.enabled || !numberPolicy.outreach.enabled || !scopedPolicy.enabled || !scopedPolicy.outreach.enabled)
           return { allowed: false, code: 'campaign_safety_disabled' };
       }
       const effectivePolicy = applyNumberOutreachLimit(
