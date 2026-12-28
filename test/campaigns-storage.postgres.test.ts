@@ -896,7 +896,7 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
   try {
     await store.saveCampaign({ id, name: 'Synthetic journey', audience: { sources: ['imported'], combine: 'OR' },
       templates: { en: { text: 'Test' } }, variableDefaults: {}, fallbackLanguage: 'en', participatingInstances: 'all',
-      defaultDailyCap: 10, routingRules: [], cooldownDays: 0, optOutKeywords: {},
+      defaultDailyCap: 10, routingRules: [], cooldownDays: 14, optOutKeywords: {},
       outcomeStatuses: [{ id: 'successful', name: 'Successful', color: '#000000', countsAsSuccess: true, labelId: 'synthetic-label' },
         { id: 'ambiguous', name: 'Ambiguous', color: '#111111', countsAsSuccess: false, labelId: 'ambiguous-label' },
         { id: 'third', name: 'Third', color: '#222222', countsAsSuccess: false, labelId: 'third-label' }] });
@@ -956,6 +956,16 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     await worker.tick(); assert.deepEqual(attempts, []); assert.equal((await store.listSends(id)).length, 0);
     await db.$executeRaw`DELETE FROM campaigns.suppressions WHERE phone=${phone}`;
     await db.$executeRaw`DELETE FROM campaigns.settings WHERE key='opt-out-sentences'`;
+    const priorId = randomUUID(), priorAt = '2026-01-04T12:00:00.000Z';
+    await store.upsertRecipient({ campaignId: sourceCampaignId, phone, sources: ['imported'], variables: {} });
+    assert.equal(await store.reserve({ id: priorId, campaignId: sourceCampaignId, phone, instanceId: senderId,
+      language: 'en', state: 'reserved', createdAt: priorAt, updatedAt: priorAt }), true);
+    assert.equal(await store.transition(priorId, 'reserved', 'dispatching', priorAt), true);
+    assert.equal(await store.transition(priorId, 'dispatching', 'sent', priorAt, 'synthetic-prior-ack'), true);
+    const priorSends = await new PostgresCampaignStorage(db).listSends(sourceCampaignId);
+    assert.equal(priorSends.length, 1); assert.equal(priorSends[0].state, 'sent');
+    await worker.tick(); assert.deepEqual(attempts, []); assert.equal((await store.listSends(id)).length, 0);
+    await db.$executeRaw`DELETE FROM campaigns.sends WHERE campaign_id=${sourceCampaignId} AND id=${priorId}`;
     await worker.tick(); await worker.tick(); assert.deepEqual(attempts, [phone]);
     const sends = await store.listSends(id); assert.equal(sends.length, 1); assert.equal(sends[0].state, 'sent'); assert.equal(sends[0].phone, phone);
     assert.deepEqual(await store.listWebhookEvents(id), []); assert.deepEqual(await store.listWebhookAttempts(id), []);
@@ -1073,7 +1083,9 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     await db.$executeRaw`DELETE FROM campaigns.webhook_attempts WHERE campaign_id=${id}`;
     await db.$executeRaw`DELETE FROM campaigns.webhook_events WHERE campaign_id=${id}`;
     await db.$executeRaw`DELETE FROM campaigns.sends WHERE campaign_id=${id}`;
+    await db.$executeRaw`DELETE FROM campaigns.sends WHERE campaign_id=${sourceCampaignId}`;
     await db.$executeRaw`DELETE FROM campaigns.recipients WHERE campaign_id=${id}`;
+    await db.$executeRaw`DELETE FROM campaigns.recipients WHERE campaign_id=${sourceCampaignId}`;
     await db.$executeRaw`DELETE FROM campaigns.requests WHERE campaign_id=${id}`;
     await db.$executeRaw`DELETE FROM campaigns.suppressions WHERE phone=${phone}`;
     await db.$executeRaw`DELETE FROM campaigns.settings WHERE key='opt-out-sentences'`;
