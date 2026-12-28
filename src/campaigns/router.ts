@@ -807,7 +807,20 @@ export function createCampaignRouter(
         'contact.username': fields['contact.username'] ?? '',
         'recipient.lastWroteToUs': fields['recipient.lastWroteToUs'] ?? '',
       };
-      return res.json({ values, imported: recipient.variables, timezoneKnown: !!recipient.timezone });
+      let timezoneKnown = false;
+      try {
+        if (recipient.timezone) {
+          new Intl.DateTimeFormat('en', { timeZone: recipient.timezone });
+          timezoneKnown = true;
+        }
+      } catch {
+        // Invalid stored timezones remain unavailable.
+      }
+      const imported = Object.fromEntries(Object.entries(recipient.variables).filter(([key]) =>
+        !/^(?:contact|chat|recipientengagement|recipient)\\./i.test(key) &&
+        (!recipient.variableOrigins?.[key] || recipient.variableOrigins[key] === 'custom' || recipient.variableOrigins[key] === 'unknownStored'),
+      ));
+      return res.json({ values, imported, timezoneKnown });
     } catch (error) {
       next(error);
     }
