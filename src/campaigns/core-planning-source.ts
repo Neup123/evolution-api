@@ -1,5 +1,5 @@
 import type { PrismaRepository } from '@api/repository/repository.service';
-import { applyNumberOutreachLimit } from '@api/services/outbound-safety.service';
+import { applyNumberOutreachLimit, normalizeAutomationSafety } from '@api/services/outbound-safety.service';
 
 import { validateOutreachWarmup } from '../utils/outreach-warmup';
 import { readOutreachSnapshot } from './outreach-adapter';
@@ -32,6 +32,10 @@ export function createCoreCampaignPlanningSource(
         (policy.dailyCap !== undefined && (!Number.isSafeInteger(policy.dailyCap) || policy.dailyCap < 0))
       )
         return undefined;
+      // The rolling counter is not maintained when number-level protection is off.
+      // Reject before applying campaign limits, which otherwise enable the effective policy.
+      const numberSafety = normalizeAutomationSafety(settings?.automationSafety);
+      if (!numberSafety.enabled || !numberSafety.outreach.enabled) return undefined;
       const warmup = validateOutreachWarmup(policy.warmup) ? policy.warmup : undefined;
       if (policy.warmup !== undefined && !warmup) return undefined;
       const outreach = await readOutreachSnapshot(

@@ -1005,6 +1005,14 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     const worker = new CampaignDispatchWorker(store, source, { send: async (_id, number) => { attempts.push(number); return { messageId: 'synthetic-ack' }; } },
       { startHour: 0, endHour: 24, minimumIntervalMs: 0, jitterMs: 0, failureThreshold: 1, breakerPauseMs: 1000, isShabbat: () => false },
       () => new Date(workerNow));
+    await db.$executeRaw`UPDATE "SettingsTemplate" SET settings=jsonb_set(settings, '{automationSafety,enabled}', 'false'::jsonb) WHERE id=${senderId}`;
+    assert.equal((await source.snapshot(sourceDefinition)).senders.some((entry) => entry.id === senderId), false);
+    await worker.tick(); assert.deepEqual(attempts, []); assert.equal((await store.listSends(id)).length, 0);
+    await db.$executeRaw`UPDATE "SettingsTemplate" SET settings=jsonb_set(settings, '{automationSafety,enabled}', 'true'::jsonb) WHERE id=${senderId}`;
+    await db.$executeRaw`UPDATE "SettingsTemplate" SET settings=jsonb_set(settings, '{automationSafety,outreach,enabled}', 'false'::jsonb) WHERE id=${senderId}`;
+    assert.equal((await source.snapshot(sourceDefinition)).senders.some((entry) => entry.id === senderId), false);
+    await worker.tick(); assert.deepEqual(attempts, []); assert.equal((await store.listSends(id)).length, 0);
+    await db.$executeRaw`UPDATE "SettingsTemplate" SET settings=jsonb_set(settings, '{automationSafety,outreach,enabled}', 'true'::jsonb) WHERE id=${senderId}`;
     // Fill the persisted rolling private-outreach budget and exercise the real worker.
     // Use the reader's clock because outreach is a rolling 24-hour counter.
     const capRecipients = Array.from({ length: 50 }, (_, index) => `1999000${String(index).padStart(4, '0')}@s.whatsapp.net`);
