@@ -304,25 +304,27 @@ export function planCampaignWithQuota(
   });
   return {
     assignments,
-    numbers: snapshot.filter((sender) => !sender.safetyDisabled).map((sender) => {
-      const used = senders.find((entry) => entry.id === sender.id)!.usedToday;
-      const effectiveCap = effectiveColdCap(campaign, sender, now);
-      const breakdown = [...(breakdowns.get(sender.id)?.values() ?? [])].sort(
-        (a, b) => a.language.localeCompare(b.language) || (a.region ?? '').localeCompare(b.region ?? ''),
-      );
-      return {
-        instanceId: sender.id,
-        plannedRecipients: breakdown.reduce((count, row) => count + row.recipients, 0),
-        breakdown,
-        privateDailyCap: sender.privateDailyCap ?? null,
-        ...(sender.warmup ? { warmupDailyCap: warmupCap(sender.warmup, now) ?? null } : {}),
-        campaignDailyCap: campaign.defaultDailyCap,
-        effectiveCap,
-        coldOpeningsUsed: used,
-        remaining: Math.max(0, effectiveCap - used),
-        projectedColdOpenings: sender.usedToday - used,
-        projectedRemaining: Math.max(0, effectiveCap - sender.usedToday),
-      };
-    }),
+    numbers: snapshot
+      .filter((sender) => !sender.safetyDisabled)
+      .map((sender) => {
+        const used = senders.find((entry) => entry.id === sender.id)!.usedToday;
+        const effectiveCap = effectiveColdCap(campaign, sender, now);
+        const breakdown = [...(breakdowns.get(sender.id)?.values() ?? [])].sort(
+          (a, b) => a.language.localeCompare(b.language) || (a.region ?? '').localeCompare(b.region ?? ''),
+        );
+        return {
+          instanceId: sender.id,
+          plannedRecipients: breakdown.reduce((count, row) => count + row.recipients, 0),
+          breakdown,
+          privateDailyCap: sender.privateDailyCap ?? null,
+          ...(sender.warmup ? { warmupDailyCap: warmupCap(sender.warmup, now) ?? null } : {}),
+          campaignDailyCap: campaign.defaultDailyCap,
+          effectiveCap,
+          coldOpeningsUsed: used,
+          remaining: Math.max(0, effectiveCap - used),
+          projectedColdOpenings: sender.usedToday - used,
+          projectedRemaining: Math.max(0, effectiveCap - sender.usedToday),
+        };
+      }),
   };
 }
