@@ -49,7 +49,12 @@ const confirmedSend = (row: CampaignSendRecord) =>
 
 export interface CampaignPlanningSource {
   contextFor?(phone: string): Promise<RecipientContext>;
-  variablesFor?(phone: string, instanceId: string, language: string, timezone?: string): Promise<Record<string, string>>;
+  variablesFor?(
+    phone: string,
+    instanceId: string,
+    language: string,
+    timezone?: string,
+  ): Promise<Record<string, string>>;
   snapshot(campaign: CampaignDefinition): Promise<{
     recipients: CampaignRecipient[];
     contexts: ReadonlyMap<string, RecipientContext>;

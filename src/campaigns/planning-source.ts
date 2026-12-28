@@ -50,7 +50,12 @@ export class CoreCampaignPlanningSource implements CampaignPlanningSource {
   }
 
   /** Read only schema-approved values on the selected instance, never from another sender. */
-  async variablesFor(phone: string, instanceId: string, language = 'en', timezone?: string): Promise<Record<string, string>> {
+  async variablesFor(
+    phone: string,
+    instanceId: string,
+    language = 'en',
+    timezone?: string,
+  ): Promise<Record<string, string>> {
     const remoteJid = phone.slice(1) + '@s.whatsapp.net';
     const [contact, chat, engagement] = await Promise.all([
       this.prisma.contact.findUnique({ where: { remoteJid_instanceId: { remoteJid, instanceId } } }),
