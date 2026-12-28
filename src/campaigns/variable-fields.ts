@@ -63,8 +63,14 @@ export function resolveCampaignVariables(
 ) {
   const values: Record<string, string> = Object.create(null);
   const sources: Record<string, 'custom' | 'database' | 'default' | 'unknownStored' | 'missing'> = Object.create(null);
+  const pushName = database['contact.pushName']?.trim() ?? '';
+  const firstName = pushName && !/^\p{N}+$/u.test(pushName) ? pushName.split(/\s+/u)[0] : '';
+  const derived: Record<string, string> = { 'recipient.firstName': firstName, 'recipient.phone': recipient.phone };
   for (const name of campaignVariableNames(campaign)) {
-    if (Object.prototype.hasOwnProperty.call(recipient.variables, name) && recipient.variables[name]?.trim()) {
+    if (Object.prototype.hasOwnProperty.call(derived, name) && derived[name]) {
+      values[name] = derived[name];
+      sources[name] = 'database';
+    } else if (Object.prototype.hasOwnProperty.call(recipient.variables, name) && recipient.variables[name]?.trim()) {
       values[name] = recipient.variables[name];
       sources[name] =
         recipient.variableOrigins && Object.prototype.hasOwnProperty.call(recipient.variableOrigins, name)
