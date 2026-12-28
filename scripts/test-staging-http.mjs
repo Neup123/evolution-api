@@ -119,7 +119,7 @@ try {
   assert(schemaStart >= 0 && schemaEnd > schemaStart, 'Embedded AsyncAPI schema required');
   const embedded = JSON.parse(htmlText.slice(schemaStart + prefix.length, schemaEnd));
   assert.equal(embedded.info.version, spec.info.version);
-  assert.match(embedded.info.version, /baileys-7\.2\.1$/);
+  assert.match(embedded.info.version, /baileys-7\.3\.1$/);
   const pushName = embedded.channels['/group-join-request'].publish.message.payload.properties.data.properties.authorPushName;
   assert.equal(pushName.type, 'string');
   assert.equal(pushName.description, spec.components.schemas.GroupJoinRequest.properties.authorPushName.description);
