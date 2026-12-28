@@ -912,11 +912,17 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     await db.$executeRaw`UPDATE "SettingsTemplate" SET settings=jsonb_set(settings, '{campaigns,allowed}', 'true'::jsonb) WHERE id=${senderId}`;
     await worker.tick(); await worker.tick(); assert.deepEqual(attempts, [phone]);
     const sends = await store.listSends(id); assert.equal(sends.length, 1); assert.equal(sends[0].state, 'sent'); assert.equal(sends[0].phone, phone);
-    const marked = await fetch(base + '/recipients/' + encodeURIComponent(phone) + '/outcome', { method: 'POST',
-      headers: { 'content-type': 'application/json' }, body: JSON.stringify({ statusId: 'successful', markedBy: 'synthetic', note: 'confirmed' }) });
-    assert.equal(marked.status, 201);
+    const outcomeUrl = base + '/recipients/' + encodeURIComponent(phone) + '/outcome';
+    const outcomeRequest = { method: 'POST', headers: { 'content-type': 'application/json', 'Idempotency-Key': 'synthetic-outcome' },
+      body: JSON.stringify({ statusId: 'successful', markedBy: 'synthetic', note: 'confirmed' }) };
+    const marked = await fetch(outcomeUrl, outcomeRequest); assert.equal(marked.status, 201);
     const mark = await marked.json();
-    const event = (await store.listWebhookEvents(id)).find(row => row.event === 'recipient.outcome_changed'); assert.ok(event);
+    const replay = await fetch(outcomeUrl, outcomeRequest); assert.equal(replay.status, 201);
+    assert.deepEqual(await replay.json(), mark);
+    const conflict = await fetch(outcomeUrl, { ...outcomeRequest, body: JSON.stringify({ statusId: 'successful', markedBy: 'synthetic', note: 'different' }) });
+    assert.equal(conflict.status, 409);
+    const events = await store.listWebhookEvents(id); assert.equal(events.length, 1);
+    const event = events.find(row => row.event === 'recipient.outcome_changed'); assert.ok(event);
     assert.equal(event.data.id, mark.id); assert.equal(event.data.phone, sends[0].phone);
     const controller: any = Object.create(WebhookController.prototype); controller.logger = { log() {}, error() {} };
     const received = new Set<string>(); let deliveries = 0, applications = 0;

@@ -122,6 +122,8 @@ export class MemoryCampaignStorage implements CampaignStorage {
   async appendOutcome(value: Omit<CampaignOutcomeChange, 'previousStatusId'>) {
     const id = key(value.campaignId, value.phone);
     const history = this.outcomes.get(id) ?? [];
+    const existing = history.find((item) => item.id === value.id);
+    if (existing) return copy(existing);
     const change = { ...value, previousStatusId: history[history.length - 1]?.statusId ?? null };
     this.outcomes.set(id, [...history, copy(change)]);
     const campaign = this.campaigns.get(value.campaignId);

@@ -73,3 +73,5 @@ The draft manager editor includes language and variable add/remove, fallback sel
 
 
 Webhook delivery failures are retried across worker restarts in at most five completed failure cycles, with database-clock delays of 30, 60, 120 and 240 seconds. Each cycle uses the existing retry pipeline; crashes and expired leases can cause additional attempts. A successful recorded HTTP attempt is settled after an interrupted lease rather than replayed. The stable event ID is sent as `Idempotency-Key`; receivers must persist and enforce deduplication themselves. Exhausted events remain recorded as failed; existing terminal failures are not automatically replayed. Apply the webhook retry migration before starting the worker.
+
+Outcome submissions may include an `Idempotency-Key` header (up to 255 characters). Repeating the same key for the same campaign and recipient with the same status, operator and note returns the original change; reusing it with different content returns HTTP 409. Without a key, each submission records a new change. The database atomically deduplicates outcome records and events; concurrent label updates are not guaranteed to execute only once.

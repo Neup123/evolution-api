@@ -759,7 +759,22 @@ export function createCampaignRouter(
       const sends = (await storage.listSends(campaign.id)).filter((row) => row.phone === phone && confirmedSend(row));
       const recipients = await storage.listRecipients(campaign.id);
       if (!sends.length && !recipients.some((row) => row.phone === phone)) return res.sendStatus(404);
+      const suppliedKey = req.get('Idempotency-Key');
+      if (suppliedKey !== undefined && (!suppliedKey.trim() || suppliedKey.length > 255)) return res.sendStatus(400);
+      const outcomeId =
+        suppliedKey === undefined
+          ? randomUUID()
+          : 'key:' +
+            createHash('sha256')
+              .update(JSON.stringify([campaign.id, phone, suppliedKey]))
+              .digest('hex');
       const history = await storage.listOutcomes(campaign.id, phone);
+      const existing = history.find((item) => item.id === outcomeId);
+      if (existing) {
+        if (existing.statusId !== status.id || existing.markedBy !== body.markedBy || existing.note !== body.note)
+          return res.sendStatus(409);
+        return res.status(201).json(existing);
+      }
       const previous = statuses.find((item) => item.id === history[history.length - 1]?.statusId);
       const sender = sends[0]?.instanceId;
       if (sender && (status.labelId || previous?.labelId) && !outcomeLabel) return res.sendStatus(503);
@@ -768,7 +783,7 @@ export function createCampaignRouter(
         if (previous?.labelId) await outcomeLabel(sender, phone, previous.labelId, 'remove');
       }
       const change = await storage.appendOutcome({
-        id: randomUUID(),
+        id: outcomeId,
         campaignId: campaign.id,
         phone,
         statusId: status.id,
@@ -776,6 +791,8 @@ export function createCampaignRouter(
         markedBy: body.markedBy,
         markedAt: new Date().toISOString(),
       });
+      if (change.statusId !== status.id || change.markedBy !== body.markedBy || change.note !== body.note)
+        return res.sendStatus(409);
       return res.status(201).json(change);
     } catch (error) {
       next(error);

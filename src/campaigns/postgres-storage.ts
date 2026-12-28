@@ -255,7 +255,8 @@ export class PostgresCampaignStorage implements CampaignStorage {
                WITH ORDINALITY AS h(entry, position)
              WHERE entry->>'phone'=$3 ORDER BY position DESC LIMIT 1
            ))))
-       WHERE id=$1 RETURNING id, payload->'outcomeHistory'->-1 AS change, payload->'webhook' AS webhook
+       WHERE id=$1 AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(payload->'outcomeHistory', '[]'::jsonb)) AS entry WHERE entry->>'id'=$4)
+       RETURNING id, payload->'outcomeHistory'->-1 AS change, payload->'webhook' AS webhook
        ), queued AS (
          INSERT INTO campaigns.webhook_events(campaign_id,id,payload)
          SELECT id, 'outcome:' || (change->>'id'), jsonb_build_object(
@@ -271,9 +272,12 @@ export class PostgresCampaignStorage implements CampaignStorage {
       value.campaignId,
       JSON.stringify(value),
       value.phone,
+      value.id,
     );
-    if (!rows.length) throw new Error('Campaign not found');
-    return rows[0].change;
+    if (rows.length) return rows[0].change;
+    const existing = (await this.listOutcomes(value.campaignId, value.phone)).find((item) => item.id === value.id);
+    if (!existing) throw new Error('Campaign not found');
+    return existing;
   }
 
   async listOutcomes(campaignId: string, phone: string) {
