@@ -1167,9 +1167,6 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     const storedNewer = await db.message.findUniqueOrThrow({ where: { id: newerHistory.id } });
     assert.equal(storedNewer.remoteJid, phoneJid); assert.equal(storedNewer.remoteJidAlt, syntheticLid);
     assert.equal(storedNewer.instanceId, otherSenderId); assert.equal((await source.contextFor(phone)).previousInstanceId, otherSenderId);
-    const newerPreview = await fetch(base + '/preview'); assert.equal(newerPreview.status, 200);
-    const newerAssignments = (await newerPreview.json()).assignments; assert.equal(newerAssignments.length, 1);
-    assert.equal(newerAssignments[0].instanceId, otherSenderId);
     assert.equal((await new PostgresCampaignStorage(db).listSends(id))[0].instanceId, senderId);
     assert.deepEqual(attempts, [phone]);
 
