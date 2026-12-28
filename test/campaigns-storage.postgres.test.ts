@@ -980,7 +980,7 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     assert.equal((await db.message.findUniqueOrThrow({ where: { id: storedHistory.id } })).instanceId, senderId);
     await db.archiveIdentityMapping.update({ where: { id: identityMapping.id }, data: { validTo: null } });
     const importRequest = { method: 'POST', headers: { 'content-type': 'application/json', 'Idempotency-Key': 'synthetic-import' },
-      body: JSON.stringify({ recipients: [{ phone, timezone: 'UTC' }, { phone, timezone: 'UTC' }] }) };
+      body: JSON.stringify({ recipients: [{ phone, timezone: 'UTC', location: { latitude: 38, longitude: 23 } }, { phone }] }) };
     const imported = await fetch(base + '/recipients/import', importRequest); assert.equal(imported.status, 200);
     const importedAgain = await fetch(base + '/recipients/import', importRequest); assert.equal(importedAgain.status, 200);
     assert.deepEqual(await importedAgain.json(), await imported.json());
@@ -989,8 +989,15 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     assert.equal(conflictingImport.status, 409);
     const persistedRecipients = await store.listRecipients(id); assert.equal(persistedRecipients.length, 1);
     assert.equal(persistedRecipients[0].timezone, 'UTC');
+    assert.deepEqual(persistedRecipients[0].location, { latitude: 38, longitude: 23 });
+    const reimport = await fetch(base + '/recipients/import', { method: 'POST', headers: { 'content-type': 'application/json', 'Idempotency-Key': 'metadata-reimport' }, body: JSON.stringify({ recipients: [{ phone }] }) });
+    assert.equal(reimport.status, 200);
+    const afterReimport = (await new PostgresCampaignStorage(db).listRecipients(id))[0];
+    assert.equal(afterReimport.timezone, 'UTC'); assert.equal(afterReimport.timezoneSource, 'provided'); assert.deepEqual(afterReimport.location, { latitude: 38, longitude: 23 });
+    const invalidZone = await fetch(base + '/recipients/import', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ recipients: [{ phone, timezone: 'Invalid/Zone' }] }) });
+    assert.equal(invalidZone.status, 400);
     const importRows = await db.$queryRaw<{ count: bigint }[]>`SELECT count(*) AS count FROM campaigns.requests WHERE campaign_id=${id} AND operation='import'`;
-    assert.equal(Number(importRows[0].count), 1); assert.equal((await store.listRecipients(id)).length, 1);
+    assert.equal(Number(importRows[0].count), 2); assert.equal((await store.listRecipients(id)).length, 1);
     monitor.waInstances[senderId] = { connectionStatus: { state: 'close' } };
     const closed = await fetch(base + '/preview'); assert.equal(closed.status, 200);
     assert.equal((await closed.json()).assignedCount, 0);
