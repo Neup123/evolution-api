@@ -196,7 +196,8 @@ export class CampaignDispatcher {
           throw new Error('Opted-out campaign dispatch could not be released');
         return 'opted_out';
       }
-      this.nextAt.set(sender, now.getTime() + this.policy.minimumIntervalMs + this.random() * this.policy.jitterMs);
+      const interval = this.policy.minimumIntervalMs + this.random() * this.policy.jitterMs;
+      this.nextAt.set(sender, now.getTime() + interval);
       let result: DispatchReceipt;
       try {
         result = await this.transport.send(sender, recipient.phone, assignment.template, id, campaign.defaultDailyCap);
@@ -213,6 +214,9 @@ export class CampaignDispatcher {
           if (!current?.queueId) throw new Error('Campaign delivery state could not be recorded');
         }
         return 'uncertain';
+      } finally {
+        // Start pacing after the transport finishes, including typing and acknowledgement time.
+        this.nextAt.set(sender, this.clock().getTime() + interval);
       }
       this.failures.set(sender, 0);
       if ('queued' in result) {
