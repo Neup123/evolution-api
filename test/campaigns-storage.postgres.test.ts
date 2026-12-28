@@ -920,15 +920,23 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     await db.archiveIdentityMapping.create({ data: { id: randomUUID(), accountId: otherArchiveId, pnJid: phoneJid,
       lidJid: syntheticLid, sourceEvent: 'synthetic-other-account', validFrom: new Date('2020-01-01T00:00:00Z') } });
     assert.equal((await source.contextFor(phone)).previousInstanceId, undefined);
-    const identityMapping = await db.archiveIdentityMapping.create({ data: { id: randomUUID(), accountId: archiveId, pnJid: phoneJid,
-      lidJid: syntheticLid, sourceEvent: 'synthetic', validFrom: new Date('2020-01-01T00:00:00Z') } });
-    assert.equal((await db.archiveIdentityMapping.findMany({ where: { accountId: archiveId, lidJid: syntheticLid } })).length, 1);
+    const { ArchiveService } = await import('../src/api/services/archive.service');
+    const archiveConfig = { get: (name: string) => name === 'ARCHIVE'
+      ? { ENABLED: true, MASTER_KEY: Buffer.alloc(32, 7).toString('base64'), DEFAULT_POLICY: {} }
+      : name === 'DATABASE' ? { PROVIDER: 'postgresql' } : {} };
+    const archive = new ArchiveService(db as any, archiveConfig as any);
+    await archive.capture({ instanceName: senderId, event: 'lid-mapping.update', data: { pn: phoneJid, lid: syntheticLid } });
+    const mappings = await db.archiveIdentityMapping.findMany({ where: { accountId: archiveId, lidJid: syntheticLid } });
+    assert.equal(mappings.length, 1); const identityMapping = mappings[0]; assert.equal(identityMapping.pnJid, phoneJid);
+    assert.equal((await db.archiveEvent.findUniqueOrThrow({ where: { id: identityMapping.sourceEvent } })).eventType, 'lid-mapping.update');
+    assert.equal((await source.contextFor(phone)).previousInstanceId, undefined);
+    await db.message.update({ where: { id: storedHistory.id }, data: { messageTimestamp: Math.floor(identityMapping.validFrom.getTime() / 1000) + 1 } });
     assert.equal((await source.contextFor(phone)).previousInstanceId, senderId);
     await db.archiveIdentityMapping.create({ data: { id: randomUUID(), accountId: archiveId, pnJid: '12025550000@s.whatsapp.net',
       lidJid: syntheticLid, sourceEvent: 'synthetic-conflict', validFrom: new Date('2020-01-01T00:00:00Z') } });
     assert.equal((await source.contextFor(phone)).previousInstanceId, undefined);
     await db.archiveIdentityMapping.deleteMany({ where: { accountId: archiveId, sourceEvent: 'synthetic-conflict' } });
-    await db.archiveIdentityMapping.update({ where: { id: identityMapping.id }, data: { validTo: new Date('2021-01-01T00:00:00Z') } });
+    await db.archiveIdentityMapping.update({ where: { id: identityMapping.id }, data: { validTo: new Date(identityMapping.validFrom.getTime() + 1) } });
     assert.equal((await source.contextFor(phone)).previousInstanceId, undefined);
     await db.archiveIdentityMapping.update({ where: { id: identityMapping.id }, data: { validTo: null } });
     await db.chat.create({ data: { instanceId: senderId, remoteJid: phone.slice(1) + '@s.whatsapp.net', labels: [] } });
@@ -936,7 +944,7 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     await db.settingsTemplateBinding.create({ data: { instanceId: senderId, templateId: senderId, scope: 'instance', target: '' } });
     await db.settingsTemplateBinding.create({ data: { instanceId: otherSenderId, templateId: senderId, scope: 'instance', target: '' } });
     monitor.waInstances[otherSenderId] = { connectionStatus: { state: 'open' } };
-    await db.archiveIdentityMapping.update({ where: { id: identityMapping.id }, data: { validTo: new Date('2021-01-01T00:00:00Z') } });
+    await db.archiveIdentityMapping.update({ where: { id: identityMapping.id }, data: { validTo: new Date(identityMapping.validFrom.getTime() + 1) } });
     assert.equal((await source.contextFor(phone)).previousInstanceId, undefined);
     await store.saveCampaign({ ...sourceDefinition, id: fallbackCampaignId, name: 'Synthetic unmapped fallback', cooldownDays: 0 });
     await store.upsertRecipient({ campaignId: fallbackCampaignId, phone, sources: ['imported'], variables: {}, timezone: 'UTC' });
@@ -1146,6 +1154,7 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     await db.$executeRaw`DELETE FROM campaigns.requests WHERE campaign_id=${fallbackCampaignId}`;
     await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${fallbackCampaignId}`;
     await db.archiveIdentityMapping.deleteMany({ where: { accountId: { in: [archiveId, otherArchiveId] } } });
+    await db.archiveEvent.deleteMany({ where: { accountId: { in: [archiveId, otherArchiveId] } } });
     await db.archiveAccount.deleteMany({ where: { id: { in: [archiveId, otherArchiveId] } } });
     await db.instance.deleteMany({ where: { id: { in: [senderId, otherSenderId] } } });
     await db.settingsTemplate.deleteMany({ where: { id: senderId } });

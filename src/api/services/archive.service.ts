@@ -1009,7 +1009,7 @@ export class ArchiveService {
         },
       });
     }
-    if (event.toUpperCase().includes('LID_MAPPING')) {
+    if (event.toUpperCase().replace(/[.-]/g, '_').includes('LID_MAPPING')) {
       await tx.archiveIdentityMapping.create({
         data: {
           id: randomUUID(),
