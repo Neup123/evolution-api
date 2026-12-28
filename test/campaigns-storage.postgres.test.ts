@@ -957,6 +957,17 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     await db.settingsTemplate.create({ data: { id: senderId, name: senderId, settings: { campaigns: { allowed: true, region: '+1', languages: ['en'], dailyCap: 10 }, automationSafety: { enabled: true, typing: { enabled: false }, rateLimit: { minimumIntervalMs: 0 }, duplicate: { enabled: false }, outreach: { enabled: true, newOrDormantRecipientsPerDay: 10, dormantAfterDays: 180 } } } } });
     await db.settingsTemplateBinding.create({ data: { instanceId: senderId, templateId: senderId, scope: 'instance', target: '' } });
     await db.settingsTemplateBinding.create({ data: { instanceId: otherSenderId, templateId: senderId, scope: 'instance', target: '' } });
+    await db.contact.create({ data: { instanceId: senderId, remoteJid: '306944444444@s.whatsapp.net' } });
+    const contactDefinition = { ...sourceDefinition, audience: { sources: ['contacts' as const], combine: 'OR' as const } };
+    const contactSnapshot = await source.snapshot(contactDefinition);
+    const greekContact = contactSnapshot.recipients.find((row) => row.phone === '+306944444444');
+    assert.equal(greekContact?.country, 'GR'); assert.equal(greekContact?.timezone, 'Europe/Athens'); assert.equal(greekContact?.timezoneSource, 'phone-prefix'); assert.equal(greekContact?.location, null);
+    const americanContact = contactSnapshot.recipients.find((row) => row.phone === phone);
+    assert.equal(americanContact?.timezoneSource, 'unknown'); assert.equal(americanContact?.location, null);
+    const { selectAudience } = await import('../src/campaigns/distribution');
+    const mergedContact = selectAudience(contactDefinition, [{ ...greekContact!, timezone: 'UTC', timezoneSource: 'provided', location: { latitude: 38, longitude: 23 } }, greekContact!])[0];
+    assert.equal(mergedContact.timezone, 'UTC'); assert.equal(mergedContact.timezoneSource, 'provided'); assert.deepEqual(mergedContact.location, { latitude: 38, longitude: 23 });
+
     monitor.waInstances[otherSenderId] = { connectionStatus: { state: 'open' } };
     await db.archiveIdentityMapping.update({ where: { id: identityMapping.id }, data: { validTo: new Date(identityMapping.validFrom.getTime() + 1) } });
     assert.equal((await source.contextFor(phone)).previousInstanceId, undefined);
