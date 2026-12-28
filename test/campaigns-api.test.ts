@@ -970,6 +970,15 @@ test('draft CRUD and variable source preview are authenticated and non-reserving
     const headers = { apikey: 'test', 'Content-Type': 'application/json' };
     assert.equal((await fetch(base, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status, 401);
     assert.equal((await fetch(base, { method: 'PATCH', headers, body: JSON.stringify({ lifecycle: 'running' }) })).status, 400);
+    const patchSchedule = (body: unknown) => fetch(base, { method: 'PATCH', headers, body: JSON.stringify(body) });
+    assert.equal((await patchSchedule({ startDate: '2027-01-05', endDate: '2027-01-15', sendingWindow: { startHour: 10, endHour: 21 } })).status, 200);
+    assert.equal((await storage.getCampaign(campaign.id))?.startDate, '2027-01-05');
+    assert.equal((await patchSchedule({ endDate: '2027-01-01' })).status, 400);
+    assert.equal((await patchSchedule({ sendingWindow: { startHour: 22, endHour: 9 } })).status, 400);
+    assert.equal((await storage.getCampaign(campaign.id))?.endDate, '2027-01-15');
+    assert.equal((await patchSchedule({ startDate: null, endDate: null, sendingWindow: null })).status, 200);
+    const cleared = await storage.getCampaign(campaign.id);
+    assert.equal(cleared?.startDate, undefined); assert.equal(cleared?.endDate, undefined); assert.equal(cleared?.sendingWindow, undefined);
     assert.equal((await fetch(base, { method: 'PATCH', headers, body: JSON.stringify({ name: 'After' }) })).status, 200);
     assert.equal((await storage.getCampaign(campaign.id))?.name, 'After');
     assert.equal(await storage.updateDraft({ ...campaign, name: 'Stale' }, campaign), false);
