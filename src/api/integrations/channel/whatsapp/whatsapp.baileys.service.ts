@@ -278,7 +278,11 @@ import { queuedCampaignOptOut } from '../../../../campaigns/opt-out';
 import { PostgresCampaignStorage } from '../../../../campaigns/postgres-storage';
 import { campaignQueueAdmission } from '../../../../campaigns/queue-admission';
 import { QueueOutcome, reconcileCampaignQueue } from '../../../../campaigns/queue-reconciliation';
-import { queuedCampaignLimit, queuedCampaignWindowBlocked } from '../../../../campaigns/queue-window';
+import {
+  CampaignQueueWindowError,
+  queuedCampaignLimit,
+  queuedCampaignWindowDecision,
+} from '../../../../campaigns/queue-window';
 import { BAILEYS_VERSION, BaileysApiMethod, isBaileysApiMethod } from './baileys.methods';
 import { BaileysMessageProcessor } from './baileysMessage.processor';
 import { useVoiceCallsBaileys } from './voiceCalls/useVoiceCallsBaileys';
@@ -3046,6 +3050,7 @@ export class BaileysStartupService extends ChannelStartupService {
     isIntegration = false,
     settingsTemplateId?: string,
     campaignDailyCap?: number,
+    beforeTransport?: () => Promise<void>,
   ) {
     const identifierValidation = validateOutboundIdentifier(number);
     if (identifierValidation.valid === false) {
@@ -3169,6 +3174,7 @@ export class BaileysStartupService extends ChannelStartupService {
           });
         }
 
+        await beforeTransport?.();
         transportStarted = true;
         messageSent = await this.sendMessage(
           sender,
@@ -3192,6 +3198,7 @@ export class BaileysStartupService extends ChannelStartupService {
           },
           disappearingMode: { initiator: 0 },
         };
+        await beforeTransport?.();
         transportStarted = true;
         messageSent = await this.sendMessage(
           sender,
@@ -3392,6 +3399,7 @@ export class BaileysStartupService extends ChannelStartupService {
           message: new DeliveryUnknownError().message,
           retryable: false,
         });
+      if (error instanceof CampaignQueueWindowError) throw error;
       if (error instanceof SendBusyError)
         throw new TooManyRequestsException({ code: error.code, retryAfterSeconds: 1, message: error.message });
       this.logger.error(error);
@@ -3812,6 +3820,7 @@ export class BaileysStartupService extends ChannelStartupService {
     fromQueue = false,
     campaignSendId?: string,
     campaignDailyCap?: number,
+    beforeTransport?: () => Promise<void>,
   ) {
     const text = data.text;
 
@@ -3835,6 +3844,7 @@ export class BaileysStartupService extends ChannelStartupService {
         isIntegration,
         data.settingsTemplateId,
         campaignDailyCap,
+        beforeTransport,
       );
     } catch (error) {
       const safetyError = this.parseOutboundSafetyError(error);
@@ -3958,14 +3968,25 @@ export class BaileysStartupService extends ChannelStartupService {
           );
           return;
         }
-        if (
-          (process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql' &&
-          (await queuedCampaignWindowBlocked(
-            new PostgresCampaignStorage(this.prismaRepository),
-            this.instanceId,
+        const windowDecision =
+          (process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql'
+            ? await queuedCampaignWindowDecision(
+                new PostgresCampaignStorage(this.prismaRepository),
+                this.instanceId,
+                queued.id,
+              )
+            : { kind: 'ordinary' as const };
+        if (windowDecision.kind === 'terminal') {
+          await this.outboundMessageQueue.fail(
             queued.id,
-          ))
-        ) {
+            'Campaign is no longer eligible',
+            windowDecision.reason,
+            queued,
+            this.campaignQueueFinalizer(queued.id, { kind: 'rejected' }),
+          );
+          return;
+        }
+        if (windowDecision.kind === 'hold') {
           await this.outboundMessageQueue.defer(queued.id, queued, 60000);
           return;
         }
@@ -4011,6 +4032,16 @@ export class BaileysStartupService extends ChannelStartupService {
             true,
             undefined,
             cap.kind === 'campaign' ? cap.cap : payload.campaignDailyCap,
+            cap.kind === 'campaign'
+              ? async () => {
+                  const decision = await queuedCampaignWindowDecision(
+                    new PostgresCampaignStorage(this.prismaRepository),
+                    this.instanceId,
+                    queued.id,
+                  );
+                  if (decision.kind !== 'allowed') throw new CampaignQueueWindowError(decision);
+                }
+              : undefined,
           );
           messageId = result?.key?.id;
         }
@@ -4024,6 +4055,20 @@ export class BaileysStartupService extends ChannelStartupService {
         } else
           this.logger.warn(`Outbound queue item ${queued.id} lost its claim before completion; no automatic replay`);
       } catch (error) {
+        if (error instanceof CampaignQueueWindowError) {
+          if (error.decision.kind === 'terminal') {
+            await this.outboundMessageQueue.fail(
+              queued.id,
+              error.message,
+              error.decision.reason,
+              queued,
+              this.campaignQueueFinalizer(queued.id, { kind: 'rejected' }),
+            );
+          } else {
+            await this.outboundMessageQueue.defer(queued.id, queued, 60000);
+          }
+          return;
+        }
         const safetyError = this.parseOutboundSafetyError(error);
         if (safetyError && QUEUEABLE_OUTBOUND_SAFETY_CODES.has(safetyError.code)) {
           const retry = await this.outboundMessageQueue.rescheduleOrReject(

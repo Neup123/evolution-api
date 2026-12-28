@@ -10,6 +10,7 @@ import { suppressInboundOptOut } from '../src/campaigns/opt-out';
 import { PostgresCampaignStorage } from '../src/campaigns/postgres-storage';
 import { CampaignDispatchWorker, runCampaignTickWithLock } from '../src/campaigns/production-dispatch';
 import { reconcileCampaignQueue } from '../src/campaigns/queue-reconciliation';
+import { queuedCampaignWindowDecision } from '../src/campaigns/queue-window';
 import { captureCampaignReceipts } from '../src/campaigns/receipt-correlation';
 import { CampaignWebhookWorker } from '../src/campaigns/webhook-worker';
 
@@ -1242,6 +1243,68 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     await db.archiveAccount.deleteMany({ where: { id: { in: [archiveId, otherArchiveId] } } });
     await db.instance.deleteMany({ where: { id: { in: [senderId, otherSenderId] } } });
     await db.settingsTemplate.deleteMany({ where: { id: senderId } });
+    await db.$disconnect();
+  }
+});
+
+test('queued campaign terminal decisions and post-typing window use persisted state', async () => {
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL;
+  assert.ok(url);
+  const db = new PrismaClient({ datasourceUrl: url });
+  const store = new PostgresCampaignStorage(db);
+  const restarted = new PostgresCampaignStorage(db);
+  const ids: string[] = [];
+  const at = '2026-01-05T19:59:59.000Z';
+  try {
+    for (const kind of ['expired', 'cancelled', 'disabled', 'window'] as const) {
+      const id = randomUUID();
+      ids.push(id);
+      const phone = '+306900000001';
+      const queueId = randomUUID();
+      await store.saveCampaign({
+        id, name: 'Synthetic queue', audience: { sources: ['imported'], combine: 'OR' },
+        templates: { en: { text: 'Test' } }, variableDefaults: {}, fallbackLanguage: 'en',
+        participatingInstances: 'all', defaultDailyCap: 45, routingRules: [], cooldownDays: 2,
+        optOutKeywords: {}, endDate: kind === 'expired' ? '2026-01-04' : '2026-01-06',
+      });
+      await store.upsertRecipient({
+        campaignId: id, phone, sources: ['imported'], variables: {}, timezone: 'Europe/Athens',
+        location: { latitude: 37.9838, longitude: 23.7275 },
+      });
+      assert.equal(await store.transitionLifecycle(id, 'draft', 'start'), true);
+      const send: CampaignSendRecord = {
+        id: randomUUID(), campaignId: id, phone, instanceId: 'synthetic', language: 'en',
+        state: 'reserved', createdAt: at, updatedAt: at,
+      };
+      assert.equal(await store.reserve(send), true);
+      assert.equal(await store.transition(send.id, 'reserved', 'dispatching', at), true);
+      assert.equal(await store.recordQueueAdmission(send.id, queueId, at), true);
+      if (kind === 'cancelled') assert.equal(await store.transitionLifecycle(id, 'running', 'cancel'), true);
+      const decision = await queuedCampaignWindowDecision(restarted, 'synthetic', queueId, new Date(at), kind !== 'disabled');
+      if (kind === 'window') {
+        assert.equal(decision.kind, 'allowed');
+        const afterTyping = await queuedCampaignWindowDecision(
+          restarted, 'synthetic', queueId, new Date('2026-01-05T20:00:00.000Z'), true,
+        );
+        assert.equal(afterTyping.kind, 'hold');
+        assert.equal((await restarted.listSends(id))[0].state, 'uncertain');
+      } else {
+        assert.deepEqual(decision, {
+          kind: 'terminal',
+          reason: kind === 'expired' ? 'campaign_expired' : kind === 'cancelled' ? 'campaign_cancelled' : 'dispatch_disabled',
+        });
+        assert.equal(await db.$transaction(tx =>
+          reconcileCampaignQueue(new PostgresCampaignStorage(tx), 'synthetic', queueId, { kind: 'rejected' }, at)
+        ), true);
+        assert.equal((await restarted.listSends(id))[0].state, 'failed');
+      }
+    }
+  } finally {
+    for (const id of ids) {
+      await db.$executeRaw`DELETE FROM campaigns.sends WHERE campaign_id=${id}`;
+      await db.$executeRaw`DELETE FROM campaigns.recipients WHERE campaign_id=${id}`;
+      await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${id}`;
+    }
     await db.$disconnect();
   }
 });

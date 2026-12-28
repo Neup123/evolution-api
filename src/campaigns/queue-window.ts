@@ -2,7 +2,58 @@ import { campaignWindowAllowed } from './dispatch';
 import { productionCampaignPolicy } from './production-dispatch';
 import type { CampaignStorage } from './storage';
 
-/** A delayed campaign must still satisfy current scheduling intent and its recipient's window. */
+export type QueueWindowDecision =
+  | { kind: 'ordinary' | 'allowed' | 'hold' }
+  | {
+      kind: 'terminal';
+      reason: 'dispatch_disabled' | 'campaign_cancelled' | 'campaign_completed' | 'campaign_expired';
+    };
+
+/** A definite pre-transport block, propagated through typing cleanup to the queue worker. */
+export class CampaignQueueWindowError extends Error {
+  constructor(public readonly decision: QueueWindowDecision) {
+    super('Campaign is no longer eligible for transport');
+  }
+}
+
+/** Re-evaluate the current campaign and recipient, distinguishing permanent and temporary blocks. */
+export async function queuedCampaignWindowDecision(
+  storage: Pick<CampaignStorage, 'findQueuedSend' | 'getLifecycle' | 'listRecipients' | 'getCampaign'>,
+  instanceId: string,
+  queueId: string,
+  at = new Date(),
+  dispatchEnabled = process.env.CAMPAIGN_DISPATCH_ENABLED === 'true',
+): Promise<QueueWindowDecision> {
+  const send = await storage.findQueuedSend(instanceId, queueId);
+  if (!send) return { kind: 'ordinary' };
+  if (!dispatchEnabled) return { kind: 'terminal', reason: 'dispatch_disabled' };
+  const state = await storage.getLifecycle(send.campaignId);
+  if (state === 'cancelled') return { kind: 'terminal', reason: 'campaign_cancelled' };
+  if (state === 'completed') return { kind: 'terminal', reason: 'campaign_completed' };
+  if (state !== 'running') return { kind: 'hold' };
+  const recipient = (await storage.listRecipients(send.campaignId)).find((row) => row.phone === send.phone);
+  const campaign = await storage.getCampaign(send.campaignId);
+  if (!recipient || !campaign || !recipient.timezone) return { kind: 'hold' };
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: recipient.timezone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(at);
+    const get = (type: string) => parts.find((part) => part.type === type)?.value;
+    const date = `${get('year')}-${get('month')}-${get('day')}`;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { kind: 'hold' };
+    if (campaign.endDate && date > campaign.endDate) return { kind: 'terminal', reason: 'campaign_expired' };
+  } catch {
+    return { kind: 'hold' };
+  }
+  return campaignWindowAllowed(campaign, recipient, at, productionCampaignPolicy())
+    ? { kind: 'allowed' }
+    : { kind: 'hold' };
+}
+
+/** Backward-compatible boolean view used by existing callers. */
 export async function queuedCampaignWindowBlocked(
   storage: Pick<CampaignStorage, 'findQueuedSend' | 'getLifecycle' | 'listRecipients' | 'getCampaign'>,
   instanceId: string,
@@ -10,14 +61,8 @@ export async function queuedCampaignWindowBlocked(
   at = new Date(),
   dispatchEnabled = process.env.CAMPAIGN_DISPATCH_ENABLED === 'true',
 ): Promise<boolean> {
-  const send = await storage.findQueuedSend(instanceId, queueId);
-  if (!send) return false;
-  if (!dispatchEnabled) return true;
-  if ((await storage.getLifecycle(send.campaignId)) !== 'running') return true;
-  const recipient = (await storage.listRecipients(send.campaignId)).find((row) => row.phone === send.phone);
-  if (!recipient) return true;
-  const campaign = await storage.getCampaign(send.campaignId);
-  return !campaign || !campaignWindowAllowed(campaign, recipient, at, productionCampaignPolicy());
+  const decision = await queuedCampaignWindowDecision(storage, instanceId, queueId, at, dispatchEnabled);
+  return decision.kind === 'hold' || decision.kind === 'terminal';
 }
 
 /** A queued campaign must not retain a cap that is higher than its current definition. */
