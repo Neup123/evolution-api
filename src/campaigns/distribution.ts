@@ -6,6 +6,7 @@ export interface SenderSnapshot {
   id: string;
   connected: boolean;
   campaignsAllowed: boolean;
+  safetyDisabled?: boolean;
   region: string;
   languages: readonly string[];
   privateDailyCap?: number;
@@ -87,6 +88,7 @@ function senderBlockers(
     blockers.push({ tier, reason, instanceId: sender.id, ...(dimension ? { dimension } : {}) });
   if (!sender.connected) add('availability', 'disconnected');
   if (!sender.campaignsAllowed) add('number', 'campaigns_forbidden');
+  if (sender.safetyDisabled) add('number', 'safety_tracking_disabled');
   if (campaign.participatingInstances !== 'all' && !campaign.participatingInstances.includes(sender.id))
     add('campaign', 'number_not_selected');
   if (consumesColdOpening(sender, context, now)) {
@@ -302,8 +304,8 @@ export function planCampaignWithQuota(
   });
   return {
     assignments,
-    numbers: snapshot.map((sender, index) => {
-      const used = senders[index].usedToday;
+    numbers: snapshot.filter((sender) => !sender.safetyDisabled).map((sender) => {
+      const used = senders.find((entry) => entry.id === sender.id)!.usedToday;
       const effectiveCap = effectiveColdCap(campaign, sender, now);
       const breakdown = [...(breakdowns.get(sender.id)?.values() ?? [])].sort(
         (a, b) => a.language.localeCompare(b.language) || (a.region ?? '').localeCompare(b.region ?? ''),

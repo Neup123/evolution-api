@@ -1006,25 +1006,35 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
       { startHour: 0, endHour: 24, minimumIntervalMs: 0, jitterMs: 0, failureThreshold: 1, breakerPauseMs: 1000, isShabbat: () => false },
       () => new Date(workerNow));
     await db.$executeRaw`UPDATE "SettingsTemplate" SET settings=jsonb_set(settings, '{automationSafety,enabled}', 'false'::jsonb) WHERE id=${senderId}`;
-    assert.equal((await source.snapshot(sourceDefinition)).senders.some((entry) => entry.id === senderId), false);
+    assert.equal((await source.snapshot(sourceDefinition)).senders.find((entry) => entry.id === senderId)?.safetyDisabled, true);
+    const disabledPreview = await (await fetch(base + '/preview')).json();
+    assert.ok(disabledPreview.assignments[0].blockers.some((blocker: { reason: string }) => blocker.reason === 'safety_tracking_disabled'));
     await worker.tick(); assert.deepEqual(attempts, []); assert.equal((await store.listSends(id)).length, 0);
     await db.$executeRaw`UPDATE "SettingsTemplate" SET settings=jsonb_set(settings, '{automationSafety,enabled}', 'true'::jsonb) WHERE id=${senderId}`;
     await db.$executeRaw`UPDATE "SettingsTemplate" SET settings=jsonb_set(settings, '{automationSafety,outreach,enabled}', 'false'::jsonb) WHERE id=${senderId}`;
-    assert.equal((await source.snapshot(sourceDefinition)).senders.some((entry) => entry.id === senderId), false);
+    assert.equal((await source.snapshot(sourceDefinition)).senders.find((entry) => entry.id === senderId)?.safetyDisabled, true);
+    const safetyPreview = await (await fetch(base + '/preview')).json();
+    assert.ok(safetyPreview.assignments[0].blockers.some((blocker: { reason: string }) => blocker.reason === 'safety_tracking_disabled'));
     await worker.tick(); assert.deepEqual(attempts, []); assert.equal((await store.listSends(id)).length, 0);
     await db.$executeRaw`UPDATE "SettingsTemplate" SET settings=jsonb_set(settings, '{automationSafety,outreach,enabled}', 'true'::jsonb) WHERE id=${senderId}`;
     // Fill the persisted rolling private-outreach budget and exercise the real worker.
     // Use the reader's clock because outreach is a rolling 24-hour counter.
     const capRecipients = Array.from({ length: 50 }, (_, index) => `1999000${String(index).padStart(4, '0')}@s.whatsapp.net`);
-    await db.recipientEngagement.createMany({ data: capRecipients.map((recipient) => ({
+    await db.recipientEngagement.createMany({ data: capRecipients.slice(0, 6).map((recipient) => ({
       instanceId: senderId, recipient, lastOutreachAt: new Date(),
     })) });
     await db.$executeRaw`UPDATE "SettingsTemplate" SET settings=jsonb_set(jsonb_set(settings, '{campaigns,dailyCap}', '50'::jsonb), '{automationSafety,outreach,newOrDormantRecipientsPerDay}', '50'::jsonb) WHERE id=${senderId}`;
+    await store.saveCampaign({ ...(await store.getCampaign(id))!, defaultDailyCap: 45 });
+    const quotaPreview = await (await fetch(base + '/preview')).json();
+    const quota = quotaPreview.numbers.find((entry: { instanceId: string }) => entry.instanceId === senderId);
+    assert.equal(quota.privateDailyCap, 50); assert.equal(quota.campaignDailyCap, 45); assert.equal(quota.coldOpeningsUsed, 6); assert.equal(quota.effectiveCap, 45); assert.equal(quota.remaining, 39);
+    await db.recipientEngagement.createMany({ data: capRecipients.slice(6).map((recipient) => ({ instanceId: senderId, recipient, lastOutreachAt: new Date() })) });
     const cappedSender = (await source.snapshot(sourceDefinition)).senders.find((entry) => entry.id === senderId);
     assert.equal(cappedSender?.privateDailyCap, 50); assert.equal(cappedSender?.usedToday, 50);
     await worker.tick(); assert.deepEqual(attempts, []); assert.equal((await store.listSends(id)).length, 0);
     assert.equal(await db.recipientEngagement.count({ where: { instanceId: senderId, recipient: { in: capRecipients } } }), 50);
     await db.recipientEngagement.deleteMany({ where: { instanceId: senderId, recipient: { in: capRecipients } } });
+    await store.saveCampaign({ ...(await store.getCampaign(id))!, defaultDailyCap: sourceDefinition.defaultDailyCap });
     await db.$executeRaw`UPDATE "SettingsTemplate" SET settings=jsonb_set(jsonb_set(settings, '{campaigns,dailyCap}', '10'::jsonb), '{automationSafety,outreach,newOrDormantRecipientsPerDay}', '10'::jsonb) WHERE id=${senderId}`;
     await db.$executeRaw`UPDATE "SettingsTemplate" SET settings=jsonb_set(settings, '{campaigns,allowed}', 'false'::jsonb) WHERE id=${senderId}`;
     const vetoed = await fetch(base + '/preview'); assert.equal(vetoed.status, 200);

@@ -9,6 +9,7 @@ import { discoverVariableFields } from './variable-fields';
 
 export interface CampaignSenderPolicy {
   campaignsAllowed: boolean;
+  safetyDisabled?: boolean;
   region: string;
   languages: readonly string[];
   privateDailyCap?: number;
