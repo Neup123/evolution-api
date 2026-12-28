@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 
 import { PrismaClient } from '@prisma/client';
@@ -879,13 +879,18 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
   let releaseLabel!: () => void, labelEntered!: () => void;
   const labelGate = new Promise<void>(resolve => { releaseLabel = resolve; });
   const labelStarted = new Promise<void>(resolve => { labelEntered = resolve; });
-  const app = express(); app.use(express.json()); app.use('/campaigns', createCampaignRouter(store, source, (_req, _res, next) => next(), undefined,
-    async (instanceId, recipient, labelId, action) => {
-      assert.equal(instanceId, senderId); assert.equal(recipient, phone); assert.equal(action, 'add');
+  const labelCalls: string[] = [];
+  const app = express(); app.use(express.json()); app.use('/campaigns', createCampaignRouter(store, source, (req, res, next) => {
+    if (req.path.includes('/outcome-label-claim') && req.get('apikey') !== 'synthetic-operator') { res.sendStatus(401); return; }
+    next();
+  }, undefined, async (instanceId, recipient, labelId, action) => {
+      assert.equal(instanceId, senderId); assert.equal(recipient, phone);
       assert.ok(await new PostgresCampaignStorage(db).getOutcomeLabelClaim(id, phone), 'claim must be committed before external label');
-      await db.$executeRaw`UPDATE "Chat" SET labels=COALESCE(labels, '[]'::jsonb) || to_jsonb(${labelId}::text) WHERE "instanceId"=${senderId}`;
-      if (labelId === 'ambiguous-label') throw new Error('simulated timeout after external success');
-      assert.equal(labelId, 'synthetic-label'); labelEntered(); await labelGate;
+      labelCalls.push(action + ':' + labelId);
+      if (action === 'add') await db.$executeRaw`UPDATE "Chat" SET labels=COALESCE(labels, '[]'::jsonb) || to_jsonb(${labelId}::text) WHERE "instanceId"=${senderId}`;
+      else await db.$executeRaw`UPDATE "Chat" SET labels=labels - ${labelId}::text WHERE "instanceId"=${senderId}`;
+      if (labelId === 'ambiguous-label' && action === 'add') throw new Error('simulated timeout after external success');
+      if (labelId === 'synthetic-label' && action === 'add') { labelEntered(); await labelGate; }
     }));
   const server = app.listen(0, '127.0.0.1'); await once(server, 'listening');
   try {
@@ -893,7 +898,8 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
       templates: { en: { text: 'Test' } }, variableDefaults: {}, fallbackLanguage: 'en', participatingInstances: 'all',
       defaultDailyCap: 10, routingRules: [], cooldownDays: 0, optOutKeywords: {},
       outcomeStatuses: [{ id: 'successful', name: 'Successful', color: '#000000', countsAsSuccess: true, labelId: 'synthetic-label' },
-        { id: 'ambiguous', name: 'Ambiguous', color: '#111111', countsAsSuccess: false, labelId: 'ambiguous-label' }],
+        { id: 'ambiguous', name: 'Ambiguous', color: '#111111', countsAsSuccess: false, labelId: 'ambiguous-label' },
+        { id: 'third', name: 'Third', color: '#222222', countsAsSuccess: false, labelId: 'third-label' }],
       webhook: { targetUrl: 'https://example.invalid/hooks', signingSecret: 'synthetic-only' } });
     const address = server.address(); assert.ok(address && typeof address !== 'string');
     const base = `http://127.0.0.1:${address.port}/campaigns/${id}`;
@@ -982,7 +988,53 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     assert.equal((await store.listOutcomes(id, phone)).length, 1);
     assert.equal((await store.listWebhookEvents(id)).filter(row => row.event === 'recipient.outcome_changed').length, 1);
     assert.equal((await store.listSends(id)).length, 1); assert.deepEqual(attempts, [phone]);
+    const claimUrl = outcomeUrl.replace(/\/outcome$/, '/outcome-label-claim');
+    const operatorHeaders = { apikey: 'synthetic-operator', 'content-type': 'application/json' };
+    assert.equal((await fetch(claimUrl)).status, 401);
+    const inspected = await fetch(claimUrl, { headers: operatorHeaders }); assert.equal(inspected.status, 200);
+    const partial = await inspected.json(); assert.equal(partial.claimId, claim?.claimId);
+    const resolve = (body: object) => fetch(claimUrl + '/resolve', { method: 'POST', headers: operatorHeaders, body: JSON.stringify(body) });
+    const appliedBody = { claimId: partial.claimId, outcomeId: partial.change.id, resolution: 'applied', operator: 'synthetic operator',
+      evidence: 'verified provider labels and completed the missing removal', callersStopped: true, verifiedAdd: true, verifiedRemove: true };
+    assert.equal((await resolve({ ...appliedBody, callersStopped: false })).status, 400);
+    assert.equal((await resolve({ ...appliedBody, claimId: randomUUID() })).status, 409);
+    assert.equal((await resolve({ ...appliedBody, verifiedRemove: false })).status, 400);
+    await db.$executeRaw`UPDATE "Chat" SET labels=labels - 'synthetic-label'::text WHERE "instanceId"=${senderId}`;
+    const applied = await resolve(appliedBody); assert.equal(applied.status, 200);
+    assert.equal((await applied.json()).change.statusId, 'ambiguous');
+    assert.deepEqual((await db.chat.findFirstOrThrow({ where: { instanceId: senderId } })).labels, ['ambiguous-label']);
+    assert.equal((await store.listOutcomes(id, phone)).length, 2);
+    assert.equal((await store.listWebhookEvents(id)).filter(row => row.event === 'recipient.outcome_changed').length, 2);
+    assert.equal((await resolve(appliedBody)).status, 409);
+    assert.equal((await fetch(outcomeUrl, ambiguousRequest)).status, 201);
+    assert.deepEqual(labelCalls, ['add:synthetic-label', 'add:ambiguous-label']);
+
+    const stuckKey = 'stuck-before-call';
+    const stuckOutcome = 'key:' + createHash('sha256').update(JSON.stringify([id, phone, stuckKey])).digest('hex');
+    const stuckId = randomUUID();
+    const stuck = { claimId: stuckId, change: { id: stuckOutcome, campaignId: id, phone, statusId: 'third', markedBy: 'synthetic', markedAt: new Date().toISOString() },
+      instanceId: senderId, addLabelId: 'third-label', removeLabelId: 'ambiguous-label' };
+    assert.equal(await store.claimOutcomeLabel(stuck), true);
+    const retryBody = { claimId: stuckId, outcomeId: stuckOutcome, resolution: 'retryable', operator: 'synthetic operator',
+      evidence: 'verified neither label action occurred', callersStopped: true, verifiedNoActionsApplied: true };
+    assert.equal((await resolve({ ...retryBody, verifiedNoActionsApplied: false })).status, 400);
+    assert.equal((await resolve(retryBody)).status, 200);
+    const newerClaim = { ...stuck, claimId: randomUUID() };
+    assert.equal(await store.claimOutcomeLabel(newerClaim), true);
+    assert.equal(await store.releaseOutcomeLabel(id, phone, stuckOutcome, stuckId), false);
+    assert.equal((await resolve({ ...retryBody, claimId: newerClaim.claimId })).status, 200);
+    const resumed = await fetch(outcomeUrl, { method: 'POST', headers: { 'content-type': 'application/json', 'Idempotency-Key': stuckKey },
+      body: JSON.stringify({ statusId: 'third', markedBy: 'synthetic' }) });
+    assert.equal(resumed.status, 201); assert.equal((await resumed.json()).statusId, 'third');
+    assert.deepEqual((await db.chat.findFirstOrThrow({ where: { instanceId: senderId } })).labels, ['third-label']);
+    assert.deepEqual(labelCalls, ['add:synthetic-label', 'add:ambiguous-label', 'add:third-label', 'remove:ambiguous-label']);
+    assert.equal((await store.listOutcomes(id, phone)).length, 3);
+    assert.equal((await store.listWebhookEvents(id)).filter(row => row.event === 'recipient.outcome_changed').length, 3);
+    const audits = await db.$queryRaw<{ entries: any[] }[]>`SELECT payload->'outcomeLabelResolutions' AS entries FROM campaigns.definitions WHERE id=${id}`;
+    assert.deepEqual(audits[0].entries.map(row => row.resolution), ['applied', 'retryable', 'retryable']);
+    assert.ok(audits[0].entries.every(row => row.operator === 'synthetic operator' && row.evidence));
     const publicCampaign = await (await fetch(base)).json(); assert.equal(publicCampaign.outcomeLabelClaims, undefined);
+    assert.equal(publicCampaign.outcomeLabelResolutions, undefined);
 
   } finally {
     releaseLabel();

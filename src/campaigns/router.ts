@@ -20,7 +20,7 @@ import {
   defaultOutcomeStatuses,
 } from './model';
 import { resolveRecipientHints } from './planning-source';
-import { CampaignStorage } from './storage';
+import { CampaignStorage, outcomeLabelClaimId } from './storage';
 import { campaignVariableNames, discoverVariableFields, resolveCampaignVariables } from './variable-fields';
 
 export interface RetroMatchCandidate {
@@ -68,6 +68,7 @@ function publicCampaign(campaign: CampaignDefinition) {
   const { webhook, ...definition } = campaign;
   delete (definition as Record<string, unknown>).outcomeHistory;
   delete (definition as Record<string, unknown>).outcomeLabelClaims;
+  delete (definition as Record<string, unknown>).outcomeLabelResolutions;
   delete (definition as Record<string, unknown>).startKey;
   delete (definition as Record<string, unknown>).startOrder;
   return webhook ? { ...definition, webhook: { targetUrl: webhook.targetUrl, configured: true } } : definition;
@@ -198,6 +199,7 @@ export function createCampaignRouter(
       const definition: CampaignDefinition = { ...input, id: randomUUID() };
       delete (definition as unknown as Record<string, unknown>).outcomeHistory;
       delete (definition as unknown as Record<string, unknown>).outcomeLabelClaims;
+      delete (definition as unknown as Record<string, unknown>).outcomeLabelResolutions;
       delete (definition as unknown as Record<string, unknown>).lifecycle;
       delete (definition as unknown as Record<string, unknown>).startKey;
       delete (definition as unknown as Record<string, unknown>).startOrder;
@@ -796,7 +798,13 @@ export function createCampaignRouter(
         };
         if (sender && status.labelId !== previous?.labelId && (status.labelId || previous?.labelId)) {
           if (!outcomeLabel) return { code: 503 as const };
-          const claim = { change, instanceId: sender, addLabelId: status.labelId, removeLabelId: previous?.labelId };
+          const claim = {
+            claimId: randomUUID(),
+            change,
+            instanceId: sender,
+            addLabelId: status.labelId,
+            removeLabelId: previous?.labelId,
+          };
           if (!(await locked.claimOutcomeLabel(claim))) return { code: 409 as const, pending: true };
           return { code: 202 as const, claim };
         }
@@ -819,13 +827,78 @@ export function createCampaignRouter(
         if (!locked.getOutcomeLabelClaim || !locked.releaseOutcomeLabel || !locked.appendOutcome)
           throw new Error('Campaign outcome claim storage unavailable');
         const pending = await locked.getOutcomeLabelClaim(campaign.id, phone);
-        if (pending?.change.id !== claim.change.id) throw new Error('Campaign outcome label claim changed');
+        if (!pending || pending.change.id !== claim.change.id || outcomeLabelClaimId(pending) !== claim.claimId)
+          throw new Error('Campaign outcome label claim changed');
         const saved = await locked.appendOutcome(claim.change);
-        if (!(await locked.releaseOutcomeLabel(campaign.id, phone, claim.change.id)))
+        if (!(await locked.releaseOutcomeLabel(campaign.id, phone, claim.change.id, claim.claimId)))
           throw new Error('Campaign outcome label claim release failed');
         return saved;
       });
       return res.status(201).json(result);
+    } catch (error) {
+      next(error);
+    }
+  });
+  // Operators must stop the original caller and independently verify provider state before resolving a claim.
+  router.get('/:id/recipients/:phone/outcome-label-claim', async (req, res, next) => {
+    try {
+      if (!(await storage.getCampaign(req.params.id))) return res.sendStatus(404);
+      if (!storage.getOutcomeLabelClaim) return res.sendStatus(503);
+      const claim = await storage.getOutcomeLabelClaim(req.params.id, req.params.phone);
+      if (!claim) return res.sendStatus(404);
+      return res.json({ ...claim, claimId: outcomeLabelClaimId(claim) });
+    } catch (error) {
+      next(error);
+    }
+  });
+  router.post('/:id/recipients/:phone/outcome-label-claim/resolve', async (req, res, next) => {
+    try {
+      if (!(await storage.getCampaign(req.params.id))) return res.sendStatus(404);
+      const body: unknown = req.body;
+      if (
+        !object(body) ||
+        !string(body.claimId) ||
+        !string(body.outcomeId) ||
+        !string(body.operator) ||
+        !string(body.evidence) ||
+        body.callersStopped !== true ||
+        (body.resolution !== 'applied' && body.resolution !== 'retryable')
+      )
+        return res.sendStatus(400);
+      const { claimId, outcomeId, operator, evidence, resolution } = body;
+      if (!storage.withOutcomeLock) return res.sendStatus(503);
+      const result = await storage.withOutcomeLock(req.params.id, req.params.phone, async (locked) => {
+        if (
+          !locked.getOutcomeLabelClaim ||
+          !locked.releaseOutcomeLabel ||
+          !locked.appendOutcome ||
+          !locked.recordOutcomeLabelResolution
+        )
+          return { code: 503 as const };
+        const claim = await locked.getOutcomeLabelClaim(req.params.id, req.params.phone);
+        if (!claim || outcomeLabelClaimId(claim) !== claimId || claim.change.id !== outcomeId)
+          return { code: 409 as const };
+        if (
+          resolution === 'applied' &&
+          ((claim.addLabelId && body.verifiedAdd !== true) || (claim.removeLabelId && body.verifiedRemove !== true))
+        )
+          return { code: 400 as const };
+        if (resolution === 'retryable' && body.verifiedNoActionsApplied !== true) return { code: 400 as const };
+        const change = resolution === 'applied' ? await locked.appendOutcome(claim.change) : undefined;
+        await locked.recordOutcomeLabelResolution(req.params.id, {
+          claimId,
+          outcomeId,
+          phone: req.params.phone,
+          resolution,
+          operator,
+          evidence,
+          resolvedAt: new Date().toISOString(),
+        });
+        if (!(await locked.releaseOutcomeLabel(req.params.id, req.params.phone, outcomeId, claimId)))
+          throw new Error('Campaign outcome label claim release failed');
+        return { code: 200 as const, resolution, change };
+      });
+      return result.code === 200 ? res.json(result) : res.sendStatus(result.code);
     } catch (error) {
       next(error);
     }

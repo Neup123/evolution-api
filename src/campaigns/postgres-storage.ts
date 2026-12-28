@@ -19,7 +19,13 @@ import {
   sendWebhookEvents,
 } from './model';
 import type { CampaignReceipt, PendingCampaignReceipt } from './receipt-correlation';
-import { CampaignOutcomeLabelClaim, CampaignStorage, defaultOptOutSentences, mergeImportRows } from './storage';
+import {
+  CampaignOutcomeLabelClaim,
+  CampaignOutcomeLabelResolution,
+  CampaignStorage,
+  defaultOptOutSentences,
+  mergeImportRows,
+} from './storage';
 
 /** Inject a PostgreSQL-backed Prisma client; no dependency on core models. */
 export interface CampaignDatabase {
@@ -289,16 +295,28 @@ export class PostgresCampaignStorage implements CampaignStorage {
     );
   }
 
-  async releaseOutcomeLabel(campaignId: string, phone: string, outcomeId: string) {
+  async releaseOutcomeLabel(campaignId: string, phone: string, outcomeId: string, claimId: string) {
     return (
       (await this.db.$executeRawUnsafe(
         `UPDATE campaigns.definitions SET payload=jsonb_set(payload, '{outcomeLabelClaims}', (payload->'outcomeLabelClaims') - $2::text)
-       WHERE id=$1 AND payload->'outcomeLabelClaims'->$2::text->'change'->>'id'=$3`,
+       WHERE id=$1 AND payload->'outcomeLabelClaims'->$2::text->'change'->>'id'=$3
+         AND COALESCE(payload->'outcomeLabelClaims'->$2::text->>'claimId', 'legacy:' || $3::text)=$4`,
         campaignId,
         phone,
         outcomeId,
+        claimId,
       )) === 1
     );
+  }
+
+  async recordOutcomeLabelResolution(campaignId: string, resolution: CampaignOutcomeLabelResolution) {
+    const count = await this.db.$executeRawUnsafe(
+      `UPDATE campaigns.definitions SET payload=jsonb_set(payload, '{outcomeLabelResolutions}',
+       COALESCE(payload->'outcomeLabelResolutions','[]'::jsonb) || jsonb_build_array($2::jsonb)) WHERE id=$1`,
+      campaignId,
+      JSON.stringify(resolution),
+    );
+    if (count !== 1) throw new Error('Campaign not found');
   }
 
   async appendOutcome(value: Omit<CampaignOutcomeChange, 'previousStatusId'>): Promise<CampaignOutcomeChange> {
@@ -348,7 +366,7 @@ export class PostgresCampaignStorage implements CampaignStorage {
 
   async saveCampaign(value: CampaignDefinition) {
     await this.db.$executeRawUnsafe(
-      "INSERT INTO campaigns.definitions(id,payload) VALUES ($1,$2::jsonb) ON CONFLICT(id) DO UPDATE SET payload=EXCLUDED.payload || jsonb_build_object('lifecycle', COALESCE(campaigns.definitions.payload->>'lifecycle', 'draft'), 'startKey', campaigns.definitions.payload->>'startKey', 'startOrder', campaigns.definitions.payload->'startOrder', 'outcomeHistory', COALESCE(campaigns.definitions.payload->'outcomeHistory', '[]'::jsonb), 'outcomeLabelClaims', COALESCE(campaigns.definitions.payload->'outcomeLabelClaims', '{}'::jsonb))",
+      "INSERT INTO campaigns.definitions(id,payload) VALUES ($1,$2::jsonb) ON CONFLICT(id) DO UPDATE SET payload=EXCLUDED.payload || jsonb_build_object('lifecycle', COALESCE(campaigns.definitions.payload->>'lifecycle', 'draft'), 'startKey', campaigns.definitions.payload->>'startKey', 'startOrder', campaigns.definitions.payload->'startOrder', 'outcomeHistory', COALESCE(campaigns.definitions.payload->'outcomeHistory', '[]'::jsonb), 'outcomeLabelClaims', COALESCE(campaigns.definitions.payload->'outcomeLabelClaims', '{}'::jsonb), 'outcomeLabelResolutions', COALESCE(campaigns.definitions.payload->'outcomeLabelResolutions', '[]'::jsonb))",
       value.id,
       JSON.stringify(value),
     );
@@ -372,7 +390,7 @@ export class PostgresCampaignStorage implements CampaignStorage {
   async updateDraft(value: CampaignDefinition, expected: CampaignDefinition): Promise<boolean> {
     const changed = await this.db.$executeRawUnsafe(
       `UPDATE campaigns.definitions SET payload=$2::jsonb || jsonb_build_object('lifecycle','draft',
-       'outcomeHistory',COALESCE(payload->'outcomeHistory','[]'::jsonb), 'outcomeLabelClaims',COALESCE(payload->'outcomeLabelClaims','{}'::jsonb))
+       'outcomeHistory',COALESCE(payload->'outcomeHistory','[]'::jsonb), 'outcomeLabelClaims',COALESCE(payload->'outcomeLabelClaims','{}'::jsonb), 'outcomeLabelResolutions',COALESCE(payload->'outcomeLabelResolutions','[]'::jsonb))
        WHERE id=$1 AND COALESCE(payload->>'lifecycle','draft')='draft' AND payload=$3::jsonb
          AND NOT EXISTS (SELECT 1 FROM campaigns.sends s WHERE s.campaign_id=$1)`,
       value.id,

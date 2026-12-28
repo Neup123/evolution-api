@@ -18,11 +18,24 @@ import {
 } from './model';
 
 export interface CampaignOutcomeLabelClaim {
+  claimId?: string;
   change: Omit<CampaignOutcomeChange, 'previousStatusId'>;
   instanceId: string;
   addLabelId?: string;
   removeLabelId?: string;
 }
+
+export interface CampaignOutcomeLabelResolution {
+  claimId: string;
+  outcomeId: string;
+  phone: string;
+  resolution: 'applied' | 'retryable';
+  operator: string;
+  evidence: string;
+  resolvedAt: string;
+}
+
+export const outcomeLabelClaimId = (claim: CampaignOutcomeLabelClaim) => claim.claimId ?? 'legacy:' + claim.change.id;
 
 /** Implementations must make reservation, transition and idempotency writes atomic. */
 export interface CampaignStorage {
@@ -34,7 +47,8 @@ export interface CampaignStorage {
   listOutcomes?(campaignId: string, phone: string): Promise<CampaignOutcomeChange[]>;
   getOutcomeLabelClaim?(campaignId: string, phone: string): Promise<CampaignOutcomeLabelClaim | undefined>;
   claimOutcomeLabel?(claim: CampaignOutcomeLabelClaim): Promise<boolean>;
-  releaseOutcomeLabel?(campaignId: string, phone: string, outcomeId: string): Promise<boolean>;
+  releaseOutcomeLabel?(campaignId: string, phone: string, outcomeId: string, claimId: string): Promise<boolean>;
+  recordOutcomeLabelResolution?(campaignId: string, resolution: CampaignOutcomeLabelResolution): Promise<void>;
   withOutcomeLock?<T>(campaignId: string, phone: string, action: (storage: CampaignStorage) => Promise<T>): Promise<T>;
   listCampaigns?(): Promise<CampaignDefinition[]>;
   pendingInboundTriggers?(campaignId: string): Promise<InboundTrigger[]>;
@@ -154,9 +168,19 @@ export class MemoryCampaignStorage implements CampaignStorage {
     return true;
   }
 
-  async releaseOutcomeLabel(campaignId: string, phone: string, outcomeId: string) {
+  private outcomeLabelResolutions = new Map<string, CampaignOutcomeLabelResolution[]>();
+
+  async recordOutcomeLabelResolution(campaignId: string, resolution: CampaignOutcomeLabelResolution) {
+    this.outcomeLabelResolutions.set(campaignId, [
+      ...(this.outcomeLabelResolutions.get(campaignId) ?? []),
+      copy(resolution),
+    ]);
+  }
+
+  async releaseOutcomeLabel(campaignId: string, phone: string, outcomeId: string, claimId: string) {
     const id = key(campaignId, phone);
-    if (this.outcomeLabelClaims.get(id)?.change.id !== outcomeId) return false;
+    const claim = this.outcomeLabelClaims.get(id);
+    if (!claim || claim.change.id !== outcomeId || outcomeLabelClaimId(claim) !== claimId) return false;
     return this.outcomeLabelClaims.delete(id);
   }
 
