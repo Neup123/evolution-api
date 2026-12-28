@@ -786,6 +786,32 @@ export function createCampaignRouter(
       next(error);
     }
   });
+  // Resolve reply variables only from the campaign's persisted recipient and confirmed send.
+  router.get('/:id/recipients/:phone/reply-variables', async (req, res, next) => {
+    try {
+      const campaign = await storage.getCampaign(req.params.id);
+      if (!campaign) return res.sendStatus(404);
+      const recipient = (await storage.listRecipients(campaign.id)).find((row) => row.phone === req.params.phone);
+      const sends = (await storage.listSends(campaign.id)).filter((row) => row.phone === req.params.phone && confirmedSend(row));
+      if (!recipient || sends.length !== 1) return res.sendStatus(404);
+      if (!source.variablesFor) return res.sendStatus(503);
+      const send = sends[0];
+      const fields = await source.variablesFor(recipient.phone, send.instanceId, send.language, recipient.timezone);
+      const name = fields['contact.pushName']?.trim() ?? '';
+      const firstName = name && !/^\\p{N}+$/u.test(name) ? name.split(/\\s+/u)[0] : '';
+      const values = {
+        'contact.pushName': name,
+        'recipient.firstName': firstName,
+        'recipient.phone': recipient.phone,
+        'chat.name': fields['chat.name'] ?? '',
+        'contact.username': fields['contact.username'] ?? '',
+        'recipient.lastWroteToUs': fields['recipient.lastWroteToUs'] ?? '',
+      };
+      return res.json({ values, imported: recipient.variables, timezoneKnown: !!recipient.timezone });
+    } catch (error) {
+      next(error);
+    }
+  });
   router.get('/:id/recipients/:phone/outcome', async (req, res, next) => {
     try {
       if (!(await storage.getCampaign(req.params.id))) return res.sendStatus(404);
