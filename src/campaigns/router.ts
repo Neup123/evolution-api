@@ -753,6 +753,7 @@ export function createCampaignRouter(
         (body.note !== undefined && typeof body.note !== 'string')
       )
         return res.sendStatus(400);
+      const markedBy = body.markedBy;
       const statuses = campaign.outcomeStatuses ?? defaultOutcomeStatuses;
       const status = statuses.find((item) => item.id === body.statusId);
       if (!status) return res.sendStatus(400);
@@ -768,32 +769,36 @@ export function createCampaignRouter(
             createHash('sha256')
               .update(JSON.stringify([campaign.id, phone, suppliedKey]))
               .digest('hex');
-      const history = await storage.listOutcomes(campaign.id, phone);
-      const existing = history.find((item) => item.id === outcomeId);
-      if (existing) {
-        if (existing.statusId !== status.id || existing.markedBy !== body.markedBy || existing.note !== body.note)
-          return res.sendStatus(409);
-        return res.status(201).json(existing);
-      }
-      const previous = statuses.find((item) => item.id === history[history.length - 1]?.statusId);
-      const sender = sends[0]?.instanceId;
-      if (sender && (status.labelId || previous?.labelId) && !outcomeLabel) return res.sendStatus(503);
-      if (sender && outcomeLabel && status.labelId !== previous?.labelId) {
-        if (status.labelId) await outcomeLabel(sender, phone, status.labelId, 'add');
-        if (previous?.labelId) await outcomeLabel(sender, phone, previous.labelId, 'remove');
-      }
-      const change = await storage.appendOutcome({
-        id: outcomeId,
-        campaignId: campaign.id,
-        phone,
-        statusId: status.id,
-        note: typeof body.note === 'string' ? body.note : undefined,
-        markedBy: body.markedBy,
-        markedAt: new Date().toISOString(),
+      if (!storage.withOutcomeLock) return res.sendStatus(503);
+      const result = await storage.withOutcomeLock(campaign.id, phone, async (locked) => {
+        const history = await locked.listOutcomes!(campaign.id, phone);
+        const existing = history.find((item) => item.id === outcomeId);
+        if (existing) {
+          if (existing.statusId !== status.id || existing.markedBy !== markedBy || existing.note !== body.note)
+            return { code: 409 as const };
+          return { code: 201 as const, change: existing };
+        }
+        const previous = statuses.find((item) => item.id === history[history.length - 1]?.statusId);
+        const sender = sends[0]?.instanceId;
+        if (sender && (status.labelId || previous?.labelId) && !outcomeLabel) return { code: 503 as const };
+        if (sender && outcomeLabel && status.labelId !== previous?.labelId) {
+          if (status.labelId) await outcomeLabel(sender, phone, status.labelId, 'add');
+          if (previous?.labelId) await outcomeLabel(sender, phone, previous.labelId, 'remove');
+        }
+        const change = await locked.appendOutcome!({
+          id: outcomeId,
+          campaignId: campaign.id,
+          phone,
+          statusId: status.id,
+          note: typeof body.note === 'string' ? body.note : undefined,
+          markedBy,
+          markedAt: new Date().toISOString(),
+        });
+        if (change.statusId !== status.id || change.markedBy !== markedBy || change.note !== body.note)
+          return { code: 409 as const };
+        return { code: 201 as const, change };
       });
-      if (change.statusId !== status.id || change.markedBy !== body.markedBy || change.note !== body.note)
-        return res.sendStatus(409);
-      return res.status(201).json(change);
+      return result.code === 201 ? res.status(201).json(result.change) : res.sendStatus(result.code);
     } catch (error) {
       next(error);
     }

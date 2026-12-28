@@ -25,10 +25,32 @@ import { CampaignStorage, defaultOptOutSentences, mergeImportRows } from './stor
 export interface CampaignDatabase {
   $queryRawUnsafe<T>(sql: string, ...args: unknown[]): Promise<T>;
   $executeRawUnsafe(sql: string, ...args: unknown[]): Promise<number>;
+  $transaction?<T>(
+    action: (tx: CampaignDatabase) => Promise<T>,
+    options?: { timeout?: number; maxWait?: number },
+  ): Promise<T>;
 }
 
 export class PostgresCampaignStorage implements CampaignStorage {
   constructor(private readonly db: CampaignDatabase) {}
+
+  async withOutcomeLock<T>(
+    campaignId: string,
+    phone: string,
+    action: (storage: CampaignStorage) => Promise<T>,
+  ): Promise<T> {
+    if (!this.db.$transaction) throw new Error('Campaign outcome transaction unavailable');
+    return this.db.$transaction(
+      async (tx) => {
+        await tx.$queryRawUnsafe(
+          'SELECT pg_advisory_xact_lock(hashtextextended($1, 1689003))::text',
+          JSON.stringify([campaignId, phone]),
+        );
+        return action(new PostgresCampaignStorage(tx));
+      },
+      { timeout: 30000, maxWait: 10000 },
+    );
+  }
 
   private async rows<T>(sql: string, ...args: unknown[]): Promise<T[]> {
     const rows = await this.db.$queryRawUnsafe<{ payload: T }[]>(sql, ...args);

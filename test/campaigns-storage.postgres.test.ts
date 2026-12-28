@@ -876,18 +876,28 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
   const senderId = 'sender-' + id;
   const monitor: { waInstances: Record<string, { connectionStatus: { state: string } }> } = { waInstances: {} };
   const source = createCoreCampaignPlanningSource(db as any, monitor);
-  const app = express(); app.use(express.json()); app.use('/campaigns', createCampaignRouter(store, source, (_req, _res, next) => next()));
+  let releaseLabel!: () => void, labelEntered!: () => void;
+  const labelGate = new Promise<void>(resolve => { releaseLabel = resolve; });
+  const labelStarted = new Promise<void>(resolve => { labelEntered = resolve; });
+  const app = express(); app.use(express.json()); app.use('/campaigns', createCampaignRouter(store, source, (_req, _res, next) => next(), undefined,
+    async (instanceId, recipient, labelId, action) => {
+      assert.equal(instanceId, senderId); assert.equal(recipient, phone); assert.equal(labelId, 'synthetic-label'); assert.equal(action, 'add');
+      await db.$executeRaw`UPDATE "Chat" SET labels=COALESCE(labels, '[]'::jsonb) || to_jsonb(${labelId}::text) WHERE "instanceId"=${senderId}`;
+      labelEntered(); await labelGate;
+    }));
   const server = app.listen(0, '127.0.0.1'); await once(server, 'listening');
   try {
     await store.saveCampaign({ id, name: 'Synthetic journey', audience: { sources: ['imported'], combine: 'OR' },
       templates: { en: { text: 'Test' } }, variableDefaults: {}, fallbackLanguage: 'en', participatingInstances: 'all',
       defaultDailyCap: 10, routingRules: [], cooldownDays: 0, optOutKeywords: {},
+      outcomeStatuses: [{ id: 'successful', name: 'Successful', color: '#000000', countsAsSuccess: true, labelId: 'synthetic-label' }],
       webhook: { targetUrl: 'https://example.invalid/hooks', signingSecret: 'synthetic-only' } });
     const address = server.address(); assert.ok(address && typeof address !== 'string');
     const base = `http://127.0.0.1:${address.port}/campaigns/${id}`;
     const initial = await fetch(base + '/preview'); assert.equal(initial.status, 200);
     assert.equal((await initial.json()).assignments.length, 0);
     await db.instance.create({ data: { id: senderId, name: senderId } });
+    await db.chat.create({ data: { instanceId: senderId, remoteJid: phone.slice(1) + '@s.whatsapp.net', labels: [] } });
     await db.settingsTemplate.create({ data: { id: senderId, name: senderId, settings: { campaigns: { allowed: true, region: '+1', languages: ['en'], dailyCap: 10 }, automationSafety: { enabled: true, typing: { enabled: false }, rateLimit: { minimumIntervalMs: 0 }, duplicate: { enabled: false }, outreach: { enabled: true, newOrDormantRecipientsPerDay: 10, dormantAfterDays: 180 } } } } });
     await db.settingsTemplateBinding.create({ data: { instanceId: senderId, templateId: senderId, scope: 'instance', target: '' } });
     const imported = await fetch(base + '/recipients/import', { method: 'POST', headers: { 'content-type': 'application/json' },
@@ -915,10 +925,23 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     const outcomeUrl = base + '/recipients/' + encodeURIComponent(phone) + '/outcome';
     const outcomeRequest = { method: 'POST', headers: { 'content-type': 'application/json', 'Idempotency-Key': 'synthetic-outcome' },
       body: JSON.stringify({ statusId: 'successful', markedBy: 'synthetic', note: 'confirmed' }) };
-    const marked = await fetch(outcomeUrl, outcomeRequest); assert.equal(marked.status, 201);
-    const mark = await marked.json();
-    const replay = await fetch(outcomeUrl, outcomeRequest); assert.equal(replay.status, 201);
-    assert.deepEqual(await replay.json(), mark);
+    const first = fetch(outcomeUrl, outcomeRequest);
+    await labelStarted;
+    const second = fetch(outcomeUrl, outcomeRequest);
+    try {
+      const deadline = Date.now() + 5000; let waiting = false;
+      while (Date.now() < deadline) {
+        const locks = await db.$queryRaw<{ waiting: boolean }[]>`SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted) AS waiting`;
+        if (locks[0].waiting) { waiting = true; break; }
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      assert.ok(waiting, 'the second request must overlap and wait for the outcome lock');
+    } finally { releaseLabel(); }
+    const [marked, replay] = await Promise.all([first, second]);
+    assert.equal(marked.status, 201); assert.equal(replay.status, 201);
+    const mark = await marked.json(); assert.deepEqual(await replay.json(), mark);
+    const chat = await db.chat.findFirstOrThrow({ where: { instanceId: senderId } });
+    assert.deepEqual(chat.labels, ['synthetic-label']);
     const conflict = await fetch(outcomeUrl, { ...outcomeRequest, body: JSON.stringify({ statusId: 'successful', markedBy: 'synthetic', note: 'different' }) });
     assert.equal(conflict.status, 409);
     const events = (await store.listWebhookEvents(id)).filter(row => row.event === 'recipient.outcome_changed');
@@ -948,6 +971,7 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     await worker.tick(); assert.equal((await store.listSends(id)).length, 1); assert.deepEqual(attempts, [phone]);
 
   } finally {
+    releaseLabel();
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
     await db.$executeRaw`DELETE FROM campaigns.webhook_attempts WHERE campaign_id=${id}`;
     await db.$executeRaw`DELETE FROM campaigns.webhook_events WHERE campaign_id=${id}`;

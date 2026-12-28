@@ -25,6 +25,7 @@ export interface CampaignStorage {
   listWebhookEvents?(campaignId: string): Promise<CampaignWebhookEvent[]>;
   appendOutcome?(value: Omit<CampaignOutcomeChange, 'previousStatusId'>): Promise<CampaignOutcomeChange>;
   listOutcomes?(campaignId: string, phone: string): Promise<CampaignOutcomeChange[]>;
+  withOutcomeLock?<T>(campaignId: string, phone: string, action: (storage: CampaignStorage) => Promise<T>): Promise<T>;
   listCampaigns?(): Promise<CampaignDefinition[]>;
   pendingInboundTriggers?(campaignId: string): Promise<InboundTrigger[]>;
   finishInboundTrigger?(campaignId: string, phone: string): Promise<void>;
@@ -104,6 +105,29 @@ export class MemoryCampaignStorage implements CampaignStorage {
 
   async listWebhookEvents(campaignId: string) {
     return copy([...this.webhookEvents.values()].filter((event) => event.campaignId === campaignId));
+  }
+
+  private outcomeLocks = new Map<string, Promise<void>>();
+
+  async withOutcomeLock<T>(
+    campaignId: string,
+    phone: string,
+    action: (storage: CampaignStorage) => Promise<T>,
+  ): Promise<T> {
+    const id = key(campaignId, phone);
+    const previous = this.outcomeLocks.get(id) ?? Promise.resolve();
+    let release!: () => void;
+    const current = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    this.outcomeLocks.set(id, current);
+    await previous;
+    try {
+      return await action(this);
+    } finally {
+      release();
+      if (this.outcomeLocks.get(id) === current) this.outcomeLocks.delete(id);
+    }
   }
 
   private outcomes = new Map<string, CampaignOutcomeChange[]>();
