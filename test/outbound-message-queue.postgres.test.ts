@@ -287,11 +287,13 @@ async function main() {
       const first = await safetyService.begin(lowerInstance.id, '15550003001@s.whatsapp.net', { conversation: 'Synthetic' }, { enabled: false });
       assert.equal(first.allowed, true);
       if (first.allowed) await safetyService.sent(lowerInstance.id, first.auditId);
-      const second = await safetyService.begin(lowerInstance.id, '15550003002@s.whatsapp.net', { conversation: 'Synthetic' }, { enabled: false }, 1);
+      const blocked = await safetyService.begin(lowerInstance.id, '15550003009@s.whatsapp.net', { conversation: 'Synthetic' }, { enabled: false }, 1);
+      assert.deepEqual(blocked, { allowed: false, code: 'campaign_safety_disabled' });
+      const second = await safetyService.begin(lowerInstance.id, '15550003002@s.whatsapp.net', { conversation: 'Synthetic' }, outreachPolicy, 1);
       assert.equal(second.allowed, false);
       if (!second.allowed) assert.equal(second.code, 'outreach_recipient_limit');
       await safetyService.recordActivity(lowerInstance.id, '15550003003@s.whatsapp.net', false, new Date());
-      const reply = await safetyService.begin(lowerInstance.id, '15550003003@s.whatsapp.net', { conversation: 'Synthetic reply' }, { enabled: false }, 1);
+      const reply = await safetyService.begin(lowerInstance.id, '15550003003@s.whatsapp.net', { conversation: 'Synthetic reply' }, outreachPolicy, 1);
       assert.equal(reply.allowed, true);
       if (reply.allowed) await safetyService.sent(lowerInstance.id, reply.auditId);
       console.log('campaign-outreach-cap-shared-tests-pass');
