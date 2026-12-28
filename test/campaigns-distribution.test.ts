@@ -360,3 +360,15 @@ test('warm-up shares number caps, respects active replies and projects increasin
   binding.Template.settings.campaigns.warmup.dailyCaps = [3, 1];
   await assert.rejects(service.begin('number', '15550000004@s.whatsapp.net', {}), /Invalid outreach warm-up/);
 });
+
+
+test('derived recipient values omit digit-only names and retain normalized phone', async () => {
+  const { resolveCampaignVariables } = await import('../src/campaigns/variable-fields');
+  const definition = { ...campaign, templates: { en: { text: '{{recipient.firstName}} {{recipient.phone}}' } } };
+  const named = resolveCampaignVariables(definition, recipient, { 'contact.pushName': 'David Cohen' });
+  assert.equal(named.values['recipient.firstName'], 'David'); assert.equal(named.values['recipient.phone'], recipient.phone);
+  for (const name of ['12345', '١٢٣٤']) {
+    const result = resolveCampaignVariables(definition, recipient, { 'contact.pushName': name });
+    assert.equal(result.values['recipient.firstName'], ''); assert.equal(result.sources['recipient.firstName'], 'missing');
+  }
+});
