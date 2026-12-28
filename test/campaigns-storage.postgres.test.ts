@@ -10,6 +10,7 @@ import { suppressInboundOptOut } from '../src/campaigns/opt-out';
 import { PostgresCampaignStorage } from '../src/campaigns/postgres-storage';
 import { CampaignDispatchWorker, runCampaignTickWithLock } from '../src/campaigns/production-dispatch';
 import { reconcileCampaignQueue } from '../src/campaigns/queue-reconciliation';
+import { withCampaignEligibilityDeadline } from '../src/campaigns/queue-eligibility-postgres';
 import { queuedCampaignWindowDecision } from '../src/campaigns/queue-window';
 import { captureCampaignReceipts } from '../src/campaigns/receipt-correlation';
 import { CampaignWebhookWorker } from '../src/campaigns/webhook-worker';
@@ -1307,5 +1308,29 @@ test('queued campaign terminal decisions and post-typing window use persisted st
       await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${id}`;
     }
     await db.$disconnect();
+  }
+});
+
+test('eligibility timeout cancels an executing PostgreSQL read on the server', async () => {
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL;
+  assert.ok(url);
+  const db = new PrismaClient({ datasourceUrl: url });
+  const observer = new PrismaClient({ datasourceUrl: url });
+  const marker = 'synthetic-eligibility-' + randomUUID();
+  let backendPid = 0;
+  try {
+    await assert.rejects(withCampaignEligibilityDeadline(db, 500, new AbortController().signal, async (tx) => {
+      const rows = await tx.$queryRawUnsafe<{ pid: number }[]>('SELECT pg_backend_pid() AS pid');
+      backendPid = rows[0].pid;
+      await tx.$queryRawUnsafe(`SELECT pg_sleep(10) /* ${marker} */`);
+    }), /57014|statement timeout/i);
+    assert.ok(backendPid > 0);
+    const active = await observer.$queryRawUnsafe<{ active: boolean }[]>(
+      "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pid = $1 AND state = 'active' AND query LIKE $2) AS active",
+      backendPid, '%' + marker + '%',
+    );
+    assert.equal(active[0].active, false);
+  } finally {
+    await Promise.all([db.$disconnect(), observer.$disconnect()]);
   }
 });

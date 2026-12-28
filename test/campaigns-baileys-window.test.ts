@@ -77,7 +77,7 @@ test('real Baileys queue and typing recheck after typing and native cooldown bef
       const service: any = Object.create(BaileysStartupService.prototype);
       Object.assign(service, {
         instance: { id: instanceId }, stateConnection: { state: 'open' }, nativeSendGate: gate,
-        prismaRepository: {}, localSettings: {}, localWebhook: {}, localChatwoot: {},
+        prismaRepository: { $transaction: async (action: any) => action({ $queryRawUnsafe: async () => [] }) }, localSettings: {}, localWebhook: {}, localChatwoot: {},
         logger: { info: () => {}, verbose: () => {}, warn: (...a: any[]) => logs.push(a), error: (...a: any[]) => logs.push(a) },
         configService: { get: (name: string) => name === 'DATABASE' ? { SAVE_DATA: { NEW_MESSAGE: false } } : { ENABLED: false } },
         settingsTemplates: { resolve: async () => ({}) },

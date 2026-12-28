@@ -33,7 +33,7 @@ export class NativeSendGate {
     timeoutMs: number,
     minimumGapMs = 0,
     deadlineError: () => Error = () => new DeliveryUnknownError(),
-    beforeOperation?: () => Promise<void>,
+    beforeOperation?: (signal: AbortSignal) => Promise<void>,
   ): Promise<T> {
     if (this.active) throw new SendBusyError();
     const gap = Math.min(300_000, Math.max(0, Number.isFinite(minimumGapMs) ? minimumGapMs : 0));
@@ -49,11 +49,15 @@ export class NativeSendGate {
     const pending = cooldown.then(async () => {
       if (beforeOperation) {
         let guardTimer: ReturnType<typeof setTimeout>;
+        const controller = new AbortController();
         try {
           await Promise.race([
-            beforeOperation(),
+            beforeOperation(controller.signal),
             new Promise<never>((_, reject) => {
-              guardTimer = setTimeout(() => reject(new PreTransportTimeoutError()), timeoutMs);
+              guardTimer = setTimeout(() => {
+                controller.abort();
+                reject(new PreTransportTimeoutError());
+              }, timeoutMs);
             }),
           ]);
         } finally {

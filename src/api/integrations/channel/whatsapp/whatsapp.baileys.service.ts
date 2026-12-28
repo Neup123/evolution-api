@@ -278,6 +278,7 @@ import { v4 } from 'uuid';
 import { queuedCampaignOptOut } from '../../../../campaigns/opt-out';
 import { PostgresCampaignStorage } from '../../../../campaigns/postgres-storage';
 import { campaignQueueAdmission } from '../../../../campaigns/queue-admission';
+import { withCampaignEligibilityDeadline } from '../../../../campaigns/queue-eligibility-postgres';
 import { QueueOutcome, reconcileCampaignQueue } from '../../../../campaigns/queue-reconciliation';
 import {
   CampaignQueueWindowError,
@@ -2847,7 +2848,11 @@ export class BaileysStartupService extends ChannelStartupService {
     return Number.isFinite(value) && value >= 0 ? Math.min(value, 300_000) : 750;
   }
 
-  private runNativeTransport<T>(socket: WASocket, operation: () => Promise<T>, beforeOperation?: () => Promise<void>) {
+  private runNativeTransport<T>(
+    socket: WASocket,
+    operation: () => Promise<T>,
+    beforeOperation?: (signal: AbortSignal) => Promise<void>,
+  ) {
     return this.nativeSendGate.run(
       () => {
         if (!socket || socket !== this.client || this.endSession || this.nativeStopping)
@@ -2866,7 +2871,7 @@ export class BaileysStartupService extends ChannelStartupService {
   }
 
   private sendBaileysMessageAfterCheck(
-    beforeOperation: (() => Promise<void>) | undefined,
+    beforeOperation: ((signal: AbortSignal) => Promise<void>) | undefined,
     ...args: Parameters<WASocket['sendMessage']>
   ) {
     const socket = this.client;
@@ -2887,7 +2892,7 @@ export class BaileysStartupService extends ChannelStartupService {
     messageId?: string,
     ephemeralExpiration?: number,
     contextInfo?: any,
-    beforeTransport?: () => Promise<void>,
+    beforeTransport?: (signal: AbortSignal) => Promise<void>,
     // participants?: GroupParticipant[],
   ) {
     sender = sender.toLowerCase();
@@ -3062,7 +3067,7 @@ export class BaileysStartupService extends ChannelStartupService {
     isIntegration = false,
     settingsTemplateId?: string,
     campaignDailyCap?: number,
-    beforeTransport?: () => Promise<void>,
+    beforeTransport?: (signal: AbortSignal) => Promise<void>,
   ) {
     const identifierValidation = validateOutboundIdentifier(number);
     if (identifierValidation.valid === false) {
@@ -3837,7 +3842,7 @@ export class BaileysStartupService extends ChannelStartupService {
     fromQueue = false,
     campaignSendId?: string,
     campaignDailyCap?: number,
-    beforeTransport?: () => Promise<void>,
+    beforeTransport?: (signal: AbortSignal) => Promise<void>,
   ) {
     const text = data.text;
 
@@ -4050,13 +4055,19 @@ export class BaileysStartupService extends ChannelStartupService {
             undefined,
             cap.kind === 'campaign' ? cap.cap : payload.campaignDailyCap,
             cap.kind === 'campaign'
-              ? async () => {
-                  const decision = await queuedCampaignWindowDecision(
-                    new PostgresCampaignStorage(this.prismaRepository),
-                    this.instanceId,
-                    queued.id,
-                  );
-                  if (decision.kind !== 'allowed') throw new CampaignQueueWindowError(decision);
+              ? async (signal: AbortSignal) => {
+                  try {
+                    const decision = await withCampaignEligibilityDeadline(
+                      this.prismaRepository,
+                      this.sendDeadlineMs(),
+                      signal,
+                      (db) => queuedCampaignWindowDecision(new PostgresCampaignStorage(db), this.instanceId, queued.id),
+                    );
+                    if (decision.kind !== 'allowed') throw new CampaignQueueWindowError(decision);
+                  } catch (error) {
+                    if (error instanceof CampaignQueueWindowError) throw error;
+                    throw new CampaignQueueWindowError({ kind: 'hold' });
+                  }
                 }
               : undefined,
           );
