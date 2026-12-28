@@ -30,7 +30,6 @@ export async function queuedCampaignWindowDecision(
   const state = await storage.getLifecycle(send.campaignId);
   if (state === 'cancelled') return { kind: 'terminal', reason: 'campaign_cancelled' };
   if (state === 'completed') return { kind: 'terminal', reason: 'campaign_completed' };
-  if (state !== 'running') return { kind: 'hold' };
   const recipient = (await storage.listRecipients(send.campaignId)).find((row) => row.phone === send.phone);
   const campaign = await storage.getCampaign(send.campaignId);
   if (!recipient || !campaign || !recipient.timezone) return { kind: 'hold' };
@@ -48,6 +47,7 @@ export async function queuedCampaignWindowDecision(
   } catch {
     return { kind: 'hold' };
   }
+  if (state !== 'running') return { kind: 'hold' };
   return campaignWindowAllowed(campaign, recipient, at, productionCampaignPolicy())
     ? { kind: 'allowed' }
     : { kind: 'hold' };

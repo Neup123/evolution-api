@@ -1256,7 +1256,7 @@ test('queued campaign terminal decisions and post-typing window use persisted st
   const ids: string[] = [];
   const at = '2026-01-05T19:59:59.000Z';
   try {
-    for (const kind of ['expired', 'cancelled', 'disabled', 'window'] as const) {
+    for (const kind of ['expired', 'expiredPaused', 'cancelled', 'disabled', 'window'] as const) {
       const id = randomUUID();
       ids.push(id);
       const phone = '+306900000001';
@@ -1265,7 +1265,7 @@ test('queued campaign terminal decisions and post-typing window use persisted st
         id, name: 'Synthetic queue', audience: { sources: ['imported'], combine: 'OR' },
         templates: { en: { text: 'Test' } }, variableDefaults: {}, fallbackLanguage: 'en',
         participatingInstances: 'all', defaultDailyCap: 45, routingRules: [], cooldownDays: 2,
-        optOutKeywords: {}, endDate: kind === 'expired' ? '2026-01-04' : '2026-01-06',
+        optOutKeywords: {}, endDate: kind === 'expired' || kind === 'expiredPaused' ? '2026-01-04' : '2026-01-06',
       });
       await store.upsertRecipient({
         campaignId: id, phone, sources: ['imported'], variables: {}, timezone: 'Europe/Athens',
@@ -1279,6 +1279,7 @@ test('queued campaign terminal decisions and post-typing window use persisted st
       assert.equal(await store.reserve(send), true);
       assert.equal(await store.transition(send.id, 'reserved', 'dispatching', at), true);
       assert.equal(await store.recordQueueAdmission(send.id, queueId, at), true);
+      if (kind === 'expiredPaused') assert.equal(await store.transitionLifecycle(id, 'running', 'pause'), true);
       if (kind === 'cancelled') assert.equal(await store.transitionLifecycle(id, 'running', 'cancel'), true);
       const decision = await queuedCampaignWindowDecision(restarted, 'synthetic', queueId, new Date(at), kind !== 'disabled');
       if (kind === 'window') {
@@ -1291,7 +1292,7 @@ test('queued campaign terminal decisions and post-typing window use persisted st
       } else {
         assert.deepEqual(decision, {
           kind: 'terminal',
-          reason: kind === 'expired' ? 'campaign_expired' : kind === 'cancelled' ? 'campaign_cancelled' : 'dispatch_disabled',
+          reason: kind === 'expired' || kind === 'expiredPaused' ? 'campaign_expired' : kind === 'cancelled' ? 'campaign_cancelled' : 'dispatch_disabled',
         });
         assert.equal(await db.$transaction(tx =>
           reconcileCampaignQueue(new PostgresCampaignStorage(tx), 'synthetic', queueId, { kind: 'rejected' }, at)
