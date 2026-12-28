@@ -49,7 +49,7 @@ const confirmedSend = (row: CampaignSendRecord) =>
 
 export interface CampaignPlanningSource {
   contextFor?(phone: string): Promise<RecipientContext>;
-  variablesFor?(phone: string, instanceId: string): Promise<Record<string, string>>;
+  variablesFor?(phone: string, instanceId: string, language: string): Promise<Record<string, string>>;
   snapshot(campaign: CampaignDefinition): Promise<{
     recipients: CampaignRecipient[];
     contexts: ReadonlyMap<string, RecipientContext>;
@@ -1113,7 +1113,7 @@ export function createCampaignRouter(
             }
             const database =
               source.variablesFor && Object.keys(variableSources).length
-                ? await source.variablesFor(person.phone, assignment.instanceId)
+                ? await source.variablesFor(person.phone, assignment.instanceId, assignment.language)
                 : {};
             const resolved = resolveCampaignVariables(campaign, person, database);
             assignment.template = renderCampaignTemplate(

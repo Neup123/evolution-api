@@ -92,7 +92,7 @@ export class CampaignDispatcher {
     private readonly policy: DispatchPolicy,
     private readonly clock = () => new Date(),
     private readonly random = Math.random,
-    private readonly variablesFor?: (phone: string, instanceId: string) => Promise<Record<string, string>>,
+    private readonly variablesFor?: (phone: string, instanceId: string, language: string) => Promise<Record<string, string>>,
   ) {
     if (
       !Number.isFinite(policy.minimumIntervalMs) ||
@@ -145,7 +145,7 @@ export class CampaignDispatcher {
       if ('excluded' in planned) return planned.excluded;
       const database =
         this.variablesFor && campaignVariableNames(campaign).length
-          ? await this.variablesFor(recipient.phone, planned.instanceId)
+          ? await this.variablesFor(recipient.phone, planned.instanceId, planned.language)
           : {};
       const resolved = resolveCampaignVariables(campaign, recipient, database);
       const persisted = await this.storage.resolveRecipientDefaults({

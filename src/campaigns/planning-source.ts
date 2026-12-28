@@ -50,7 +50,7 @@ export class CoreCampaignPlanningSource implements CampaignPlanningSource {
   }
 
   /** Read only schema-approved values on the selected instance, never from another sender. */
-  async variablesFor(phone: string, instanceId: string): Promise<Record<string, string>> {
+  async variablesFor(phone: string, instanceId: string, language = 'en'): Promise<Record<string, string>> {
     const remoteJid = phone.slice(1) + '@s.whatsapp.net';
     const [contact, chat, engagement] = await Promise.all([
       this.prisma.contact.findUnique({ where: { remoteJid_instanceId: { remoteJid, instanceId } } }),
@@ -67,6 +67,12 @@ export class CoreCampaignPlanningSource implements CampaignPlanningSource {
       if (value === null || value === undefined) continue;
       const text = value instanceof Date ? value.toISOString() : String(value);
       if (text.trim()) values[field.name] = text;
+    }
+    if (engagement?.lastInboundAt) {
+      const locale = ['he', 'el', 'en'].includes(language.toLowerCase().split('-')[0])
+        ? language.toLowerCase().split('-')[0]
+        : 'en';
+      values['recipient.lastWroteToUs'] = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' }).format(engagement.lastInboundAt);
     }
     return values;
   }
