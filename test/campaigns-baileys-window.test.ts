@@ -1,0 +1,104 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import Module from 'node:module';
+import { MemoryCampaignStorage } from '../src/campaigns/storage';
+import { NativeSendGate } from '../src/utils/native-send-gate';
+
+test('real Baileys queue and typing recheck after typing and native cooldown before the synthetic socket', async () => {
+  const OriginalDate = Date;
+  const originalSetTimeout = globalThis.setTimeout;
+  const originalClearTimeout = globalThis.clearTimeout;
+  const performanceDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'performance');
+  const originalLoad = (Module as any)._load;
+  const originalDispatch = process.env.CAMPAIGN_DISPATCH_ENABLED;
+  const originalProvider = process.env.DATABASE_PROVIDER;
+  let now = Date.parse('2026-01-05T19:59:59.000Z');
+  let store: MemoryCampaignStorage;
+  let typingDelay = 2000;
+  const waits: number[] = [];
+  const FakeDate = class extends OriginalDate {
+    constructor(...args: any[]) { super(...(args.length ? args : [now]) as [any]); }
+    static now() { return now; }
+  };
+  (Module as any)._load = function(request: string, ...args: any[]) {
+    if (request === 'minio' || request.endsWith('/server.module')) return {};
+    if (request.endsWith('/campaigns/postgres-storage')) return { PostgresCampaignStorage: class { constructor() { return store; } } };
+    const result = originalLoad.call(this, request, ...args);
+    if (request === 'baileys') return { ...result, delay: async (ms: number) => { waits.push(ms); now += ms; } };
+    return result;
+  };
+  let BaileysStartupService: any;
+  try {
+    ({ BaileysStartupService } = require('../src/api/integrations/channel/whatsapp/whatsapp.baileys.service'));
+  } finally {
+    (Module as any)._load = originalLoad;
+  }
+  process.env.CAMPAIGN_DISPATCH_ENABLED = 'true';
+  process.env.DATABASE_PROVIDER = 'postgresql';
+  (globalThis as any).Date = FakeDate;
+  Object.defineProperty(globalThis, 'performance', { configurable: true, value: { now: () => 1 } });
+  (globalThis as any).setTimeout = (fn: () => void, ms: number) => {
+    if (ms < 10000) { waits.push(ms); now += ms; queueMicrotask(fn); }
+    return {};
+  };
+  (globalThis as any).clearTimeout = () => {};
+  try {
+    for (const scenario of ['typing-crosses', 'gate-crosses', 'allowed'] as const) {
+      now = OriginalDate.parse(scenario === 'typing-crosses' ? '2026-01-05T19:59:59.000Z' : scenario === 'gate-crosses' ? '2026-01-05T19:59:58.000Z' : '2026-01-05T19:59:50.000Z');
+      typingDelay = scenario === 'typing-crosses' ? 2000 : 1000;
+      waits.length = 0;
+      store = new MemoryCampaignStorage();
+      const id = 'campaign-' + scenario;
+      const queueId = 'queue-' + scenario;
+      const instanceId = 'synthetic-instance';
+      const phone = '+306900000001';
+      const at = new OriginalDate(now).toISOString();
+      await store.saveCampaign({ id, name: 'Synthetic', audience: { sources: ['imported'], combine: 'OR' }, templates: { en: { text: 'Hello' } }, variableDefaults: {}, fallbackLanguage: 'en', participatingInstances: 'all', defaultDailyCap: 45, routingRules: [], cooldownDays: 2, optOutKeywords: {} });
+      await store.upsertRecipient({ campaignId: id, phone, sources: ['imported'], variables: {}, timezone: 'Europe/Athens', location: { latitude: 37.9838, longitude: 23.7275 } });
+      assert.equal(await store.transitionLifecycle(id, 'draft', 'start'), true);
+      await store.reserve({ id: 'send-' + scenario, campaignId: id, phone, instanceId, language: 'en', state: 'reserved', createdAt: at, updatedAt: at });
+      await store.transition('send-' + scenario, 'reserved', 'dispatching', at);
+      await store.recordQueueAdmission('send-' + scenario, queueId, at);
+      const sent: any[] = [], presence: string[] = [], failed: any[] = [], deferred: any[] = [], completed: any[] = [], logs: any[] = [];
+      const queued = { id: queueId, attempts: 1, recipient: phone, payload: { kind: 'text', data: { number: phone, text: 'Synthetic' }, campaignDailyCap: 45 } };
+      const gate: any = new NativeSendGate();
+      if (scenario !== 'typing-crosses') gate.lastSettledAt = 1;
+      const service: any = Object.create(BaileysStartupService.prototype);
+      Object.assign(service, {
+        instance: { id: instanceId }, stateConnection: { state: 'open' }, nativeSendGate: gate,
+        prismaRepository: {}, localSettings: {}, localWebhook: {}, localChatwoot: {},
+        logger: { info: () => {}, verbose: () => {}, warn: (...a: any[]) => logs.push(a), error: (...a: any[]) => logs.push(a) },
+        configService: { get: (name: string) => name === 'DATABASE' ? { SAVE_DATA: { NEW_MESSAGE: false } } : { ENABLED: false } },
+        settingsTemplates: { resolve: async () => ({}) },
+        outboundSafety: { preflightBlockCode: () => null, begin: async () => ({ allowed: true, delayMs: typingDelay, presence: 'composing', auditId: 'audit' }), failed: async (...a: any[]) => failed.push(a), sent: async () => {}, uncertain: async () => { throw new Error('must not become uncertain'); } },
+        whatsappNumber: async () => [{ exists: true, jid: '306900000001@s.whatsapp.net' }],
+        client: { presenceSubscribe: async () => {}, sendPresenceUpdate: async (value: string) => { presence.push(value); }, sendMessage: async (...args: any[]) => { sent.push({ args, at: now }); return { key: { id: 'fake-ack' }, message: { conversation: 'Synthetic' }, messageTimestamp: 1 }; } },
+        outboundMessageQueue: { claimNext: async () => queued, defer: async (...a: any[]) => deferred.push(a), fail: async (...a: any[]) => { throw new Error('unexpected fail ' + JSON.stringify(a)); }, complete: async (...a: any[]) => { completed.push(a); return true; }, snapshot: async () => ({ nextSendAt: null }) },
+        prepareMessage: (m: any) => m, sendDataWebhook: () => {},
+      });
+      service.instanceMinimumGapMs = () => 1000;
+      await service.processOutboundQueue();
+      assert.deepEqual(presence, ['composing', 'paused']);
+      assert.ok(waits.includes(typingDelay));
+      if (scenario === 'allowed') {
+        assert.equal(sent.length, 1, JSON.stringify(logs));
+        assert.equal(completed.length, 1);
+        assert.equal(deferred.length, 0);
+      } else {
+        assert.equal(sent.length, 0, JSON.stringify(logs));
+        assert.equal(deferred.length, 1, JSON.stringify(logs));
+        assert.equal(failed.length, 1);
+        assert.equal((await store.listSends(id))[0].state, 'uncertain');
+      }
+      assert.deepEqual(waits, scenario === 'typing-crosses' ? [2000] : [1000, 1000]);
+      if (scenario === 'allowed') assert.equal(sent[0].at, OriginalDate.parse('2026-01-05T19:59:52.000Z'));
+    }
+  } finally {
+    (globalThis as any).Date = OriginalDate;
+    globalThis.setTimeout = originalSetTimeout;
+    globalThis.clearTimeout = originalClearTimeout;
+    if (performanceDescriptor) Object.defineProperty(globalThis, 'performance', performanceDescriptor);
+    if (originalDispatch === undefined) delete process.env.CAMPAIGN_DISPATCH_ENABLED; else process.env.CAMPAIGN_DISPATCH_ENABLED = originalDispatch;
+    if (originalProvider === undefined) delete process.env.DATABASE_PROVIDER; else process.env.DATABASE_PROVIDER = originalProvider;
+  }
+});

@@ -2846,7 +2846,7 @@ export class BaileysStartupService extends ChannelStartupService {
     return Number.isFinite(value) && value >= 0 ? Math.min(value, 300_000) : 750;
   }
 
-  private runNativeTransport<T>(socket: WASocket, operation: () => Promise<T>) {
+  private runNativeTransport<T>(socket: WASocket, operation: () => Promise<T>, beforeOperation?: () => Promise<void>) {
     return this.nativeSendGate.run(
       () => {
         if (!socket || socket !== this.client || this.endSession || this.nativeStopping)
@@ -2855,12 +2855,21 @@ export class BaileysStartupService extends ChannelStartupService {
       },
       this.sendDeadlineMs(),
       this.instanceMinimumGapMs(),
+      undefined,
+      beforeOperation,
     );
   }
 
   private sendBaileysMessage(...args: Parameters<WASocket['sendMessage']>) {
+    return this.sendBaileysMessageAfterCheck(undefined, ...args);
+  }
+
+  private sendBaileysMessageAfterCheck(
+    beforeOperation: (() => Promise<void>) | undefined,
+    ...args: Parameters<WASocket['sendMessage']>
+  ) {
     const socket = this.client;
-    return this.runNativeTransport(socket, () => socket.sendMessage(...args));
+    return this.runNativeTransport(socket, () => socket.sendMessage(...args), beforeOperation);
   }
 
   private relayBaileysMessage(...args: Parameters<WASocket['relayMessage']>) {
@@ -2877,6 +2886,7 @@ export class BaileysStartupService extends ChannelStartupService {
     messageId?: string,
     ephemeralExpiration?: number,
     contextInfo?: any,
+    beforeTransport?: () => Promise<void>,
     // participants?: GroupParticipant[],
   ) {
     sender = sender.toLowerCase();
@@ -2952,7 +2962,8 @@ export class BaileysStartupService extends ChannelStartupService {
     }
 
     if (message['conversation']) {
-      return await this.sendBaileysMessage(
+      return await this.sendBaileysMessageAfterCheck(
+        beforeTransport,
         sender,
         {
           text: message['conversation'],
@@ -3174,7 +3185,6 @@ export class BaileysStartupService extends ChannelStartupService {
           });
         }
 
-        await beforeTransport?.();
         transportStarted = true;
         messageSent = await this.sendMessage(
           sender,
@@ -3184,6 +3194,8 @@ export class BaileysStartupService extends ChannelStartupService {
           quoted,
           null,
           group?.ephemeralDuration,
+          undefined,
+          beforeTransport,
           // group?.participants,
         );
       } else {
@@ -3198,7 +3210,6 @@ export class BaileysStartupService extends ChannelStartupService {
           },
           disappearingMode: { initiator: 0 },
         };
-        await beforeTransport?.();
         transportStarted = true;
         messageSent = await this.sendMessage(
           sender,
@@ -3209,6 +3220,7 @@ export class BaileysStartupService extends ChannelStartupService {
           null,
           undefined,
           contextInfo,
+          beforeTransport,
         );
       }
 
@@ -3363,6 +3375,8 @@ export class BaileysStartupService extends ChannelStartupService {
 
       return messageRaw;
     } catch (error) {
+      // A queue guard rejects before socket.sendMessage, even if the native gate was entered.
+      if (error instanceof CampaignQueueWindowError) transportStarted = false;
       if (mistakeReservation && !transportStarted) {
         try {
           await cumulativeMistakes.finish(this.instanceId, sender, mistakeReservation.token, false);

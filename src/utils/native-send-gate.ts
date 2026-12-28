@@ -27,6 +27,7 @@ export class NativeSendGate {
     timeoutMs: number,
     minimumGapMs = 0,
     deadlineError: () => Error = () => new DeliveryUnknownError(),
+    beforeOperation?: () => Promise<void>,
   ): Promise<T> {
     if (this.active) throw new SendBusyError();
     const gap = Math.min(300_000, Math.max(0, Number.isFinite(minimumGapMs) ? minimumGapMs : 0));
@@ -39,7 +40,8 @@ export class NativeSendGate {
     const deadline = new Promise<never>((_, reject) => {
       rejectDeadline = reject;
     });
-    const pending = cooldown.then(() => {
+    const pending = cooldown.then(async () => {
+      await beforeOperation?.();
       timer = setTimeout(() => rejectDeadline(deadlineError()), timeoutMs);
       return operation();
     });
