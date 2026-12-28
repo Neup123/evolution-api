@@ -1161,6 +1161,17 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     assert.equal((await source.contextFor(phone)).previousInstanceId, senderId);
     const persistedSends = await new PostgresCampaignStorage(db).listSends(id);
     assert.equal(persistedSends.length, 1); assert.equal(persistedSends[0].instanceId, senderId); assert.equal(persistedSends[0].state, 'sent');
+    const newerHistory = await db.message.create({ data: { instanceId: otherSenderId, remoteJid: phoneJid, remoteJidAlt: syntheticLid,
+      key: { id: 'synthetic-phone-primary', fromMe: false, remoteJid: phoneJid, remoteJidAlt: syntheticLid },
+      message: { conversation: 'synthetic newer history' }, messageType: 'conversation', source: 'web', messageTimestamp: mappingValidTime + 1 } });
+    const storedNewer = await db.message.findUniqueOrThrow({ where: { id: newerHistory.id } });
+    assert.equal(storedNewer.remoteJid, phoneJid); assert.equal(storedNewer.remoteJidAlt, syntheticLid);
+    assert.equal(storedNewer.instanceId, otherSenderId); assert.equal((await source.contextFor(phone)).previousInstanceId, otherSenderId);
+    const newerPreview = await fetch(base + '/preview'); assert.equal(newerPreview.status, 200);
+    const newerAssignments = (await newerPreview.json()).assignments; assert.equal(newerAssignments.length, 1);
+    assert.equal(newerAssignments[0].instanceId, otherSenderId);
+    assert.equal((await new PostgresCampaignStorage(db).listSends(id))[0].instanceId, senderId);
+    assert.deepEqual(attempts, [phone]);
 
   } finally {
     releaseLabel();
