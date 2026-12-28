@@ -942,7 +942,9 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     const rows = (await exported.json()).rows; assert.equal(rows.length, 1);
     assert.equal(rows[0].phone, sends[0].phone); assert.equal(rows[0].instanceId, sends[0].instanceId);
     assert.equal(rows[0].sendStatus, 'sent'); assert.equal(rows[0].outcomeStatusId, mark.statusId); assert.equal(rows[0].note, 'confirmed');
-    const csv = await (await fetch(base + '/results?format=csv')).text(); assert.ok(csv.includes('"successful"') && csv.includes('"confirmed"'));
+    const csvResponse = await fetch(base + '/results?format=csv'); assert.equal(csvResponse.status, 200);
+    const csv = await csvResponse.text(); assert.equal(csv.split('\r\n').length, 2);
+    assert.ok(csv.includes('"successful"') && csv.includes('"confirmed"'));
     await worker.tick(); assert.equal((await store.listSends(id)).length, 1); assert.deepEqual(attempts, [phone]);
 
   } finally {
