@@ -19,3 +19,17 @@ export async function readSenderPause(db: CampaignDatabase, instanceId: string):
   );
   return rows.length > 0;
 }
+
+/** An un-attributed suppression matching this sender's audit cannot be counted safely. */
+export async function hasUnattributedSuppression(db: CampaignDatabase, instanceId: string): Promise<boolean> {
+  const rows = await db.$queryRawUnsafe<{ found: boolean }[]>(
+    `SELECT EXISTS (
+       SELECT 1 FROM campaigns.suppressions s
+       WHERE NOT EXISTS (SELECT 1 FROM campaigns.opt_out_evidence e WHERE e.phone=s.phone)
+       AND EXISTS (SELECT 1 FROM "OutboundMessageAudit" a WHERE a."instanceId"=$1 AND a.status='SENT'
+         AND (a.recipient=substring(s.phone from 2) || '@s.whatsapp.net' OR a.recipient LIKE '%@lid'))
+     ) AS found`,
+    instanceId,
+  );
+  return rows[0]?.found !== false;
+}

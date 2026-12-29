@@ -160,6 +160,9 @@ test('sender receipt inbox survives early arrival and requires a unique sender a
       `INSERT INTO campaigns.sender_receipts(audit_id,kind,occurred_at) VALUES ($1,'delivered',$2),($1,'read',$2)`,
       secondAudit.id, new Date(Date.parse(receipt.occurredAt) - 1000),
     );
+    await store.optOut({ phone: '+12025550993', optedOutAt: receipt.occurredAt });
+    assert.equal(await store.senderProtection(instance.id, campaignId), 'hold');
+    await db.$executeRawUnsafe('DELETE FROM campaigns.suppressions WHERE phone=$1', '+12025550993');
     await db.$executeRawUnsafe("DELETE FROM campaigns.sender_receipts WHERE audit_id=$1 AND kind='delivered'", audit.id);
     assert.equal(await store.senderProtection(instance.id, campaignId), 'hold');
     await db.$executeRawUnsafe("INSERT INTO campaigns.sender_receipts(audit_id,kind,occurred_at) VALUES ($1,'delivered',$2)",
@@ -180,9 +183,11 @@ test('sender receipt inbox survives early arrival and requires a unique sender a
     await store.recordQueueAdmission(sendId, queueId, now);
     assert.deepEqual(await queuedCampaignWindowDecision(store, instance.id, queueId, new Date(now), true), { kind: 'hold' });
     await db.$executeRawUnsafe('DELETE FROM campaigns.opt_out_evidence WHERE instance_id=$1', instance.id);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.suppressions WHERE phone=$1', '+12025550993');
     assert.equal(await new PostgresCampaignStorage(db).senderProtection(instance.id, campaignId), 'paused');
   } finally {
     await db.$executeRawUnsafe('DELETE FROM campaigns.opt_out_evidence WHERE instance_id=$1', instance.id);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.suppressions WHERE phone=$1', '+12025550993');
     await db.$executeRawUnsafe('DELETE FROM campaigns.sender_receipt_inbox WHERE instance_id=$1', instance.id);
     await db.outboundMessageAudit.deleteMany({ where: { instanceId: instance.id } });
     await db.$executeRawUnsafe('DELETE FROM campaigns.sender_pauses WHERE instance_id=$1', instance.id);

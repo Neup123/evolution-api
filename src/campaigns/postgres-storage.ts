@@ -21,7 +21,7 @@ import {
 } from './model';
 import { reconstructSenderOptOutRate } from './opt-out-rate';
 import type { CampaignReceipt, PendingCampaignReceipt } from './receipt-correlation';
-import { readNumberOptOutThreshold } from './sender-protection-adapter';
+import { hasUnattributedSuppression, readNumberOptOutThreshold } from './sender-protection-adapter';
 import {
   CampaignOutcomeLabelClaim,
   CampaignOutcomeLabelResolution,
@@ -231,6 +231,7 @@ export class PostgresCampaignStorage implements CampaignStorage {
       instanceId,
     );
     if (paused.length) return 'paused';
+    if (await hasUnattributedSuppression(this.db, instanceId)) return 'hold';
     const optOuts = await this.listOptOutEvidence(instanceId);
     if (!optOuts.length) return 'allowed';
     const setting = await readNumberOptOutThreshold(this.db, instanceId);
