@@ -119,7 +119,9 @@ export function reconstructCampaignOptOutRate(
   // receipt belonging to the most recent opt-out event. An unattributed
   // opt-out could move the cutoff, so do not estimate when its receipt is absent.
   const optOutReceipts = evidence.map((entry) =>
-    confirmed.filter((send) => send.phone === entry.phone && Date.parse(send.deliveredAt!) <= Date.parse(entry.optedOutAt)),
+    confirmed.filter(
+      (send) => send.phone === entry.phone && Date.parse(send.deliveredAt!) <= Date.parse(entry.optedOutAt),
+    ),
   );
   if (optOutReceipts.some((matches) => !matches.length)) return { kind: 'insufficient_evidence' };
   const cutoff = Math.max(...optOutReceipts.flat().map((send) => Date.parse(send.deliveredAt!)));
