@@ -3237,7 +3237,7 @@ export class BaileysStartupService extends ChannelStartupService {
           await cumulativeMistakes.finish(this.instanceId, sender, mistakeReservation.token, true);
       } finally {
         try {
-          await this.outboundSafety.sent(this.instanceId, safety.auditId);
+          await this.outboundSafety.sent(this.instanceId, safety.auditId, messageSent?.key?.id);
         } catch (auditError) {
           this.logger.warn(['Could not update outbound delivery audit', auditError?.message]);
         }
@@ -3659,7 +3659,7 @@ export class BaileysStartupService extends ChannelStartupService {
         }
       }
       try {
-        await this.outboundSafety.sent(this.instanceId, safety.auditId);
+        await this.outboundSafety.sent(this.instanceId, safety.auditId, result?.key?.id);
       } catch (auditError) {
         this.logger.warn(['Could not update raw Baileys delivery audit', auditError?.message]);
       }

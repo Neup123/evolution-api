@@ -253,3 +253,5 @@ Policy block codes are `recipient_suppressed`, `recipient_not_allowed`, `quiet_h
 - The internal queue retries only messages rejected before WhatsApp delivery by a queueable safety decision. It does not automatically retry an uncertain transport send, because doing so without a confirmed idempotency key can duplicate a message.
 - The settings migration is automatic during normal Evolution API startup. Back up the database before every application upgrade as usual.
 - See [Defensive detection of automation disguise](./defensive-automation-detection.md) for safe teaching examples and detection guidance.
+
+Confirmed ordinary and raw outbound sends retain the provider message ID in the outbound audit when the provider returns a nonempty ID of at most 100 characters. Existing audit rows are not backfilled. A missing ID or an audit-write failure leaves the send unattributed; do not infer receipt or opt-out-rate evidence from it. Group-history sharing does not expose a compatible ID here. This field is evidence only and does not implement a sender pause or follow-up suppression.

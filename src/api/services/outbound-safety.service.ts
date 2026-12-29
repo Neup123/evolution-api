@@ -729,12 +729,18 @@ export class OutboundSafetyService {
     return { allowed: true, auditId: audit.id, delayMs, presence: policy.typing.presence };
   }
 
-  public async sent(instanceId: string, auditId: string): Promise<void> {
+  public async sent(instanceId: string, auditId: string, providerMessageId?: string | null): Promise<void> {
     try {
       if (auditId) {
         await this.repository.outboundMessageAudit.update({
           where: { id: auditId },
-          data: { status: 'SENT', sentAt: new Date() },
+          data: {
+            status: 'SENT',
+            sentAt: new Date(),
+            ...(typeof providerMessageId === 'string' && providerMessageId.length > 0 && providerMessageId.length <= 100
+              ? { providerMessageId }
+              : {}),
+          },
         });
       }
     } finally {

@@ -22,7 +22,11 @@ async function main() {
 
     const first = await service.begin(instance.id, '15551234567@s.whatsapp.net', message, policy);
     assert.equal(first.allowed, true);
-    if (first.allowed) await service.sent(instance.id, first.auditId);
+    if (first.allowed) {
+      await service.sent(instance.id, first.auditId, 'synthetic-provider-message');
+      const audit = await prisma.outboundMessageAudit.findUniqueOrThrow({ where: { id: first.auditId } });
+      assert.equal(audit.providerMessageId, 'synthetic-provider-message');
+    }
 
     const instanceDailyLimit = await service.begin(
       instance.id,
