@@ -108,7 +108,7 @@ async function main() {
     try {
       await store.saveCampaign(definition);
       await store.upsertRecipient(target);
-      assert.equal(await store.transitionLifecycle(campaignId, 'draft', 'start'), true);
+      assert.equal(await store.transitionLifecycle(campaignId, 'draft', 'start', [instance.id]), true);
       const transport = createCoreCampaignTransport(async instanceId => ({
         connected: true,
         sendCampaignMessage: async (recipientPhone, template, sendId, campaignDailyCap) => {
