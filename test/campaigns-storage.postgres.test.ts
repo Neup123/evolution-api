@@ -319,6 +319,7 @@ test('PostgreSQL preserves editable opt-out defaults and explicit empty configur
   } finally {
     await db.$executeRaw`DELETE FROM campaigns.suppressions WHERE phone=${phone}`;
     await db.$executeRaw`DELETE FROM campaigns.settings WHERE key='opt-out-sentences'`;
+    await db.$executeRawUnsafe("DELETE FROM campaigns.unattributed_optout_observations WHERE hold_instance_id=''");
     await db.$executeRawUnsafe("DELETE FROM campaigns.unattributed_optout_holds WHERE instance_id=''");
     await Promise.all([db.$disconnect(), second.$disconnect()]);
   }
@@ -1289,6 +1290,7 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     await worker.tick(); assert.deepEqual(attempts, []); assert.equal((await store.listSends(id)).length, 0);
     await db.$executeRaw`DELETE FROM campaigns.suppressions WHERE phone=${phone}`;
     await db.$executeRaw`DELETE FROM campaigns.settings WHERE key='opt-out-sentences'`;
+    await db.$executeRawUnsafe("DELETE FROM campaigns.unattributed_optout_observations WHERE hold_instance_id=''");
     await db.$executeRawUnsafe("DELETE FROM campaigns.unattributed_optout_holds WHERE instance_id=''");
     const priorId = randomUUID(), priorAt = '2026-01-04T12:00:00.000Z';
     await store.upsertRecipient({ campaignId: sourceCampaignId, phone, sources: ['imported'], variables: {} });
@@ -1552,5 +1554,43 @@ test('eligibility timeout cancels an executing PostgreSQL read on the server', a
     assert.equal(active[0].active, false);
   } finally {
     await Promise.all([db.$disconnect(), observer.$disconnect()]);
+  }
+});
+
+test('genuine unattributed opt-outs require matching archived evidence and reject stale reviews', async () => {
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL; assert.ok(url);
+  const db = new PrismaClient({ datasourceUrl: url }); const store = new PostgresCampaignStorage(db);
+  const instance = await db.instance.create({ data: { name: 'reconcile-' + randomUUID() } });
+  const phone = '+1202' + String(Math.floor(Math.random() * 10000000)).padStart(7, '0');
+  const lid = '123456789@lid', pn = phone.slice(1) + '@s.whatsapp.net', id = randomUUID();
+  const timestamp = Math.floor(Date.now() / 1000), at = new Date(timestamp * 1000).toISOString();
+  try {
+    await suppressInboundOptOut(store, 'messages.upsert', { key: { id, fromMe: false, remoteJid: lid },
+      messageTimestamp: timestamp, message: { conversation: 'STOP' } }, at, instance.id);
+    let overview = await store.listSenderProtection();
+    const generation = overview.numbers.find(n => n.instanceId === instance.id)!.hold!.generation;
+    const observations = await store.listUnattributedObservations(instance.id); assert.equal(observations.length, 1);
+    const archived = await db.message.create({ data: { instanceId: instance.id, remoteJid: lid, remoteJidAlt: pn,
+      waMessageId: id, key: { id, fromMe: false, remoteJid: lid, remoteJidAlt: pn },
+      message: { conversation: 'STOP' }, messageType: 'conversation', source: 'web', messageTimestamp: timestamp } });
+    const review = { instanceId: instance.id, generation, observationId: observations[0].id,
+      archiveRecordId: archived.id, operator: 'Synthetic reviewer', evidence: 'Matched original inbound event and archive' };
+    assert.equal((await store.reconcileUnattributedOptOut({ ...review, archiveRecordId: 'incorrect' })).outcome, 'blocked');
+    assert.ok((await store.listSenderProtection()).numbers.find(n => n.instanceId === instance.id)!.hold);
+    assert.equal((await store.reconcileUnattributedOptOut({ ...review, generation: 'stale' })).outcome, 'stale');
+    assert.equal((await store.reconcileUnattributedOptOut(review)).outcome, 'reconciled');
+    assert.equal((await store.getOptOut(phone))?.instanceId, instance.id);
+    assert.equal((await store.listOptOutEvidence(instance.id))[0].messageId, id);
+    overview = await store.listSenderProtection();
+    assert.equal(overview.numbers.find(n => n.instanceId === instance.id)!.hold, undefined);
+    assert.equal((await store.reconcileUnattributedOptOut(review)).outcome, 'stale');
+    assert.ok((await store.listSenderProtectionActions(instance.id)).some(a => a.action.includes(archived.id)));
+  } finally {
+    await db.$executeRawUnsafe('DELETE FROM campaigns.sender_operator_actions WHERE instance_id=$1', instance.id);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.unattributed_optout_observations WHERE hold_instance_id=$1', instance.id);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.unattributed_optout_holds WHERE instance_id=$1', instance.id);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.opt_out_evidence WHERE instance_id=$1', instance.id);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.suppressions WHERE phone=$1', phone);
+    await db.instance.delete({ where: { id: instance.id } }); await db.$disconnect();
   }
 });

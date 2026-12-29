@@ -438,7 +438,14 @@ export class PostgresCampaignStorage implements CampaignStorage {
         let reason: string | undefined;
         if (value.action === 'release') {
           if (value.target === 'unattributed') {
-            if (value.verifiedFalsePositive !== true) {
+            const pending = await tx.$queryRawUnsafe<Array<{ count: bigint }>>(
+              'SELECT count(*) AS count FROM campaigns.unattributed_optout_observations WHERE hold_instance_id=$1 AND resolved_at IS NULL',
+              value.instanceId,
+            );
+            if (Number(pending[0].count) > 0) {
+              outcome = 'blocked';
+              reason = 'observations_unresolved';
+            } else if (value.verifiedFalsePositive !== true) {
               outcome = 'blocked';
               reason = 'verification_required';
             } else outcome = 'released';
@@ -1287,12 +1294,208 @@ export class PostgresCampaignStorage implements CampaignStorage {
     );
   }
 
-  async markUnattributedOptOut(instanceId: string) {
-    await this.db.$executeRawUnsafe(
-      `INSERT INTO campaigns.unattributed_optout_holds(instance_id,generation) VALUES ($1,$2)
-       ON CONFLICT(instance_id) DO UPDATE SET generation=EXCLUDED.generation,observed_at=now()`,
+  async markUnattributedOptOut(instanceId: string, capture?: import('./storage').UnattributedCapture) {
+    if (!this.db.$transaction) throw new Error('Unattributed capture transaction unavailable');
+    await this.db.$transaction(async (tx) => {
+      await tx.$queryRawUnsafe('SELECT pg_advisory_xact_lock(hashtextextended($1, 1689002))::text', instanceId);
+      await tx.$executeRawUnsafe(
+        `INSERT INTO campaigns.unattributed_optout_holds(instance_id,generation,legacy_untracked) VALUES ($1,$2,$3)
+         ON CONFLICT(instance_id) DO UPDATE SET generation=EXCLUDED.generation,observed_at=now(),
+           legacy_untracked=campaigns.unattributed_optout_holds.legacy_untracked OR EXCLUDED.legacy_untracked`,
+        instanceId,
+        randomUUID(),
+        !capture,
+      );
+      if (capture)
+        await tx.$executeRawUnsafe(
+          `INSERT INTO campaigns.unattributed_optout_observations(id,hold_instance_id,message_id,jid,jid_alt,message_text,occurred_at,observed_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7::timestamptz,$8::timestamptz)`,
+          randomUUID(),
+          instanceId,
+          capture.messageId ?? null,
+          capture.jid ?? null,
+          capture.jidAlt ?? null,
+          capture.messageText,
+          capture.occurredAt ?? null,
+          capture.observedAt,
+        );
+    });
+  }
+
+  async listUnattributedObservations(instanceId: string) {
+    const rows = await this.db.$queryRawUnsafe<
+      Array<{
+        id: string;
+        holdInstanceId: string;
+        messageId: string | null;
+        jid: string | null;
+        jidAlt: string | null;
+        occurredAt: Date | null;
+        observedAt: Date;
+      }>
+    >(
+      `SELECT id,hold_instance_id AS "holdInstanceId",message_id AS "messageId",jid,jid_alt AS "jidAlt",
+       occurred_at AS "occurredAt",observed_at AS "observedAt" FROM campaigns.unattributed_optout_observations
+       WHERE hold_instance_id=$1 AND resolved_at IS NULL ORDER BY observed_at,id`,
       instanceId,
-      randomUUID(),
+    );
+    return Promise.all(
+      rows.map(async (row) => {
+        const candidates = row.messageId
+          ? await this.db.$queryRawUnsafe<Array<{ id: string; instanceName: string }>>(
+              `SELECT m.id,i.name AS "instanceName" FROM "Message" m JOIN "Instance" i ON i.id=m."instanceId"
+         WHERE COALESCE(m."waMessageId",m.key->>'id')=$1 AND ($2='' OR m."instanceId"=$2) ORDER BY m.id LIMIT 20`,
+              row.messageId,
+              instanceId,
+            )
+          : [];
+        return {
+          id: row.id,
+          holdInstanceId: row.holdInstanceId,
+          ...(row.messageId ? { messageId: row.messageId } : {}),
+          ...(row.jid ? { jid: row.jid } : {}),
+          ...(row.jidAlt ? { jidAlt: row.jidAlt } : {}),
+          ...(row.occurredAt ? { occurredAt: row.occurredAt.toISOString() } : {}),
+          observedAt: row.observedAt.toISOString(),
+          candidates,
+        };
+      }),
+    );
+  }
+
+  /** A source record must independently match the captured event; the operator cannot supply an identity. */
+  async reconcileUnattributedOptOut(value: {
+    instanceId: string;
+    generation: string;
+    observationId: string;
+    archiveRecordId: string;
+    operator: string;
+    evidence: string;
+  }): Promise<{ outcome: 'reconciled' | 'stale' | 'blocked'; reason?: string }> {
+    if (!this.db.$transaction) throw new Error('Unattributed reconciliation transaction unavailable');
+    return this.db.$transaction(
+      async (tx) => {
+        await tx.$queryRawUnsafe('SELECT pg_advisory_xact_lock(hashtextextended($1, 1689002))::text', value.instanceId);
+        const holds = await tx.$queryRawUnsafe<Array<{ generation: string; legacy_untracked: boolean }>>(
+          'SELECT generation,legacy_untracked FROM campaigns.unattributed_optout_holds WHERE instance_id=$1 FOR UPDATE',
+          value.instanceId,
+        );
+        const observations = await tx.$queryRawUnsafe<
+          Array<{
+            message_id: string | null;
+            jid: string | null;
+            jid_alt: string | null;
+            message_text: string;
+            occurred_at: Date | null;
+            observed_at: Date;
+          }>
+        >(
+          'SELECT message_id,jid,jid_alt,message_text,occurred_at,observed_at FROM campaigns.unattributed_optout_observations WHERE id=$1 AND hold_instance_id=$2 AND resolved_at IS NULL FOR UPDATE',
+          value.observationId,
+          value.instanceId,
+        );
+        let outcome: 'reconciled' | 'stale' | 'blocked' = 'blocked';
+        let reason = 'evidence_mismatch';
+        const o = observations[0];
+        if (!holds.length || holds[0].generation !== value.generation || !o) {
+          outcome = 'stale';
+          reason = 'stale';
+        } else if (!o.message_id) {
+          reason = 'message_id_missing';
+        } else {
+          const records = await tx.$queryRawUnsafe<
+            Array<{
+              id: string;
+              instanceId: string;
+              key: any;
+              message: any;
+              messageTimestamp: number;
+              remoteJid: string | null;
+              remoteJidAlt: string | null;
+              archiveState: string;
+            }>
+          >(
+            `SELECT id,"instanceId",key,message,"messageTimestamp","remoteJid","remoteJidAlt","archiveState" FROM "Message"
+           WHERE COALESCE("waMessageId",key->>'id')=$1`,
+            o.message_id,
+          );
+          const row = records.find((r) => r.id === value.archiveRecordId);
+          const observedJids = [o.jid, o.jid_alt].filter((x): x is string => !!x);
+          const jids = row
+            ? [row.remoteJid, row.remoteJidAlt, row.key?.remoteJid, row.key?.remoteJidAlt].filter(
+                (x): x is string => typeof x === 'string',
+              )
+            : [];
+          const phones = [
+            ...new Set(
+              jids.filter((j) => /^[1-9][0-9]{1,14}@s\.whatsapp\.net$/.test(j)).map((j) => '+' + j.split('@')[0]),
+            ),
+          ];
+          const text = row?.message?.conversation ?? row?.message?.extendedTextMessage?.text;
+          const consistent =
+            row &&
+            records.length === 1 &&
+            (!value.instanceId || row.instanceId === value.instanceId) &&
+            row.archiveState === 'AUTHORITATIVE' &&
+            row.key?.fromMe === false &&
+            observedJids.some((j) => jids.includes(j)) &&
+            phones.length === 1 &&
+            text === o.message_text &&
+            Number.isFinite(row.messageTimestamp) &&
+            row.messageTimestamp > 0 &&
+            (!o.occurred_at || Math.abs(row.messageTimestamp * 1000 - o.occurred_at.getTime()) < 1000) &&
+            row.messageTimestamp * 1000 <= o.observed_at.getTime() + 5000;
+          if (consistent && row) {
+            const phone = phones[0];
+            const at = new Date(row.messageTimestamp * 1000).toISOString();
+            await new PostgresCampaignStorage(tx).optOut({
+              phone,
+              optedOutAt: o.observed_at.toISOString(),
+              instanceId: row.instanceId,
+              messageId: o.message_id,
+              evidenceAt: at,
+            });
+            await tx.$executeRawUnsafe(
+              'UPDATE campaigns.unattributed_optout_observations SET resolved_at=now(),resolved_instance_id=$2,resolved_phone=$3,archive_record_id=$4 WHERE id=$1',
+              value.observationId,
+              row.instanceId,
+              phone,
+              row.id,
+            );
+            const pending = await tx.$queryRawUnsafe<Array<{ count: bigint }>>(
+              'SELECT count(*) AS count FROM campaigns.unattributed_optout_observations WHERE hold_instance_id=$1 AND resolved_at IS NULL',
+              value.instanceId,
+            );
+            if (Number(pending[0].count) === 0 && !holds[0].legacy_untracked)
+              await tx.$executeRawUnsafe(
+                'DELETE FROM campaigns.unattributed_optout_holds WHERE instance_id=$1 AND generation=$2',
+                value.instanceId,
+                value.generation,
+              );
+            else
+              await tx.$executeRawUnsafe(
+                'UPDATE campaigns.unattributed_optout_holds SET generation=$2 WHERE instance_id=$1',
+                value.instanceId,
+                randomUUID(),
+              );
+            outcome = 'reconciled';
+            reason = 'recorded';
+          }
+        }
+        await tx.$executeRawUnsafe(
+          'INSERT INTO campaigns.sender_operator_actions(id,instance_id,target,generation,action,outcome,operator,evidence) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+          randomUUID(),
+          value.instanceId,
+          'unattributed',
+          value.generation,
+          'reconcile:' + value.observationId + ':' + value.archiveRecordId,
+          outcome,
+          value.operator,
+          value.evidence,
+        );
+        return { outcome, reason };
+      },
+      { timeout: 30000 },
     );
   }
 

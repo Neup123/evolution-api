@@ -305,6 +305,49 @@ export function createCampaignRouter(
       next(error);
     }
   });
+  router.get('/operator/unattributed-observations', async (req, res, next) => {
+    try {
+      if (!storage.listUnattributedObservations) return res.sendStatus(503);
+      if (typeof req.query.instanceId !== 'string' || req.query.instanceId.length > 200) return res.sendStatus(400);
+      return res.json(await storage.listUnattributedObservations(req.query.instanceId));
+    } catch (error) {
+      next(error);
+    }
+  });
+  router.post('/operator/unattributed-observations/reconcile', async (req, res, next) => {
+    try {
+      if (!storage.reconcileUnattributedOptOut) return res.sendStatus(503);
+      const v = req.body;
+      if (
+        !object(v) ||
+        typeof v.instanceId !== 'string' ||
+        v.instanceId.length > 200 ||
+        !string(v.generation) ||
+        v.generation.length > 200 ||
+        !string(v.observationId) ||
+        v.observationId.length > 200 ||
+        !string(v.archiveRecordId) ||
+        v.archiveRecordId.length > 200 ||
+        !string(v.operator) ||
+        v.operator.length > 120 ||
+        !string(v.evidence) ||
+        v.evidence.trim().length < 10 ||
+        v.evidence.length > 2000
+      )
+        return res.sendStatus(400);
+      const result = await storage.reconcileUnattributedOptOut({
+        instanceId: v.instanceId,
+        generation: v.generation,
+        observationId: v.observationId,
+        archiveRecordId: v.archiveRecordId,
+        operator: v.operator.trim(),
+        evidence: v.evidence.trim(),
+      });
+      return res.status(result.outcome === 'reconciled' ? 200 : 409).json(result);
+    } catch (error) {
+      next(error);
+    }
+  });
   router.get('/operator/follow-ups', async (_req, res, next) => {
     try {
       if (!storage.listFollowUpReviews) return res.sendStatus(503);

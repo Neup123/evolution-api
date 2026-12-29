@@ -62,6 +62,24 @@ export interface SenderProtectionDetail {
   hold?: { generation: string; observedAt: string };
   globalHold?: { generation: string; observedAt: string };
 }
+export interface UnattributedObservation {
+  id: string;
+  holdInstanceId: string;
+  messageId?: string;
+  jid?: string;
+  jidAlt?: string;
+  occurredAt?: string;
+  observedAt: string;
+  candidates: Array<{ id: string; instanceName: string }>;
+}
+export interface UnattributedCapture {
+  messageId?: string;
+  jid?: string;
+  jidAlt?: string;
+  occurredAt?: string;
+  observedAt: string;
+  messageText: string;
+}
 export interface SenderProtectionResolution {
   instanceId: string;
   target: 'pause' | 'unattributed' | 'assessment';
@@ -117,7 +135,16 @@ export interface CampaignStorage {
   optOut(value: CampaignOptOut): Promise<void>;
   getOptOut(phone: string): Promise<CampaignOptOut | undefined>;
   listOptOutEvidence(instanceId: string): Promise<CampaignOptOutEvidence[]>;
-  markUnattributedOptOut?(instanceId: string): Promise<void>;
+  markUnattributedOptOut?(instanceId: string, capture?: UnattributedCapture): Promise<void>;
+  listUnattributedObservations?(instanceId: string): Promise<UnattributedObservation[]>;
+  reconcileUnattributedOptOut?(value: {
+    instanceId: string;
+    generation: string;
+    observationId: string;
+    archiveRecordId: string;
+    operator: string;
+    evidence: string;
+  }): Promise<{ outcome: 'reconciled' | 'stale' | 'blocked'; reason?: string }>;
   senderProtection?(instanceId: string, campaignId: string): Promise<'allowed' | 'hold' | 'paused'>;
   listSenderProtection?(): Promise<{
     globalHold?: { generation: string; observedAt: string };

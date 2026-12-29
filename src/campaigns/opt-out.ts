@@ -46,7 +46,15 @@ export async function suppressInboundOptOut(
         Number.isFinite(messageTime) && messageTime > 0 && messageTime <= Date.parse(at) + 5000
           ? new Date(messageTime).toISOString()
           : undefined;
-      if (!jid || !instanceId || !messageId || !evidenceAt) await storage.markUnattributedOptOut?.(instanceId ?? '');
+      if (!jid || !instanceId || !messageId || !evidenceAt)
+        await storage.markUnattributedOptOut?.(instanceId ?? '', {
+          messageId,
+          jid: row.key.remoteJid,
+          jidAlt: row.key.remoteJidAlt,
+          occurredAt: evidenceAt,
+          observedAt: at,
+          messageText: message,
+        });
       if (!jid) continue;
       await storage.optOut({
         phone: '+' + jid.split('@')[0],
