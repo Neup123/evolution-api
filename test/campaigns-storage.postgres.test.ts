@@ -185,6 +185,7 @@ test('sender receipt inbox survives early arrival and requires a unique sender a
     await db.$executeRawUnsafe('DELETE FROM campaigns.opt_out_evidence WHERE instance_id=$1', instance.id);
     await db.$executeRawUnsafe('DELETE FROM campaigns.sender_receipt_inbox WHERE instance_id=$1', instance.id);
     await db.outboundMessageAudit.deleteMany({ where: { instanceId: instance.id } });
+    await db.$executeRawUnsafe('DELETE FROM campaigns.sender_pauses WHERE instance_id=$1', instance.id);
     await db.$executeRawUnsafe('DELETE FROM campaigns.sends WHERE campaign_id=$1', campaignId);
     await db.$executeRawUnsafe('DELETE FROM campaigns.recipients WHERE campaign_id=$1', campaignId);
     await db.$executeRawUnsafe('DELETE FROM campaigns.definitions WHERE id=$1', campaignId);
