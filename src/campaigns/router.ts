@@ -252,6 +252,113 @@ export function createCampaignRouter(
 ) {
   const router = Router();
   router.use(auth);
+  // These operator endpoints use the existing global campaign API-key guard.
+  router.get('/operator/sender-protection', async (_req, res, next) => {
+    try {
+      if (!storage.listSenderProtection) return res.sendStatus(503);
+      return res.json(await storage.listSenderProtection());
+    } catch (error) {
+      next(error);
+    }
+  });
+  router.get('/operator/sender-protection/audit', async (req, res, next) => {
+    try {
+      if (!storage.listSenderProtectionActions) return res.sendStatus(503);
+      if (typeof req.query.instanceId !== 'string' || req.query.instanceId.length > 200) return res.sendStatus(400);
+      return res.json(await storage.listSenderProtectionActions(req.query.instanceId));
+    } catch (error) {
+      next(error);
+    }
+  });
+  router.post('/operator/sender-protection/resolve', async (req, res, next) => {
+    try {
+      if (!storage.resolveSenderProtection) return res.sendStatus(503);
+      const v = req.body;
+      if (
+        !object(v) ||
+        typeof v.instanceId !== 'string' ||
+        v.instanceId.length > 200 ||
+        (v.target !== 'pause' && v.target !== 'unattributed' && v.target !== 'assessment') ||
+        (v.action !== 'keep' && v.action !== 'release') ||
+        ((v.target === 'pause' || v.target === 'assessment') && !v.instanceId) ||
+        !string(v.generation) ||
+        v.generation.length > 200 ||
+        !string(v.operator) ||
+        v.operator.length > 120 ||
+        !string(v.evidence) ||
+        v.evidence.trim().length < 10 ||
+        v.evidence.length > 2000 ||
+        (v.verifiedFalsePositive !== undefined && typeof v.verifiedFalsePositive !== 'boolean')
+      )
+        return res.sendStatus(400);
+      const result = await storage.resolveSenderProtection({
+        instanceId: v.instanceId,
+        target: v.target,
+        action: v.action,
+        generation: v.generation,
+        operator: v.operator.trim(),
+        evidence: v.evidence.trim(),
+        verifiedFalsePositive: v.verifiedFalsePositive as boolean | undefined,
+      });
+      return res.status(result.outcome === 'stale' || result.outcome === 'blocked' ? 409 : 200).json(result);
+    } catch (error) {
+      next(error);
+    }
+  });
+  router.get('/operator/follow-ups', async (_req, res, next) => {
+    try {
+      if (!storage.listFollowUpReviews) return res.sendStatus(503);
+      return res.json(await storage.listFollowUpReviews());
+    } catch (error) {
+      next(error);
+    }
+  });
+  router.get('/operator/follow-ups/audit', async (req, res, next) => {
+    try {
+      if (!storage.listFollowUpActions) return res.sendStatus(503);
+      if (
+        typeof req.query.campaignId !== 'string' ||
+        !req.query.campaignId ||
+        req.query.campaignId.length > 200 ||
+        typeof req.query.phone !== 'string' ||
+        !/^\+[1-9][0-9]{1,14}$/.test(req.query.phone)
+      )
+        return res.sendStatus(400);
+      return res.json(await storage.listFollowUpActions(req.query.campaignId, req.query.phone));
+    } catch (error) {
+      next(error);
+    }
+  });
+  router.post('/operator/follow-ups/resolve', async (req, res, next) => {
+    try {
+      if (!storage.resolveFollowUp) return res.sendStatus(503);
+      const v = req.body;
+      if (
+        !object(v) ||
+        !string(v.campaignId) ||
+        v.campaignId.length > 200 ||
+        typeof v.phone !== 'string' ||
+        !/^\+[1-9][0-9]{1,14}$/.test(v.phone) ||
+        (v.action !== 'keep' && v.action !== 'skip') ||
+        !string(v.operator) ||
+        v.operator.length > 120 ||
+        !string(v.evidence) ||
+        v.evidence.trim().length < 10 ||
+        v.evidence.length > 2000
+      )
+        return res.sendStatus(400);
+      const outcome = await storage.resolveFollowUp({
+        campaignId: v.campaignId,
+        phone: v.phone,
+        action: v.action,
+        operator: v.operator.trim(),
+        evidence: v.evidence.trim(),
+      });
+      return res.status(outcome === 'in_flight' || outcome === 'not_found' ? 409 : 200).json({ outcome });
+    } catch (error) {
+      next(error);
+    }
+  });
   router.post('/create', async (req, res, next) => {
     try {
       const input = object(req.body)

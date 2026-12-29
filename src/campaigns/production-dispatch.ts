@@ -107,6 +107,17 @@ export class CampaignDispatchWorker {
             snapshot.senders,
             'inbound-trigger',
           );
+          if (result === 'follow_up_replied' && this.storage.resolveFollowUp) {
+            const resolved = await this.storage.resolveFollowUp({
+              campaignId: campaign.id,
+              phone: trigger.phone,
+              action: 'skip',
+              operator: 'system',
+              evidence: 'Confirmed reply after parent campaign send.',
+            });
+            if (resolved === 'skipped') await this.storage.finishInboundTrigger?.(campaign.id, trigger.phone);
+            continue;
+          }
           if (['sent', 'queued', 'uncertain'].includes(result)) {
             await this.storage.finishInboundTrigger?.(campaign.id, trigger.phone);
             return;
@@ -136,6 +147,16 @@ export class CampaignDispatchWorker {
           ).get(recipient.phone);
           if (prior) context.lastCampaignAt = prior;
           const result = await this.dispatcher.dispatch(campaign, recipient, context, snapshot.senders);
+          if (result === 'follow_up_replied' && this.storage.resolveFollowUp) {
+            await this.storage.resolveFollowUp({
+              campaignId: campaign.id,
+              phone: recipient.phone,
+              action: 'skip',
+              operator: 'system',
+              evidence: 'Confirmed reply after parent campaign send.',
+            });
+            continue;
+          }
           if (['sent', 'queued', 'uncertain', 'paced', 'worker_busy'].includes(result)) return;
         }
         await this.dispatcher.completeIfFinished(campaign);

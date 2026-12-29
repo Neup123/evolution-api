@@ -190,14 +190,37 @@ test('sender receipt inbox survives early arrival and requires a unique sender a
     assert.equal(await store.directSendProtection(instance.id, sendId), 'paused');
     await store.recordQueueAdmission(sendId, queueId, now);
     assert.deepEqual(await queuedCampaignWindowDecision(store, instance.id, queueId, new Date(now), true), { kind: 'hold' });
-    await db.$executeRawUnsafe('DELETE FROM campaigns.opt_out_evidence WHERE instance_id=$1', instance.id);
-    await db.$executeRawUnsafe('DELETE FROM campaigns.suppressions WHERE phone=$1', '+12025550993');
+    const detail = (await store.listSenderProtection()).numbers.find(row => row.instanceId === instance.id)!;
+    assert.ok(detail.pause);
+    const request = { instanceId: instance.id, target: 'pause' as const, generation: detail.pause.generation,
+      operator: 'Synthetic operator', evidence: 'Reviewed synthetic evidence in test' };
+    assert.equal((await store.resolveSenderProtection({ ...request, action: 'keep' })).outcome, 'kept');
+    assert.equal((await store.resolveSenderProtection({ ...request, action: 'release' })).outcome, 'blocked');
     assert.equal(await new PostgresCampaignStorage(db).senderProtection(instance.id, campaignId), 'paused');
+    await store.markUnattributedOptOut(instance.id);
+    const held = (await store.listSenderProtection()).numbers.find(row => row.instanceId === instance.id)!.hold!;
+    const holdRequest = { ...request, target: 'unattributed' as const, generation: held.generation, action: 'release' as const };
+    assert.equal((await store.resolveSenderProtection(holdRequest)).outcome, 'blocked');
+    await store.markUnattributedOptOut(instance.id);
+    assert.equal((await store.resolveSenderProtection({ ...holdRequest, verifiedFalsePositive: true })).outcome, 'stale');
+    const currentHold = (await store.listSenderProtection()).numbers.find(row => row.instanceId === instance.id)!.hold!;
+    assert.equal((await store.resolveSenderProtection({ ...holdRequest, generation: currentHold.generation, verifiedFalsePositive: true })).outcome, 'released');
+    const third = await db.outboundMessageAudit.create({ data: { instanceId: instance.id,
+      recipient: '12025550996@s.whatsapp.net', messageType: 'text', status: 'SENT', providerMessageId: 'third',
+      requestedAt: earlier, sentAt: earlier } });
+    await db.$executeRawUnsafe(
+      `INSERT INTO campaigns.sender_receipts(audit_id,kind,occurred_at) VALUES ($1,'delivered',$2),($1,'read',$2)`,
+      third.id, new Date(Date.parse(receipt.occurredAt) - 1000),
+    );
+    assert.equal((await store.resolveSenderProtection({ ...request, action: 'release' })).outcome, 'released');
+    assert.equal(await store.senderProtection(instance.id, campaignId), 'allowed');
+    assert.ok((await store.listSenderProtectionActions(instance.id)).length >= 5);
   } finally {
     await db.$executeRawUnsafe('DELETE FROM campaigns.opt_out_evidence WHERE instance_id=$1', instance.id);
     await db.$executeRawUnsafe('DELETE FROM campaigns.suppressions WHERE phone=$1', '+12025550993');
     await db.$executeRawUnsafe('DELETE FROM campaigns.sender_receipt_inbox WHERE instance_id=$1', instance.id);
     await db.outboundMessageAudit.deleteMany({ where: { instanceId: instance.id } });
+    await db.$executeRawUnsafe('DELETE FROM campaigns.sender_operator_actions WHERE instance_id=$1', instance.id);
     await db.$executeRawUnsafe('DELETE FROM campaigns.sender_pauses WHERE instance_id=$1', instance.id);
     await db.$executeRawUnsafe('DELETE FROM campaigns.unattributed_optout_holds WHERE instance_id=$1', instance.id);
     await db.$executeRawUnsafe('DELETE FROM campaigns.sends WHERE campaign_id=$1', campaignId);
@@ -247,7 +270,20 @@ test('follow-up eligibility stops after a sender-scoped reply and retains it acr
     await safety.recordActivity(instance.id, phone.slice(1) + '@s.whatsapp.net', false, new Date(sentAt.getTime()-1000));
     assert.equal(await store.followUpDecision(parent, phone), 'replied');
     assert.equal(await store.followUpDecision(parent, '+12025550996'), 'unavailable');
+    const unknownPhone = '+12025550996';
+    await store.upsertRecipient({ campaignId: child, phone: unknownPhone, sources: ['imported'], variables: {} });
+    assert.ok((await store.listFollowUpReviews()).some(row => row.campaignId === child && row.phone === unknownPhone && row.reason === 'unavailable'));
+    const review = { campaignId: child, phone: unknownPhone, operator: 'Synthetic operator', evidence: 'Reviewed missing identity evidence' };
+    assert.equal(await store.resolveFollowUp({ ...review, action: 'keep' }), 'kept');
+    assert.equal(await store.resolveFollowUp({ ...review, action: 'skip' }), 'skipped');
+    assert.equal(await store.reserve({ id: randomUUID(), campaignId: child, phone: unknownPhone, instanceId: instance.id,
+      language: 'en', state: 'reserved', createdAt: at, updatedAt: at }), false);
+    assert.ok((await store.listFollowUpDispositions(child)).includes(unknownPhone));
+    assert.equal(await store.resolveFollowUp({ ...review, phone, action: 'skip' }), 'in_flight');
+    assert.equal((await store.listFollowUpActions(child, unknownPhone)).length, 2);
   } finally {
+    await db.$executeRawUnsafe('DELETE FROM campaigns.follow_up_operator_actions WHERE campaign_id=$1', child);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.follow_up_dispositions WHERE campaign_id=$1', child);
     await db.$executeRawUnsafe('DELETE FROM campaigns.sends WHERE campaign_id=$1', child);
     await db.$executeRawUnsafe('DELETE FROM campaigns.recipients WHERE campaign_id=$1', child);
     await db.$executeRawUnsafe('DELETE FROM campaigns.definitions WHERE id=$1', child);

@@ -126,6 +126,7 @@ export class CampaignDispatcher {
         .filter((row) => ['sent', 'delivered', 'read', 'replied', 'failed'].includes(row.state))
         .map((row) => row.phone),
     );
+    for (const phone of (await this.storage.listFollowUpDispositions?.(campaign.id)) ?? []) finished.add(phone);
     if (!recipients.every((recipient) => finished.has(recipient.phone))) return false;
     return this.storage.transitionLifecycle(campaign.id, 'running', 'complete');
   }
@@ -254,13 +255,13 @@ export class CampaignDispatcher {
           throw new Error('Protected sender reservation could not be released');
         return 'sender_protection_hold';
       }
-      if (
-        campaign.followUpOfCampaignId &&
-        (await this.storage.followUpDecision?.(campaign.followUpOfCampaignId, recipient.phone)) !== 'eligible'
-      ) {
-        if (!(await this.storage.transition(id, 'dispatching', 'released', this.clock().toISOString())))
-          throw new Error('Follow-up reservation could not be released');
-        return 'follow_up_replied';
+      if (campaign.followUpOfCampaignId) {
+        const followUp = await this.storage.followUpDecision?.(campaign.followUpOfCampaignId, recipient.phone);
+        if (followUp !== 'eligible') {
+          if (!(await this.storage.transition(id, 'dispatching', 'released', this.clock().toISOString())))
+            throw new Error('Follow-up reservation could not be released');
+          return followUp === 'replied' ? 'follow_up_replied' : 'follow_up_evidence_unavailable';
+        }
       }
       const interval = this.policy.minimumIntervalMs + this.random() * this.policy.jitterMs;
       this.nextAt.set(sender, now.getTime() + interval);

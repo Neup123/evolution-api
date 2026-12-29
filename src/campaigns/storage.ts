@@ -38,6 +38,40 @@ export interface CampaignOutcomeLabelResolution {
 
 export const outcomeLabelClaimId = (claim: CampaignOutcomeLabelClaim) => claim.claimId ?? 'legacy:' + claim.change.id;
 
+export interface FollowUpReview {
+  campaignId: string;
+  campaignName: string;
+  parentCampaignId: string;
+  phone: string;
+  reason: 'replied' | 'unavailable';
+}
+export interface FollowUpResolution {
+  campaignId: string;
+  phone: string;
+  action: 'keep' | 'skip';
+  operator: string;
+  evidence: string;
+}
+
+export interface SenderProtectionDetail {
+  instanceId: string;
+  name: string;
+  decision: 'allowed' | 'hold' | 'paused';
+  reason: string;
+  pause?: { generation: string; pausedAt: string; threshold: number; numerator: number; denominator: number };
+  hold?: { generation: string; observedAt: string };
+  globalHold?: { generation: string; observedAt: string };
+}
+export interface SenderProtectionResolution {
+  instanceId: string;
+  target: 'pause' | 'unattributed' | 'assessment';
+  action: 'keep' | 'release';
+  generation: string;
+  operator: string;
+  evidence: string;
+  verifiedFalsePositive?: boolean;
+}
+
 /** Implementations must make reservation, transition and idempotency writes atomic. */
 export interface CampaignStorage {
   recordWebhookAttempt?(attempt: CampaignWebhookAttempt): Promise<boolean>;
@@ -73,6 +107,9 @@ export interface CampaignStorage {
   recordQueueAdmission(id: string, queueId: string, at: string): Promise<boolean>;
   listSends(campaignId: string): Promise<CampaignSendRecord[]>;
   followUpDecision?(parentCampaignId: string, phone: string): Promise<'eligible' | 'replied' | 'unavailable'>;
+  listFollowUpReviews?(): Promise<FollowUpReview[]>;
+  listFollowUpDispositions?(campaignId: string): Promise<string[]>;
+  resolveFollowUp?(value: FollowUpResolution): Promise<'kept' | 'skipped' | 'in_flight' | 'not_found'>;
   saveReply(value: CampaignReply): Promise<boolean>;
   listReplies(campaignId: string): Promise<CampaignReply[]>;
   getOptOutSentences?(): Promise<Record<string, string[]>>;
@@ -82,6 +119,22 @@ export interface CampaignStorage {
   listOptOutEvidence(instanceId: string): Promise<CampaignOptOutEvidence[]>;
   markUnattributedOptOut?(instanceId: string): Promise<void>;
   senderProtection?(instanceId: string, campaignId: string): Promise<'allowed' | 'hold' | 'paused'>;
+  listSenderProtection?(): Promise<{
+    globalHold?: { generation: string; observedAt: string };
+    numbers: SenderProtectionDetail[];
+  }>;
+  listSenderProtectionActions?(
+    instanceId: string,
+  ): Promise<
+    Array<{ target: string; action: string; outcome: string; operator: string; evidence: string; recordedAt: string }>
+  >;
+  listFollowUpActions?(
+    campaignId: string,
+    phone: string,
+  ): Promise<Array<{ action: string; operator: string; evidence: string; recordedAt: string }>>;
+  resolveSenderProtection?(
+    value: SenderProtectionResolution,
+  ): Promise<{ outcome: 'kept' | 'released' | 'blocked' | 'stale'; reason?: string }>;
   recordIdempotency(value: CampaignIdempotencyRecord): Promise<CampaignIdempotencyRecord>;
 }
 

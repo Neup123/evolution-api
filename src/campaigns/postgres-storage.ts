@@ -27,7 +27,11 @@ import {
   CampaignOutcomeLabelResolution,
   CampaignStorage,
   defaultOptOutSentences,
+  FollowUpResolution,
+  FollowUpReview,
   mergeImportRows,
+  SenderProtectionDetail,
+  SenderProtectionResolution,
 } from './storage';
 
 /** Inject a PostgreSQL-backed Prisma client; no dependency on core models. */
@@ -224,21 +228,44 @@ export class PostgresCampaignStorage implements CampaignStorage {
     return reconstructSenderOptOutRate(instanceId, audits, optOuts, thresholdPercent);
   }
 
-  /** Existing pauses are durable; missing or ambiguous evidence holds the sender without inventing a rate. */
-  async senderProtection(instanceId: string, campaignId?: string): Promise<'allowed' | 'hold' | 'paused'> {
-    const paused = await this.db.$queryRawUnsafe<{ instance_id: string }[]>(
-      'SELECT instance_id FROM campaigns.sender_pauses WHERE instance_id=$1',
-      instanceId,
-    );
-    if (paused.length) return 'paused';
-    const unknown = await this.db.$queryRawUnsafe<{ instance_id: string }[]>(
-      "SELECT instance_id FROM campaigns.unattributed_optout_holds WHERE instance_id IN ($1,'') LIMIT 1",
-      instanceId,
-    );
-    if (unknown.length) return 'hold';
-    if (await hasUnattributedSuppression(this.db, instanceId)) return 'hold';
+  /** The same read-only decision is used by admission, inspection and recovery. */
+  private async senderProtectionDecision(
+    instanceId: string,
+    campaignId?: string,
+    ignorePause = false,
+  ): Promise<{
+    decision: 'allowed' | 'hold' | 'paused';
+    reason: string;
+    threshold?: number;
+    numerator?: number;
+    denominator?: number;
+  }> {
+    if (
+      !ignorePause &&
+      (
+        await this.db.$queryRawUnsafe<{ instance_id: string }[]>(
+          'SELECT instance_id FROM campaigns.sender_pauses WHERE instance_id=$1',
+          instanceId,
+        )
+      ).length
+    )
+      return { decision: 'paused', reason: 'threshold_crossed' };
+    if (
+      (
+        await this.db.$queryRawUnsafe<{ instance_id: string }[]>(
+          "SELECT instance_id FROM campaigns.unattributed_optout_holds WHERE instance_id IN ($1,'') LIMIT 1",
+          instanceId,
+        )
+      ).length
+    )
+      return { decision: 'hold', reason: 'unattributed_opt_out' };
+    if (await hasUnattributedSuppression(this.db, instanceId))
+      return { decision: 'hold', reason: 'unmatched_suppression' };
     const optOuts = await this.listOptOutEvidence(instanceId);
-    if (!optOuts.length) return 'allowed';
+    if (!optOuts.length)
+      return ignorePause
+        ? { decision: 'hold', reason: 'missing_opt_out_history' }
+        : { decision: 'allowed', reason: 'no_opt_outs' };
     const uncertain = await this.db.$queryRawUnsafe<Array<{ id: string }>>(
       `SELECT id FROM "OutboundMessageAudit" WHERE "instanceId"=$1
        AND (recipient LIKE '%@s.whatsapp.net' OR recipient LIKE '%@lid') AND "requestedAt" <= $2::timestamptz
@@ -246,37 +273,213 @@ export class PostgresCampaignStorage implements CampaignStorage {
       instanceId,
       optOuts[0].optedOutAt,
     );
-    if (uncertain.length) return 'hold';
+    if (uncertain.length) return { decision: 'hold', reason: 'uncertain_delivery' };
     const setting = await readNumberOptOutThreshold(this.db, instanceId);
     const campaign = campaignId ? await this.getCampaign(campaignId) : undefined;
-    if (campaignId && !campaign) return 'hold';
+    if (campaignId && !campaign) return { decision: 'hold', reason: 'campaign_unavailable' };
     const campaignLimit = campaign?.optOutPausePercent;
     const valid = (value: unknown): value is number =>
       typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= 100;
     if ((setting !== undefined && !valid(setting)) || (campaignLimit !== undefined && !valid(campaignLimit)))
-      return 'hold';
-    // An unset number threshold fails closed after an opt-out; a campaign
-    // cannot weaken that implicit hold by supplying its own threshold.
-    if (!valid(setting)) return 'hold';
-    const limits = [setting, campaignLimit].filter(valid);
-    const threshold = Math.min(...limits);
+      return { decision: 'hold', reason: 'invalid_threshold' };
+    if (!valid(setting)) return { decision: 'hold', reason: 'number_threshold_missing' };
+    const threshold = Math.min(...[setting, campaignLimit].filter(valid));
     const result = reconstructSenderOptOutRate(
       instanceId,
       await this.listSenderAuditReceipts(instanceId),
       optOuts,
       threshold,
     );
-    if (result.kind === 'insufficient_evidence') return 'hold';
-    if (!result.pause) return 'allowed';
-    await this.db.$executeRawUnsafe(
-      `INSERT INTO campaigns.sender_pauses(instance_id,threshold_percent,numerator,denominator)
-       VALUES ($1,$2,$3,$4) ON CONFLICT(instance_id) DO NOTHING`,
-      instanceId,
+    if (result.kind === 'insufficient_evidence')
+      return { decision: 'hold', reason: 'insufficient_evidence', threshold };
+    return {
+      decision: result.pause ? 'paused' : 'allowed',
+      reason: result.pause ? 'threshold_crossed' : 'below_threshold',
       threshold,
-      result.numerator,
-      result.denominator,
+      numerator: result.numerator,
+      denominator: result.denominator,
+    };
+  }
+
+  /** Existing pauses are durable; missing or ambiguous evidence holds without guessing. */
+  async senderProtection(instanceId: string, campaignId?: string): Promise<'allowed' | 'hold' | 'paused'> {
+    const result = await this.senderProtectionDecision(instanceId, campaignId);
+    if (result.decision === 'paused' && result.threshold !== undefined)
+      await this.db.$executeRawUnsafe(
+        `INSERT INTO campaigns.sender_pauses(instance_id,threshold_percent,numerator,denominator) VALUES ($1,$2,$3,$4) ON CONFLICT(instance_id) DO NOTHING`,
+        instanceId,
+        result.threshold,
+        result.numerator,
+        result.denominator,
+      );
+    return result.decision;
+  }
+
+  async listSenderProtection(): Promise<{
+    globalHold?: { generation: string; observedAt: string };
+    numbers: SenderProtectionDetail[];
+  }> {
+    const holds = await this.db.$queryRawUnsafe<Array<{ instanceId: string; generation: string; observedAt: Date }>>(
+      'SELECT instance_id AS "instanceId",generation,observed_at AS "observedAt" FROM campaigns.unattributed_optout_holds',
     );
-    return 'paused';
+    const pauses = await this.db.$queryRawUnsafe<
+      Array<{
+        instanceId: string;
+        generation: string;
+        pausedAt: Date;
+        threshold: number;
+        numerator: number;
+        denominator: number;
+      }>
+    >(
+      'SELECT instance_id AS "instanceId",generation,paused_at AS "pausedAt",threshold_percent::float8 AS threshold,numerator,denominator FROM campaigns.sender_pauses',
+    );
+    const instances = await this.db.$queryRawUnsafe<Array<{ id: string; name: string }>>(
+      'SELECT id,name FROM "Instance" ORDER BY name,id',
+    );
+    const global = holds.find((row) => row.instanceId === '');
+    const globalHold = global
+      ? { generation: global.generation, observedAt: global.observedAt.toISOString() }
+      : undefined;
+    const numbers = await Promise.all(
+      instances.map(async (instance) => {
+        const p = pauses.find((row) => row.instanceId === instance.id),
+          h = holds.find((row) => row.instanceId === instance.id);
+        const result = await this.senderProtectionDecision(instance.id);
+        return {
+          instanceId: instance.id,
+          name: instance.name,
+          decision: result.decision,
+          reason: result.reason,
+          ...(p
+            ? {
+                pause: {
+                  generation: p.generation,
+                  pausedAt: p.pausedAt.toISOString(),
+                  threshold: p.threshold,
+                  numerator: p.numerator,
+                  denominator: p.denominator,
+                },
+              }
+            : {}),
+          ...(h ? { hold: { generation: h.generation, observedAt: h.observedAt.toISOString() } } : {}),
+          ...(globalHold ? { globalHold } : {}),
+        };
+      }),
+    );
+    return { ...(globalHold ? { globalHold } : {}), numbers };
+  }
+
+  async listSenderProtectionActions(instanceId: string) {
+    const rows = await this.db.$queryRawUnsafe<
+      Array<{ target: string; action: string; outcome: string; operator: string; evidence: string; recordedAt: Date }>
+    >(
+      'SELECT target,action,outcome,operator,evidence,recorded_at AS "recordedAt" FROM campaigns.sender_operator_actions WHERE instance_id=$1 ORDER BY recorded_at DESC,id DESC LIMIT 50',
+      instanceId,
+    );
+    return rows.map((row) => ({ ...row, recordedAt: row.recordedAt.toISOString() }));
+  }
+
+  async listFollowUpActions(campaignId: string, phone: string) {
+    const rows = await this.db.$queryRawUnsafe<
+      Array<{ action: string; operator: string; evidence: string; recordedAt: Date }>
+    >(
+      'SELECT action,operator,evidence,recorded_at AS "recordedAt" FROM campaigns.follow_up_operator_actions WHERE campaign_id=$1 AND phone=$2 ORDER BY recorded_at DESC,id DESC LIMIT 50',
+      campaignId,
+      phone,
+    );
+    return rows.map((row) => ({ ...row, recordedAt: row.recordedAt.toISOString() }));
+  }
+
+  /** Versioned, audited resolution never overrides a current threshold or unresolved evidence. */
+  async resolveSenderProtection(
+    value: SenderProtectionResolution,
+  ): Promise<{ outcome: 'kept' | 'released' | 'blocked' | 'stale'; reason?: string }> {
+    if (!this.db.$transaction) throw new Error('Sender protection transaction unavailable');
+    return this.db.$transaction(
+      async (tx) => {
+        await tx.$queryRawUnsafe('SELECT pg_advisory_xact_lock(hashtextextended($1, 1689002))::text', value.instanceId);
+        if (value.target === 'assessment') {
+          const detail = await new PostgresCampaignStorage(tx).senderProtectionDecision(value.instanceId);
+          const outcome = value.action === 'keep' && detail.decision !== 'allowed' ? 'kept' : 'blocked';
+          await tx.$executeRawUnsafe(
+            'INSERT INTO campaigns.sender_operator_actions(id,instance_id,target,generation,action,outcome,operator,evidence) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+            randomUUID(),
+            value.instanceId,
+            value.target,
+            value.generation,
+            value.action,
+            outcome,
+            value.operator,
+            value.evidence,
+          );
+          return { outcome, ...(outcome === 'blocked' ? { reason: 'evidence_must_be_resolved' } : {}) };
+        }
+        const table = value.target === 'pause' ? 'campaigns.sender_pauses' : 'campaigns.unattributed_optout_holds';
+        const rows = await tx.$queryRawUnsafe<Array<{ generation: string }>>(
+          `SELECT generation FROM ${table} WHERE instance_id=$1 FOR UPDATE`,
+          value.instanceId,
+        );
+        if (!rows.length || rows[0].generation !== value.generation) {
+          await tx.$executeRawUnsafe(
+            'INSERT INTO campaigns.sender_operator_actions(id,instance_id,target,generation,action,outcome,operator,evidence) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+            randomUUID(),
+            value.instanceId,
+            value.target,
+            value.generation,
+            value.action,
+            'stale',
+            value.operator,
+            value.evidence,
+          );
+          return { outcome: 'stale' as const };
+        }
+        let outcome: 'kept' | 'released' | 'blocked' = 'kept';
+        let reason: string | undefined;
+        if (value.action === 'release') {
+          if (value.target === 'unattributed') {
+            if (value.verifiedFalsePositive !== true) {
+              outcome = 'blocked';
+              reason = 'verification_required';
+            } else outcome = 'released';
+          } else {
+            const storage = new PostgresCampaignStorage(tx);
+            const campaigns = (await storage.listCampaigns()).filter(
+              (c) =>
+                c.optOutPausePercent !== undefined &&
+                (c.participatingInstances === 'all' || c.participatingInstances.includes(value.instanceId)),
+            );
+            const checks = [await storage.senderProtectionDecision(value.instanceId, undefined, true)];
+            for (const campaign of campaigns)
+              checks.push(await storage.senderProtectionDecision(value.instanceId, campaign.id, true));
+            const blocker = checks.find((result) => result.decision !== 'allowed');
+            if (blocker) {
+              outcome = 'blocked';
+              reason = blocker.reason;
+            } else outcome = 'released';
+          }
+          if (outcome === 'released')
+            await tx.$executeRawUnsafe(
+              `DELETE FROM ${table} WHERE instance_id=$1 AND generation=$2`,
+              value.instanceId,
+              value.generation,
+            );
+        }
+        await tx.$executeRawUnsafe(
+          'INSERT INTO campaigns.sender_operator_actions(id,instance_id,target,generation,action,outcome,operator,evidence) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+          randomUUID(),
+          value.instanceId,
+          value.target,
+          value.generation,
+          value.action,
+          outcome,
+          value.operator,
+          value.evidence,
+        );
+        return { outcome, ...(reason ? { reason } : {}) };
+      },
+      { timeout: 30000, maxWait: 10000 },
+    );
   }
 
   /** Match all exact campaign references and atomically update state, outbox, and inbox. */
@@ -739,16 +942,27 @@ export class PostgresCampaignStorage implements CampaignStorage {
 
   async reserve(value: CampaignSendRecord) {
     if (value.state !== 'reserved') return false;
-    return (
-      (await this.db.$executeRawUnsafe(
-        `INSERT INTO campaigns.sends(id,campaign_id,phone,payload)
+    if (!this.db.$transaction) throw new Error('Campaign reservation transaction unavailable');
+    return this.db.$transaction(
+      async (tx) => {
+        await tx.$queryRawUnsafe(
+          'SELECT pg_advisory_xact_lock(hashtextextended($1, 1689004))::text',
+          JSON.stringify([value.campaignId, value.phone]),
+        );
+        return (
+          (await tx.$executeRawUnsafe(
+            `INSERT INTO campaigns.sends(id,campaign_id,phone,payload)
          SELECT $1,$2,$3,$4::jsonb WHERE NOT EXISTS (SELECT 1 FROM campaigns.suppressions WHERE phone=$3)
+         AND NOT EXISTS (SELECT 1 FROM campaigns.follow_up_dispositions WHERE campaign_id=$2 AND phone=$3)
          ON CONFLICT DO NOTHING`,
-        value.id,
-        value.campaignId,
-        value.phone,
-        JSON.stringify(value),
-      )) === 1
+            value.id,
+            value.campaignId,
+            value.phone,
+            JSON.stringify(value),
+          )) === 1
+        );
+      },
+      { timeout: 15000 },
     );
   }
 
@@ -899,6 +1113,101 @@ export class PostgresCampaignStorage implements CampaignStorage {
     return 'eligible';
   }
 
+  async listFollowUpDispositions(campaignId: string): Promise<string[]> {
+    const rows = await this.db.$queryRawUnsafe<Array<{ phone: string }>>(
+      'SELECT phone FROM campaigns.follow_up_dispositions WHERE campaign_id=$1',
+      campaignId,
+    );
+    return rows.map((row) => row.phone);
+  }
+
+  /** Lists materialized follow-up recipients; dynamic contact sources may add more later. */
+  async listFollowUpReviews(): Promise<FollowUpReview[]> {
+    const reviews: FollowUpReview[] = [];
+    for (const campaign of await this.listCampaigns()) {
+      const state = await this.getLifecycle(campaign.id);
+      if (!campaign.followUpOfCampaignId || (state !== 'running' && state !== 'paused')) continue;
+      const [recipients, sends, skipped] = await Promise.all([
+        this.listRecipients(campaign.id),
+        this.listSends(campaign.id),
+        this.listFollowUpDispositions(campaign.id),
+      ]);
+      for (const recipient of recipients) {
+        if (
+          skipped.includes(recipient.phone) ||
+          sends.some((send) => send.phone === recipient.phone && send.state !== 'released')
+        )
+          continue;
+        const reason = await this.followUpDecision(campaign.followUpOfCampaignId, recipient.phone);
+        if (reason !== 'eligible')
+          reviews.push({
+            campaignId: campaign.id,
+            campaignName: campaign.name,
+            parentCampaignId: campaign.followUpOfCampaignId,
+            phone: recipient.phone,
+            reason,
+          });
+      }
+    }
+    return reviews;
+  }
+
+  async resolveFollowUp(value: FollowUpResolution): Promise<'kept' | 'skipped' | 'in_flight' | 'not_found'> {
+    if (!this.db.$transaction) throw new Error('Follow-up transaction unavailable');
+    return this.db.$transaction(
+      async (tx) => {
+        await tx.$queryRawUnsafe(
+          'SELECT pg_advisory_xact_lock(hashtextextended($1, 1689004))::text',
+          JSON.stringify([value.campaignId, value.phone]),
+        );
+        const rows = await tx.$queryRawUnsafe<Array<{ found: boolean; active: boolean }>>(
+          `SELECT EXISTS(SELECT 1 FROM campaigns.recipients r JOIN campaigns.definitions d ON d.id=r.campaign_id
+          WHERE r.campaign_id=$1 AND r.phone=$2 AND NULLIF(d.payload->>'followUpOfCampaignId','') IS NOT NULL) AS found,
+          EXISTS(SELECT 1 FROM campaigns.sends WHERE campaign_id=$1 AND phone=$2 AND payload->>'state'<>'released') AS active`,
+          value.campaignId,
+          value.phone,
+        );
+        const rejected = !rows[0]?.found
+          ? 'not_found'
+          : value.action === 'skip' && rows[0].active
+            ? 'in_flight'
+            : undefined;
+        if (rejected) {
+          await tx.$executeRawUnsafe(
+            'INSERT INTO campaigns.follow_up_operator_actions(id,campaign_id,phone,action,operator,evidence) VALUES ($1,$2,$3,$4,$5,$6)',
+            randomUUID(),
+            value.campaignId,
+            value.phone,
+            value.action + ':' + rejected,
+            value.operator,
+            value.evidence,
+          );
+          return rejected;
+        }
+        if (value.action === 'skip')
+          await tx.$executeRawUnsafe(
+            `INSERT INTO campaigns.follow_up_dispositions(campaign_id,phone,operator,evidence) VALUES ($1,$2,$3,$4)
+         ON CONFLICT(campaign_id,phone) DO NOTHING`,
+            value.campaignId,
+            value.phone,
+            value.operator,
+            value.evidence,
+          );
+        await tx.$executeRawUnsafe(
+          'INSERT INTO campaigns.follow_up_operator_actions(id,campaign_id,phone,action,operator,evidence) VALUES ($1,$2,$3,$4,$5,$6)',
+          randomUUID(),
+          value.campaignId,
+          value.phone,
+          value.action,
+          value.operator,
+          value.evidence,
+        );
+        return value.action === 'skip' ? 'skipped' : 'kept';
+      },
+      { timeout: 15000 },
+    );
+  }
+
   async saveReply(value: CampaignReply) {
     const inserted = await this.db.$queryRawUnsafe<{ campaign_id: string }[]>(
       `WITH inserted AS (
@@ -980,8 +1289,10 @@ export class PostgresCampaignStorage implements CampaignStorage {
 
   async markUnattributedOptOut(instanceId: string) {
     await this.db.$executeRawUnsafe(
-      'INSERT INTO campaigns.unattributed_optout_holds(instance_id) VALUES ($1) ON CONFLICT(instance_id) DO NOTHING',
+      `INSERT INTO campaigns.unattributed_optout_holds(instance_id,generation) VALUES ($1,$2)
+       ON CONFLICT(instance_id) DO UPDATE SET generation=EXCLUDED.generation,observed_at=now()`,
       instanceId,
+      randomUUID(),
     );
   }
 
