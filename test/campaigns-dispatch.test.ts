@@ -373,9 +373,21 @@ test('queue delivery rechecks multilingual opt-out after campaign queue admissio
   assert.equal(await queuedCampaignOptOut(store, a.id, 'core-queue-id'), false);
   await store.saveOptOutSentences({ el: ['μην στέλνετε'] });
   await suppressInboundOptOut(store, 'messages.upsert', {
-    key: { remoteJid: recipient(1).phone.slice(1) + '@s.whatsapp.net', fromMe: false },
+    key: { id: 'opt-out-message', remoteJid: recipient(1).phone.slice(1) + '@s.whatsapp.net', fromMe: false },
+    messageTimestamp: (noon + 1000) / 1000,
     message: { conversation: 'Παρακαλώ, μην στέλνετε άλλο!' },
-  }, new Date(noon + 1000).toISOString());
+  }, new Date(noon + 1000).toISOString(), a.id);
+  assert.equal((await store.getOptOut(recipient(1).phone))?.instanceId, a.id);
+  assert.equal((await store.getOptOut(recipient(1).phone))?.messageId, 'opt-out-message');
+  const evidence = await store.listOptOutEvidence(a.id);
+  assert.deepEqual(evidence.map(row => [row.instanceId, row.messageId, row.phone]), [[a.id, 'opt-out-message', recipient(1).phone]]);
+  assert.deepEqual(await store.listOptOutEvidence(b.id), []);
+  const otherEvent = { key: { id: 'other-message', remoteJid: recipient(1).phone.slice(1) + '@s.whatsapp.net', fromMe: false },
+    messageTimestamp: (noon + 1000) / 1000, message: { conversation: 'Παρακαλώ, μην στέλνετε άλλο!' } };
+  await suppressInboundOptOut(store, 'messages.upsert', otherEvent, new Date(noon + 1000).toISOString(), b.id);
+  await suppressInboundOptOut(store, 'messages.upsert', otherEvent, new Date(noon + 1000).toISOString(), b.id);
+  assert.equal((await store.listOptOutEvidence(b.id)).length, 1);
+  assert.equal((await store.listOptOutEvidence(a.id)).length, 1);
   assert.equal(await queuedCampaignOptOut(store, a.id, 'core-queue-id'), true);
   assert.equal(await queuedCampaignOptOut(store, b.id, 'core-queue-id'), false);
   assert.equal(await queuedCampaignOptOut(store, a.id, 'unrelated-queue'), false);

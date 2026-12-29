@@ -31,7 +31,7 @@ test('recorded read produces one scoped outbox event with stable delivery id', a
   assert.equal(events[0].id, 'send:read-send:read');
   assert.equal(events[0].campaignId, campaign.id);
   assert.equal(events[0].occurredAt, readAt);
-  assert.deepEqual(events[0].data, { ...send, state: 'read', updatedAt: readAt, readAt, messageId: 'message-1' });
+  assert.deepEqual(events[0].data, { ...send, state: 'read', updatedAt: readAt, sentAt: at, readAt, messageId: 'message-1' });
   assert.ok(!JSON.stringify(events).includes('synthetic-only'));
   const calls: unknown[][] = [];
   const controller = Object.create(WebhookController.prototype);

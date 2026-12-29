@@ -6,6 +6,7 @@ import {
   CampaignDefinition,
   CampaignIdempotencyRecord,
   CampaignOptOut,
+  CampaignOptOutEvidence,
   CampaignOutcomeChange,
   CampaignRecipient,
   CampaignReply,
@@ -77,6 +78,7 @@ export interface CampaignStorage {
   saveOptOutSentences?(value: Record<string, string[]>): Promise<void>;
   optOut(value: CampaignOptOut): Promise<void>;
   getOptOut(phone: string): Promise<CampaignOptOut | undefined>;
+  listOptOutEvidence(instanceId: string): Promise<CampaignOptOutEvidence[]>;
   recordIdempotency(value: CampaignIdempotencyRecord): Promise<CampaignIdempotencyRecord>;
 }
 
@@ -200,6 +202,7 @@ export class MemoryCampaignStorage implements CampaignStorage {
   private replies = new Map<string, CampaignReply>();
   private optOutSentences: Record<string, string[]> | undefined;
   private suppressions = new Map<string, CampaignOptOut>();
+  private optOutEvidence = new Map<string, CampaignOptOutEvidence>();
   private requests = new Map<string, CampaignIdempotencyRecord>();
 
   async appendOutcome(value: Omit<CampaignOutcomeChange, 'previousStatusId'>) {
@@ -430,6 +433,7 @@ export class MemoryCampaignStorage implements CampaignStorage {
       state: next,
       updatedAt: at,
       messageId: row.messageId ?? messageId,
+      ...(next === 'sent' ? { sentAt: row.sentAt ?? at } : {}),
       ...(next === 'delivered' ? { deliveredAt: row.deliveredAt ?? at } : {}),
       ...(next === 'read' ? { readAt: row.readAt ?? at } : {}),
     };
@@ -515,6 +519,16 @@ export class MemoryCampaignStorage implements CampaignStorage {
   }
 
   async optOut(value: CampaignOptOut) {
+    if (value.instanceId && value.messageId && value.evidenceAt) {
+      const evidenceId = key(value.instanceId, value.messageId);
+      if (!this.optOutEvidence.has(evidenceId))
+        this.optOutEvidence.set(evidenceId, {
+          instanceId: value.instanceId,
+          messageId: value.messageId,
+          phone: value.phone,
+          optedOutAt: value.evidenceAt,
+        });
+    }
     if (this.suppressions.has(value.phone)) return;
     this.suppressions.set(value.phone, copy(value));
     for (const campaign of this.campaigns.values()) {
@@ -533,6 +547,10 @@ export class MemoryCampaignStorage implements CampaignStorage {
       };
       this.webhookEvents.set(key(campaign.id, event.id), copy(event));
     }
+  }
+
+  async listOptOutEvidence(instanceId: string) {
+    return copy([...this.optOutEvidence.values()].filter((row) => row.instanceId === instanceId));
   }
 
   async getOptOut(phone: string) {

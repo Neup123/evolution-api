@@ -138,7 +138,17 @@ export const eventManager = new EventManager(
   archiveService,
   (process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql'
     ? async (event, data, at, instanceName) => {
-        await suppressInboundOptOut(campaignOptOutStorage, event, data, at);
+        let optOutInstanceId: string | undefined;
+        if (event.toLowerCase().replace(/_/g, '.') === 'messages.upsert') {
+          try {
+            optOutInstanceId =
+              waMonitor.waInstances[instanceName]?.instanceId ??
+              (await prismaRepository.instance.findUnique({ where: { name: instanceName }, select: { id: true } }))?.id;
+          } catch {
+            logger.warn('Campaign opt-out sender attribution unavailable');
+          }
+        }
+        await suppressInboundOptOut(campaignOptOutStorage, event, data, new Date().toISOString(), optOutInstanceId);
         if (
           process.env.CAMPAIGN_DISPATCH_ENABLED === 'true' &&
           event.toLowerCase().replace(/_/g, '.') === 'messages.upsert'

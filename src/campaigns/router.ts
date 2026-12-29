@@ -768,6 +768,7 @@ export function createCampaignRouter(
               language: row.language,
               state: 'sent',
               source: 'retro-matched',
+              sentAt: row.sentAt,
               messageId: row.messageId,
               createdAt: row.sentAt,
               updatedAt: row.sentAt,

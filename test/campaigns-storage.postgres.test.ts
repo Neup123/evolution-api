@@ -350,6 +350,7 @@ test('campaign PostgreSQL repository persists records and prevents duplicate res
     assert.equal(await restarted.transition(winner.id, 'read', 'replied', '2026-01-07T12:00:00Z'), true);
     assert.equal((await store.listSends(id))[0].deliveredAt, at);
     assert.equal((await store.listSends(id))[0].readAt, readAt);
+    assert.equal((await store.listSends(id))[0].sentAt, at);
     const request = { campaignId: id, operation: 'import' as const, key: 'test', requestFingerprint: 'a', result: 1 };
     await store.recordIdempotency(request);
     assert.deepEqual(await restarted.recordIdempotency({ ...request, result: 2 }), request);
@@ -375,6 +376,15 @@ test('campaign PostgreSQL repository persists records and prevents duplicate res
       data: { ...suppression, instanceId: winner.instanceId, language: winner.language },
     });
     await restarted.optOut({ ...suppression, optedOutAt: '2027-01-01T00:00:00Z' });
+    // Distinct sender-scoped opt-out events remain available even after global suppression exists.
+    const evidence = { phone, optedOutAt: at, evidenceAt: at, instanceId: winner.instanceId, messageId: 'fixture-opt-out-' + id };
+    await Promise.all([store.optOut(evidence), restarted.optOut(evidence)]);
+    const evidenceRows = await db.$queryRawUnsafe<{ count: bigint }[]>(
+      'SELECT count(*) AS count FROM campaigns.opt_out_evidence WHERE instance_id=$1 AND message_id=$2', evidence.instanceId, evidence.messageId);
+    assert.equal(Number(evidenceRows[0].count), 1);
+    assert.deepEqual((await restarted.listOptOutEvidence(evidence.instanceId)).filter(row => row.messageId === evidence.messageId), [{ instanceId: evidence.instanceId, messageId: evidence.messageId, phone, optedOutAt: new Date(at).toISOString() }]);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.opt_out_evidence WHERE instance_id=$1 AND message_id=$2', evidence.instanceId, evidence.messageId);
+
     assert.deepEqual((await store.listWebhookEvents(id)).filter(row => row.event === 'recipient.opt_out'), optOutEvents);
   } finally {
     try {

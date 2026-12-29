@@ -131,6 +131,8 @@ export interface CampaignSendRecord {
   messageId?: string;
   queueId?: string;
   source?: 'retro-matched' | 'inbound-trigger';
+  /** Time the transport acknowledgement was confirmed, not the reservation time. */
+  sentAt?: string;
   deliveredAt?: string;
   readAt?: string;
   createdAt: string;
@@ -148,10 +150,21 @@ export interface CampaignReply {
   createdAt: string;
 }
 
+/** Immutable inbound evidence, keyed by receiving instance and provider message ID. */
+export interface CampaignOptOutEvidence {
+  instanceId: InstanceId;
+  messageId: string;
+  phone: NormalizedPhone;
+  optedOutAt: string;
+}
+
 /** Global suppression survives campaign deletion. */
 export interface CampaignOptOut {
   phone: NormalizedPhone;
   optedOutAt: string;
+  instanceId?: InstanceId;
+  messageId?: string;
+  evidenceAt?: string;
   sourceCampaignId?: CampaignId;
 }
 

@@ -6,6 +6,7 @@ import {
   CampaignDefinition,
   CampaignIdempotencyRecord,
   CampaignOptOut,
+  CampaignOptOutEvidence,
   CampaignOutcomeChange,
   CampaignRecipient,
   CampaignReply,
@@ -622,6 +623,7 @@ export class PostgresCampaignStorage implements CampaignStorage {
         state: next,
         updatedAt: at,
         messageId,
+        ...(next === 'sent' ? { sentAt: at } : {}),
         ...(next === 'delivered' ? { deliveredAt: at } : {}),
         ...(next === 'read' ? { readAt: at } : {}),
       }),
@@ -727,7 +729,12 @@ export class PostgresCampaignStorage implements CampaignStorage {
 
   async optOut(value: CampaignOptOut) {
     await this.db.$executeRawUnsafe(
-      `WITH suppressed AS (
+      `WITH evidence AS (
+         INSERT INTO campaigns.opt_out_evidence(instance_id,message_id,phone,opted_out_at)
+         SELECT $2::jsonb->>'instanceId', $2::jsonb->>'messageId', $1, ($2::jsonb->>'evidenceAt')::timestamptz
+         WHERE NULLIF($2::jsonb->>'instanceId','') IS NOT NULL AND NULLIF($2::jsonb->>'messageId','') IS NOT NULL AND NULLIF($2::jsonb->>'evidenceAt','') IS NOT NULL
+         ON CONFLICT DO NOTHING
+       ), suppressed AS (
          INSERT INTO campaigns.suppressions(phone,payload) VALUES ($1,$2::jsonb)
          ON CONFLICT DO NOTHING RETURNING phone,payload
        )
@@ -750,6 +757,16 @@ export class PostgresCampaignStorage implements CampaignStorage {
       value.phone,
       JSON.stringify(value),
     );
+  }
+
+  async listOptOutEvidence(instanceId: string) {
+    const rows = await this.db.$queryRawUnsafe<
+      Array<{ instanceId: string; messageId: string; phone: string; optedOutAt: Date }>
+    >(
+      'SELECT instance_id AS "instanceId", message_id AS "messageId", phone, opted_out_at AS "optedOutAt" FROM campaigns.opt_out_evidence WHERE instance_id=$1 ORDER BY opted_out_at DESC, message_id',
+      instanceId,
+    );
+    return rows.map((row): CampaignOptOutEvidence => ({ ...row, optedOutAt: row.optedOutAt.toISOString() }));
   }
 
   async getOptOut(phone: string) {

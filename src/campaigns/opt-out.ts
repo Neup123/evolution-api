@@ -7,7 +7,13 @@ const words = (value: string) =>
     .replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ')
     .trim();
 
-export async function suppressInboundOptOut(storage: CampaignStorage, event: string, data: unknown, at: string) {
+export async function suppressInboundOptOut(
+  storage: CampaignStorage,
+  event: string,
+  data: unknown,
+  at: string,
+  instanceId?: string,
+) {
   if (event.toLowerCase().replace(/_/g, '.') !== 'messages.upsert' || !storage.getOptOutSentences) return;
   const messages = Array.isArray(data) ? data : [data];
   const phrases = Object.values(await storage.getOptOutSentences())
@@ -17,7 +23,8 @@ export async function suppressInboundOptOut(storage: CampaignStorage, event: str
   if (!phrases.length) return;
   for (const raw of messages) {
     const row = raw as {
-      key?: { fromMe?: boolean; remoteJid?: string; remoteJidAlt?: string };
+      key?: { id?: string; fromMe?: boolean; remoteJid?: string; remoteJidAlt?: string };
+      messageTimestamp?: number | string;
       message?: { conversation?: string; extendedTextMessage?: { text?: string } };
     } | null;
     if (row?.key?.fromMe !== false) continue;
@@ -28,7 +35,17 @@ export async function suppressInboundOptOut(storage: CampaignStorage, event: str
     if (!jid || typeof message !== 'string') continue;
     const normalized = ' ' + words(message) + ' ';
     if (phrases.some((phrase) => normalized.includes(' ' + phrase + ' '))) {
-      await storage.optOut({ phone: '+' + jid.split('@')[0], optedOutAt: at });
+      const messageId = typeof row.key.id === 'string' && row.key.id.length ? row.key.id : undefined;
+      const messageTime = Number(row.messageTimestamp) * 1000;
+      const evidenceAt =
+        Number.isFinite(messageTime) && messageTime > 0 && messageTime <= Date.parse(at) + 5000
+          ? new Date(messageTime).toISOString()
+          : undefined;
+      await storage.optOut({
+        phone: '+' + jid.split('@')[0],
+        optedOutAt: at,
+        ...(instanceId && messageId && evidenceAt ? { instanceId, messageId, evidenceAt } : {}),
+      });
     }
   }
 }
