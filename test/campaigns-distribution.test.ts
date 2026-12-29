@@ -419,3 +419,25 @@ test('campaign-only opt-out cutoff requires the latest opt-out sender receipt an
   assert.deepEqual(reconstructCampaignOptOutRate('b', rows, optOuts, 50), { kind: 'insufficient_evidence' });
   assert.deepEqual(reconstructCampaignOptOutRate('a', rows.slice(1), optOuts, 50), { kind: 'insufficient_evidence' });
 });
+
+
+test('number-wide opt-out calculation accepts only unambiguous canonical audit evidence', async () => {
+  const { reconstructSenderOptOutRate } = await import('../src/campaigns/opt-out-rate');
+  const at = '2026-12-29T10:00:00Z';
+  const audit = (recipient: string, providerMessageId: string) => ({
+    instanceId: 'sender-a', recipient, providerMessageId, status: 'SENT', sentAt: at,
+    deliveredAt: '2026-12-29T10:01:00Z', readAt: '2026-12-29T10:02:00Z',
+  });
+  const audits = [audit('12025550101@s.whatsapp.net', 'one'), audit('12025550102@s.whatsapp.net', 'two')];
+  const optOuts = [{ instanceId: 'sender-a', messageId: 'inbound', phone: '+12025550101',
+    optedOutAt: '2026-12-29T10:03:00Z' }];
+  assert.deepEqual(reconstructSenderOptOutRate('sender-a', audits, optOuts, 50),
+    { kind: 'evaluated', numerator: 1, denominator: 2, percentage: 50, pause: true });
+  assert.deepEqual(reconstructSenderOptOutRate('sender-b', audits, optOuts, 50), { kind: 'insufficient_evidence' });
+  assert.deepEqual(reconstructSenderOptOutRate('sender-a', [...audits, audits[0]], optOuts, 50),
+    { kind: 'insufficient_evidence' });
+  assert.deepEqual(reconstructSenderOptOutRate('sender-a', [...audits, audit('123456@lid', 'three')], optOuts, 50),
+    { kind: 'insufficient_evidence' });
+  assert.deepEqual(reconstructSenderOptOutRate('sender-a', [...audits, { ...audits[0], providerMessageId: null }], optOuts, 50),
+    { kind: 'insufficient_evidence' });
+});

@@ -40,6 +40,57 @@ export function evaluateOptOutRate(
   return { kind: 'evaluated', numerator, denominator, percentage, pause: percentage >= thresholdPercent };
 }
 
+/** A sent outbound audit and its independently correlated direct-message receipts. */
+export interface SenderAuditReceipt {
+  instanceId: string;
+  recipient: string;
+  providerMessageId: string | null;
+  status: string;
+  sentAt: string | null;
+  deliveredAt: string | null;
+  readAt: string | null;
+}
+
+/**
+ * Prepare number-wide audit evidence for the existing cutoff calculation.
+ * Callers must supply the complete sender snapshot and independently correlated
+ * receipts; ambiguous provider IDs or unresolved identities fail closed.
+ * This function does not persist receipts or enforce a pause.
+ */
+export function reconstructSenderOptOutRate(
+  instanceId: string,
+  audits: readonly SenderAuditReceipt[],
+  optOuts: readonly import('./model').CampaignOptOutEvidence[],
+  thresholdPercent: number,
+): OptOutRateResult {
+  const scoped = audits.filter((audit) => audit.instanceId === instanceId && audit.status === 'SENT');
+  const ids = new Set<string>();
+  const sends: import('./model').CampaignSendRecord[] = [];
+  for (const audit of scoped) {
+    if (!audit.providerMessageId || !audit.sentAt) return { kind: 'insufficient_evidence' };
+    if (ids.has(audit.providerMessageId)) return { kind: 'insufficient_evidence' };
+    ids.add(audit.providerMessageId);
+    // Only canonical phone JIDs can be joined safely to opt-out evidence.
+    const match = /^([1-9][0-9]{1,14})@s\.whatsapp\.net$/.exec(audit.recipient);
+    if (!match) return { kind: 'insufficient_evidence' };
+    sends.push({
+      id: audit.providerMessageId,
+      campaignId: '',
+      phone: '+' + match[1],
+      instanceId,
+      language: '',
+      state: 'sent',
+      messageId: audit.providerMessageId,
+      sentAt: audit.sentAt,
+      deliveredAt: audit.deliveredAt ?? undefined,
+      readAt: audit.readAt ?? undefined,
+      createdAt: audit.sentAt,
+      updatedAt: audit.sentAt,
+    });
+  }
+  return reconstructCampaignOptOutRate(instanceId, sends, optOuts, thresholdPercent);
+}
+
 /**
  * Reconstruct a campaign-only snapshot from confirmed sender-scoped receipts.
  * This deliberately does not cover ordinary non-campaign sends and must not be
