@@ -319,8 +319,10 @@ export class PostgresCampaignStorage implements CampaignStorage {
     globalHold?: { generation: string; observedAt: string };
     numbers: SenderProtectionDetail[];
   }> {
-    const holds = await this.db.$queryRawUnsafe<Array<{ instanceId: string; generation: string; observedAt: Date }>>(
-      'SELECT instance_id AS "instanceId",generation,observed_at AS "observedAt" FROM campaigns.unattributed_optout_holds',
+    const holds = await this.db.$queryRawUnsafe<
+      Array<{ instanceId: string; generation: string; observedAt: Date; legacyUntracked: boolean }>
+    >(
+      'SELECT instance_id AS "instanceId",generation,observed_at AS "observedAt",legacy_untracked AS "legacyUntracked" FROM campaigns.unattributed_optout_holds',
     );
     const pauses = await this.db.$queryRawUnsafe<
       Array<{
@@ -339,7 +341,11 @@ export class PostgresCampaignStorage implements CampaignStorage {
     );
     const global = holds.find((row) => row.instanceId === '');
     const globalHold = global
-      ? { generation: global.generation, observedAt: global.observedAt.toISOString() }
+      ? {
+          generation: global.generation,
+          observedAt: global.observedAt.toISOString(),
+          legacyUntracked: global.legacyUntracked,
+        }
       : undefined;
     const numbers = await Promise.all(
       instances.map(async (instance) => {
@@ -362,7 +368,15 @@ export class PostgresCampaignStorage implements CampaignStorage {
                 },
               }
             : {}),
-          ...(h ? { hold: { generation: h.generation, observedAt: h.observedAt.toISOString() } } : {}),
+          ...(h
+            ? {
+                hold: {
+                  generation: h.generation,
+                  observedAt: h.observedAt.toISOString(),
+                  legacyUntracked: h.legacyUntracked,
+                },
+              }
+            : {}),
           ...(globalHold ? { globalHold } : {}),
         };
       }),
@@ -442,9 +456,29 @@ export class PostgresCampaignStorage implements CampaignStorage {
               'SELECT count(*) AS count FROM campaigns.unattributed_optout_observations WHERE hold_instance_id=$1 AND resolved_at IS NULL',
               value.instanceId,
             );
+            const support = await tx.$queryRawUnsafe<Array<{ legacy: boolean; attached: boolean }>>(
+              `SELECT h.legacy_untracked AS legacy, EXISTS(SELECT 1 FROM campaigns.sender_operator_actions a
+                WHERE a.instance_id=h.instance_id AND a.generation=h.generation AND a.action='attach_evidence:legacy' AND a.outcome='attached') AS attached
+               FROM campaigns.unattributed_optout_holds h WHERE h.instance_id=$1`,
+              value.instanceId,
+            );
+            const legacyConflict = support[0]?.legacy
+              ? await tx.$queryRawUnsafe<Array<{ conflict: boolean }>>(
+                  `SELECT EXISTS(SELECT 1 FROM campaigns.opt_out_evidence WHERE ($1='' OR instance_id=$1)) OR
+                EXISTS(SELECT 1 FROM campaigns.suppressions s WHERE NOT EXISTS
+                  (SELECT 1 FROM campaigns.opt_out_evidence e WHERE e.phone=s.phone)) AS conflict`,
+                  value.instanceId,
+                )
+              : [];
             if (Number(pending[0].count) > 0) {
               outcome = 'blocked';
               reason = 'observations_unresolved';
+            } else if (support[0]?.legacy && !support[0].attached) {
+              outcome = 'blocked';
+              reason = 'legacy_evidence_required';
+            } else if (legacyConflict[0]?.conflict) {
+              outcome = 'blocked';
+              reason = 'legacy_conflicting_opt_out_evidence';
             } else if (value.verifiedFalsePositive !== true) {
               outcome = 'blocked';
               reason = 'verification_required';
@@ -1322,6 +1356,54 @@ export class PostgresCampaignStorage implements CampaignStorage {
     });
   }
 
+  /** Attach operator-verified context without claiming it proves an identity or clearing the hold. */
+  async attachUnattributedEvidence(value: {
+    instanceId: string;
+    generation: string;
+    observationId?: string;
+    reference: string;
+    operator: string;
+    evidence: string;
+  }): Promise<{ outcome: 'attached' | 'stale' | 'blocked'; reason?: string }> {
+    if (!this.db.$transaction) throw new Error('Unattributed evidence transaction unavailable');
+    return this.db.$transaction(async (tx) => {
+      await tx.$queryRawUnsafe('SELECT pg_advisory_xact_lock(hashtextextended($1, 1689002))::text', value.instanceId);
+      const holds = await tx.$queryRawUnsafe<Array<{ generation: string; legacy_untracked: boolean }>>(
+        'SELECT generation,legacy_untracked FROM campaigns.unattributed_optout_holds WHERE instance_id=$1 FOR UPDATE',
+        value.instanceId,
+      );
+      const observations = value.observationId
+        ? await tx.$queryRawUnsafe<Array<{ id: string }>>(
+            'SELECT id FROM campaigns.unattributed_optout_observations WHERE hold_instance_id=$1 AND id=$2 AND resolved_at IS NULL FOR UPDATE',
+            value.instanceId,
+            value.observationId,
+          )
+        : [];
+      const stale =
+        !holds.length || holds[0].generation !== value.generation || (!!value.observationId && !observations.length);
+      const outcome = stale ? 'stale' : !value.observationId && !holds[0].legacy_untracked ? 'blocked' : 'attached';
+      const generation = outcome === 'attached' ? randomUUID() : value.generation;
+      if (outcome === 'attached')
+        await tx.$executeRawUnsafe(
+          'UPDATE campaigns.unattributed_optout_holds SET generation=$2 WHERE instance_id=$1',
+          value.instanceId,
+          generation,
+        );
+      await tx.$executeRawUnsafe(
+        'INSERT INTO campaigns.sender_operator_actions(id,instance_id,target,generation,action,outcome,operator,evidence) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+        randomUUID(),
+        value.instanceId,
+        'unattributed',
+        generation,
+        'attach_evidence:' + (value.observationId ?? 'legacy'),
+        outcome,
+        value.operator,
+        'Reference: ' + value.reference + '\n' + value.evidence,
+      );
+      return { outcome, ...(outcome === 'blocked' ? { reason: 'no_legacy_hold' } : {}) };
+    });
+  }
+
   async listUnattributedObservations(instanceId: string) {
     const rows = await this.db.$queryRawUnsafe<
       Array<{
@@ -1349,7 +1431,20 @@ export class PostgresCampaignStorage implements CampaignStorage {
               row.messageId,
               instanceId,
             )
-          : [];
+          : row.occurredAt && (row.jid || row.jidAlt)
+            ? await this.db.$queryRawUnsafe<Array<{ id: string; instanceName: string }>>(
+                `SELECT m.id,i.name AS "instanceName" FROM "Message" m JOIN "Instance" i ON i.id=m."instanceId"
+                 WHERE ($1='' OR m."instanceId"=$1) AND m."messageTimestamp"=$2 AND m."archiveState"='AUTHORITATIVE'
+                 AND m.key->>'fromMe'='false' AND COALESCE(m.message->>'conversation',m.message->'extendedTextMessage'->>'text')=$3
+                 AND (m."remoteJid" IN ($4,$5) OR m."remoteJidAlt" IN ($4,$5) OR m.key->>'remoteJid' IN ($4,$5) OR m.key->>'remoteJidAlt' IN ($4,$5))
+                 ORDER BY m.id LIMIT 20`,
+                instanceId,
+                Math.floor(row.occurredAt.getTime() / 1000),
+                row.messageText,
+                row.jid ?? '',
+                row.jidAlt ?? '',
+              )
+            : [];
         return {
           id: row.id,
           holdInstanceId: row.holdInstanceId,
@@ -1406,8 +1501,8 @@ export class PostgresCampaignStorage implements CampaignStorage {
           reason = 'stale';
         } else if (value.resolution === 'false_positive' && value.verifiedFalsePositive !== true) {
           reason = 'verification_required';
-        } else if (!o.message_id) {
-          reason = 'message_id_missing';
+        } else if (!o.message_id && (!o.occurred_at || (!o.jid && !o.jid_alt))) {
+          reason = 'insufficient_recorded_evidence';
         } else {
           const records = await tx.$queryRawUnsafe<
             Array<{
@@ -1419,11 +1514,21 @@ export class PostgresCampaignStorage implements CampaignStorage {
               remoteJid: string | null;
               remoteJidAlt: string | null;
               archiveState: string;
+              waMessageId: string | null;
             }>
           >(
-            `SELECT id,"instanceId",key,message,"messageTimestamp","remoteJid","remoteJidAlt","archiveState" FROM "Message"
-           WHERE COALESCE("waMessageId",key->>'id')=$1`,
+            `SELECT id,"instanceId",key,message,"messageTimestamp","remoteJid","remoteJidAlt","archiveState","waMessageId" FROM "Message"
+             WHERE ($1::text IS NOT NULL AND COALESCE("waMessageId",key->>'id')=$1)
+                OR ($1::text IS NULL AND ($2='' OR "instanceId"=$2) AND "messageTimestamp"=$3
+                  AND "archiveState"='AUTHORITATIVE' AND key->>'fromMe'='false'
+                  AND COALESCE(message->>'conversation',message->'extendedTextMessage'->>'text')=$4
+                  AND ("remoteJid" IN ($5,$6) OR "remoteJidAlt" IN ($5,$6) OR key->>'remoteJid' IN ($5,$6) OR key->>'remoteJidAlt' IN ($5,$6)))`,
             o.message_id,
+            value.instanceId,
+            o.occurred_at ? Math.floor(o.occurred_at.getTime() / 1000) : 0,
+            o.message_text,
+            o.jid ?? '',
+            o.jid_alt ?? '',
           );
           const row = records.find((r) => r.id === value.archiveRecordId);
           const observedJids = [o.jid, o.jid_alt].filter((x): x is string => !!x);
@@ -1438,9 +1543,20 @@ export class PostgresCampaignStorage implements CampaignStorage {
             ),
           ];
           const text = row?.message?.conversation ?? row?.message?.extendedTextMessage?.text;
+          const verifiedMessageId = o.message_id ?? row?.waMessageId ?? row?.key?.id;
+          const duplicateIds =
+            !o.message_id && typeof verifiedMessageId === 'string' && verifiedMessageId
+              ? await tx.$queryRawUnsafe<Array<{ count: bigint }>>(
+                  `SELECT count(*) AS count FROM "Message" WHERE COALESCE("waMessageId",key->>'id')=$1`,
+                  verifiedMessageId,
+                )
+              : [];
           const consistent =
             row &&
             records.length === 1 &&
+            typeof verifiedMessageId === 'string' &&
+            verifiedMessageId.length > 0 &&
+            (o.message_id !== null || Number(duplicateIds[0]?.count) === 1) &&
             (!value.instanceId || row.instanceId === value.instanceId) &&
             row.archiveState === 'AUTHORITATIVE' &&
             row.key?.fromMe === false &&
@@ -1456,7 +1572,7 @@ export class PostgresCampaignStorage implements CampaignStorage {
               ? await tx.$queryRawUnsafe<Array<{ conflict: boolean }>>(
                   `SELECT EXISTS(SELECT 1 FROM campaigns.opt_out_evidence WHERE message_id=$1) OR
                   EXISTS(SELECT 1 FROM campaigns.suppressions WHERE phone=$2) AS conflict`,
-                  o.message_id,
+                  verifiedMessageId,
                   phones[0],
                 )
               : [];
@@ -1469,7 +1585,7 @@ export class PostgresCampaignStorage implements CampaignStorage {
                 phone,
                 optedOutAt: o.observed_at.toISOString(),
                 instanceId: row.instanceId,
-                messageId: o.message_id,
+                messageId: verifiedMessageId,
                 evidenceAt: at,
               });
             await tx.$executeRawUnsafe(

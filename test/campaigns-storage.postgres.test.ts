@@ -204,7 +204,12 @@ test('sender receipt inbox survives early arrival and requires a unique sender a
     await store.markUnattributedOptOut(instance.id);
     assert.equal((await store.resolveSenderProtection({ ...holdRequest, verifiedFalsePositive: true })).outcome, 'stale');
     const currentHold = (await store.listSenderProtection()).numbers.find(row => row.instanceId === instance.id)!.hold!;
-    assert.equal((await store.resolveSenderProtection({ ...holdRequest, generation: currentHold.generation, verifiedFalsePositive: true })).outcome, 'released');
+    assert.equal((await store.resolveSenderProtection({ ...holdRequest, generation: currentHold.generation, verifiedFalsePositive: true })).reason, 'legacy_evidence_required');
+    assert.equal((await store.attachUnattributedEvidence({ instanceId: instance.id, generation: currentHold.generation,
+      reference: 'case:legacy-fixture', operator: 'Synthetic operator', evidence: 'Verified all historical observations' })).outcome, 'attached');
+    const supportedHold = (await store.listSenderProtection()).numbers.find(row => row.instanceId === instance.id)!.hold!;
+    assert.equal((await store.resolveSenderProtection({ ...holdRequest, generation: supportedHold.generation, verifiedFalsePositive: true })).reason, 'legacy_conflicting_opt_out_evidence');
+    await db.$executeRawUnsafe('DELETE FROM campaigns.unattributed_optout_holds WHERE instance_id=$1', instance.id); // Fixture cleanup; the conflict kept the hold.
     const third = await db.outboundMessageAudit.create({ data: { instanceId: instance.id,
       recipient: '12025550996@s.whatsapp.net', messageType: 'text', status: 'SENT', providerMessageId: 'third',
       requestedAt: earlier, sentAt: earlier } });
@@ -1643,6 +1648,14 @@ test('individual false positives are audited, conflict checked and never clear o
     const third = await capture();
     assert.equal((await store.reconcileUnattributedOptOut({ ...review, generation: await generation(), observationId: third.observation.id, archiveRecordId: third.archived.id })).outcome, 'reconciled');
     assert.ok((await store.listSenderProtection()).numbers.find(n => n.instanceId === instance.id)!.hold);
+    const legacyGeneration = await generation();
+    const legacyRelease = { instanceId: instance.id, target: 'unattributed' as const, generation: legacyGeneration,
+      action: 'release' as const, operator: 'Reviewer', evidence: 'Reviewed all legacy observations', verifiedFalsePositive: true };
+    assert.equal((await store.resolveSenderProtection(legacyRelease)).reason, 'legacy_evidence_required');
+    assert.equal((await store.attachUnattributedEvidence({instanceId:instance.id,generation:legacyGeneration,
+      reference:'case:legacy-reviewed',operator:'Reviewer',evidence:'Verified all legacy observations independently'})).outcome, 'attached');
+    assert.equal((await store.resolveSenderProtection({...legacyRelease,generation:await generation()})).outcome, 'released');
+    assert.equal(await store.senderProtection(instance.id, 'unused'), 'paused');
   } finally {
     await db.$executeRawUnsafe('DELETE FROM campaigns.sender_operator_actions WHERE instance_id=$1', instance.id);
     await db.$executeRawUnsafe('DELETE FROM campaigns.unattributed_optout_observations WHERE hold_instance_id=$1', instance.id);
@@ -1651,5 +1664,47 @@ test('individual false positives are audited, conflict checked and never clear o
     await db.$executeRawUnsafe('DELETE FROM campaigns.sender_pauses WHERE instance_id=$1', instance.id);
     await db.$executeRawUnsafe('DELETE FROM campaigns.suppressions WHERE phone=$1', phone);
     await db.instance.delete({ where: { id: instance.id } }); await db.$disconnect();
+  }
+});
+
+test('missing message IDs require a unique corroborated record and evidence attachments never clear holds', async () => {
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL; assert.ok(url);
+  const db = new PrismaClient({ datasourceUrl: url }); const store = new PostgresCampaignStorage(db);
+  const instance = await db.instance.create({ data: { name: 'missing-evidence-' + randomUUID() } });
+  const lid='88776655@lid', phone='+12025550763', pn=phone.slice(1)+'@s.whatsapp.net';
+  const timestamp=Math.floor(Date.now()/1000), at=new Date(timestamp*1000).toISOString();
+  async function archive() { const id=randomUUID(); return db.message.create({ data: { instanceId:instance.id, remoteJid:lid,remoteJidAlt:pn,
+    waMessageId:id,key:{id,fromMe:false,remoteJid:lid,remoteJidAlt:pn},message:{conversation:'STOP'},messageType:'conversation',source:'web',messageTimestamp:timestamp } }); }
+  async function hold() { return (await store.listSenderProtection()).numbers.find(n=>n.instanceId===instance.id)!.hold!; }
+  try {
+    await store.markUnattributedOptOut(instance.id,{jid:lid, messageText:'STOP',occurredAt:at,observedAt:at});
+    const first=await archive(), duplicate=await archive();
+    const observation=(await store.listUnattributedObservations(instance.id))[0]; assert.equal(observation.candidates.length,2);
+    const before=(await hold()).generation;
+    const attachment={instanceId:instance.id,generation:before,observationId:observation.id,reference:'case:synthetic-42',operator:'Reviewer',evidence:'Independently reviewed original records'};
+    assert.equal((await store.attachUnattributedEvidence(attachment)).outcome,'attached');
+    assert.ok(await hold());
+    assert.equal((await store.attachUnattributedEvidence(attachment)).outcome,'stale');
+    const review={instanceId:instance.id,generation:await hold().then(h=>h.generation),observationId:observation.id,
+      archiveRecordId:first.id,operator:'Reviewer',evidence:'Matched source event to archived message'};
+    assert.equal((await store.reconcileUnattributedOptOut(review)).outcome,'blocked');
+    await db.message.delete({where:{id:duplicate.id}});
+    assert.equal((await store.listUnattributedObservations(instance.id))[0].candidates.length,1);
+    assert.equal((await store.reconcileUnattributedOptOut(review)).outcome,'reconciled');
+    assert.equal((await store.listOptOutEvidence(instance.id))[0].messageId,first.waMessageId);
+    await store.markUnattributedOptOut(instance.id);
+    const legacy=await hold(); assert.equal(legacy.legacyUntracked,true);
+    assert.equal((await store.attachUnattributedEvidence({...attachment,generation:legacy.generation,observationId:undefined})).outcome,'attached');
+    assert.ok((await hold()).legacyUntracked);
+    const actions=await store.listSenderProtectionActions(instance.id);
+    assert.ok(actions.some(a=>a.action==='attach_evidence:legacy' && a.evidence.includes('case:synthetic-42')));
+    assert.ok(actions.some(a=>a.action==='attach_evidence:'+observation.id && a.outcome==='attached'));
+  } finally {
+    await db.$executeRawUnsafe('DELETE FROM campaigns.sender_operator_actions WHERE instance_id=$1',instance.id);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.unattributed_optout_observations WHERE hold_instance_id=$1',instance.id);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.unattributed_optout_holds WHERE instance_id=$1',instance.id);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.opt_out_evidence WHERE instance_id=$1',instance.id);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.suppressions WHERE phone=$1',phone);
+    await db.instance.delete({where:{id:instance.id}});await db.$disconnect();
   }
 });

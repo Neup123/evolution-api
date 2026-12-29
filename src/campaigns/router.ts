@@ -305,6 +305,40 @@ export function createCampaignRouter(
       next(error);
     }
   });
+  router.post('/operator/unattributed-observations/evidence', async (req, res, next) => {
+    try {
+      if (!storage.attachUnattributedEvidence) return res.sendStatus(503);
+      const v = req.body;
+      if (
+        !object(v) ||
+        typeof v.instanceId !== 'string' ||
+        v.instanceId.length > 200 ||
+        !string(v.generation) ||
+        v.generation.length > 200 ||
+        (v.observationId !== undefined && (!string(v.observationId) || v.observationId.length > 200)) ||
+        !string(v.reference) ||
+        v.reference.length > 500 ||
+        !string(v.operator) ||
+        v.operator.length > 120 ||
+        !string(v.evidence) ||
+        v.evidence.trim().length < 10 ||
+        v.evidence.length > 2000 ||
+        v.independentlyVerified !== true
+      )
+        return res.sendStatus(400);
+      const result = await storage.attachUnattributedEvidence({
+        instanceId: v.instanceId,
+        generation: v.generation,
+        observationId: v.observationId as string | undefined,
+        reference: v.reference.trim(),
+        operator: v.operator.trim(),
+        evidence: v.evidence.trim(),
+      });
+      return res.status(result.outcome === 'attached' ? 200 : 409).json(result);
+    } catch (error) {
+      next(error);
+    }
+  });
   router.get('/operator/unattributed-observations', async (req, res, next) => {
     try {
       if (!storage.listUnattributedObservations) return res.sendStatus(503);

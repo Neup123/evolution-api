@@ -59,8 +59,8 @@ export interface SenderProtectionDetail {
   decision: 'allowed' | 'hold' | 'paused';
   reason: string;
   pause?: { generation: string; pausedAt: string; threshold: number; numerator: number; denominator: number };
-  hold?: { generation: string; observedAt: string };
-  globalHold?: { generation: string; observedAt: string };
+  hold?: { generation: string; observedAt: string; legacyUntracked?: boolean };
+  globalHold?: { generation: string; observedAt: string; legacyUntracked?: boolean };
 }
 export interface UnattributedObservation {
   id: string;
@@ -138,6 +138,14 @@ export interface CampaignStorage {
   listOptOutEvidence(instanceId: string): Promise<CampaignOptOutEvidence[]>;
   markUnattributedOptOut?(instanceId: string, capture?: UnattributedCapture): Promise<void>;
   listUnattributedObservations?(instanceId: string): Promise<UnattributedObservation[]>;
+  attachUnattributedEvidence?(value: {
+    instanceId: string;
+    generation: string;
+    observationId?: string;
+    reference: string;
+    operator: string;
+    evidence: string;
+  }): Promise<{ outcome: 'attached' | 'stale' | 'blocked'; reason?: string }>;
   reconcileUnattributedOptOut?(value: {
     instanceId: string;
     generation: string;
@@ -150,7 +158,7 @@ export interface CampaignStorage {
   }): Promise<{ outcome: 'reconciled' | 'stale' | 'blocked'; reason?: string }>;
   senderProtection?(instanceId: string, campaignId: string): Promise<'allowed' | 'hold' | 'paused'>;
   listSenderProtection?(): Promise<{
-    globalHold?: { generation: string; observedAt: string };
+    globalHold?: { generation: string; observedAt: string; legacyUntracked?: boolean };
     numbers: SenderProtectionDetail[];
   }>;
   listSenderProtectionActions?(
