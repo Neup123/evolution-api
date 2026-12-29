@@ -93,8 +93,11 @@ export class CampaignDispatchWorker {
           const person = existing ??
             supplied ?? { campaignId: campaign.id, phone: trigger.phone, sources: [], variables: {} };
           const triggered = { ...person, sources: [...new Set([...person.sources, 'inbound-trigger' as const])] };
+          const triggerCampaign = campaign.inboundTrigger?.templates
+            ? { ...campaign, templates: campaign.inboundTrigger.templates }
+            : campaign;
           const result = await this.dispatcher.dispatch(
-            campaign,
+            triggerCampaign,
             triggered,
             context,
             snapshot.senders,

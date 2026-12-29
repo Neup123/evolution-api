@@ -68,7 +68,12 @@ export interface CampaignDefinition {
   sendingWindow?: { startHour: number; endHour: number };
   outcomeStatuses?: readonly CampaignOutcomeStatus[];
   webhook?: CampaignWebhookConfiguration;
-  inboundTrigger?: { delayMinutes: number; existing: boolean; newRecipients: boolean };
+  inboundTrigger?: {
+    delayMinutes: number;
+    existing: boolean;
+    newRecipients: boolean;
+    templates?: Readonly<Record<string, CampaignTemplate>>;
+  };
   audience: AudienceSelection;
   templates: Readonly<Record<string, CampaignTemplate>>;
   variableDefaults: Readonly<Record<string, string>>;

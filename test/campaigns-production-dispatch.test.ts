@@ -271,7 +271,8 @@ test('inbound trigger schedules once, waits five minutes, rechecks safety, and d
   };
   store.pendingInboundTriggers = async () => triggers.filter(row => !row.done);
   store.finishInboundTrigger = async (_id: string, phone: string) => { triggers.find(row => row.phone === phone).done = true; };
-  const configured = { ...campaign, cooldownDays: 1, inboundTrigger: { delayMinutes: 5, existing: true, newRecipients: false } };
+  const configured = { ...campaign, cooldownDays: 1, inboundTrigger: { delayMinutes: 5, existing: true, newRecipients: false,
+    templates: { en: { text: 'Thank you for contacting us' } } } };
   await store.saveCampaign(configured);
   await store.saveCampaign({ ...campaign, id: 'earlier' });
   await store.upsertRecipient({ ...recipient, campaignId: 'earlier' });
@@ -296,8 +297,8 @@ test('inbound trigger schedules once, waits five minutes, rechecks safety, and d
   const source = { snapshot: async () => ({ recipients: [], contexts: new Map(), senders: [sender] }),
     contextFor: async () => ({ region: '+1', optedOut: !eligible,
       engagementByInstance: { original: { lastInboundAt: new Date(start).toISOString() } } }) };
-  const worker = new CampaignDispatchWorker(store, source, { send: async (id) => {
-    assert.equal(id, 'original'); count++; return { messageId: 'ack' };
+  const worker = new CampaignDispatchWorker(store, source, { send: async (id, _phone, template) => {
+    assert.equal(id, 'original'); assert.equal(template.text, 'Thank you for contacting us'); count++; return { messageId: 'ack' };
   } }, { startHour: 0, endHour: 24, minimumIntervalMs: 0, jitterMs: 0,
     failureThreshold: 1, breakerPauseMs: 1000, isShabbat: () => false }, () => new Date(now));
   now += 299999; await worker.tick(); assert.equal(count, 0);
