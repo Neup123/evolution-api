@@ -586,6 +586,10 @@ test('opt-out configuration rejects lines with no detectable response and suppor
   const definition: CampaignDefinition = { ...campaign, optOutLines: { en: 'Reply LEAVE, {{name}}.' }, optOutKeywords: { en: ['LEAVE'] }, variableDefaults: { name: 'friend' } };
   assert.equal(validDefinition(definition), true);
   assert.equal(validDefinition({ ...definition, optOutLines: { en: 'No response word' } }), false);
+  const { optOutLine } = await import('../src/campaigns/opt-out-lines');
+  assert.equal(optOutLine({ ...definition, fallbackLanguage: 'he' }, 'fr'), 'להסרה, השיבו הסר.');
+  assert.equal(optOutLine(definition, 'fr'), 'Reply LEAVE, {{name}}.');
+  assert.ok((await import('../src/campaigns/opt-out-lines')).optOutKeywords(definition, 'fr').includes('LEAVE'));
   const { assignRecipient } = await import('../src/campaigns/distribution');
   assert.deepEqual(assignRecipient({ ...definition, optOutLines: { en: 'No response word' } }, recipient(1), { region: '+1' }, [a], new Date(noon)), { excluded: 'invalid_opt_out_line' });
   assert.equal(validDefinition({ ...definition, optOutLines: { en: 'Reply {{recipient.fake}} LEAVE' } }), false);

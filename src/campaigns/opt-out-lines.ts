@@ -13,14 +13,33 @@ export const normalizeOptOutPhrase = (value: string) =>
 const containsPhrase = (text: string, phrase: string) =>
   !!normalizeOptOutPhrase(phrase) &&
   (' ' + normalizeOptOutPhrase(text) + ' ').includes(' ' + normalizeOptOutPhrase(phrase) + ' ');
-export function optOutLine(campaign: CampaignDefinition, language: string) {
+function languageDefault(campaign: CampaignDefinition, language: string) {
   const base = language.toLowerCase().split('-')[0];
-  const fallback = defaults[base] ?? defaults.en;
-  return campaign.optOutLines?.[language] ?? fallback.text;
+  const fallback = campaign.fallbackLanguage.toLowerCase().split('-')[0];
+  return defaults[base] ?? defaults[fallback] ?? defaults.en;
+}
+function inheritsFallbackLine(campaign: CampaignDefinition, language: string): boolean {
+  const base = language.toLowerCase().split('-')[0];
+  return (
+    campaign.optOutLines?.[language] === undefined &&
+    !Object.prototype.hasOwnProperty.call(defaults, base) &&
+    campaign.optOutLines?.[campaign.fallbackLanguage] !== undefined
+  );
+}
+export function optOutLine(campaign: CampaignDefinition, language: string) {
+  return (
+    campaign.optOutLines?.[language] ??
+    (inheritsFallbackLine(campaign, language)
+      ? campaign.optOutLines[campaign.fallbackLanguage]
+      : languageDefault(campaign, language).text)
+  );
 }
 export function optOutKeywords(campaign: CampaignDefinition, language: string): string[] {
-  const base = language.toLowerCase().split('-')[0];
-  return [defaults[base]?.keyword ?? defaults.en.keyword, ...(campaign.optOutKeywords[language] ?? [])];
+  return [
+    languageDefault(campaign, language).keyword,
+    ...(campaign.optOutKeywords[language] ?? []),
+    ...(inheritsFallbackLine(campaign, language) ? (campaign.optOutKeywords[campaign.fallbackLanguage] ?? []) : []),
+  ];
 }
 export function validOptOutLine(campaign: CampaignDefinition, language: string): boolean {
   const line = optOutLine(campaign, language);
