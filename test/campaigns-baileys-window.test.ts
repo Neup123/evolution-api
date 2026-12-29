@@ -44,6 +44,21 @@ test('real Baileys queue and typing recheck after typing and native cooldown bef
   };
   (globalThis as any).clearTimeout = () => {};
   try {
+    // The production helper limits presence to 40 seconds without shortening a longer pacing wait.
+    const presenceEvents: string[] = [];
+    const probe: any = Object.create(BaileysStartupService.prototype);
+    Object.assign(probe, { logger: { verbose: () => {} }, client: {
+      presenceSubscribe: async () => {}, sendPresenceUpdate: async (value: string) => presenceEvents.push(value),
+    } });
+    waits.length = 0;
+    await probe.applyOutboundPresence('fixture@s.whatsapp.net', 65000, 'composing');
+    assert.deepEqual(presenceEvents, ['composing', 'paused', 'composing', 'paused']);
+    assert.deepEqual(waits, [20000, 20000, 25000]);
+    presenceEvents.length = 0; waits.length = 0;
+    probe.whatsappNumber = async () => [{ exists: true, jid: 'fixture@s.whatsapp.net' }];
+    await probe.sendPresence({ number: '15550000000', presence: 'composing', delay: 65000 });
+    assert.deepEqual(presenceEvents, ['composing', 'paused', 'composing', 'paused']);
+    assert.deepEqual(waits, [20000, 20000, 25000]);
     for (const scenario of ['typing-crosses', 'gate-crosses', 'allowed', 'stalled'] as const) {
       now = OriginalDate.parse(scenario === 'typing-crosses' ? '2026-01-05T19:59:59.000Z' : scenario === 'gate-crosses' ? '2026-01-05T19:59:58.000Z' : '2026-01-05T19:59:50.000Z');
       typingDelay = scenario === 'typing-crosses' ? 2000 : 1000;

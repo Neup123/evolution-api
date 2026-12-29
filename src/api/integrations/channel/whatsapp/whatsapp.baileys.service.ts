@@ -285,6 +285,7 @@ import {
   queuedCampaignLimit,
   queuedCampaignWindowDecision,
 } from '../../../../campaigns/queue-window';
+import { boundedTypingDuration } from '../../../../utils/typing-duration';
 import { BAILEYS_VERSION, BaileysApiMethod, isBaileysApiMethod } from './baileys.methods';
 import { BaileysMessageProcessor } from './baileysMessage.processor';
 import { useVoiceCallsBaileys } from './voiceCalls/useVoiceCallsBaileys';
@@ -3432,7 +3433,8 @@ export class BaileysStartupService extends ChannelStartupService {
   private async applyOutboundPresence(sender: string, durationMs: number, presence: WAPresence) {
     if (!durationMs) return;
     this.logger.verbose(`Applying outbound pacing for ${durationMs}ms to ${sender}`);
-    let remaining = durationMs;
+    let remaining = boundedTypingDuration(durationMs);
+    const silentRemainder = Math.max(0, durationMs - remaining);
     while (remaining > 0) {
       const segment = Math.min(remaining, 20000);
       await this.client.presenceSubscribe(sender);
@@ -3441,6 +3443,7 @@ export class BaileysStartupService extends ChannelStartupService {
       await this.client.sendPresenceUpdate('paused', sender);
       remaining -= segment;
     }
+    if (silentRemainder > 0) await delay(silentRemainder);
   }
 
   private async sendRawBaileysMessageWithSafety(
@@ -3748,35 +3751,11 @@ export class BaileysStartupService extends ChannelStartupService {
 
       const sender = isWA.jid;
 
-      if (data?.delay && data?.delay > 20000) {
-        let remainingDelay = data?.delay;
-        while (remainingDelay > 20000) {
-          await this.client.presenceSubscribe(sender);
-
-          await this.client.sendPresenceUpdate((data?.presence as WAPresence) ?? 'composing', sender);
-
-          await delay(20000);
-
-          await this.client.sendPresenceUpdate('paused', sender);
-
-          remainingDelay -= 20000;
-        }
-        if (remainingDelay > 0) {
-          await this.client.presenceSubscribe(sender);
-
-          await this.client.sendPresenceUpdate((data?.presence as WAPresence) ?? 'composing', sender);
-
-          await delay(remainingDelay);
-
-          await this.client.sendPresenceUpdate('paused', sender);
-        }
+      if (data.delay > 0) {
+        await this.applyOutboundPresence(sender, data.delay, (data.presence as WAPresence) ?? 'composing');
       } else {
         await this.client.presenceSubscribe(sender);
-
-        await this.client.sendPresenceUpdate((data?.presence as WAPresence) ?? 'composing', sender);
-
-        await delay(data?.delay);
-
+        await this.client.sendPresenceUpdate((data.presence as WAPresence) ?? 'composing', sender);
         await this.client.sendPresenceUpdate('paused', sender);
       }
 

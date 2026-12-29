@@ -1,6 +1,8 @@
 import { JSONSchema7, JSONSchema7Definition } from 'json-schema';
 import { v4 } from 'uuid';
 
+import { MAX_TYPING_DURATION_MS } from '../utils/typing-duration';
+
 const isNotEmpty = (...propertyNames: string[]): JSONSchema7 => {
   const properties = {};
   propertyNames.forEach(
@@ -188,7 +190,7 @@ export const presenceSchema: JSONSchema7 = {
   type: 'object',
   properties: {
     number: { ...numberDefinition },
-    delay: { type: 'number' },
+    delay: { type: 'number', minimum: 0, maximum: MAX_TYPING_DURATION_MS },
     presence: {
       type: 'string',
       enum: ['unavailable', 'available', 'composing', 'recording', 'paused'],

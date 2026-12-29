@@ -1,4 +1,9 @@
 import assert from 'node:assert/strict';
+import Ajv from 'ajv';
+import { settingsSchema } from '../src/validate/settings.schema';
+import { textMessageSchema } from '../src/validate/message.schema';
+import { presenceSchema } from '../src/validate/chat.schema';
+import { boundedTypingDuration } from '../src/utils/typing-duration';
 
 import {
   applyNumberOutreachLimit,
@@ -13,6 +18,18 @@ import {
 } from '../src/api/services/outbound-safety.service';
 
 async function main() {
+  const ajv = new Ajv({ strict: false });
+  const settings = ajv.compile(settingsSchema.properties!.automationSafety as any);
+  const messageSchema = ajv.compile(textMessageSchema);
+  const presence = ajv.compile(presenceSchema);
+  for (const ms of [40000, 40001]) {
+    const valid = ms === 40000;
+    assert.equal(settings({ typing: { minMs: ms, maxMs: ms } }), valid);
+    assert.equal(messageSchema({ number: '15551234567', text: 'Synthetic', delay: ms }), valid);
+    assert.equal(presence({ number: '15551234567', presence: 'composing', delay: ms }), valid);
+  }
+  assert.equal(boundedTypingDuration(40000), 40000);
+  assert.equal(boundedTypingDuration(40001), 40000);
   const message = {
     conversation: 'Keep https://example.com/A1 and code ZX-42 exactly unchanged.',
   };

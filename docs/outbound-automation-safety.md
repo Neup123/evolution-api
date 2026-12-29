@@ -7,6 +7,8 @@ This feature is for traffic safety, recipient protection, and predictable user e
 
 An optional `automationSafety.rateLimit.instancePerHour` limits admitted messages for the whole instance, including campaign traffic. Omit it for no additional hourly limit. The strictest configured number and scoped limits apply alongside the existing minute and day limits. Sent messages count for one rolling hour from `sentAt`; pending and delivery-unknown audit records also consume capacity until resolved or removed by audit retention, because their delivery is uncertain. An hourly block uses `instance_hourly_limit` and the existing queue retry path. Queue admission does not forecast hourly capacity; delivery is rechecked by outbound safety. The cold-opening daily cap continues to count distinct new or inactive recipients, separately from this message limit.
 
+Typing and recording indicators are limited to 40 seconds per outbound operation. New typing settings and message or presence delays must be between 0 and 40,000 ms. If older stored settings or queued requests require a longer pacing wait, the indicator stops after 40 seconds and the remaining wait is silent; the total safety wait is not shortened. The standalone instance presence command has no duration and is outside this timed-send limit.
+
 ## Processing order
 
 1. Normalize the submitted recipient and reject a suppressed or non-allowlisted target before any WhatsApp number lookup.

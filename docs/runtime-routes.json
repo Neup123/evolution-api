@@ -14336,7 +14336,9 @@
           "description": "Invalid format"
         },
         "delay": {
-          "type": "number"
+          "type": "number",
+          "minimum": 0,
+          "maximum": 40000
         },
         "presence": {
           "type": "string",
@@ -14639,7 +14641,9 @@
                   "description": "Invalid format"
                 },
                 "delay": {
-                  "type": "number"
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 40000
                 },
                 "presence": {
                   "type": "string",
@@ -14668,7 +14672,9 @@
                   "description": "Invalid format"
                 },
                 "delay": {
-                  "type": "number"
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 40000
                 },
                 "presence": {
                   "type": "string",
@@ -56137,6 +56143,8 @@
         },
         "delay": {
           "type": "integer",
+          "minimum": 0,
+          "maximum": 40000,
           "description": "Enter a value in milliseconds"
         },
         "quoted": {
@@ -56599,6 +56607,8 @@
                 },
                 "delay": {
                   "type": "integer",
+                  "minimum": 0,
+                  "maximum": 40000,
                   "description": "Enter a value in milliseconds"
                 },
                 "quoted": {
@@ -56787,6 +56797,8 @@
                 },
                 "delay": {
                   "type": "integer",
+                  "minimum": 0,
+                  "maximum": 40000,
                   "description": "Enter a value in milliseconds"
                 },
                 "quoted": {
@@ -57485,6 +57497,8 @@
         },
         "delay": {
           "type": "integer",
+          "minimum": 0,
+          "maximum": 40000,
           "description": "Enter a value in milliseconds"
         },
         "quoted": {
@@ -57954,6 +57968,8 @@
                 },
                 "delay": {
                   "type": "integer",
+                  "minimum": 0,
+                  "maximum": 40000,
                   "description": "Enter a value in milliseconds"
                 },
                 "quoted": {
@@ -58149,6 +58165,8 @@
                 },
                 "delay": {
                   "type": "integer",
+                  "minimum": 0,
+                  "maximum": 40000,
                   "description": "Enter a value in milliseconds"
                 },
                 "quoted": {
@@ -58274,6 +58292,8 @@
         },
         "delay": {
           "type": "integer",
+          "minimum": 0,
+          "maximum": 40000,
           "description": "Enter a value in milliseconds"
         },
         "quoted": {
@@ -58663,6 +58683,8 @@
                 },
                 "delay": {
                   "type": "integer",
+                  "minimum": 0,
+                  "maximum": 40000,
                   "description": "Enter a value in milliseconds"
                 },
                 "quoted": {
@@ -58778,6 +58800,8 @@
                 },
                 "delay": {
                   "type": "integer",
+                  "minimum": 0,
+                  "maximum": 40000,
                   "description": "Enter a value in milliseconds"
                 },
                 "quoted": {
@@ -59043,6 +59067,8 @@
         },
         "delay": {
           "type": "integer",
+          "minimum": 0,
+          "maximum": 40000,
           "description": "Enter a value in milliseconds"
         },
         "quoted": {
@@ -59580,6 +59606,8 @@
                 },
                 "delay": {
                   "type": "integer",
+                  "minimum": 0,
+                  "maximum": 40000,
                   "description": "Enter a value in milliseconds"
                 },
                 "quoted": {
@@ -59745,6 +59773,8 @@
         },
         "delay": {
           "type": "integer",
+          "minimum": 0,
+          "maximum": 40000,
           "description": "Enter a value in milliseconds"
         },
         "quoted": {
@@ -60160,6 +60190,8 @@
                 },
                 "delay": {
                   "type": "integer",
+                  "minimum": 0,
+                  "maximum": 40000,
                   "description": "Enter a value in milliseconds"
                 },
                 "quoted": {
@@ -60301,6 +60333,8 @@
                 },
                 "delay": {
                   "type": "integer",
+                  "minimum": 0,
+                  "maximum": 40000,
                   "description": "Enter a value in milliseconds"
                 },
                 "quoted": {
@@ -60416,6 +60450,8 @@
         },
         "delay": {
           "type": "integer",
+          "minimum": 0,
+          "maximum": 40000,
           "description": "Enter a value in milliseconds"
         },
         "quoted": {
@@ -60791,6 +60827,8 @@
                 },
                 "delay": {
                   "type": "integer",
+                  "minimum": 0,
+                  "maximum": 40000,
                   "description": "Enter a value in milliseconds"
                 },
                 "quoted": {
@@ -61797,6 +61835,8 @@
         },
         "delay": {
           "type": "integer",
+          "minimum": 0,
+          "maximum": 40000,
           "description": "Enter a value in milliseconds"
         },
         "quoted": {
@@ -62172,6 +62212,8 @@
                 },
                 "delay": {
                   "type": "integer",
+                  "minimum": 0,
+                  "maximum": 40000,
                   "description": "Enter a value in milliseconds"
                 },
                 "quoted": {
@@ -62671,6 +62713,8 @@
         },
         "delay": {
           "type": "integer",
+          "minimum": 0,
+          "maximum": 40000,
           "description": "Enter a value in milliseconds"
         },
         "quoted": {
@@ -63113,6 +63157,8 @@
                 },
                 "delay": {
                   "type": "integer",
+                  "minimum": 0,
+                  "maximum": 40000,
                   "description": "Enter a value in milliseconds"
                 },
                 "quoted": {
@@ -63219,6 +63265,8 @@
                 },
                 "delay": {
                   "type": "integer",
+                  "minimum": 0,
+                  "maximum": 40000,
                   "description": "Enter a value in milliseconds"
                 },
                 "quoted": {
@@ -63332,6 +63380,8 @@
         },
         "delay": {
           "type": "integer",
+          "minimum": 0,
+          "maximum": 40000,
           "description": "Enter a value in milliseconds"
         },
         "quoted": {
@@ -63707,6 +63757,8 @@
                 },
                 "delay": {
                   "type": "integer",
+                  "minimum": 0,
+                  "maximum": 40000,
                   "description": "Enter a value in milliseconds"
                 },
                 "quoted": {
@@ -84827,12 +84879,12 @@
                     "minMs": {
                       "type": "integer",
                       "minimum": 0,
-                      "maximum": 20000
+                      "maximum": 40000
                     },
                     "maxMs": {
                       "type": "integer",
                       "minimum": 0,
-                      "maximum": 20000
+                      "maximum": 40000
                     },
                     "charactersPerSecond": {
                       "type": "number",
@@ -85457,12 +85509,12 @@
                             "minMs": {
                               "type": "integer",
                               "minimum": 0,
-                              "maximum": 20000
+                              "maximum": 40000
                             },
                             "maxMs": {
                               "type": "integer",
                               "minimum": 0,
-                              "maximum": 20000
+                              "maximum": 40000
                             },
                             "charactersPerSecond": {
                               "type": "number",
@@ -85823,12 +85875,12 @@
                             "minMs": {
                               "type": "integer",
                               "minimum": 0,
-                              "maximum": 20000
+                              "maximum": 40000
                             },
                             "maxMs": {
                               "type": "integer",
                               "minimum": 0,
-                              "maximum": 20000
+                              "maximum": 40000
                             },
                             "charactersPerSecond": {
                               "type": "number",
@@ -86858,12 +86910,12 @@
                     "minMs": {
                       "type": "integer",
                       "minimum": 0,
-                      "maximum": 20000
+                      "maximum": 40000
                     },
                     "maxMs": {
                       "type": "integer",
                       "minimum": 0,
-                      "maximum": 20000
+                      "maximum": 40000
                     },
                     "charactersPerSecond": {
                       "type": "number",
@@ -87491,12 +87543,12 @@
                             "minMs": {
                               "type": "integer",
                               "minimum": 0,
-                              "maximum": 20000
+                              "maximum": 40000
                             },
                             "maxMs": {
                               "type": "integer",
                               "minimum": 0,
-                              "maximum": 20000
+                              "maximum": 40000
                             },
                             "charactersPerSecond": {
                               "type": "number",
@@ -87860,12 +87912,12 @@
                             "minMs": {
                               "type": "integer",
                               "minimum": 0,
-                              "maximum": 20000
+                              "maximum": 40000
                             },
                             "maxMs": {
                               "type": "integer",
                               "minimum": 0,
-                              "maximum": 20000
+                              "maximum": 40000
                             },
                             "charactersPerSecond": {
                               "type": "number",
@@ -89471,12 +89523,12 @@
                 "minMs": {
                   "type": "integer",
                   "minimum": 0,
-                  "maximum": 20000
+                  "maximum": 40000
                 },
                 "maxMs": {
                   "type": "integer",
                   "minimum": 0,
-                  "maximum": 20000
+                  "maximum": 40000
                 },
                 "charactersPerSecond": {
                   "type": "number",
@@ -90116,12 +90168,12 @@
                         "minMs": {
                           "type": "integer",
                           "minimum": 0,
-                          "maximum": 20000
+                          "maximum": 40000
                         },
                         "maxMs": {
                           "type": "integer",
                           "minimum": 0,
-                          "maximum": 20000
+                          "maximum": 40000
                         },
                         "charactersPerSecond": {
                           "type": "number",
@@ -90487,12 +90539,12 @@
                         "minMs": {
                           "type": "integer",
                           "minimum": 0,
-                          "maximum": 20000
+                          "maximum": 40000
                         },
                         "maxMs": {
                           "type": "integer",
                           "minimum": 0,
-                          "maximum": 20000
+                          "maximum": 40000
                         },
                         "charactersPerSecond": {
                           "type": "number",
