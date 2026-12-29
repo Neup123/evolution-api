@@ -281,6 +281,7 @@ test('PostgreSQL preserves editable opt-out defaults and explicit empty configur
   } finally {
     await db.$executeRaw`DELETE FROM campaigns.suppressions WHERE phone=${phone}`;
     await db.$executeRaw`DELETE FROM campaigns.settings WHERE key='opt-out-sentences'`;
+    await db.$executeRawUnsafe("DELETE FROM campaigns.unattributed_optout_holds WHERE instance_id=''");
     await Promise.all([db.$disconnect(), second.$disconnect()]);
   }
 });
@@ -336,7 +337,9 @@ test('PostgreSQL workers prioritize the first campaign and serialize a shared co
     await firstStore.transitionLifecycle(first.id, 'paused', 'resume');
     assert.deepEqual((await secondStore.listCampaigns()).filter(row => [first.id, second.id].includes(row.id)).map(row => row.id), [first.id, second.id]);
     const ongoing = runCampaignTickWithLock(db, worker1);
-    await inTransport;
+    await Promise.race([inTransport, new Promise<never>((_, reject) => {
+      const timer = setTimeout(() => reject(new Error('synthetic transport did not start')), 15000); timer.unref();
+    })]);
     await runCampaignTickWithLock(otherDb, worker2);
     assert.deepEqual(sent, ['first']);
     release();
@@ -1248,6 +1251,7 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     await worker.tick(); assert.deepEqual(attempts, []); assert.equal((await store.listSends(id)).length, 0);
     await db.$executeRaw`DELETE FROM campaigns.suppressions WHERE phone=${phone}`;
     await db.$executeRaw`DELETE FROM campaigns.settings WHERE key='opt-out-sentences'`;
+    await db.$executeRawUnsafe("DELETE FROM campaigns.unattributed_optout_holds WHERE instance_id=''");
     const priorId = randomUUID(), priorAt = '2026-01-04T12:00:00.000Z';
     await store.upsertRecipient({ campaignId: sourceCampaignId, phone, sources: ['imported'], variables: {} });
     assert.equal(await store.reserve({ id: priorId, campaignId: sourceCampaignId, phone, instanceId: senderId,
