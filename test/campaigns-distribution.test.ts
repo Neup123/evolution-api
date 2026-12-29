@@ -380,3 +380,22 @@ test('derived recipient values omit digit-only names and retain normalized phone
     assert.equal(result.values['recipient.firstName'], ''); assert.equal(result.sources['recipient.firstName'], 'missing');
   }
 });
+
+test('opt-out rate uses only distinct seen recipients through the verified cutoff', async () => {
+  const { evaluateOptOutRate } = await import('../src/campaigns/opt-out-rate');
+  const recipients = [
+    { phone: '+10001', lastReceivedAt: '2026-12-29T10:00:00Z', seen: true, optedOut: true },
+    { phone: '+10002', lastReceivedAt: '2026-12-29T10:01:00Z', seen: true, optedOut: false },
+    { phone: '+10003', lastReceivedAt: '2026-12-29T10:02:00Z', seen: false, optedOut: false },
+    { phone: '+10004', lastReceivedAt: '2026-12-29T10:04:00Z', seen: true, optedOut: false },
+  ];
+  const cutoff = '2026-12-29T10:02:00Z';
+  assert.deepEqual(evaluateOptOutRate(cutoff, recipients, 50),
+    { kind: 'evaluated', numerator: 1, denominator: 2, percentage: 50, pause: true });
+  assert.equal(evaluateOptOutRate(cutoff, recipients, 51).kind, 'evaluated');
+  const under = evaluateOptOutRate(cutoff, recipients, 51);
+  assert.equal(under.kind === 'evaluated' && under.pause, false);
+  assert.deepEqual(evaluateOptOutRate(undefined, recipients, 50), { kind: 'insufficient_evidence' });
+  assert.deepEqual(evaluateOptOutRate(cutoff, [...recipients, recipients[0]], 50), { kind: 'insufficient_evidence' });
+  assert.throws(() => evaluateOptOutRate(cutoff, recipients, 0), /Invalid opt-out percentage/);
+});
