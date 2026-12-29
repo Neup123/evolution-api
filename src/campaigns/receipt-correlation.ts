@@ -14,6 +14,9 @@ export interface CampaignReceiptStore {
   recordCampaignReceipt(value: CampaignReceipt): Promise<void>;
   listPendingCampaignReceipts(limit: number): Promise<PendingCampaignReceipt[]>;
   applyCampaignReceipt(id: string, phone?: string): Promise<boolean>;
+  recordSenderReceipt?(value: CampaignReceipt): Promise<void>;
+  listPendingSenderReceipts?(limit: number): Promise<PendingCampaignReceipt[]>;
+  applySenderReceipt?(id: string, phone?: string): Promise<boolean>;
 }
 
 const directJid = (value: unknown): value is string =>
@@ -91,8 +94,10 @@ export async function captureCampaignReceipts(
   data: unknown,
   at: string,
 ) {
-  for (const receipt of extractCampaignReceipts(instanceId, event, data, at))
+  for (const receipt of extractCampaignReceipts(instanceId, event, data, at)) {
     await store.recordCampaignReceipt(receipt);
+    await store.recordSenderReceipt?.(receipt);
+  }
 }
 
 /** A missing or ambiguous LID mapping stays pending for the next reconciliation pass. */
@@ -101,16 +106,23 @@ export async function reconcileCampaignReceipts(
   resolveLid: (instanceId: string, jid: string, messageId: string) => Promise<string | undefined>,
   limit = 100,
 ) {
-  const pending = await store.listPendingCampaignReceipts(limit);
-  for (const receipt of pending) {
-    let phone = pn(receipt.jid);
-    if (!phone) {
-      try {
-        phone = await resolveLid(receipt.instanceId, receipt.jid, receipt.messageId);
-      } catch {
-        // Defer this identity rather than starving other receipts in the batch.
+  const reconcile = async (
+    pending: PendingCampaignReceipt[],
+    apply: (id: string, phone?: string) => Promise<boolean>,
+  ) => {
+    for (const receipt of pending) {
+      let phone = pn(receipt.jid);
+      if (!phone) {
+        try {
+          phone = await resolveLid(receipt.instanceId, receipt.jid, receipt.messageId);
+        } catch {
+          // Defer this identity rather than starving other receipts in the batch.
+        }
       }
+      await apply(receipt.id, phone && /^\+[1-9][0-9]{1,14}$/.test(phone) ? phone : undefined);
     }
-    await store.applyCampaignReceipt(receipt.id, phone && /^\+[1-9][0-9]{1,14}$/.test(phone) ? phone : undefined);
-  }
+  };
+  await reconcile(await store.listPendingCampaignReceipts(limit), store.applyCampaignReceipt.bind(store));
+  if (store.listPendingSenderReceipts && store.applySenderReceipt)
+    await reconcile(await store.listPendingSenderReceipts(limit), store.applySenderReceipt.bind(store));
 }

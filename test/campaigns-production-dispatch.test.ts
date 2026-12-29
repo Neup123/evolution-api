@@ -29,13 +29,19 @@ test('receipt adapter accepts only scoped outbound direct evidence and retries u
   assert.equal(extracted[1].occurredAt, '2026-01-05T12:00:10.000Z');
   const stored: any[] = [];
   const applied: any[] = [];
+  const senderStored: any[] = [];
+  const senderApplied: any[] = [];
   const store = {
+    recordSenderReceipt: async (value: any) => { senderStored.push(value); },
+    listPendingSenderReceipts: async () => senderStored.map((value, index) => ({ ...value, id: String(index) })),
+    applySenderReceipt: async (id: string, phone?: string) => { senderApplied.push([id, phone]); return Boolean(phone); },
     recordCampaignReceipt: async (value: any) => { stored.push(value); },
     listPendingCampaignReceipts: async () => stored.map((value, index) => ({ ...value, id: String(index) })),
     applyCampaignReceipt: async (id: string, phone?: string) => { applied.push([id, phone]); return Boolean(phone); },
   };
   await captureCampaignReceipts(store, 'one', 'message-receipt.update', [direct], at);
   assert.equal(stored.length, 2);
+  assert.deepEqual(senderStored, stored);
   await reconcileCampaignReceipts(store, async () => undefined);
   assert.deepEqual(applied, [['0', undefined], ['1', undefined]]);
   await reconcileCampaignReceipts(store, async (instanceId, jid, messageId) => {
@@ -43,6 +49,7 @@ test('receipt adapter accepts only scoped outbound direct evidence and retries u
     return '+12025550123';
   });
   assert.deepEqual(applied.slice(-2), [['0', '+12025550123'], ['1', '+12025550123']]);
+  assert.deepEqual(senderApplied, applied);
 });
 
 test('existing event manager supplies the instance name to receipt capture', async () => {

@@ -19,6 +19,7 @@ import {
   sendTransitions,
   sendWebhookEvents,
 } from './model';
+import { reconstructSenderOptOutRate } from './opt-out-rate';
 import type { CampaignReceipt, PendingCampaignReceipt } from './receipt-correlation';
 import {
   CampaignOutcomeLabelClaim,
@@ -124,6 +125,101 @@ export class PostgresCampaignStorage implements CampaignStorage {
        FROM campaigns.receipt_inbox WHERE processed_at IS NULL AND next_attempt_at<=now() ORDER BY id LIMIT $1`,
       limit,
     );
+  }
+
+  /** Keep early number-wide receipts until the audit has its provider message ID. */
+  async recordSenderReceipt(value: CampaignReceipt): Promise<void> {
+    await this.db.$executeRawUnsafe(
+      `INSERT INTO campaigns.sender_receipt_inbox(instance_id,jid,message_id,kind,occurred_at)
+       SELECT $1,$2,$3,$4,$5::timestamptz WHERE EXISTS (
+         SELECT 1 FROM "OutboundMessageAudit" a WHERE a."instanceId"=$1
+           AND (a."providerMessageId"=$3 OR (a.status='PENDING' AND a."providerMessageId" IS NULL))
+           AND $5::timestamptz + interval '1 second' >= a."requestedAt"
+           AND (CASE WHEN $2 LIKE '%@s.whatsapp.net' THEN a.recipient=$2 ELSE true END)
+       ) ON CONFLICT(instance_id,jid,message_id,kind) DO NOTHING`,
+      value.instanceId,
+      value.jid,
+      value.messageId,
+      value.kind,
+      value.occurredAt,
+    );
+  }
+
+  async listPendingSenderReceipts(limit: number): Promise<PendingCampaignReceipt[]> {
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000) throw new Error('Invalid receipt batch size');
+    return this.db.$queryRawUnsafe<PendingCampaignReceipt[]>(
+      `SELECT id::text AS id, instance_id AS "instanceId", jid, message_id AS "messageId", kind,
+       to_char(occurred_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "occurredAt"
+       FROM campaigns.sender_receipt_inbox WHERE processed_at IS NULL AND next_attempt_at<=now() ORDER BY id LIMIT $1`,
+      limit,
+    );
+  }
+
+  /** A receipt is applied only to one exact sender, provider ID and resolved direct recipient. */
+  async applySenderReceipt(id: string, phone?: string): Promise<boolean> {
+    const rows = await this.db.$queryRawUnsafe<{ applied: boolean }[]>(
+      `WITH evidence AS MATERIALIZED (
+         SELECT * FROM campaigns.sender_receipt_inbox WHERE id=$1::bigint AND processed_at IS NULL FOR UPDATE SKIP LOCKED
+       ), candidates AS MATERIALIZED (
+         SELECT a.id, a.recipient, e.kind, e.occurred_at FROM "OutboundMessageAudit" a CROSS JOIN evidence e
+         WHERE a."instanceId"=e.instance_id AND a."providerMessageId"=e.message_id AND a.status='SENT'
+           AND e.occurred_at + interval '1 second' >= a."requestedAt"
+       ), matched AS MATERIALIZED (
+         SELECT * FROM candidates WHERE (SELECT count(*) FROM candidates)=1
+           AND recipient=substring($2 from 2) || '@s.whatsapp.net'
+       ), saved AS (
+         INSERT INTO campaigns.sender_receipts(audit_id,kind,occurred_at)
+         SELECT id,kind,occurred_at FROM matched ON CONFLICT(audit_id,kind)
+         DO UPDATE SET occurred_at=LEAST(campaigns.sender_receipts.occurred_at,EXCLUDED.occurred_at)
+         RETURNING audit_id
+       ), done AS (
+         UPDATE campaigns.sender_receipt_inbox i SET processed_at=CASE WHEN EXISTS(SELECT 1 FROM saved) THEN now() ELSE NULL END,
+           next_attempt_at=now()+interval '60 seconds' FROM evidence e WHERE i.id=e.id
+         RETURNING i.processed_at IS NOT NULL AS applied
+       ) SELECT applied FROM done`,
+      id,
+      phone ?? null,
+    );
+    return rows[0]?.applied ?? false;
+  }
+
+  /** Read the direct-message audit and receipt snapshot for the existing rate calculator. */
+  async listSenderAuditReceipts(instanceId: string): Promise<import('./opt-out-rate').SenderAuditReceipt[]> {
+    const rows = await this.db.$queryRawUnsafe<
+      Array<{
+        instanceId: string;
+        recipient: string;
+        providerMessageId: string | null;
+        status: string;
+        sentAt: Date | null;
+        deliveredAt: Date | null;
+        readAt: Date | null;
+      }>
+    >(
+      `SELECT a."instanceId",a.recipient,a."providerMessageId",a.status,a."sentAt",
+         delivered.occurred_at AS "deliveredAt",seen.occurred_at AS "readAt"
+       FROM "OutboundMessageAudit" a
+       LEFT JOIN campaigns.sender_receipts delivered ON delivered.audit_id=a.id AND delivered.kind='delivered'
+       LEFT JOIN campaigns.sender_receipts seen ON seen.audit_id=a.id AND seen.kind='read'
+       WHERE a."instanceId"=$1 AND a.status='SENT'
+         AND (a.recipient LIKE '%@s.whatsapp.net' OR a.recipient LIKE '%@lid')`,
+      instanceId,
+    );
+    return rows.map((row) => ({
+      ...row,
+      sentAt: row.sentAt?.toISOString() ?? null,
+      deliveredAt: row.deliveredAt?.toISOString() ?? null,
+      readAt: row.readAt?.toISOString() ?? null,
+    }));
+  }
+
+  /** Calculate only; persistence of a pause and admission enforcement are separate work. */
+  async evaluateSenderOptOutRate(instanceId: string, thresholdPercent: number) {
+    const [audits, optOuts] = await Promise.all([
+      this.listSenderAuditReceipts(instanceId),
+      this.listOptOutEvidence(instanceId),
+    ]);
+    return reconstructSenderOptOutRate(instanceId, audits, optOuts, thresholdPercent);
   }
 
   /** Match all exact campaign references and atomically update state, outbox, and inbox. */

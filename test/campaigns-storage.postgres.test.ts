@@ -96,6 +96,64 @@ test('PostgreSQL correlates early and out-of-order receipts without crossing ins
   }
 });
 
+test('sender receipt inbox survives early arrival and requires a unique sender audit', async () => {
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL;
+  assert.ok(url, 'CAMPAIGNS_TEST_DATABASE_URL is required');
+  const db = new PrismaClient({ datasourceUrl: url });
+  const store = new PostgresCampaignStorage(db);
+  const instance = await db.instance.create({ data: { name: 'sender-receipt-' + randomUUID() } });
+  const recipient = '12025550992@s.whatsapp.net';
+  try {
+    const audit = await db.outboundMessageAudit.create({ data: {
+      instanceId: instance.id, recipient, messageType: 'text', status: 'PENDING',
+    } });
+    const receipt = { instanceId: instance.id, jid: recipient, messageId: 'receipt-id', kind: 'read' as const,
+      occurredAt: new Date().toISOString() };
+    await store.recordSenderReceipt(receipt);
+    await store.recordSenderReceipt(receipt);
+    const pending = (await store.listPendingSenderReceipts(100)).filter(row => row.instanceId === instance.id);
+    assert.equal(pending.length, 1);
+    assert.equal(await store.applySenderReceipt(pending[0].id, '+12025550992'), false);
+    await db.outboundMessageAudit.update({ where: { id: audit.id }, data: {
+      status: 'SENT', providerMessageId: 'receipt-id', sentAt: audit.requestedAt,
+    } });
+    assert.equal(await store.applySenderReceipt(pending[0].id, '+12025550993'), false);
+    assert.equal(await store.applySenderReceipt(pending[0].id, '+12025550992'), true);
+    assert.equal(await store.applySenderReceipt(pending[0].id, '+12025550992'), false);
+    const rows = await db.$queryRawUnsafe<{ audit_id: string; kind: string }[]>(
+      'SELECT audit_id,kind FROM campaigns.sender_receipts WHERE audit_id=$1', audit.id,
+    );
+    assert.deepEqual(rows, [{ audit_id: audit.id, kind: 'read' }]);
+    const snapshot = await store.listSenderAuditReceipts(instance.id);
+    assert.equal(snapshot.length, 1);
+    assert.equal(snapshot[0].providerMessageId, 'receipt-id');
+    assert.equal(snapshot[0].recipient, recipient);
+    assert.equal(snapshot[0].readAt, receipt.occurredAt);
+    assert.equal(snapshot[0].deliveredAt, null);
+    assert.deepEqual(await store.listSenderAuditReceipts('unrelated-instance'), []);
+    const delivery = { ...receipt, kind: 'delivered' as const };
+    await store.recordSenderReceipt(delivery);
+    const deliveryRow = (await store.listPendingSenderReceipts(100)).find(
+      row => row.instanceId === instance.id && row.kind === 'delivered',
+    );
+    assert.ok(deliveryRow);
+    assert.equal(await store.applySenderReceipt(deliveryRow.id, '+12025550992'), true);
+    await db.$executeRawUnsafe(
+      `INSERT INTO campaigns.opt_out_evidence(instance_id,message_id,phone,opted_out_at)
+       VALUES ($1,'synthetic-opt-out',$2,$3::timestamptz)`,
+      instance.id, '+12025550992', new Date(Date.parse(receipt.occurredAt) + 1000).toISOString(),
+    );
+    assert.deepEqual(await store.evaluateSenderOptOutRate(instance.id, 100),
+      { kind: 'evaluated', numerator: 1, denominator: 1, percentage: 100, pause: true });
+  } finally {
+    await db.$executeRawUnsafe('DELETE FROM campaigns.opt_out_evidence WHERE instance_id=$1', instance.id);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.sender_receipt_inbox WHERE instance_id=$1', instance.id);
+    await db.outboundMessageAudit.deleteMany({ where: { instanceId: instance.id } });
+    await db.instance.delete({ where: { id: instance.id } });
+    await db.$disconnect();
+  }
+});
+
 test('PostgreSQL preserves editable opt-out defaults and explicit empty configuration', async () => {
   const url = process.env.CAMPAIGNS_TEST_DATABASE_URL;
   assert.ok(url, 'CAMPAIGNS_TEST_DATABASE_URL is required');
