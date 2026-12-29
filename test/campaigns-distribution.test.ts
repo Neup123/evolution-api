@@ -399,3 +399,23 @@ test('opt-out rate uses only distinct seen recipients through the verified cutof
   assert.deepEqual(evaluateOptOutRate(cutoff, [...recipients, recipients[0]], 50), { kind: 'insufficient_evidence' });
   assert.throws(() => evaluateOptOutRate(cutoff, recipients, 0), /Invalid opt-out percentage/);
 });
+
+test('campaign-only opt-out cutoff requires the latest opt-out sender receipt and excludes later or unseen recipients', async () => {
+  const { reconstructCampaignOptOutRate } = await import('../src/campaigns/opt-out-rate');
+  const row = (phone: string, sent: string, delivered: string, read?: string) => ({
+    id: phone, campaignId: 'c', phone, instanceId: 'a', language: 'en', state: 'sent' as const,
+    messageId: phone, sentAt: sent, deliveredAt: delivered, readAt: read, createdAt: sent, updatedAt: sent,
+  });
+  const start = '2026-12-29T10:00:00Z';
+  const rows = [
+    row('+10001', start, '2026-12-29T10:01:00Z'),
+    row('+10002', start, '2026-12-29T10:00:30Z', '2026-12-29T10:02:00Z'),
+    row('+10003', start, '2026-12-29T10:00:30Z'),
+    row('+10004', start, '2026-12-29T10:03:00Z', '2026-12-29T10:03:30Z'),
+  ];
+  const optOuts = [{ instanceId: 'a', messageId: 'o1', phone: '+10001', optedOutAt: '2026-12-29T10:04:00Z' }];
+  assert.deepEqual(reconstructCampaignOptOutRate('a', rows, optOuts, 50),
+    { kind: 'evaluated', numerator: 1, denominator: 2, percentage: 50, pause: true });
+  assert.deepEqual(reconstructCampaignOptOutRate('b', rows, optOuts, 50), { kind: 'insufficient_evidence' });
+  assert.deepEqual(reconstructCampaignOptOutRate('a', rows.slice(1), optOuts, 50), { kind: 'insufficient_evidence' });
+});

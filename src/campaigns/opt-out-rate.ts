@@ -39,3 +39,62 @@ export function evaluateOptOutRate(
   const percentage = (numerator * 100) / denominator;
   return { kind: 'evaluated', numerator, denominator, percentage, pause: percentage >= thresholdPercent };
 }
+
+/**
+ * Reconstruct a campaign-only snapshot from confirmed sender-scoped receipts.
+ * This deliberately does not cover ordinary non-campaign sends and must not be
+ * used for number-wide enforcement until those sends have comparable evidence.
+ */
+export function reconstructCampaignOptOutRate(
+  instanceId: string,
+  sends: readonly import('./model').CampaignSendRecord[],
+  optOuts: readonly import('./model').CampaignOptOutEvidence[],
+  thresholdPercent: number,
+): OptOutRateResult {
+  const evidence = optOuts.filter((entry) => entry.instanceId === instanceId);
+  if (
+    !evidence.length ||
+    evidence.some((entry) => !entry.phone || !entry.messageId || !Number.isFinite(Date.parse(entry.optedOutAt)))
+  )
+    return { kind: 'insufficient_evidence' };
+  const ordered = [...evidence].sort((a, b) => Date.parse(b.optedOutAt) - Date.parse(a.optedOutAt));
+  const latest = ordered[0];
+  const eventTime = Date.parse(latest.optedOutAt);
+  if (
+    ordered.some(
+      (entry) => entry !== latest && Date.parse(entry.optedOutAt) === eventTime && entry.phone !== latest.phone,
+    )
+  )
+    return { kind: 'insufficient_evidence' };
+  const confirmed = sends.filter((send) => {
+    if (send.instanceId !== instanceId || !send.messageId || !send.sentAt || !send.deliveredAt) return false;
+    const sent = Date.parse(send.sentAt),
+      delivered = Date.parse(send.deliveredAt);
+    return Number.isFinite(sent) && Number.isFinite(delivered) && delivered >= sent && delivered <= eventTime;
+  });
+  const latestRecipientSends = confirmed.filter((send) => send.phone === latest.phone);
+  if (!latestRecipientSends.length) return { kind: 'insufficient_evidence' };
+  const cutoff = Math.max(...latestRecipientSends.map((send) => Date.parse(send.deliveredAt!)));
+  const perRecipient = new Map<string, OptOutRateRecipient>();
+  for (const send of confirmed) {
+    const received = Date.parse(send.deliveredAt!);
+    if (received > cutoff) continue;
+    const read = send.readAt ? Date.parse(send.readAt) : NaN;
+    const optedOut = evidence.some(
+      (entry) =>
+        entry.phone === send.phone &&
+        Date.parse(entry.optedOutAt) >= received &&
+        Date.parse(entry.optedOutAt) <= eventTime,
+    );
+    const seen = (Number.isFinite(read) && read >= received && read <= eventTime) || optedOut;
+    const previous = perRecipient.get(send.phone);
+    if (!previous)
+      perRecipient.set(send.phone, { phone: send.phone, lastReceivedAt: send.deliveredAt!, seen, optedOut });
+    else {
+      if (received > Date.parse(previous.lastReceivedAt)) previous.lastReceivedAt = send.deliveredAt!;
+      previous.seen ||= seen;
+      previous.optedOut ||= optedOut;
+    }
+  }
+  return evaluateOptOutRate(new Date(cutoff).toISOString(), [...perRecipient.values()], thresholdPercent);
+}
