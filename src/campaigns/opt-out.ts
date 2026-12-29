@@ -14,13 +14,14 @@ export async function suppressInboundOptOut(
   at: string,
   instanceId?: string,
 ) {
-  if (event.toLowerCase().replace(/_/g, '.') !== 'messages.upsert' || !storage.getOptOutSentences) return;
+  if (event.toLowerCase().replace(/_/g, '.') !== 'messages.upsert' || !storage.getOptOutSentences) return false;
   const messages = Array.isArray(data) ? data : [data];
   const phrases = Object.values(await storage.getOptOutSentences())
     .flat()
     .map(words)
     .filter(Boolean);
-  if (!phrases.length) return;
+  if (!phrases.length) return false;
+  let matched = false;
   for (const raw of messages) {
     const row = raw as {
       key?: { id?: string; fromMe?: boolean; remoteJid?: string; remoteJidAlt?: string };
@@ -38,6 +39,7 @@ export async function suppressInboundOptOut(
     if ((!jid && !lid) || typeof message !== 'string') continue;
     const normalized = ' ' + words(message) + ' ';
     if (phrases.some((phrase) => normalized.includes(' ' + phrase + ' '))) {
+      matched = true;
       const messageId = typeof row.key.id === 'string' && row.key.id.length ? row.key.id : undefined;
       const messageTime = Number(row.messageTimestamp) * 1000;
       const evidenceAt =
@@ -53,6 +55,7 @@ export async function suppressInboundOptOut(
       });
     }
   }
+  return matched;
 }
 
 /** Recheck durable campaign suppression at the existing queue's delivery boundary. */

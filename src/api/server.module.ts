@@ -148,7 +148,20 @@ export const eventManager = new EventManager(
             logger.warn('Campaign opt-out sender attribution unavailable');
           }
         }
-        await suppressInboundOptOut(campaignOptOutStorage, event, data, new Date().toISOString(), optOutInstanceId);
+        const optedOut = await suppressInboundOptOut(
+          campaignOptOutStorage,
+          event,
+          data,
+          new Date().toISOString(),
+          optOutInstanceId,
+        );
+        if (optedOut && optOutInstanceId) {
+          try {
+            await campaignOptOutStorage.senderProtection(optOutInstanceId);
+          } catch {
+            logger.warn('Sender opt-out protection evaluation failed');
+          }
+        }
         if (
           process.env.CAMPAIGN_DISPATCH_ENABLED === 'true' &&
           event.toLowerCase().replace(/_/g, '.') === 'messages.upsert'

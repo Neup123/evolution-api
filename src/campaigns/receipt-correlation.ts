@@ -17,6 +17,7 @@ export interface CampaignReceiptStore {
   recordSenderReceipt?(value: CampaignReceipt): Promise<void>;
   listPendingSenderReceipts?(limit: number): Promise<PendingCampaignReceipt[]>;
   applySenderReceipt?(id: string, phone?: string): Promise<boolean>;
+  senderProtection?(instanceId: string): Promise<'allowed' | 'hold' | 'paused'>;
 }
 
 const directJid = (value: unknown): value is string =>
@@ -109,6 +110,7 @@ export async function reconcileCampaignReceipts(
   const reconcile = async (
     pending: PendingCampaignReceipt[],
     apply: (id: string, phone?: string) => Promise<boolean>,
+    senderEvidence = false,
   ) => {
     for (const receipt of pending) {
       let phone = pn(receipt.jid);
@@ -119,10 +121,11 @@ export async function reconcileCampaignReceipts(
           // Defer this identity rather than starving other receipts in the batch.
         }
       }
-      await apply(receipt.id, phone && /^\+[1-9][0-9]{1,14}$/.test(phone) ? phone : undefined);
+      const applied = await apply(receipt.id, phone && /^\+[1-9][0-9]{1,14}$/.test(phone) ? phone : undefined);
+      if (applied && senderEvidence && store.senderProtection) await store.senderProtection(receipt.instanceId);
     }
   };
   await reconcile(await store.listPendingCampaignReceipts(limit), store.applyCampaignReceipt.bind(store));
   if (store.listPendingSenderReceipts && store.applySenderReceipt)
-    await reconcile(await store.listPendingSenderReceipts(limit), store.applySenderReceipt.bind(store));
+    await reconcile(await store.listPendingSenderReceipts(limit), store.applySenderReceipt.bind(store), true);
 }

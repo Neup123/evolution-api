@@ -556,7 +556,7 @@ test('unresolved direct opt-outs create a sender hold without inventing a phone'
   const holds: string[] = [];
   storage.markUnattributedOptOut = async id => { holds.push(id); };
   const event = { key: { id: 'm', fromMe: false, remoteJid: '12345@lid' }, messageTimestamp: noon / 1000, message: { conversation: 'STOP' } };
-  await suppressInboundOptOut(storage, 'messages.upsert', event, new Date(noon).toISOString(), 'sender-a');
+  assert.equal(await suppressInboundOptOut(storage, 'messages.upsert', event, new Date(noon).toISOString(), 'sender-a'), true);
   await suppressInboundOptOut(storage, 'messages.upsert', event, new Date(noon).toISOString());
   assert.deepEqual(holds, ['sender-a', '']);
 });

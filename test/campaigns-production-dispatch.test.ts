@@ -31,7 +31,9 @@ test('receipt adapter accepts only scoped outbound direct evidence and retries u
   const applied: any[] = [];
   const senderStored: any[] = [];
   const senderApplied: any[] = [];
+  const senderEvaluations: string[] = [];
   const store = {
+    senderProtection: async (id: string) => { senderEvaluations.push(id); return 'allowed' as const; },
     recordSenderReceipt: async (value: any) => { senderStored.push(value); },
     listPendingSenderReceipts: async () => senderStored.map((value, index) => ({ ...value, id: String(index) })),
     applySenderReceipt: async (id: string, phone?: string) => { senderApplied.push([id, phone]); return Boolean(phone); },
@@ -50,6 +52,7 @@ test('receipt adapter accepts only scoped outbound direct evidence and retries u
   });
   assert.deepEqual(applied.slice(-2), [['0', '+12025550123'], ['1', '+12025550123']]);
   assert.deepEqual(senderApplied, applied);
+  assert.deepEqual(senderEvaluations, ['one', 'one']);
 });
 
 test('existing event manager supplies the instance name to receipt capture', async () => {
