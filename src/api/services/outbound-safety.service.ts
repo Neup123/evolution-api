@@ -71,6 +71,7 @@ export function applyNumberOutreachLimit(
   numberSafety: AutomationSafetySettings | null | undefined,
   privateCap: unknown,
   campaignCap?: number,
+  campaignHourlyCap?: number,
 ): AutomationSafetySettings | null | undefined {
   const hard = normalizeAutomationSafety(numberSafety);
   const selected = normalizeAutomationSafety(scoped);
@@ -81,6 +82,11 @@ export function applyNumberOutreachLimit(
     throw new Error('Invalid number outreach cap');
   if (campaignCap !== undefined && (!Number.isSafeInteger(campaignCap) || campaignCap < 0))
     throw new Error('Invalid campaign outreach cap');
+  if (
+    campaignHourlyCap !== undefined &&
+    (!Number.isSafeInteger(campaignHourlyCap) || campaignHourlyCap < 1 || campaignHourlyCap > 1000000)
+  )
+    throw new Error('Invalid campaign hourly cap');
   const hasHard = hard.enabled && hard.outreach.enabled;
   if (!hard.enabled && privateCap === undefined && campaignCap === undefined) return scoped;
   const base = selected.enabled ? selected : hard.enabled ? hard : selected;
@@ -112,6 +118,7 @@ export function applyNumberOutreachLimit(
       instancePerHour: [
         hard.enabled ? hard.rateLimit.instancePerHour : undefined,
         selected.enabled ? selected.rateLimit.instancePerHour : undefined,
+        campaignHourlyCap,
       ]
         .filter((value): value is number => value !== undefined)
         .reduce<number | undefined>((min, value) => (min === undefined ? value : Math.min(min, value)), undefined),
@@ -318,6 +325,7 @@ export class OutboundSafetyService {
     message: unknown,
     rawPolicy?: AutomationSafetySettings | null,
     campaignCap?: number,
+    campaignHourlyCap?: number,
   ): Promise<OutboundSafetyDecision> {
     const previous = beginLocksByInstance.get(instanceId) ?? Promise.resolve();
     let unlock: () => void;
@@ -361,6 +369,7 @@ export class OutboundSafetyService {
         numberSettings?.automationSafety,
         numberCapWithWarmup(numberSettings?.campaigns?.dailyCap, numberSettings?.campaigns?.warmup, new Date()),
         campaignCap,
+        campaignHourlyCap,
       );
       if (
         !normalizeAutomationSafety(effectivePolicy).enabled ||

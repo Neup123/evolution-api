@@ -53,7 +53,21 @@ export function createCoreCampaignPlanningSource(
         policy.dailyCap,
       );
       if (!outreach) return undefined;
+      const hourlyUsed = await prisma.outboundMessageAudit.count({
+        where: {
+          instanceId,
+          OR: [
+            { status: 'PENDING' },
+            { status: 'SENT', sentAt: { gte: new Date(Date.now() - 3_600_000) } },
+            { status: 'FAILED', reason: 'delivery_unknown' },
+          ],
+        },
+      });
       return {
+        hourlyUsed,
+        ...(numberSafety.rateLimit.instancePerHour === undefined
+          ? {}
+          : { numberHourlyCap: numberSafety.rateLimit.instancePerHour }),
         campaignsAllowed: campaignNumberReady(settings),
         warmupMissing: policy.allowed && !validateOutreachWarmup(policy.warmup),
         senderPaused: await readSenderPause(prisma, instanceId),

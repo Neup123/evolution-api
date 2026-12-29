@@ -137,11 +137,17 @@ export class OutboundMessageQueueService {
     isIntegration = false,
     admission?: QueueAdmission,
     campaignDailyCap?: number,
+    campaignHourlyCap?: number,
   ) {
     return this.enqueue(
       instanceId,
       recipient,
-      { data: payload, isIntegration, ...(campaignDailyCap !== undefined ? { campaignDailyCap } : {}) },
+      {
+        data: payload,
+        isIntegration,
+        ...(campaignDailyCap !== undefined ? { campaignDailyCap } : {}),
+        ...(campaignHourlyCap !== undefined ? { campaignHourlyCap } : {}),
+      },
       payload.settingsTemplateId,
       reason,
       retryAfterSeconds,

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
+import { numberCapWithWarmup } from '../utils/outreach-warmup';
 import type { InboundTrigger } from './inbound-trigger';
 import { CampaignCommand, CampaignState, lifecycleWebhookEvents, nextCampaignState } from './lifecycle';
 import {
@@ -1102,7 +1103,12 @@ export class PostgresCampaignStorage implements CampaignStorage {
     return rows[0];
   }
 
-  async directSendProtection(instanceId: string, sendId: string): Promise<'allowed' | 'hold' | 'paused'> {
+  async directSendProtection(
+    instanceId: string,
+    sendId: string,
+    admittedCap?: number,
+    admittedHourlyCap?: number,
+  ): Promise<'allowed' | 'hold' | 'paused'> {
     const [send] = await this.rows<CampaignSendRecord>(
       "SELECT payload FROM campaigns.sends WHERE id=$1 AND payload->>'instanceId'=$2",
       sendId,
@@ -1114,6 +1120,17 @@ export class PostgresCampaignStorage implements CampaignStorage {
     if (await this.getOptOut(send.phone)) return 'hold';
     const campaign = await this.getCampaign(send.campaignId);
     if (!campaign) return 'hold';
+    try {
+      const cap = numberCapWithWarmup(campaign.defaultDailyCap, campaign.warmup, new Date());
+      if (admittedCap !== undefined && (cap === undefined || cap < admittedCap)) return 'hold';
+      if (
+        campaign.hourlyCap !== undefined &&
+        (admittedHourlyCap === undefined || campaign.hourlyCap < admittedHourlyCap)
+      )
+        return 'hold';
+    } catch {
+      return 'hold';
+    }
     if (!campaign.enrolledInstanceIds?.includes(instanceId)) return 'hold';
     if (
       campaign.followUpOfCampaignId &&

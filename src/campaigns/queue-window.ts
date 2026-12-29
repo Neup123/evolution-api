@@ -1,3 +1,4 @@
+import { numberCapWithWarmup } from '../utils/outreach-warmup';
 import { campaignWindowAllowed } from './dispatch';
 import { productionCampaignPolicy } from './production-dispatch';
 import type { CampaignStorage } from './storage';
@@ -90,7 +91,8 @@ export async function queuedCampaignLimit(
   instanceId: string,
   queueId: string,
   admittedCap?: number,
-): Promise<{ kind: 'ordinary' } | { kind: 'hold' } | { kind: 'campaign'; cap: number }> {
+  admittedHourlyCap?: number,
+): Promise<{ kind: 'ordinary' } | { kind: 'hold' } | { kind: 'campaign'; cap: number; hourlyCap?: number }> {
   const send = await storage.findQueuedSend(instanceId, queueId);
   if (!send) return { kind: 'ordinary' };
   const campaign = await storage.getCampaign(send.campaignId);
@@ -101,5 +103,17 @@ export async function queuedCampaignLimit(
     (admittedCap !== undefined && (!Number.isSafeInteger(admittedCap) || admittedCap < 0))
   )
     return { kind: 'hold' };
-  return { kind: 'campaign', cap: Math.min(campaign.defaultDailyCap, admittedCap ?? campaign.defaultDailyCap) };
+  try {
+    const cap = numberCapWithWarmup(campaign.defaultDailyCap, campaign.warmup, new Date())!;
+    const hourlyCaps = [campaign.hourlyCap, admittedHourlyCap].filter((value): value is number => value !== undefined);
+    if (!hourlyCaps.every((value) => Number.isSafeInteger(value) && value >= 1 && value <= 1000000))
+      return { kind: 'hold' };
+    return {
+      kind: 'campaign',
+      cap: Math.min(cap, admittedCap ?? cap),
+      ...(hourlyCaps.length ? { hourlyCap: Math.min(...hourlyCaps) } : {}),
+    };
+  } catch {
+    return { kind: 'hold' };
+  }
 }

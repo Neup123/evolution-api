@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
+import { numberCapWithWarmup } from '../utils/outreach-warmup';
 import { assignRecipient, RecipientContext, selectAudience, SenderSnapshot } from './distribution';
 import { CampaignState } from './lifecycle';
 import { CampaignDefinition, CampaignRecipient, CampaignTemplate } from './model';
@@ -26,6 +27,7 @@ export interface DispatchTransport {
     template: CampaignTemplate,
     sendId: string,
     campaignDailyCap: number,
+    campaignHourlyCap?: number,
   ): Promise<DispatchReceipt>;
 }
 
@@ -267,7 +269,14 @@ export class CampaignDispatcher {
       this.nextAt.set(sender, now.getTime() + interval);
       let result: DispatchReceipt;
       try {
-        result = await this.transport.send(sender, recipient.phone, assignment.template, id, campaign.defaultDailyCap);
+        result = await this.transport.send(
+          sender,
+          recipient.phone,
+          assignment.template,
+          id,
+          numberCapWithWarmup(campaign.defaultDailyCap, campaign.warmup, this.clock())!,
+          campaign.hourlyCap,
+        );
       } catch (error) {
         if (error instanceof CampaignQueueWindowError) {
           if (!(await this.storage.transition(id, 'dispatching', 'released', this.clock().toISOString())))

@@ -9,7 +9,7 @@ import { CampaignCommand, CampaignState, nextCampaignState } from '../src/campai
 import { CampaignDefinition, CampaignRecipient } from '../src/campaigns/model';
 import { queuedCampaignOptOut, suppressInboundOptOut } from '../src/campaigns/opt-out';
 import { reconcileCampaignQueue } from '../src/campaigns/queue-reconciliation';
-import { queuedCampaignWindowBlocked, queuedCampaignWindowDecision } from '../src/campaigns/queue-window';
+import { queuedCampaignWindowBlocked, queuedCampaignWindowDecision, queuedCampaignLimit } from '../src/campaigns/queue-window';
 import { MemoryCampaignStorage } from '../src/campaigns/storage';
 
 const policy: DispatchPolicy = {
@@ -599,4 +599,23 @@ test('opt-out configuration rejects lines with no detectable response and suppor
   assert.equal(renderCampaignTemplate(definition, recipient(1), 'en').text, 'Test\nReply LEAVE, friend.');
   const multiline = { ...recipient(1), variables: { name: 'first\nsecond' } };
   assert.equal(renderCampaignTemplate(definition, multiline, 'en').text, 'Test\nReply LEAVE, first second.');
+});
+
+
+test('campaign ramp and hourly limit reach dispatch and queued rechecks without raising admitted limits', async () => {
+  const at = new Date(noon);
+  const definition = { ...campaign, hourlyCap: 3, warmup: { startedAt: at.toISOString(), dailyCaps: [4, 8] } };
+  const store = new MemoryCampaignStorage();
+  await store.saveCampaign(definition);
+  await store.upsertRecipient(recipient(1));
+  await store.transitionLifecycle(definition.id, 'draft', 'start');
+  let received: unknown[] = [];
+  const dispatcher = new CampaignDispatcher(store, { send: async (...args) => { received = args; return { messageId: 'm' }; } }, policy, () => at);
+  assert.equal(await dispatcher.dispatch(definition, recipient(1), { region: '+1' }, [a]), 'sent');
+  assert.equal(received[4], 4);
+  assert.equal(received[5], 3);
+  const fake = { findQueuedSend: async () => ({ campaignId: 'c' }), getCampaign: async () => ({ ...definition, hourlyCap: 2 }) } as any;
+  assert.deepEqual(await queuedCampaignLimit(fake, 'a', 'q', 2, 3), { kind: 'campaign', cap: 2, hourlyCap: 2 });
+  fake.getCampaign = async () => ({ ...definition, warmup: { startedAt: 'bad', dailyCaps: [1] } });
+  assert.deepEqual(await queuedCampaignLimit(fake, 'a', 'q', 2, 3), { kind: 'hold' });
 });

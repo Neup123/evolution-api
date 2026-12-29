@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { assignRecipient, planCampaign, planCampaignWithQuota, selectAudience, SenderSnapshot } from '../src/campaigns/distribution';
+import { assignRecipient, effectiveColdCap, planCampaign, planCampaignWithQuota, selectAudience, SenderSnapshot } from '../src/campaigns/distribution';
 import { CampaignDefinition, CampaignRecipient } from '../src/campaigns/model';
 import { forecastCampaignDuration } from '../src/campaigns/duration';
 import { readOutreachSnapshot } from '../src/campaigns/outreach-adapter';
@@ -148,7 +148,7 @@ test('quota preview explains hard and campaign caps and projects cold openings w
   const sender = { ...b, privateDailyCap: 2, usedToday: 1 };
   const definition = { ...campaign, defaultDailyCap: 3 };
   const result = planCampaignWithQuota(definition, [active, cold, blocked], contexts, [sender], now);
-  assert.deepEqual(result.numbers, [{ instanceId: 'b', privateDailyCap: 2, campaignDailyCap: 3,
+  assert.deepEqual(result.numbers, [{ instanceId: 'b', privateDailyCap: 2, campaignDailyCap: 3, campaignWarmupDailyCap: null, numberHourlyCap: null, campaignHourlyCap: null, effectiveHourlyCap: null, hourlyUsed: null,
     effectiveCap: 2, coldOpeningsUsed: 1, remaining: 1, projectedColdOpenings: 1, projectedRemaining: 0,
     plannedRecipients: 2, breakdown: [{ language: 'en', region: '+1', recipients: 2 }] }]);
   assert.equal('instanceId' in result.assignments[0], true);
@@ -463,4 +463,17 @@ test('number readiness requires a bound ramp and enabled outreach tracking', asy
   assert.equal(campaignNumberReady({ ...settings, campaigns: { allowed: true } }), false);
   assert.equal(campaignNumberReady({ ...settings, automationSafety: { enabled: false } }), false);
   assert.equal(campaignNumberReady({ ...settings, automationSafety: { enabled: true, outreach: null } }), false);
+});
+
+
+test('campaign ramps tighten number limits and leave unconfigured limits intact', () => {
+  const number = { ...b, privateDailyCap: 20, warmup: { startedAt: '2026-01-03T00:00:00Z', dailyCaps: [12, 16] } };
+  const configured = { ...campaign, defaultDailyCap: 30, hourlyCap: 4, warmup: { startedAt: '2026-01-03T00:00:00Z', dailyCaps: [5, 15] } };
+  assert.equal(effectiveColdCap(configured, number, now), 5);
+  assert.equal(effectiveColdCap(configured, number, new Date(now.getTime() + 86400000)), 15);
+  assert.equal(effectiveColdCap({ ...configured, warmup: undefined }, number, now), 12);
+  const preview = planCampaignWithQuota(configured, [recipient], new Map(), [{ ...number, numberHourlyCap: 3, hourlyUsed: 2 }], now);
+  assert.equal(preview.numbers[0].campaignWarmupDailyCap, 5);
+  assert.equal(preview.numbers[0].effectiveHourlyCap, 3);
+  assert.equal(preview.numbers[0].hourlyUsed, 2);
 });

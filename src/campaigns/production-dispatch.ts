@@ -226,16 +226,17 @@ export function createCoreCampaignTransport(
           template: import('./model').CampaignTemplate,
           sendId: string,
           campaignDailyCap: number,
+          campaignHourlyCap?: number,
         ): Promise<import('./dispatch').DispatchReceipt>;
       }
     | undefined
   >,
 ): DispatchTransport {
   return {
-    send: async (instanceId, phone, template, sendId, campaignDailyCap) => {
+    send: async (instanceId, phone, template, sendId, campaignDailyCap, campaignHourlyCap) => {
       const service = await resolve(instanceId);
       if (!service?.connected) throw new Error('Campaign sending instance unavailable');
-      return service.sendCampaignMessage(phone, template, sendId, campaignDailyCap);
+      return service.sendCampaignMessage(phone, template, sendId, campaignDailyCap, campaignHourlyCap);
     },
   };
 }

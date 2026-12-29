@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { RequestHandler, Router } from 'express';
 import { parsePhoneNumberFromString } from 'libphonenumber-js';
 
+import { validateOutreachWarmup } from '../utils/outreach-warmup';
 import {
   latestPriorCampaignTimes,
   planCampaignWithQuota,
@@ -202,6 +203,12 @@ export function validDefinition(value: unknown): value is Omit<CampaignDefinitio
   }
   if (participatingInstances !== 'all' && !strings(participatingInstances)) return false;
   if (!nonnegative(value.defaultDailyCap) || !nonnegative(value.cooldownDays)) return false;
+  if (value.warmup !== undefined && !validateOutreachWarmup(value.warmup)) return false;
+  if (
+    value.hourlyCap !== undefined &&
+    (!nonnegative(value.hourlyCap) || Number(value.hourlyCap) < 1 || Number(value.hourlyCap) > 1000000)
+  )
+    return false;
   if (
     value.optOutPausePercent !== undefined &&
     (typeof value.optOutPausePercent !== 'number' ||
@@ -556,6 +563,8 @@ export function createCampaignRouter(
         'fallbackLanguage',
         'participatingInstances',
         'defaultDailyCap',
+        'warmup',
+        'hourlyCap',
         'followUpOfCampaignId',
         'optOutPausePercent',
         'startDate',
@@ -573,6 +582,8 @@ export function createCampaignRouter(
       const updated = { ...current, ...req.body, id: current.id };
       for (const key of [
         'followUpOfCampaignId',
+        'warmup',
+        'hourlyCap',
         'webhook',
         'inboundTrigger',
         'optOutPausePercent',

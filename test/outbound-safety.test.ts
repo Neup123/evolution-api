@@ -109,6 +109,8 @@ async function main() {
   const numberPolicy = { enabled: true, rateLimit: { instancePerHour: 2 }, outreach: { enabled: true } };
   const scopedPolicy = { enabled: true, rateLimit: { instancePerHour: 8 }, outreach: { enabled: true } };
   assert.equal(applyNumberOutreachLimit(scopedPolicy, numberPolicy, undefined, 50)?.rateLimit?.instancePerHour, 2);
+  assert.equal(applyNumberOutreachLimit(scopedPolicy, numberPolicy, undefined, 50, 1)?.rateLimit?.instancePerHour, 1);
+  assert.equal(applyNumberOutreachLimit(scopedPolicy, numberPolicy, undefined, 50, 20)?.rateLimit?.instancePerHour, 2);
   assert.equal(applyNumberOutreachLimit({ ...scopedPolicy, rateLimit: { instancePerHour: 1 } }, numberPolicy, undefined, 50)?.rateLimit?.instancePerHour, 1);
   const requestedAt = new Date(Date.now() - 5 * 60_000);
   const auditRows: any[] = [

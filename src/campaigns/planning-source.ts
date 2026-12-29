@@ -16,6 +16,8 @@ export interface CampaignSenderPolicy {
   region: string;
   languages: readonly string[];
   privateDailyCap?: number;
+  numberHourlyCap?: number;
+  hourlyUsed?: number;
   usedToday: number;
   dormantAfterDays?: number;
   warmup?: OutreachWarmup;

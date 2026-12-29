@@ -16,6 +16,8 @@ export interface SenderSnapshot {
   region: string;
   languages: readonly string[];
   privateDailyCap?: number;
+  numberHourlyCap?: number;
+  hourlyUsed?: number;
   usedToday: number;
   dormantAfterDays?: number;
   warmup?: OutreachWarmup;
@@ -62,7 +64,8 @@ export function latestPriorCampaignTimes(campaignId: string, sends: readonly Cam
 
 export function effectiveColdCap(campaign: CampaignDefinition, sender: SenderSnapshot, now: Date): number {
   const numberCap = numberCapWithWarmup(sender.privateDailyCap, sender.warmup, now);
-  return Math.min(numberCap ?? campaign.defaultDailyCap, campaign.defaultDailyCap);
+  const campaignCap = numberCapWithWarmup(campaign.defaultDailyCap, campaign.warmup, now)!;
+  return Math.min(numberCap ?? campaignCap, campaignCap);
 }
 
 type PreviewBlocker = {
@@ -103,7 +106,8 @@ function senderBlockers(
   if (consumesColdOpening(sender, context, now)) {
     const numberCap = numberCapWithWarmup(sender.privateDailyCap, sender.warmup, now);
     if (numberCap !== undefined && sender.usedToday >= numberCap) add('number', 'cold_opening_cap');
-    if (sender.usedToday >= campaign.defaultDailyCap) add('campaign', 'cold_opening_cap');
+    if (sender.usedToday >= numberCapWithWarmup(campaign.defaultDailyCap, campaign.warmup, now)!)
+      add('campaign', 'cold_opening_cap');
   }
   for (const rule of campaign.routingRules) {
     const recipientValue = rule.dimension === 'region' ? context.region : language;
@@ -278,7 +282,9 @@ export function planCampaignWithQuota(
                 sender.usedToday >= numberCapWithWarmup(sender.privateDailyCap, sender.warmup, now)!
                   ? ['number']
                   : []),
-                ...(sender.usedToday >= campaign.defaultDailyCap ? ['campaign'] : []),
+                ...(sender.usedToday >= numberCapWithWarmup(campaign.defaultDailyCap, campaign.warmup, now)!
+                  ? ['campaign']
+                  : []),
               ],
             }))
         : [];
@@ -341,6 +347,14 @@ export function planCampaignWithQuota(
           privateDailyCap: sender.privateDailyCap ?? null,
           ...(sender.warmup ? { warmupDailyCap: warmupCap(sender.warmup, now) ?? null } : {}),
           campaignDailyCap: campaign.defaultDailyCap,
+          campaignWarmupDailyCap: warmupCap(campaign.warmup, now) ?? null,
+          numberHourlyCap: sender.numberHourlyCap ?? null,
+          campaignHourlyCap: campaign.hourlyCap ?? null,
+          effectiveHourlyCap:
+            Math.min(sender.numberHourlyCap ?? Infinity, campaign.hourlyCap ?? Infinity) === Infinity
+              ? null
+              : Math.min(sender.numberHourlyCap ?? Infinity, campaign.hourlyCap ?? Infinity),
+          hourlyUsed: sender.hourlyUsed ?? null,
           effectiveCap,
           coldOpeningsUsed: used,
           remaining: Math.max(0, effectiveCap - used),

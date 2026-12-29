@@ -84,6 +84,10 @@ export interface CampaignDefinition {
   /** Immutable start snapshot, extended only by an explicit operator action. */
   enrolledInstanceIds?: readonly InstanceId[];
   defaultDailyCap: number;
+  /** Optional rolling-hour cap per sender; omitted inherits the number policy. */
+  hourlyCap?: number;
+  /** Optional per-sender campaign ramp, further restricted by number limits. */
+  warmup?: import('../utils/outreach-warmup').OutreachWarmup;
   /** Optional parent: only send a follow-up when its recipient has not replied. */
   followUpOfCampaignId?: string;
   optOutPausePercent?: number;

@@ -3085,6 +3085,7 @@ export class BaileysStartupService extends ChannelStartupService {
     campaignDailyCap?: number,
     beforeTransport?: (signal: AbortSignal) => Promise<void>,
     protectedSuffix?: string,
+    campaignHourlyCap?: number,
   ) {
     const identifierValidation = validateOutboundIdentifier(number);
     if (identifierValidation.valid === false) {
@@ -3110,6 +3111,7 @@ export class BaileysStartupService extends ChannelStartupService {
         message,
         effectiveSafety,
         campaignDailyCap,
+        campaignHourlyCap,
       );
       if (preflight.allowed === false) {
         if (
@@ -3133,7 +3135,14 @@ export class BaileysStartupService extends ChannelStartupService {
 
     const sender = isWA.jid.toLowerCase();
 
-    const safety = await this.outboundSafety.begin(this.instanceId, sender, message, effectiveSafety, campaignDailyCap);
+    const safety = await this.outboundSafety.begin(
+      this.instanceId,
+      sender,
+      message,
+      effectiveSafety,
+      campaignDailyCap,
+      campaignHourlyCap,
+    );
     if (safety.allowed === false) {
       if (
         campaignDailyCap !== undefined &&
@@ -3815,6 +3824,7 @@ export class BaileysStartupService extends ChannelStartupService {
     template: import('../../../../campaigns/model').CampaignTemplate,
     sendId: string,
     campaignDailyCap: number,
+    campaignHourlyCap?: number,
   ) {
     if (!template.optOutLine || !template.text.endsWith(template.optOutLine))
       throw new CampaignQueueWindowError({ kind: 'hold' });
@@ -3824,7 +3834,13 @@ export class BaileysStartupService extends ChannelStartupService {
           this.prismaRepository,
           this.sendDeadlineMs(),
           signal,
-          (db) => new PostgresCampaignStorage(db).directSendProtection(this.instanceId, sendId),
+          (db) =>
+            new PostgresCampaignStorage(db).directSendProtection(
+              this.instanceId,
+              sendId,
+              campaignDailyCap,
+              campaignHourlyCap,
+            ),
         );
         if (decision !== 'allowed') throw new CampaignQueueWindowError({ kind: 'hold' });
       } catch (error) {
@@ -3842,6 +3858,7 @@ export class BaileysStartupService extends ChannelStartupService {
         campaignDailyCap,
         beforeTransport,
         template.optOutLine,
+        campaignHourlyCap,
       );
       const messageId = result?.key?.id;
       if (!messageId) throw new Error('Campaign button acknowledgement missing');
@@ -3854,6 +3871,7 @@ export class BaileysStartupService extends ChannelStartupService {
       sendId,
       campaignDailyCap,
       beforeTransport,
+      campaignHourlyCap,
     );
     if ('queued' in result && result.queued === true) {
       if (!result.queueId) throw new Error('Campaign queue ID missing');
@@ -3872,6 +3890,7 @@ export class BaileysStartupService extends ChannelStartupService {
     campaignSendId?: string,
     campaignDailyCap?: number,
     beforeTransport?: (signal: AbortSignal) => Promise<void>,
+    campaignHourlyCap?: number,
   ) {
     const text = data.text;
 
@@ -3897,6 +3916,7 @@ export class BaileysStartupService extends ChannelStartupService {
         campaignDailyCap,
         beforeTransport,
         (data as SendTextDto & { campaignOptOutLine?: string }).campaignOptOutLine,
+        campaignHourlyCap,
       );
     } catch (error) {
       const safetyError = this.parseOutboundSafetyError(error);
@@ -3920,6 +3940,7 @@ export class BaileysStartupService extends ChannelStartupService {
           isIntegration,
           campaignSendId ? campaignQueueAdmission(campaignSendId) : undefined,
           campaignDailyCap,
+          campaignHourlyCap,
         );
         this.startOutboundQueueWorker();
         return queued;
@@ -4006,6 +4027,7 @@ export class BaileysStartupService extends ChannelStartupService {
           data?: SendTextDto;
           isIntegration?: boolean;
           campaignDailyCap?: number;
+          campaignHourlyCap?: number;
         } & SendTextDto;
         if (
           (process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql' &&
@@ -4049,6 +4071,7 @@ export class BaileysStartupService extends ChannelStartupService {
                 this.instanceId,
                 queued.id,
                 payload.campaignDailyCap,
+                payload.campaignHourlyCap,
               )
             : { kind: 'ordinary' as const };
         if (cap.kind === 'hold') {
@@ -4095,6 +4118,21 @@ export class BaileysStartupService extends ChannelStartupService {
                     signal,
                     async (db) => {
                       const storage = new PostgresCampaignStorage(db);
+                      const current = await queuedCampaignLimit(
+                        storage,
+                        this.instanceId,
+                        queued.id,
+                        payload.campaignDailyCap,
+                        payload.campaignHourlyCap,
+                      );
+                      if (
+                        cap.kind === 'campaign' &&
+                        (current.kind !== 'campaign' ||
+                          current.cap < cap.cap ||
+                          (current.hourlyCap !== undefined &&
+                            (cap.hourlyCap === undefined || current.hourlyCap < cap.hourlyCap)))
+                      )
+                        return { kind: 'hold' as const };
                       const window = await queuedCampaignWindowDecision(storage, this.instanceId, queued.id);
                       if (window.kind === 'ordinary')
                         return (await storage.senderProtection(this.instanceId)) === 'allowed'
@@ -4138,6 +4176,7 @@ export class BaileysStartupService extends ChannelStartupService {
             undefined,
             cap.kind === 'campaign' ? cap.cap : payload.campaignDailyCap,
             beforeQueuedTransport,
+            cap.kind === 'campaign' ? cap.hourlyCap : payload.campaignHourlyCap,
           );
           messageId = result?.key?.id;
         }
@@ -4958,6 +4997,7 @@ export class BaileysStartupService extends ChannelStartupService {
     campaignDailyCap?: number,
     beforeTransport?: (signal: AbortSignal) => Promise<void>,
     protectedSuffix?: string,
+    campaignHourlyCap?: number,
   ) {
     if (
       process.env.EVOLUTION_NATIVE_INTERACTIVE === 'true' ||
@@ -4979,6 +5019,7 @@ export class BaileysStartupService extends ChannelStartupService {
         campaignDailyCap,
         beforeTransport,
         protectedSuffix,
+        campaignHourlyCap,
       );
     }
     if (data.buttons.length === 0) {
@@ -5033,6 +5074,8 @@ export class BaileysStartupService extends ChannelStartupService {
         data.settingsTemplateId,
         campaignDailyCap,
         beforeTransport,
+        protectedSuffix,
+        campaignHourlyCap,
       );
     }
 
@@ -5091,6 +5134,8 @@ export class BaileysStartupService extends ChannelStartupService {
       data.settingsTemplateId,
       campaignDailyCap,
       beforeTransport,
+      protectedSuffix,
+      campaignHourlyCap,
     );
   }
 
