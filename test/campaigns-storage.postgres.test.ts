@@ -213,6 +213,7 @@ test('follow-up eligibility stops after a sender-scoped reply and retains it acr
   const url = process.env.CAMPAIGNS_TEST_DATABASE_URL; assert.ok(url);
   const db = new PrismaClient({ datasourceUrl: url }); const store = new PostgresCampaignStorage(db);
   const instance = await db.instance.create({ data: { name: 'follow-up-' + randomUUID() } });
+  const otherInstance = await db.instance.create({ data: { name: 'follow-up-other-' + randomUUID() } });
   const parent = 'follow-up-parent-' + randomUUID(); const child = 'follow-up-child-' + randomUUID(); const phone = '+12025550995'; const sentAt = new Date();
   try {
     await store.saveCampaign({ id: parent, name: 'Parent', audience: { sources: ['imported'], combine: 'OR' },
@@ -239,7 +240,7 @@ test('follow-up eligibility stops after a sender-scoped reply and retains it acr
     await store.transition(childSend, 'reserved', 'dispatching', at);
     assert.equal(await store.directSendProtection(instance.id, childSend), 'allowed');
     await store.recordQueueAdmission(childSend, queue, at);
-    await safety.recordActivity(instance.id, phone.slice(1) + '@s.whatsapp.net', false, new Date(sentAt.getTime()+1000));
+    await safety.recordActivity(otherInstance.id, phone.slice(1) + '@s.whatsapp.net', false, new Date(sentAt.getTime()+1000));
     assert.equal(await store.followUpDecision(parent, phone), 'replied');
     assert.deepEqual(await queuedCampaignWindowDecision(store, instance.id, queue, new Date('2026-01-05T12:00:00Z'), true),
       { kind: 'terminal', reason: 'follow_up_replied' });
@@ -253,8 +254,9 @@ test('follow-up eligibility stops after a sender-scoped reply and retains it acr
     await db.$executeRawUnsafe('DELETE FROM campaigns.sends WHERE campaign_id=$1', parent);
     await db.$executeRawUnsafe('DELETE FROM campaigns.recipients WHERE campaign_id=$1', parent);
     await db.$executeRawUnsafe('DELETE FROM campaigns.definitions WHERE id=$1', parent);
-    await db.recipientEngagement.deleteMany({ where: { instanceId: instance.id } });
-    await db.instance.delete({ where: { id: instance.id } }); await db.$disconnect();
+    await db.recipientEngagement.deleteMany({ where: { instanceId: { in: [instance.id, otherInstance.id] } } });
+    await db.instance.delete({ where: { id: instance.id } });
+    await db.instance.delete({ where: { id: otherInstance.id } }); await db.$disconnect();
   }
 });
 

@@ -852,7 +852,7 @@ export class PostgresCampaignStorage implements CampaignStorage {
     return this.rows<CampaignSendRecord>('SELECT payload FROM campaigns.sends WHERE campaign_id=$1', campaignId);
   }
 
-  /** A follow-up requires a confirmed parent send and sender-scoped reply evidence. */
+  /** A follow-up requires a confirmed parent send and reply evidence from the parent campaign numbers. */
   async followUpDecision(parentCampaignId: string, phone: string): Promise<'eligible' | 'replied' | 'unavailable'> {
     const rows = await this.db.$queryRawUnsafe<
       Array<{
@@ -865,11 +865,18 @@ export class PostgresCampaignStorage implements CampaignStorage {
       }>
     >(
       `SELECT s.payload->>'sentAt' AS "sentAt",s.payload->>'createdAt' AS "createdAt",s.payload->>'state' AS state,
-         e.id AS engagement,e."lastInboundAt",
+         e.id AS engagement,
+         (SELECT max(other."lastInboundAt") FROM "RecipientEngagement" other
+          WHERE other.recipient=substring(s.phone from 2)||'@s.whatsapp.net'
+            AND (parent.payload->>'participatingInstances'='all'
+              OR parent.payload->'participatingInstances' ? other."instanceId")) AS "lastInboundAt",
          EXISTS(SELECT 1 FROM "RecipientEngagement" unknown
-          WHERE unknown."instanceId"=s.payload->>'instanceId' AND unknown.recipient LIKE '%@lid'
+          WHERE (parent.payload->>'participatingInstances'='all'
+              OR parent.payload->'participatingInstances' ? unknown."instanceId")
+            AND unknown.recipient LIKE '%@lid'
             AND unknown."lastInboundAt" >= (s.payload->>'createdAt')::timestamptz) AS unresolved
-       FROM campaigns.sends s LEFT JOIN "RecipientEngagement" e
+       FROM campaigns.sends s JOIN campaigns.definitions parent ON parent.id=s.campaign_id
+       LEFT JOIN "RecipientEngagement" e
          ON e."instanceId"=s.payload->>'instanceId' AND e.recipient=substring(s.phone from 2)||'@s.whatsapp.net'
        WHERE s.campaign_id=$1 AND s.phone=$2 AND s.payload->>'state' IN ('sent','delivered','read','replied')
          AND NULLIF(s.payload->>'messageId','') IS NOT NULL
@@ -886,8 +893,8 @@ export class PostgresCampaignStorage implements CampaignStorage {
     )
       return 'unavailable';
     if (row.state === 'replied') return 'replied';
-    if (!row.engagement || row.unresolved) return 'unavailable';
     if (row.lastInboundAt && row.lastInboundAt.getTime() >= Date.parse(row.sentAt)) return 'replied';
+    if (!row.engagement || row.unresolved) return 'unavailable';
     if (row.lastInboundAt && row.lastInboundAt.getTime() >= Date.parse(row.createdAt)) return 'unavailable';
     return 'eligible';
   }
