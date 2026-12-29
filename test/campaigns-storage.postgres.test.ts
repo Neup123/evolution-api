@@ -1672,7 +1672,7 @@ test('individual false positives are audited, conflict checked and never clear o
   }
 });
 
-test('missing message IDs require a unique corroborated record and evidence attachments never clear holds', async () => {
+test('missing message IDs remain held despite similar archived records and evidence attachments', async () => {
   const url = process.env.CAMPAIGNS_TEST_DATABASE_URL; assert.ok(url);
   const db = new PrismaClient({ datasourceUrl: url }); const store = new PostgresCampaignStorage(db);
   const instance = await db.instance.create({ data: { name: 'missing-evidence-' + randomUUID() } });
@@ -1684,7 +1684,7 @@ test('missing message IDs require a unique corroborated record and evidence atta
   try {
     await store.markUnattributedOptOut(instance.id,{jid:lid, messageText:'STOP',occurredAt:at,observedAt:at});
     const first=await archive(), duplicate=await archive();
-    const observation=(await store.listUnattributedObservations(instance.id))[0]; assert.equal(observation.candidates.length,2);
+    const observation=(await store.listUnattributedObservations(instance.id))[0]; assert.equal(observation.candidates.length,0);
     const before=(await hold()).generation;
     assert.equal((await store.attachUnattributedEvidence({instanceId:instance.id,generation:before,observationId:observation.id,
       reference:'',operator:'Reviewer',evidence:'Keep pending independent evidence',action:'keep'})).outcome,'kept');
@@ -1694,11 +1694,12 @@ test('missing message IDs require a unique corroborated record and evidence atta
     assert.equal((await store.attachUnattributedEvidence(attachment)).outcome,'stale');
     const review={instanceId:instance.id,generation:await hold().then(h=>h.generation),observationId:observation.id,
       archiveRecordId:first.id,operator:'Reviewer',evidence:'Matched source event to archived message'};
-    assert.equal((await store.reconcileUnattributedOptOut(review)).outcome,'blocked');
+    assert.equal((await store.reconcileUnattributedOptOut(review)).reason,'message_id_missing');
     await db.message.delete({where:{id:duplicate.id}});
-    assert.equal((await store.listUnattributedObservations(instance.id))[0].candidates.length,1);
-    assert.equal((await store.reconcileUnattributedOptOut(review)).outcome,'reconciled');
-    assert.equal((await store.listOptOutEvidence(instance.id))[0].messageId,first.waMessageId);
+    assert.equal((await store.listUnattributedObservations(instance.id))[0].candidates.length,0);
+    assert.equal((await store.reconcileUnattributedOptOut(review)).reason,'message_id_missing');
+    assert.deepEqual(await store.listOptOutEvidence(instance.id),[]);
+    assert.ok(await hold());
     await store.markUnattributedOptOut(instance.id);
     const legacy=await hold(); assert.equal(legacy.legacyUntracked,true);
     assert.equal((await store.attachUnattributedEvidence({...attachment,generation:legacy.generation,observationId:undefined})).outcome,'attached');

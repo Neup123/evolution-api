@@ -1472,20 +1472,7 @@ export class PostgresCampaignStorage implements CampaignStorage {
               row.messageId,
               instanceId,
             )
-          : row.occurredAt && (row.jid || row.jidAlt)
-            ? await this.db.$queryRawUnsafe<Array<{ id: string; instanceName: string }>>(
-                `SELECT m.id,i.name AS "instanceName" FROM "Message" m JOIN "Instance" i ON i.id=m."instanceId"
-                 WHERE ($1='' OR m."instanceId"=$1) AND m."messageTimestamp"=$2 AND m."archiveState"='AUTHORITATIVE'
-                 AND m.key->>'fromMe'='false' AND COALESCE(m.message->>'conversation',m.message->'extendedTextMessage'->>'text')=$3
-                 AND (m."remoteJid" IN ($4,$5) OR m."remoteJidAlt" IN ($4,$5) OR m.key->>'remoteJid' IN ($4,$5) OR m.key->>'remoteJidAlt' IN ($4,$5))
-                 ORDER BY m.id LIMIT 20`,
-                instanceId,
-                Math.floor(row.occurredAt.getTime() / 1000),
-                row.messageText,
-                row.jid ?? '',
-                row.jidAlt ?? '',
-              )
-            : [];
+          : [];
         return {
           id: row.id,
           holdInstanceId: row.holdInstanceId,
@@ -1542,8 +1529,9 @@ export class PostgresCampaignStorage implements CampaignStorage {
           reason = 'stale';
         } else if (value.resolution === 'false_positive' && value.verifiedFalsePositive !== true) {
           reason = 'verification_required';
-        } else if (!o.message_id && (!o.occurred_at || (!o.jid && !o.jid_alt))) {
-          reason = 'insufficient_recorded_evidence';
+        } else if (!o.message_id) {
+          // Matching text, address and second-level timestamp cannot prove the same event.
+          reason = 'message_id_missing';
         } else {
           const records = await tx.$queryRawUnsafe<
             Array<{
@@ -1559,17 +1547,8 @@ export class PostgresCampaignStorage implements CampaignStorage {
             }>
           >(
             `SELECT id,"instanceId",key,message,"messageTimestamp","remoteJid","remoteJidAlt","archiveState","waMessageId" FROM "Message"
-             WHERE ($1::text IS NOT NULL AND COALESCE("waMessageId",key->>'id')=$1)
-                OR ($1::text IS NULL AND ($2='' OR "instanceId"=$2) AND "messageTimestamp"=$3
-                  AND "archiveState"='AUTHORITATIVE' AND key->>'fromMe'='false'
-                  AND COALESCE(message->>'conversation',message->'extendedTextMessage'->>'text')=$4
-                  AND ("remoteJid" IN ($5,$6) OR "remoteJidAlt" IN ($5,$6) OR key->>'remoteJid' IN ($5,$6) OR key->>'remoteJidAlt' IN ($5,$6)))`,
+             WHERE COALESCE("waMessageId",key->>'id')=$1`,
             o.message_id,
-            value.instanceId,
-            o.occurred_at ? Math.floor(o.occurred_at.getTime() / 1000) : 0,
-            o.message_text,
-            o.jid ?? '',
-            o.jid_alt ?? '',
           );
           const row = records.find((r) => r.id === value.archiveRecordId);
           const observedJids = [o.jid, o.jid_alt].filter((x): x is string => !!x);
@@ -1584,20 +1563,12 @@ export class PostgresCampaignStorage implements CampaignStorage {
             ),
           ];
           const text = row?.message?.conversation ?? row?.message?.extendedTextMessage?.text;
-          const verifiedMessageId = o.message_id ?? row?.waMessageId ?? row?.key?.id;
-          const duplicateIds =
-            !o.message_id && typeof verifiedMessageId === 'string' && verifiedMessageId
-              ? await tx.$queryRawUnsafe<Array<{ count: bigint }>>(
-                  `SELECT count(*) AS count FROM "Message" WHERE COALESCE("waMessageId",key->>'id')=$1`,
-                  verifiedMessageId,
-                )
-              : [];
+          const verifiedMessageId = o.message_id;
           const consistent =
             row &&
             records.length === 1 &&
             typeof verifiedMessageId === 'string' &&
             verifiedMessageId.length > 0 &&
-            (o.message_id !== null || Number(duplicateIds[0]?.count) === 1) &&
             (!value.instanceId || row.instanceId === value.instanceId) &&
             row.archiveState === 'AUTHORITATIVE' &&
             row.key?.fromMe === false &&
