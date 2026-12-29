@@ -29,7 +29,7 @@ test('AND/OR deduplicate imported and contact rows', () => {
 
 test('stickiness wins over region preference and never falls back when unavailable', () => {
   const context = { region: '+1', previousInstanceId: 'a' };
-  assert.deepEqual(route(campaign, context), { instanceId: 'a', language: 'en', template: { text: 'Hello friend' } });
+  assert.deepEqual(route(campaign, context), { instanceId: 'a', language: 'en', template: { text: 'Hello friend\nTo opt out, reply STOP.', optOutLine: 'To opt out, reply STOP.' } });
   assert.deepEqual(route(campaign, context, [{ ...a, connected: false }, b]), { excluded: 'sticky_sender_unavailable' });
 });
 
@@ -48,9 +48,9 @@ test('campaign and private caps both constrain allowance and private veto wins',
 
 test('language fallback, default variables and author-selected buttons', () => {
   assert.deepEqual(route(campaign, { region: '+1' }, [b], { ...recipient, variables: { name: ' ' } }),
-    { instanceId: 'b', language: 'en', template: { text: 'Hello friend' } });
+    { instanceId: 'b', language: 'en', template: { text: 'Hello friend\nTo opt out, reply STOP.', optOutLine: 'To opt out, reply STOP.' } });
   assert.deepEqual(route(campaign, { region: '+1', previousLanguage: 'el', countryLanguage: 'en' }),
-    { instanceId: 'b', language: 'el', template: campaign.templates.el });
+    { instanceId: 'b', language: 'el', template: { text: 'Hi\nΓια εξαίρεση, απαντήστε παύση.', optOutLine: 'Για εξαίρεση, απαντήστε παύση.', buttons: [{ id: 'yes', label: 'Yes' }] } });
 });
 
 test('preview never mutates counters and includes additions on recomputation', () => {

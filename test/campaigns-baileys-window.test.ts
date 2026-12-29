@@ -111,6 +111,7 @@ test('real Baileys queue and typing recheck after typing and native cooldown bef
       assert.ok(waits.includes(typingDelay));
       if (scenario === 'allowed') {
         assert.equal(sent.length, 1, JSON.stringify(logs));
+        assert.equal(sent[0].args[1].text, 'Synthetic\nTo opt out, reply STOP.');
         assert.deepEqual(auditAcks, [[instanceId, 'audit', 'fake-ack']]);
         assert.equal(completed.length, 1);
         assert.equal(deferred.length, 0);

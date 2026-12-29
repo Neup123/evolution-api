@@ -162,7 +162,7 @@ test('production worker looks up imported-recipient stickiness and binds campaig
   }, () => new Date('2026-01-05T12:00:00Z'));
   await worker.tick();
   await worker.tick();
-  assert.deepEqual(calls, ['context:' + recipient.phone, 'original:' + recipient.phone + ':Hello:true:10']);
+  assert.deepEqual(calls, ['context:' + recipient.phone, 'original:' + recipient.phone + ':Hello\nTo opt out, reply STOP.:true:10']);
   const [send] = await store.listSends(campaign.id);
   assert.equal(send.instanceId, 'original');
   assert.equal(send.state, 'sent');
@@ -348,7 +348,7 @@ test('inbound trigger schedules once, waits five minutes, rechecks safety, and d
     contextFor: async () => ({ region: '+1', optedOut: !eligible,
       engagementByInstance: { original: { lastInboundAt: new Date(start).toISOString() } } }) };
   const worker = new CampaignDispatchWorker(store, source, { send: async (id, _phone, template) => {
-    assert.equal(id, 'original'); assert.equal(template.text, 'Thank you for contacting us'); count++; return { messageId: 'ack' };
+    assert.equal(id, 'original'); assert.equal(template.text, 'Thank you for contacting us\nTo opt out, reply STOP.'); count++; return { messageId: 'ack' };
   } }, { startHour: 0, endHour: 24, minimumIntervalMs: 0, jitterMs: 0,
     failureThreshold: 1, breakerPauseMs: 1000, isShabbat: () => false }, () => new Date(now));
   now += 299999; await worker.tick(); assert.equal(count, 0);

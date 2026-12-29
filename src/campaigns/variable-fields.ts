@@ -176,6 +176,8 @@ export function isAllowedCampaignVariable(name: string): boolean {
 /** Variable placeholders in all language templates and configured defaults. */
 export function campaignVariableNames(campaign: import('./model').CampaignDefinition): string[] {
   const names = new Set(Object.keys(campaign.variableDefaults));
+  for (const text of Object.values(campaign.optOutLines ?? {}))
+    for (const match of text.matchAll(/\{\{\s*([\w.-]+)\s*\}\}/g)) names.add(match[1]);
   for (const template of Object.values(campaign.templates)) {
     for (const text of [template.text, ...(template.buttons ?? []).map((button) => button.label)]) {
       for (const match of text.matchAll(/\{\{\s*([\w.-]+)\s*\}\}/g)) names.add(match[1]);

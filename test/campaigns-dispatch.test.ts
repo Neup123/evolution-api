@@ -343,7 +343,7 @@ test('dispatch persists configured variable defaults before transport and preser
     },
   }, policy, () => new Date(noon));
   assert.equal(await dispatcher.dispatch(definition, person, { region: '+1' }, [a]), 'sent');
-  assert.deepEqual(calls, ['Default Explicit']);
+  assert.deepEqual(calls, ['Default Explicit\nTo opt out, reply STOP.']);
   const persisted = await store.resolveRecipientDefaults({ ...person, variables: { name: 'Changed', custom: 'Changed' } });
   assert.deepEqual(persisted.variables, { name: 'Default', custom: 'Explicit' });
 });
@@ -358,7 +358,7 @@ test('persisting defaults does not complete an imported campaign while a stored 
   const calls: string[] = [];
   const dispatcher = new CampaignDispatcher(store, {
     send: async (_, phone, template) => {
-      assert.equal(template.text, 'Default');
+      assert.equal(template.text, 'Default\nTo opt out, reply STOP.');
       calls.push(phone);
       return { messageId: phone };
     },
@@ -482,7 +482,7 @@ test('sender-scoped DB variables resolve between custom values and defaults befo
   } }, policy, () => new Date('2026-01-05T12:00:00Z'), () => 0,
   async (phone, id) => { assert.equal(phone, person.phone); assert.equal(id, 'a'); return { 'contact.pushName': 'Database', custom: 'Other' }; });
   assert.equal(await dispatcher.dispatch(definition, person, { region: '+1' }, [a]), 'sent');
-  assert.equal(rendered, 'Database Personal Fallback');
+  assert.equal(rendered, 'Database Personal Fallback\nTo opt out, reply STOP.');
   assert.deepEqual((await store.listRecipients(definition.id))[0].variables,
     { 'contact.pushName': 'Database', custom: 'Personal', missing: 'Fallback' });
   assert.deepEqual((await store.listRecipients(definition.id))[0].variableOrigins,
@@ -505,9 +505,9 @@ test('synthetic campaign transport combines calculated typing delay and dispatch
   } }));
   const dispatcher = new CampaignDispatcher(store, transport, { ...productionCampaignPolicy({}), jitterMs: 0, isShabbat: () => false }, () => new Date(time), () => 0.5);
   const run = (n: number) => dispatcher.dispatch(definition, recipient(n), { region: '+1' }, [a]);
-  assert.equal(await run(1), 'sent'); assert.deepEqual(observed, [5000]); assert.equal(time, noon + 5000);
-  time += 2999; assert.equal(await run(2), 'paced'); assert.deepEqual(observed, [5000]);
-  time += 1; assert.equal(await run(2), 'sent'); assert.deepEqual(observed, [5000, 5000]); assert.equal(time, noon + 13000);
+  assert.equal(await run(1), 'sent'); assert.deepEqual(observed, [8000]); assert.equal(time, noon + 8000);
+  time += 2999; assert.equal(await run(2), 'paced'); assert.deepEqual(observed, [8000]);
+  time += 1; assert.equal(await run(2), 'sent'); assert.deepEqual(observed, [8000, 8000]); assert.equal(time, noon + 19000);
 });
 
 test('dispatch uses catalog values instead of stored imported built-in impersonations', async () => {
@@ -526,7 +526,7 @@ test('dispatch uses catalog values instead of stored imported built-in impersona
     'contact.pushName': '123 Miriam Cohen', 'recipient.lastWroteToUs': 'Jan 5, 2026',
   }));
   assert.equal(await dispatcher.dispatch(definition, person, { region: '+1' }, [a]), 'sent');
-  assert.deepEqual(sent, ['Miriam | Jan 5, 2026']);
+  assert.deepEqual(sent, ['Miriam | Jan 5, 2026\nTo opt out, reply STOP.']);
 });
 
 
@@ -559,4 +559,38 @@ test('unresolved direct opt-outs create a sender hold without inventing a phone'
   assert.equal(await suppressInboundOptOut(storage, 'messages.upsert', event, new Date(noon).toISOString(), 'sender-a'), true);
   await suppressInboundOptOut(storage, 'messages.upsert', event, new Date(noon).toISOString());
   assert.deepEqual(holds, ['sender-a', '']);
+});
+
+test('advertised opt-out lines remain detectable in every supported language even after global edits', async () => {
+  const { renderCampaignTemplate } = await import('../src/campaigns/distribution');
+  const { optOutLine } = await import('../src/campaigns/opt-out-lines');
+  const store = new MemoryCampaignStorage();
+  const definition: CampaignDefinition = { ...campaign, templates: { en:{text:'Hello'}, he:{text:'שלום'}, el:{text:'Γεια'} },
+    optOutLines:{ en:'To opt out, reply LEAVE.' }, optOutKeywords:{ en:['LEAVE'] } };
+  await store.saveCampaign(definition); await store.saveOptOutSentences({});
+  const cases = [['en','LEAVE'],['he','הסר'],['el','ΠΑΥΣΗ']] as const;
+  for (const [index,[language,word]] of cases.entries()) {
+    const person = recipient(index+80);
+    const line = optOutLine(definition, language);
+    const rendered = renderCampaignTemplate({ ...definition, templates:{...definition.templates,[language]:{text:definition.templates[language].text+'\n'+line}} }, person, language);
+    assert.equal(rendered.text.split(line).length-1, 1);
+    assert.ok(rendered.text.endsWith(line));
+    await suppressInboundOptOut(store,'messages.upsert',{key:{remoteJid:person.phone.slice(1)+'@s.whatsapp.net',fromMe:false},message:{conversation:word}},new Date(noon).toISOString());
+    assert.ok(await store.getOptOut(person.phone));
+  }
+});
+
+test('opt-out configuration rejects lines with no detectable response and supports variables', async () => {
+  const { validDefinition } = await import('../src/campaigns/router');
+  const { renderCampaignTemplate } = await import('../src/campaigns/distribution');
+  const definition: CampaignDefinition = { ...campaign, optOutLines: { en: 'Reply LEAVE, {{name}}.' }, optOutKeywords: { en: ['LEAVE'] }, variableDefaults: { name: 'friend' } };
+  assert.equal(validDefinition(definition), true);
+  assert.equal(validDefinition({ ...definition, optOutLines: { en: 'No response word' } }), false);
+  const { assignRecipient } = await import('../src/campaigns/distribution');
+  assert.deepEqual(assignRecipient({ ...definition, optOutLines: { en: 'No response word' } }, recipient(1), { region: '+1' }, [a], new Date(noon)), { excluded: 'invalid_opt_out_line' });
+  assert.equal(validDefinition({ ...definition, optOutLines: { en: 'Reply {{recipient.fake}} LEAVE' } }), false);
+  const { advertisedOptOutKeywords } = await import('../src/campaigns/opt-out-lines');
+  assert.ok(advertisedOptOutKeywords({ ...definition, inboundTrigger: { delayMinutes: 5, existing: true, newRecipients: false,
+    templates: { el: { text: 'Γεια' } } } }).includes('παύση'));
+  assert.equal(renderCampaignTemplate(definition, recipient(1), 'en').text, 'Test\nReply LEAVE, friend.');
 });

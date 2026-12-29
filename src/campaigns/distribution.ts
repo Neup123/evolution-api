@@ -1,6 +1,7 @@
 import { classifyOutreachRecipient } from '../utils/outreach-classification';
 import { numberCapWithWarmup, OutreachWarmup, warmupCap } from '../utils/outreach-warmup';
 import { CampaignDefinition, CampaignRecipient, CampaignSendRecord, CampaignTemplate } from './model';
+import { appendOptOutLine, optOutLine, validOptOutLine } from './opt-out-lines';
 import { isAllowedCampaignVariable, isContextOnlyVariable } from './variable-fields';
 
 export interface SenderSnapshot {
@@ -163,6 +164,7 @@ export function assignRecipient(
     return { excluded: 'cooldown' };
   const language = recipientLanguage(campaign, recipient, context);
   if (!language) return { excluded: 'missing_template' };
+  if (!validOptOutLine(campaign, language)) return { excluded: 'invalid_opt_out_line' };
   const cap = (sender: SenderSnapshot) => effectiveColdCap(campaign, sender, now);
   const rules = campaign.routingRules.filter(
     (rule) => rule.recipientValue === (rule.dimension === 'region' ? context.region : language),
@@ -201,7 +203,8 @@ export function renderCampaignTemplate(campaign: CampaignDefinition, recipient: 
           : '';
     });
   return {
-    text: render(template.text),
+    text: appendOptOutLine(render(template.text), render(optOutLine(campaign, language))),
+    optOutLine: render(optOutLine(campaign, language)),
     ...(template.buttons
       ? { buttons: template.buttons.map((button) => ({ ...button, label: render(button.label) })) }
       : {}),

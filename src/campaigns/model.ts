@@ -23,6 +23,7 @@ export interface CampaignButton {
 
 export interface CampaignTemplate {
   text: string;
+  optOutLine?: string;
   buttons?: readonly CampaignButton[];
 }
 
@@ -89,6 +90,7 @@ export interface CampaignDefinition {
   routingRules: readonly RoutingRule[];
   cooldownDays: number;
   optOutKeywords: Readonly<Record<string, readonly string[]>>;
+  optOutLines?: Readonly<Record<string, string>>;
 }
 
 /** Unique persistence key: (campaignId, phone). Preview never writes this record's assignment. */

@@ -18,7 +18,7 @@ interface Database extends Transaction {
 export class CumulativeMistakesService {
   constructor(private readonly db: Database) {}
 
-  async prepare<T>(instanceId: string, recipient: string, message: T, interval: number) {
+  async prepare<T>(instanceId: string, recipient: string, message: T, interval: number, protectedSuffix?: string) {
     if (!instanceId || !recipient || !Number.isSafeInteger(interval) || interval < 1 || interval > 1000000)
       throw new Error('Invalid cumulative mistake stream');
     const token = randomUUID();
@@ -42,7 +42,7 @@ export class CumulativeMistakesService {
       if (row.interval_chars !== interval)
         throw new Error('Cumulative mistake interval cannot change on an existing stream');
       const state: CumulativeMistakeState = { characters: Number(row.characters), deferred: Number(row.deferred) };
-      const result = applyCumulativeMistakes(message, interval, state);
+      const result = applyCumulativeMistakes(message, interval, state, Math.random, protectedSuffix);
       const changed = await tx.$executeRawUnsafe(
         `UPDATE campaigns.mistake_streams SET pending_token=$3,pending_characters=$4::bigint,pending_deferred=$5::bigint
          WHERE instance_id=$1 AND recipient=$2 AND pending_token IS NULL`,

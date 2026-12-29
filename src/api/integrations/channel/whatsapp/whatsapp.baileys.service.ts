@@ -276,6 +276,7 @@ import { PassThrough, Readable } from 'stream';
 import { v4 } from 'uuid';
 
 import { queuedCampaignOptOut } from '../../../../campaigns/opt-out';
+import { appendOptOutLine, optOutLine, validOptOutLine } from '../../../../campaigns/opt-out-lines';
 import { PostgresCampaignStorage } from '../../../../campaigns/postgres-storage';
 import { campaignQueueAdmission } from '../../../../campaigns/queue-admission';
 import { withCampaignEligibilityDeadline } from '../../../../campaigns/queue-eligibility-postgres';
@@ -3083,6 +3084,7 @@ export class BaileysStartupService extends ChannelStartupService {
     settingsTemplateId?: string,
     campaignDailyCap?: number,
     beforeTransport?: (signal: AbortSignal) => Promise<void>,
+    protectedSuffix?: string,
   ) {
     const identifierValidation = validateOutboundIdentifier(number);
     if (identifierValidation.valid === false) {
@@ -3162,11 +3164,12 @@ export class BaileysStartupService extends ChannelStartupService {
           sender,
           message,
           effectiveMistakes.charactersPerMistake!,
+          protectedSuffix,
         );
         message = prepared.message;
         mistakeReservation = prepared;
       } else {
-        message = applyMistakesToMessage(message, effectiveMistakes);
+        message = applyMistakesToMessage(message, effectiveMistakes, protectedSuffix);
       }
       await this.applyOutboundPresence(sender, pacingDelay, pacingPresence as WAPresence);
 
@@ -3813,6 +3816,8 @@ export class BaileysStartupService extends ChannelStartupService {
     sendId: string,
     campaignDailyCap: number,
   ) {
+    if (!template.optOutLine || !template.text.endsWith(template.optOutLine))
+      throw new CampaignQueueWindowError({ kind: 'hold' });
     const beforeTransport = async (signal: AbortSignal) => {
       try {
         const decision = await withCampaignEligibilityDeadline(
@@ -3836,13 +3841,14 @@ export class BaileysStartupService extends ChannelStartupService {
         },
         campaignDailyCap,
         beforeTransport,
+        template.optOutLine,
       );
       const messageId = result?.key?.id;
       if (!messageId) throw new Error('Campaign button acknowledgement missing');
       return { messageId };
     }
     const result = await this.textMessage(
-      { number: phone.slice(1), text: template.text },
+      { number: phone.slice(1), text: template.text, campaignOptOutLine: template.optOutLine } as SendTextDto,
       false,
       false,
       sendId,
@@ -3890,6 +3896,7 @@ export class BaileysStartupService extends ChannelStartupService {
         data.settingsTemplateId,
         campaignDailyCap,
         beforeTransport,
+        (data as SendTextDto & { campaignOptOutLine?: string }).campaignOptOutLine,
       );
     } catch (error) {
       const safetyError = this.parseOutboundSafetyError(error);
@@ -4051,6 +4058,33 @@ export class BaileysStartupService extends ChannelStartupService {
         let messageId: string | undefined;
         if (cap.kind === 'campaign' && payload?.kind === 'linked-publication')
           throw new Error('Campaign queue payload is not a text message');
+        if (cap.kind === 'campaign') {
+          const data = (payload.data ?? payload) as SendTextDto & { campaignOptOutLine?: string };
+          if (!data.campaignOptOutLine) {
+            // Old queue entries predate opt-out metadata. Only a static configured line can be recovered safely.
+            const storage = new PostgresCampaignStorage(this.prismaRepository);
+            const send = await storage.findQueuedSend(this.instanceId, queued.id);
+            const definition = send && (await storage.getCampaign(send.campaignId));
+            const line = definition && send ? optOutLine(definition, send.language).trim() : '';
+            if (
+              !line ||
+              !definition ||
+              !send ||
+              !validOptOutLine(definition, send.language) ||
+              /\{\{/.test(line) ||
+              typeof data.text !== 'string'
+            ) {
+              await this.outboundMessageQueue.defer(queued.id, queued, 60000);
+              return;
+            }
+            data.text = appendOptOutLine(data.text, line);
+            data.campaignOptOutLine = line;
+          }
+          if (typeof data.text !== 'string' || !data.text.endsWith(data.campaignOptOutLine)) {
+            await this.outboundMessageQueue.defer(queued.id, queued, 60000);
+            return;
+          }
+        }
         const beforeQueuedTransport =
           (process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql'
             ? async (signal: AbortSignal) => {
@@ -4923,6 +4957,7 @@ export class BaileysStartupService extends ChannelStartupService {
     data: SendButtonsDto,
     campaignDailyCap?: number,
     beforeTransport?: (signal: AbortSignal) => Promise<void>,
+    protectedSuffix?: string,
   ) {
     if (
       process.env.EVOLUTION_NATIVE_INTERACTIVE === 'true' ||
@@ -4943,6 +4978,7 @@ export class BaileysStartupService extends ChannelStartupService {
         data.settingsTemplateId,
         campaignDailyCap,
         beforeTransport,
+        protectedSuffix,
       );
     }
     if (data.buttons.length === 0) {

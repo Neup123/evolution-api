@@ -20,6 +20,7 @@ import {
   CampaignSendRecord,
   defaultOutcomeStatuses,
 } from './model';
+import { defaultOptOutLines, validOptOutLine } from './opt-out-lines';
 import { resolveRecipientHints } from './planning-source';
 import { singleZoneCountries } from './single-zone-countries';
 import { CampaignStorage, outcomeLabelClaimId } from './storage';
@@ -221,7 +222,17 @@ export function validDefinition(value: unknown): value is Omit<CampaignDefinitio
     )
   )
     return false;
-  return object(optOutKeywords) && Object.values(optOutKeywords).every(strings);
+  if (!object(optOutKeywords) || !Object.values(optOutKeywords).every(strings)) return false;
+  if (
+    value.optOutLines !== undefined &&
+    (!object(value.optOutLines) ||
+      !Object.values(value.optOutLines).every(string) ||
+      Object.values(value.optOutLines).some((line: string) =>
+        [...line.matchAll(/\{\{\s*([\w.-]+)\s*\}\}/g)].some((match) => !isAllowedCampaignVariable(match[1])),
+      ))
+  )
+    return false;
+  return Object.keys(templates).every((language) => validOptOutLine(value as unknown as CampaignDefinition, language));
 }
 
 /** Mount only behind the Evo global API-key guard, not an instance-scoped credential. */
@@ -502,6 +513,7 @@ export function createCampaignRouter(
       next(error);
     }
   });
+  router.get('/opt-out-line-defaults', (_req, res) => res.json(defaultOptOutLines));
   router.get('/opt-out-sentences', async (_req, res, next) => {
     try {
       if (!storage.getOptOutSentences) return res.sendStatus(503);
@@ -552,6 +564,7 @@ export function createCampaignRouter(
         'routingRules',
         'cooldownDays',
         'optOutKeywords',
+        'optOutLines',
         'outcomeStatuses',
         'webhook',
         'inboundTrigger',

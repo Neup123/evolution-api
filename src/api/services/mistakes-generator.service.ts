@@ -32,12 +32,14 @@ for (const row of KEYBOARD_ROWS) {
 const PROTECTED_TOKEN =
   /(?:https?:\/\/|www\.)[^\s]+|\b(?:[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?\.)+[a-z]{2,63}(?:\/[^\s]*)?|\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,63}\b|@[\p{L}\p{N}_.-]+|\+?\d[\d\s().-]{5,}\d/giu;
 
-function protectedIndexes(text: string): Set<number> {
+function protectedIndexes(text: string, suffix?: string): Set<number> {
   const protectedSet = new Set<number>();
   for (const match of text.matchAll(PROTECTED_TOKEN)) {
     const start = match.index ?? 0;
     for (let index = start; index < start + match[0].length; index += 1) protectedSet.add(index);
   }
+  if (suffix && text.endsWith(suffix))
+    for (let i = text.length - suffix.length; i < text.length; i++) protectedSet.add(i);
   return protectedSet;
 }
 
@@ -45,6 +47,7 @@ export function generateNaturalMistakes(
   text: string,
   settings?: MistakesGeneratorSettings | null,
   random: RandomSource = Math.random,
+  protectedSuffix?: string,
 ): string {
   if (
     !settings?.enabled ||
@@ -54,7 +57,7 @@ export function generateNaturalMistakes(
   )
     return text;
 
-  const eligible = eligibleCharacters(text);
+  const eligible = eligibleCharacters(text, protectedSuffix);
   if (!eligible.length) return text;
   const minimum = Math.max(0, Math.min(settings.minLetters, eligible.length));
   const maximum = Math.max(minimum, Math.min(settings.maxLetters, eligible.length));
@@ -63,8 +66,8 @@ export function generateNaturalMistakes(
 }
 
 type Eligible = { index: number; neighbors: string[]; upper: boolean };
-function eligibleCharacters(text: string): Eligible[] {
-  const protectedSet = protectedIndexes(text);
+function eligibleCharacters(text: string, protectedSuffix?: string): Eligible[] {
+  const protectedSet = protectedIndexes(text, protectedSuffix);
   const eligible: Eligible[] = [];
   let offset = 0;
   for (const character of text) {
@@ -106,6 +109,7 @@ export function applyCumulativeMistakes<T>(
   interval: number,
   state: CumulativeMistakeState,
   random: RandomSource = Math.random,
+  protectedSuffix?: string,
 ): { message: T; state: CumulativeMistakeState } {
   if (
     !Number.isSafeInteger(interval) ||
@@ -122,7 +126,7 @@ export function applyCumulativeMistakes<T>(
     const copy = { ...input };
     for (const key of ['conversation', 'caption', 'text'])
       if (typeof copy[key] === 'string')
-        fields.push({ parent: copy, key, text: copy[key], eligible: eligibleCharacters(copy[key]) });
+        fields.push({ parent: copy, key, text: copy[key], eligible: eligibleCharacters(copy[key], protectedSuffix) });
     for (const key of ['extendedTextMessage', 'imageMessage', 'videoMessage', 'documentMessage'])
       if (copy[key] && typeof copy[key] === 'object') copy[key] = clone(copy[key]);
     if (copy.status?.content && typeof copy.status.content === 'object')
@@ -134,7 +138,7 @@ export function applyCumulativeMistakes<T>(
         parent: copy.interactive,
         key: 'body',
         text: copy.interactive.body,
-        eligible: eligibleCharacters(copy.interactive.body),
+        eligible: eligibleCharacters(copy.interactive.body, protectedSuffix),
       });
     }
     if (copy.interactiveMessage?.body && typeof copy.interactiveMessage.body.text === 'string') {
@@ -160,17 +164,23 @@ export function applyCumulativeMistakes<T>(
   return { message: output, state: { characters, deferred: due - count } };
 }
 
-export function applyMistakesToMessage<T>(message: T, settings?: MistakesGeneratorSettings | null): T {
+export function applyMistakesToMessage<T>(
+  message: T,
+  settings?: MistakesGeneratorSettings | null,
+  protectedSuffix?: string,
+): T {
   if (!settings?.enabled || settings.mode === 'cumulative' || !message || typeof message !== 'object') return message;
   const copy: any = { ...(message as any) };
   for (const key of ['conversation', 'caption', 'text']) {
-    if (typeof copy[key] === 'string') copy[key] = generateNaturalMistakes(copy[key], settings);
+    if (typeof copy[key] === 'string')
+      copy[key] = generateNaturalMistakes(copy[key], settings, Math.random, protectedSuffix);
   }
   for (const key of ['extendedTextMessage', 'imageMessage', 'videoMessage', 'documentMessage']) {
-    if (copy[key] && typeof copy[key] === 'object') copy[key] = applyMistakesToMessage(copy[key], settings);
+    if (copy[key] && typeof copy[key] === 'object')
+      copy[key] = applyMistakesToMessage(copy[key], settings, protectedSuffix);
   }
   if (copy.status?.content && typeof copy.status.content === 'object') {
-    copy.status = { ...copy.status, content: applyMistakesToMessage(copy.status.content, settings) };
+    copy.status = { ...copy.status, content: applyMistakesToMessage(copy.status.content, settings, protectedSuffix) };
   }
   return copy;
 }

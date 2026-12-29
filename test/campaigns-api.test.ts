@@ -1000,7 +1000,7 @@ test('draft CRUD and variable source preview are authenticated and non-reserving
     const preview = await (await fetch(base + '/preview', { headers })).json();
     assert.deepEqual(preview.variableSources['contact.pushName'], { custom: 0, database: 1, default: 0, unknownStored: 0, missing: 0, unassigned: 0 });
     assert.deepEqual(preview.variableSources.custom, { custom: 1, database: 0, default: 0, unknownStored: 0, missing: 0, unassigned: 0 });
-    assert.equal(preview.assignments[0].template.text, 'Hello Database Personal');
+    assert.equal(preview.assignments[0].template.text, 'Hello Database Personal\nTo opt out, reply STOP.');
     assert.deepEqual((await storage.listRecipients(campaign.id))[0].variables, { custom: 'Personal' });
     assert.equal((await fetch(base, { method: 'DELETE', headers })).status, 204);
     assert.equal((await fetch(base, { headers })).status, 404);
@@ -1111,7 +1111,7 @@ test('authoritative context flows through preview, dispatch and reply without im
   try {
     const address = server.address(); assert.ok(address && typeof address !== 'string');
     const base = `http://127.0.0.1:${address.port}/campaigns/${campaign.id}`;
-    const expected = 'en | +30 | Authorized sender | Community';
+    const expected = 'en | +30 | Authorized sender | Community\nTo opt out, reply STOP.';
     const preview = await (await fetch(base + '/preview')).json();
     assert.equal(preview.assignments[0].template.text, expected);
     assert.ok(names.every(name => preview.variableSources[name].database === 1));
@@ -1132,6 +1132,6 @@ test('authoritative context flows through preview, dispatch and reply without im
     assert.deepEqual(names.map(name => missing.values[name]), ['', '', '', 'Community']);
     const rendered = renderCampaignTemplate(campaign, { ...unknown, variables: missing.values,
       variableOrigins: { 'campaign.name': 'database' } }, 'en');
-    assert.equal(rendered.text, ' |  |  | Community');
+    assert.equal(rendered.text, ' |  |  | Community\nTo opt out, reply STOP.');
   } finally { server.close(); }
 });

@@ -1,11 +1,7 @@
+import { advertisedOptOutKeywords, normalizeOptOutPhrase } from './opt-out-lines';
 import { CampaignStorage } from './storage';
 
-const words = (value: string) =>
-  value
-    .normalize('NFKC')
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ')
-    .trim();
+const words = normalizeOptOutPhrase;
 
 export async function suppressInboundOptOut(
   storage: CampaignStorage,
@@ -16,8 +12,11 @@ export async function suppressInboundOptOut(
 ) {
   if (event.toLowerCase().replace(/_/g, '.') !== 'messages.upsert' || !storage.getOptOutSentences) return false;
   const messages = Array.isArray(data) ? data : [data];
-  const phrases = Object.values(await storage.getOptOutSentences())
-    .flat()
+  const campaigns = storage.listCampaigns ? await storage.listCampaigns() : [];
+  const phrases = [
+    ...Object.values(await storage.getOptOutSentences()).flat(),
+    ...campaigns.flatMap(advertisedOptOutKeywords),
+  ]
     .map(words)
     .filter(Boolean);
   if (!phrases.length) return false;

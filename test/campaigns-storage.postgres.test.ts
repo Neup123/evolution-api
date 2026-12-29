@@ -390,12 +390,12 @@ test('PostgreSQL workers prioritize the first campaign and serialize a shared co
       const timer = setTimeout(() => reject(new Error('synthetic transport did not start')), 15000); timer.unref();
     })]);
     await runCampaignTickWithLock(otherDb, worker2);
-    assert.deepEqual(sent, ['first']);
+    assert.deepEqual(sent, ['first\nTo opt out, reply STOP.']);
     release();
     await ongoing;
     await runCampaignTickWithLock(otherDb, worker2);
     await runCampaignTickWithLock(db, worker1);
-    assert.deepEqual(sent, ['first', 'first']);
+    assert.deepEqual(sent, ['first\nTo opt out, reply STOP.', 'first\nTo opt out, reply STOP.']);
     assert.equal(used, 2);
     assert.equal((await secondStore.listSends(second.id)).length, 0);
     await assert.rejects(runCampaignTickWithLock(db, { tick: async () => { throw new Error('synthetic'); } }));
