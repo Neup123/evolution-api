@@ -289,7 +289,10 @@ export function isQuietHours(policy: NormalizedAutomationSafety, now = new Date(
 export class OutboundSafetyService {
   constructor(
     private readonly repository: PrismaRepository,
-    private readonly senderProtection?: (instanceId: string) => Promise<'allowed' | 'hold' | 'paused'>,
+    private readonly senderProtection?: (
+      instanceId: string,
+      repository?: PrismaRepository,
+    ) => Promise<'allowed' | 'hold' | 'paused'>,
   ) {}
 
   public preflightBlockCode(
@@ -316,8 +319,6 @@ export class OutboundSafetyService {
     rawPolicy?: AutomationSafetySettings | null,
     campaignCap?: number,
   ): Promise<OutboundSafetyDecision> {
-    if (this.senderProtection && (await this.senderProtection(instanceId)) !== 'allowed')
-      return { allowed: false, code: 'sender_protection_hold' };
     const previous = beginLocksByInstance.get(instanceId) ?? Promise.resolve();
     let unlock: () => void;
     const lock = new Promise<void>((resolve) => {
@@ -365,6 +366,8 @@ export class OutboundSafetyService {
         (process.env.DATABASE_PROVIDER ?? 'postgresql') !== 'postgresql' ||
         typeof this.repository.$transaction !== 'function'
       ) {
+        if (this.senderProtection && (await this.senderProtection(instanceId)) !== 'allowed')
+          return { allowed: false, code: 'sender_protection_hold' };
         return await this.evaluate(instanceId, recipient, message, effectivePolicy, numberSettings?.automationSafety);
       }
       let pendingAudit = false;
@@ -373,6 +376,11 @@ export class OutboundSafetyService {
           async (tx) => {
             // Serialize core and campaign admissions for this instance across processes.
             await tx.$queryRawUnsafe('SELECT pg_advisory_xact_lock(hashtextextended($1, 1689002))::text', instanceId);
+            if (
+              this.senderProtection &&
+              (await this.senderProtection(instanceId, tx as unknown as PrismaRepository)) !== 'allowed'
+            )
+              return { allowed: false as const, code: 'sender_protection_hold' };
             const decision = await new OutboundSafetyService(tx as unknown as PrismaRepository).evaluate(
               instanceId,
               recipient,
@@ -414,9 +422,16 @@ export class OutboundSafetyService {
         [firstField]: occurredAt,
         [lastField]: occurredAt,
       },
-      update: {
-        [lastField]: occurredAt,
+      update: {},
+    });
+    // Older history replay must not erase a newer reply.
+    await this.repository.recipientEngagement.updateMany({
+      where: {
+        instanceId,
+        recipient: normalizedRecipient,
+        OR: [{ [lastField]: null }, { [lastField]: { lt: occurredAt } }],
       },
+      data: { [lastField]: occurredAt },
     });
   }
 

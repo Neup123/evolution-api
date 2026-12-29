@@ -59,7 +59,7 @@ test('real Baileys queue and typing recheck after typing and native cooldown bef
     await probe.sendPresence({ number: '15550000000', presence: 'composing', delay: 65000 });
     assert.deepEqual(presenceEvents, ['composing', 'paused', 'composing', 'paused']);
     assert.deepEqual(waits, [20000, 20000, 25000]);
-    for (const scenario of ['typing-crosses', 'gate-crosses', 'allowed', 'stalled'] as const) {
+    for (const scenario of ['typing-crosses', 'gate-crosses', 'allowed', 'stalled', 'pause-after-typing', 'reply-after-typing'] as const) {
       now = OriginalDate.parse(scenario === 'typing-crosses' ? '2026-01-05T19:59:59.000Z' : scenario === 'gate-crosses' ? '2026-01-05T19:59:58.000Z' : '2026-01-05T19:59:50.000Z');
       typingDelay = scenario === 'typing-crosses' ? 2000 : 1000;
       waits.length = 0;
@@ -70,7 +70,10 @@ test('real Baileys queue and typing recheck after typing and native cooldown bef
       const instanceId = 'synthetic-instance';
       const phone = '+306900000001';
       const at = new OriginalDate(now).toISOString();
-      await store.saveCampaign({ id, name: 'Synthetic', audience: { sources: ['imported'], combine: 'OR' }, templates: { en: { text: 'Hello' } }, variableDefaults: {}, fallbackLanguage: 'en', participatingInstances: 'all', defaultDailyCap: 45, routingRules: [], cooldownDays: 2, optOutKeywords: {} });
+      const started = now;
+      if (scenario === 'pause-after-typing') (store as any).senderProtection = async () => now > started ? 'paused' : 'allowed';
+      if (scenario === 'reply-after-typing') (store as any).followUpDecision = async () => now > started ? 'replied' : 'eligible';
+      await store.saveCampaign({ id, name: 'Synthetic', ...(scenario === 'reply-after-typing' ? { followUpOfCampaignId: 'parent' } : {}), audience: { sources: ['imported'], combine: 'OR' }, templates: { en: { text: 'Hello' } }, variableDefaults: {}, fallbackLanguage: 'en', participatingInstances: 'all', defaultDailyCap: 45, routingRules: [], cooldownDays: 2, optOutKeywords: {} });
       await store.upsertRecipient({ campaignId: id, phone, sources: ['imported'], variables: {}, timezone: 'Europe/Athens', location: { latitude: 37.9838, longitude: 23.7275 } });
       assert.equal(await store.transitionLifecycle(id, 'draft', 'start'), true);
       await store.reserve({ id: 'send-' + scenario, campaignId: id, phone, instanceId, language: 'en', state: 'reserved', createdAt: at, updatedAt: at });
@@ -85,7 +88,7 @@ test('real Baileys queue and typing recheck after typing and native cooldown bef
           return getLifecycle(campaignId);
         };
       }
-      const sent: any[] = [], presence: string[] = [], failed: any[] = [], deferred: any[] = [], completed: any[] = [], logs: any[] = [], auditAcks: any[] = [];
+      const sent: any[] = [], presence: string[] = [], failed: any[] = [], deferred: any[] = [], queueFailed: any[] = [], completed: any[] = [], logs: any[] = [], auditAcks: any[] = [];
       const queued = { id: queueId, attempts: 1, recipient: phone, payload: { kind: 'text', data: { number: phone, text: 'Synthetic' }, campaignDailyCap: 45 } };
       const gate: any = new NativeSendGate();
       if (scenario !== 'typing-crosses') gate.lastSettledAt = 1;
@@ -99,7 +102,7 @@ test('real Baileys queue and typing recheck after typing and native cooldown bef
         outboundSafety: { preflightBlockCode: () => null, begin: async () => ({ allowed: true, delayMs: typingDelay, presence: 'composing', auditId: 'audit' }), failed: async (...a: any[]) => failed.push(a), sent: async (...a: any[]) => { auditAcks.push(a); }, uncertain: async () => { throw new Error('must not become uncertain'); } },
         whatsappNumber: async () => [{ exists: true, jid: '306900000001@s.whatsapp.net' }],
         client: { presenceSubscribe: async () => {}, sendPresenceUpdate: async (value: string) => { presence.push(value); }, sendMessage: async (...args: any[]) => { sent.push({ args, at: now }); return { key: { id: 'fake-ack' }, message: { conversation: 'Synthetic' }, messageTimestamp: 1 }; } },
-        outboundMessageQueue: { claimNext: async () => queued, defer: async (...a: any[]) => deferred.push(a), fail: async (...a: any[]) => { throw new Error('unexpected fail ' + JSON.stringify(a)); }, complete: async (...a: any[]) => { completed.push(a); return true; }, snapshot: async () => ({ nextSendAt: null }) },
+        outboundMessageQueue: { claimNext: async () => queued, defer: async (...a: any[]) => deferred.push(a), fail: async (...a: any[]) => { queueFailed.push(a); }, complete: async (...a: any[]) => { completed.push(a); return true; }, snapshot: async () => ({ nextSendAt: null }) },
         prepareMessage: (m: any) => m, sendDataWebhook: () => {},
       });
       service.instanceMinimumGapMs = () => 1000;
@@ -111,6 +114,12 @@ test('real Baileys queue and typing recheck after typing and native cooldown bef
         assert.deepEqual(auditAcks, [[instanceId, 'audit', 'fake-ack']]);
         assert.equal(completed.length, 1);
         assert.equal(deferred.length, 0);
+      } else if (scenario === 'reply-after-typing') {
+        assert.equal(sent.length, 0, JSON.stringify(logs));
+        assert.equal(queueFailed.length, 1, JSON.stringify(logs));
+        assert.equal(queueFailed[0][2], 'follow_up_replied');
+        assert.equal(deferred.length, 0);
+        assert.equal(failed.length, 1);
       } else {
         assert.equal(sent.length, 0, JSON.stringify(logs));
         assert.equal(deferred.length, 1, JSON.stringify(logs));

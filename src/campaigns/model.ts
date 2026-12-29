@@ -81,6 +81,8 @@ export interface CampaignDefinition {
   fallbackLanguage: string;
   participatingInstances: 'all' | readonly InstanceId[];
   defaultDailyCap: number;
+  /** Optional parent: only send a follow-up when its recipient has not replied. */
+  followUpOfCampaignId?: string;
   optOutPausePercent?: number;
   routingRules: readonly RoutingRule[];
   cooldownDays: number;

@@ -231,9 +231,22 @@ export class PostgresCampaignStorage implements CampaignStorage {
       instanceId,
     );
     if (paused.length) return 'paused';
+    const unknown = await this.db.$queryRawUnsafe<{ instance_id: string }[]>(
+      "SELECT instance_id FROM campaigns.unattributed_optout_holds WHERE instance_id IN ($1,'') LIMIT 1",
+      instanceId,
+    );
+    if (unknown.length) return 'hold';
     if (await hasUnattributedSuppression(this.db, instanceId)) return 'hold';
     const optOuts = await this.listOptOutEvidence(instanceId);
     if (!optOuts.length) return 'allowed';
+    const uncertain = await this.db.$queryRawUnsafe<Array<{ id: string }>>(
+      `SELECT id FROM "OutboundMessageAudit" WHERE "instanceId"=$1
+       AND (recipient LIKE '%@s.whatsapp.net' OR recipient LIKE '%@lid') AND "requestedAt" <= $2::timestamptz
+       AND (status='PENDING' OR (status='FAILED' AND reason='delivery_unknown')) LIMIT 1`,
+      instanceId,
+      optOuts[0].optedOutAt,
+    );
+    if (uncertain.length) return 'hold';
     const setting = await readNumberOptOutThreshold(this.db, instanceId);
     const campaign = campaignId ? await this.getCampaign(campaignId) : undefined;
     if (campaignId && !campaign) return 'hold';
@@ -815,6 +828,13 @@ export class PostgresCampaignStorage implements CampaignStorage {
     if (!send || send.state !== 'dispatching' || (await this.getLifecycle(send.campaignId)) !== 'running')
       return 'hold';
     if (await this.getOptOut(send.phone)) return 'hold';
+    const campaign = await this.getCampaign(send.campaignId);
+    if (!campaign) return 'hold';
+    if (
+      campaign.followUpOfCampaignId &&
+      (await this.followUpDecision(campaign.followUpOfCampaignId, send.phone)) !== 'eligible'
+    )
+      return 'hold';
     return this.senderProtection(instanceId, send.campaignId);
   }
 
@@ -830,6 +850,46 @@ export class PostgresCampaignStorage implements CampaignStorage {
 
   async listSends(campaignId: string) {
     return this.rows<CampaignSendRecord>('SELECT payload FROM campaigns.sends WHERE campaign_id=$1', campaignId);
+  }
+
+  /** A follow-up requires a confirmed parent send and sender-scoped reply evidence. */
+  async followUpDecision(parentCampaignId: string, phone: string): Promise<'eligible' | 'replied' | 'unavailable'> {
+    const rows = await this.db.$queryRawUnsafe<
+      Array<{
+        sentAt: string | null;
+        createdAt: string | null;
+        state: string;
+        lastInboundAt: Date | null;
+        engagement: string | null;
+        unresolved: boolean;
+      }>
+    >(
+      `SELECT s.payload->>'sentAt' AS "sentAt",s.payload->>'createdAt' AS "createdAt",s.payload->>'state' AS state,
+         e.id AS engagement,e."lastInboundAt",
+         EXISTS(SELECT 1 FROM "RecipientEngagement" unknown
+          WHERE unknown."instanceId"=s.payload->>'instanceId' AND unknown.recipient LIKE '%@lid'
+            AND unknown."lastInboundAt" >= (s.payload->>'createdAt')::timestamptz) AS unresolved
+       FROM campaigns.sends s LEFT JOIN "RecipientEngagement" e
+         ON e."instanceId"=s.payload->>'instanceId' AND e.recipient=substring(s.phone from 2)||'@s.whatsapp.net'
+       WHERE s.campaign_id=$1 AND s.phone=$2 AND s.payload->>'state' IN ('sent','delivered','read','replied')
+         AND NULLIF(s.payload->>'messageId','') IS NOT NULL
+       ORDER BY s.payload->>'sentAt' DESC NULLS LAST LIMIT 1`,
+      parentCampaignId,
+      phone,
+    );
+    const row = rows[0];
+    if (
+      !row?.sentAt ||
+      !row.createdAt ||
+      !Number.isFinite(Date.parse(row.sentAt)) ||
+      !Number.isFinite(Date.parse(row.createdAt))
+    )
+      return 'unavailable';
+    if (row.state === 'replied') return 'replied';
+    if (!row.engagement || row.unresolved) return 'unavailable';
+    if (row.lastInboundAt && row.lastInboundAt.getTime() >= Date.parse(row.sentAt)) return 'replied';
+    if (row.lastInboundAt && row.lastInboundAt.getTime() >= Date.parse(row.createdAt)) return 'unavailable';
+    return 'eligible';
   }
 
   async saveReply(value: CampaignReply) {
@@ -908,6 +968,13 @@ export class PostgresCampaignStorage implements CampaignStorage {
        ON CONFLICT DO NOTHING`,
       value.phone,
       JSON.stringify(value),
+    );
+  }
+
+  async markUnattributedOptOut(instanceId: string) {
+    await this.db.$executeRawUnsafe(
+      'INSERT INTO campaigns.unattributed_optout_holds(instance_id) VALUES ($1) ON CONFLICT(instance_id) DO NOTHING',
+      instanceId,
     );
   }
 

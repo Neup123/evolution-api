@@ -32,7 +32,10 @@ export async function suppressInboundOptOut(
       (value) => typeof value === 'string' && /^[1-9][0-9]{1,14}@s\.whatsapp\.net$/.test(value),
     );
     const message = row.message?.conversation ?? row.message?.extendedTextMessage?.text;
-    if (!jid || typeof message !== 'string') continue;
+    const lid = [row.key.remoteJid, row.key.remoteJidAlt].find(
+      (value) => typeof value === 'string' && /^[1-9][0-9]{1,14}@lid$/.test(value),
+    );
+    if ((!jid && !lid) || typeof message !== 'string') continue;
     const normalized = ' ' + words(message) + ' ';
     if (phrases.some((phrase) => normalized.includes(' ' + phrase + ' '))) {
       const messageId = typeof row.key.id === 'string' && row.key.id.length ? row.key.id : undefined;
@@ -41,6 +44,8 @@ export async function suppressInboundOptOut(
         Number.isFinite(messageTime) && messageTime > 0 && messageTime <= Date.parse(at) + 5000
           ? new Date(messageTime).toISOString()
           : undefined;
+      if (!jid || !instanceId || !messageId || !evidenceAt) await storage.markUnattributedOptOut?.(instanceId ?? '');
+      if (!jid) continue;
       await storage.optOut({
         phone: '+' + jid.split('@')[0],
         optedOutAt: at,

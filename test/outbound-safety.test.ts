@@ -99,6 +99,12 @@ async function main() {
   assert.deepEqual(await senderHold.begin('instance-1', '15550000000@s.whatsapp.net', message, { enabled: false }),
     { allowed: false, code: 'sender_protection_hold' });
   assert.equal(rows.length, 2);
+  const order: string[] = [];
+  const transactional = { $transaction: async (action: any) => action({ $queryRawUnsafe: async () => { order.push('lock'); } }) } as any;
+  const checked = new OutboundSafetyService(transactional, async (_id, tx) => { assert.ok(tx); order.push('protection'); return 'paused'; });
+  assert.deepEqual(await checked.begin('locked-instance', '15550000000@s.whatsapp.net', message, { enabled: true }),
+    { allowed: false, code: 'sender_protection_hold' });
+  assert.deepEqual(order, ['lock', 'protection']);
 
   const numberPolicy = { enabled: true, rateLimit: { instancePerHour: 2 }, outreach: { enabled: true } };
   const scopedPolicy = { enabled: true, rateLimit: { instancePerHour: 8 }, outreach: { enabled: true } };

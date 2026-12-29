@@ -7,14 +7,19 @@ export type QueueWindowDecision =
   | { kind: 'ordinary' | 'allowed' | 'hold' }
   | {
       kind: 'terminal';
-      reason: 'dispatch_disabled' | 'campaign_cancelled' | 'campaign_completed' | 'campaign_expired';
+      reason:
+        | 'dispatch_disabled'
+        | 'campaign_cancelled'
+        | 'campaign_completed'
+        | 'campaign_expired'
+        | 'follow_up_replied';
     };
 
 /** Re-evaluate the current campaign and recipient, distinguishing permanent and temporary blocks. */
 export async function queuedCampaignWindowDecision(
   storage: Pick<
     CampaignStorage,
-    'findQueuedSend' | 'getLifecycle' | 'listRecipients' | 'getCampaign' | 'senderProtection'
+    'findQueuedSend' | 'getLifecycle' | 'listRecipients' | 'getCampaign' | 'senderProtection' | 'followUpDecision'
   > &
     Partial<Pick<CampaignStorage, 'getOptOut'>>,
   instanceId: string,
@@ -31,6 +36,11 @@ export async function queuedCampaignWindowDecision(
   const recipient = (await storage.listRecipients(send.campaignId)).find((row) => row.phone === send.phone);
   const campaign = await storage.getCampaign(send.campaignId);
   if (!recipient || !campaign || !recipient.timezone) return { kind: 'hold' };
+  if (campaign.followUpOfCampaignId) {
+    const followUp = await storage.followUpDecision?.(campaign.followUpOfCampaignId, send.phone);
+    if (followUp === 'replied') return { kind: 'terminal', reason: 'follow_up_replied' };
+    if (followUp !== 'eligible') return { kind: 'hold' };
+  }
   try {
     const parts = new Intl.DateTimeFormat('en-CA', {
       timeZone: recipient.timezone,
@@ -58,7 +68,7 @@ export async function queuedCampaignWindowDecision(
 export async function queuedCampaignWindowBlocked(
   storage: Pick<
     CampaignStorage,
-    'findQueuedSend' | 'getLifecycle' | 'listRecipients' | 'getCampaign' | 'senderProtection'
+    'findQueuedSend' | 'getLifecycle' | 'listRecipients' | 'getCampaign' | 'senderProtection' | 'followUpDecision'
   > &
     Partial<Pick<CampaignStorage, 'getOptOut'>>,
   instanceId: string,

@@ -72,6 +72,7 @@ export interface CampaignStorage {
   findQueuedSend(instanceId: string, queueId: string): Promise<CampaignSendRecord | undefined>;
   recordQueueAdmission(id: string, queueId: string, at: string): Promise<boolean>;
   listSends(campaignId: string): Promise<CampaignSendRecord[]>;
+  followUpDecision?(parentCampaignId: string, phone: string): Promise<'eligible' | 'replied' | 'unavailable'>;
   saveReply(value: CampaignReply): Promise<boolean>;
   listReplies(campaignId: string): Promise<CampaignReply[]>;
   getOptOutSentences?(): Promise<Record<string, string[]>>;
@@ -79,6 +80,7 @@ export interface CampaignStorage {
   optOut(value: CampaignOptOut): Promise<void>;
   getOptOut(phone: string): Promise<CampaignOptOut | undefined>;
   listOptOutEvidence(instanceId: string): Promise<CampaignOptOutEvidence[]>;
+  markUnattributedOptOut?(instanceId: string): Promise<void>;
   senderProtection?(instanceId: string, campaignId: string): Promise<'allowed' | 'hold' | 'paused'>;
   recordIdempotency(value: CampaignIdempotencyRecord): Promise<CampaignIdempotencyRecord>;
 }

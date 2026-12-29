@@ -372,7 +372,8 @@ export class BaileysStartupService extends ChannelStartupService {
     this.outboundSafety = new OutboundSafetyService(
       prismaRepository,
       (process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql'
-        ? (instanceId) => new PostgresCampaignStorage(prismaRepository).senderProtection(instanceId)
+        ? (instanceId, repository) =>
+            new PostgresCampaignStorage(repository ?? prismaRepository).senderProtection(instanceId)
         : undefined,
     );
     this.outboundMessageQueue = new OutboundMessageQueueService(
@@ -2885,8 +2886,15 @@ export class BaileysStartupService extends ChannelStartupService {
   }
 
   private relayBaileysMessage(...args: Parameters<WASocket['relayMessage']>) {
+    return this.relayBaileysMessageAfterCheck(undefined, ...args);
+  }
+
+  private relayBaileysMessageAfterCheck(
+    beforeOperation: ((signal: AbortSignal) => Promise<void>) | undefined,
+    ...args: Parameters<WASocket['relayMessage']>
+  ) {
     const socket = this.client;
-    return this.runNativeTransport(socket, () => socket.relayMessage(...args));
+    return this.runNativeTransport(socket, () => socket.relayMessage(...args), beforeOperation);
   }
 
   private async sendMessage(
@@ -2921,7 +2929,8 @@ export class BaileysStartupService extends ChannelStartupService {
     if (message.interactive || message.list) {
       if (BAILEYS_VERSION !== TARGET_NATIVE_BAILEYS_VERSION)
         throw new BadRequestException('Native interactive requires the reviewed Baileys version');
-      return this.sendBaileysMessage(
+      return this.sendBaileysMessageAfterCheck(
+        beforeTransport,
         sender,
         { ...message, ...(mentions?.length ? { mentions } : {}) },
         { ...option, linkPreview },
@@ -2935,7 +2944,7 @@ export class BaileysStartupService extends ChannelStartupService {
         quoted,
       });
       const bizNode = getBizNodeForMessage(m.message);
-      const id = await this.relayBaileysMessage(sender, m.message, {
+      const id = await this.relayBaileysMessageAfterCheck(beforeTransport, sender, m.message, {
         messageId: m.key.id,
         ...(bizNode ? { additionalNodes: [bizNode] } : {}),
       });
@@ -3456,6 +3465,7 @@ export class BaileysStartupService extends ChannelStartupService {
     message: AnyMessageContent,
     options?: any,
     legacyRequest?: { settingsTemplateId?: string; delay?: number; queueLinked?: boolean; expectedOwner?: string },
+    beforeTransport?: (signal: AbortSignal) => Promise<void>,
   ) {
     if (typeof sender !== 'string' || sender.length === 0) throw new BadRequestException('A recipient JID is required');
     const recipient = sender.toLowerCase();
@@ -3648,7 +3658,8 @@ export class BaileysStartupService extends ChannelStartupService {
         pendingParent = this.pendingLinkedParentAcks.begin(socket, recipient, options.messageId);
       }
       transportStarted = true;
-      const result = await this.sendBaileysMessage(
+      const result = await this.sendBaileysMessageAfterCheck(
+        beforeTransport,
         recipient,
         message,
         newsletter ? { ...options, awaitServerAck: true } : options,
@@ -3714,6 +3725,8 @@ export class BaileysStartupService extends ChannelStartupService {
       // A channel publication waits for the real ACK. A timeout or lost
       // connection can follow a successful wire dispatch; never replay it.
       let failure = newsletter && [408, 428].includes(error?.output?.statusCode) ? new DeliveryUnknownError() : error;
+      if (failure instanceof PreTransportTimeoutError) failure = new CampaignQueueWindowError({ kind: 'hold' });
+      if (failure instanceof CampaignQueueWindowError) transportStarted = false;
       if (!delivered && claim && ledger) {
         // The native send may have dispatched before throwing. Never free a
         // claimed slot, even if the process restarts before recording failure.
@@ -4028,6 +4041,31 @@ export class BaileysStartupService extends ChannelStartupService {
         let messageId: string | undefined;
         if (cap.kind === 'campaign' && payload?.kind === 'linked-publication')
           throw new Error('Campaign queue payload is not a text message');
+        const beforeQueuedTransport =
+          (process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql'
+            ? async (signal: AbortSignal) => {
+                try {
+                  const decision = await withCampaignEligibilityDeadline(
+                    this.prismaRepository,
+                    this.sendDeadlineMs(),
+                    signal,
+                    async (db) => {
+                      const storage = new PostgresCampaignStorage(db);
+                      const window = await queuedCampaignWindowDecision(storage, this.instanceId, queued.id);
+                      if (window.kind === 'ordinary')
+                        return (await storage.senderProtection(this.instanceId)) === 'allowed'
+                          ? { kind: 'allowed' as const }
+                          : { kind: 'hold' as const };
+                      return window;
+                    },
+                  );
+                  if (decision.kind !== 'allowed') throw new CampaignQueueWindowError(decision);
+                } catch (error) {
+                  if (error instanceof CampaignQueueWindowError) throw error;
+                  throw new CampaignQueueWindowError({ kind: 'hold' });
+                }
+              }
+            : undefined;
         if (payload?.kind === 'linked-publication') {
           const owner = this.client?.user?.id ? jidNormalizedUser(this.client.user.id) : '';
           const linked = readLinkedQueuePayload(payload, {
@@ -4046,6 +4084,7 @@ export class BaileysStartupService extends ChannelStartupService {
               delay: linked.delay,
               expectedOwner: linked.owner,
             },
+            beforeQueuedTransport,
           );
         } else {
           const result = await this.textMessage(
@@ -4054,22 +4093,7 @@ export class BaileysStartupService extends ChannelStartupService {
             true,
             undefined,
             cap.kind === 'campaign' ? cap.cap : payload.campaignDailyCap,
-            cap.kind === 'campaign'
-              ? async (signal: AbortSignal) => {
-                  try {
-                    const decision = await withCampaignEligibilityDeadline(
-                      this.prismaRepository,
-                      this.sendDeadlineMs(),
-                      signal,
-                      (db) => queuedCampaignWindowDecision(new PostgresCampaignStorage(db), this.instanceId, queued.id),
-                    );
-                    if (decision.kind !== 'allowed') throw new CampaignQueueWindowError(decision);
-                  } catch (error) {
-                    if (error instanceof CampaignQueueWindowError) throw error;
-                    throw new CampaignQueueWindowError({ kind: 'hold' });
-                  }
-                }
-              : undefined,
+            beforeQueuedTransport,
           );
           messageId = result?.key?.id;
         }

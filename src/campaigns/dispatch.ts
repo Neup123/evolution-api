@@ -203,6 +203,11 @@ export class CampaignDispatcher {
       if ('excluded' in assignment) return assignment.excluded;
       if (assignment.instanceId !== planned.instanceId || assignment.language !== planned.language)
         return 'assignment_changed';
+      if (campaign.followUpOfCampaignId) {
+        const followUp = await this.storage.followUpDecision?.(campaign.followUpOfCampaignId, recipient.phone);
+        if (followUp !== 'eligible')
+          return followUp === 'replied' ? 'follow_up_replied' : 'follow_up_evidence_unavailable';
+      }
       const sender = assignment.instanceId;
       if (this.storage.senderProtection && (await this.storage.senderProtection(sender, campaign.id)) !== 'allowed')
         return 'sender_protection_hold';
@@ -248,6 +253,14 @@ export class CampaignDispatcher {
         if (!(await this.storage.transition(id, 'dispatching', 'released', this.clock().toISOString())))
           throw new Error('Protected sender reservation could not be released');
         return 'sender_protection_hold';
+      }
+      if (
+        campaign.followUpOfCampaignId &&
+        (await this.storage.followUpDecision?.(campaign.followUpOfCampaignId, recipient.phone)) !== 'eligible'
+      ) {
+        if (!(await this.storage.transition(id, 'dispatching', 'released', this.clock().toISOString())))
+          throw new Error('Follow-up reservation could not be released');
+        return 'follow_up_replied';
       }
       const interval = this.policy.minimumIntervalMs + this.random() * this.policy.jitterMs;
       this.nextAt.set(sender, now.getTime() + interval);

@@ -8,6 +8,7 @@ import { WebhookController } from '../src/api/integrations/event/webhook/webhook
 import { CampaignDefinition, CampaignSendRecord } from '../src/campaigns/model';
 import { suppressInboundOptOut } from '../src/campaigns/opt-out';
 import { PostgresCampaignStorage } from '../src/campaigns/postgres-storage';
+import { OutboundSafetyService } from '../src/api/services/outbound-safety.service';
 import { CampaignDispatchWorker, runCampaignTickWithLock } from '../src/campaigns/production-dispatch';
 import { reconcileCampaignQueue } from '../src/campaigns/queue-reconciliation';
 import { withCampaignEligibilityDeadline } from '../src/campaigns/queue-eligibility-postgres';
@@ -167,6 +168,13 @@ test('sender receipt inbox survives early arrival and requires a unique sender a
     assert.equal(await store.senderProtection(instance.id, campaignId), 'hold');
     await db.$executeRawUnsafe("INSERT INTO campaigns.sender_receipts(audit_id,kind,occurred_at) VALUES ($1,'delivered',$2)",
       audit.id, new Date(receipt.occurredAt));
+    const unknown = await db.outboundMessageAudit.create({ data: { instanceId: instance.id,
+      recipient: '12025550994@s.whatsapp.net', messageType: 'text', status: 'PENDING', requestedAt: earlier } });
+    assert.equal(await store.senderProtection(instance.id, campaignId), 'hold');
+    await db.outboundMessageAudit.delete({ where: { id: unknown.id } });
+    await store.markUnattributedOptOut(instance.id);
+    assert.equal(await store.senderProtection(instance.id, campaignId), 'hold');
+    await db.$executeRawUnsafe('DELETE FROM campaigns.unattributed_optout_holds WHERE instance_id=$1', instance.id);
     assert.equal(await store.senderProtection(instance.id, campaignId), 'paused');
     const [pause] = await db.$queryRawUnsafe<any[]>(
       'SELECT threshold_percent::float8 AS threshold, numerator, denominator FROM campaigns.sender_pauses WHERE instance_id=$1', instance.id,
@@ -191,12 +199,62 @@ test('sender receipt inbox survives early arrival and requires a unique sender a
     await db.$executeRawUnsafe('DELETE FROM campaigns.sender_receipt_inbox WHERE instance_id=$1', instance.id);
     await db.outboundMessageAudit.deleteMany({ where: { instanceId: instance.id } });
     await db.$executeRawUnsafe('DELETE FROM campaigns.sender_pauses WHERE instance_id=$1', instance.id);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.unattributed_optout_holds WHERE instance_id=$1', instance.id);
     await db.$executeRawUnsafe('DELETE FROM campaigns.sends WHERE campaign_id=$1', campaignId);
     await db.$executeRawUnsafe('DELETE FROM campaigns.recipients WHERE campaign_id=$1', campaignId);
     await db.$executeRawUnsafe('DELETE FROM campaigns.definitions WHERE id=$1', campaignId);
     await db.instance.delete({ where: { id: instance.id } });
     await db.settingsTemplate.delete({ where: { id: template.id } });
     await db.$disconnect();
+  }
+});
+
+test('follow-up eligibility stops after a sender-scoped reply and retains it across history replay', async () => {
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL; assert.ok(url);
+  const db = new PrismaClient({ datasourceUrl: url }); const store = new PostgresCampaignStorage(db);
+  const instance = await db.instance.create({ data: { name: 'follow-up-' + randomUUID() } });
+  const parent = 'follow-up-parent-' + randomUUID(); const child = 'follow-up-child-' + randomUUID(); const phone = '+12025550995'; const sentAt = new Date();
+  try {
+    await store.saveCampaign({ id: parent, name: 'Parent', audience: { sources: ['imported'], combine: 'OR' },
+      templates: { en: { text: 'synthetic' } }, variableDefaults: {}, fallbackLanguage: 'en',
+      participatingInstances: 'all', defaultDailyCap: 10, routingRules: [], cooldownDays: 0, optOutKeywords: {} });
+    await store.upsertRecipient({ campaignId: parent, phone, sources: ['imported'], variables: {} });
+    const id = 'send-' + randomUUID(); const at = sentAt.toISOString();
+    assert.equal(await store.reserve({ id, campaignId: parent, phone, instanceId: instance.id, language: 'en',
+      state: 'reserved', createdAt: at, updatedAt: at }), true);
+    await store.transition(id, 'reserved', 'dispatching', at); await store.transition(id, 'dispatching', 'sent', at, 'synthetic-provider-id');
+    const safety = new OutboundSafetyService(db as any);
+    await safety.recordActivity(instance.id, phone.slice(1) + '@s.whatsapp.net', true, sentAt);
+    assert.equal(await store.followUpDecision(parent, phone), 'eligible');
+    await store.saveCampaign({ id: child, name: 'Follow-up', followUpOfCampaignId: parent,
+      audience: { sources: ['imported'], combine: 'OR' }, templates: { en: { text: 'synthetic follow-up' } },
+      variableDefaults: {}, fallbackLanguage: 'en', participatingInstances: 'all', defaultDailyCap: 10,
+      routingRules: [], cooldownDays: 0, optOutKeywords: {} });
+    await store.upsertRecipient({ campaignId: child, phone, sources: ['imported'], variables: {}, timezone: 'UTC',
+      location: { latitude: 0, longitude: 0 } });
+    await store.transitionLifecycle(child, 'draft', 'start');
+    const childSend = 'child-send-' + randomUUID(); const queue = 'queue-' + randomUUID();
+    await store.reserve({ id: childSend, campaignId: child, phone, instanceId: instance.id, language: 'en',
+      state: 'reserved', createdAt: at, updatedAt: at });
+    await store.transition(childSend, 'reserved', 'dispatching', at);
+    assert.equal(await store.directSendProtection(instance.id, childSend), 'allowed');
+    await store.recordQueueAdmission(childSend, queue, at);
+    await safety.recordActivity(instance.id, phone.slice(1) + '@s.whatsapp.net', false, new Date(sentAt.getTime()+1000));
+    assert.equal(await store.followUpDecision(parent, phone), 'replied');
+    assert.deepEqual(await queuedCampaignWindowDecision(store, instance.id, queue, new Date('2026-01-05T12:00:00Z'), true),
+      { kind: 'terminal', reason: 'follow_up_replied' });
+    await safety.recordActivity(instance.id, phone.slice(1) + '@s.whatsapp.net', false, new Date(sentAt.getTime()-1000));
+    assert.equal(await store.followUpDecision(parent, phone), 'replied');
+    assert.equal(await store.followUpDecision(parent, '+12025550996'), 'unavailable');
+  } finally {
+    await db.$executeRawUnsafe('DELETE FROM campaigns.sends WHERE campaign_id=$1', child);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.recipients WHERE campaign_id=$1', child);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.definitions WHERE id=$1', child);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.sends WHERE campaign_id=$1', parent);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.recipients WHERE campaign_id=$1', parent);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.definitions WHERE id=$1', parent);
+    await db.recipientEngagement.deleteMany({ where: { instanceId: instance.id } });
+    await db.instance.delete({ where: { id: instance.id } }); await db.$disconnect();
   }
 });
 

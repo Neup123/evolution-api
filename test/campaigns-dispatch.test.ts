@@ -9,7 +9,7 @@ import { CampaignCommand, CampaignState, nextCampaignState } from '../src/campai
 import { CampaignDefinition, CampaignRecipient } from '../src/campaigns/model';
 import { queuedCampaignOptOut, suppressInboundOptOut } from '../src/campaigns/opt-out';
 import { reconcileCampaignQueue } from '../src/campaigns/queue-reconciliation';
-import { queuedCampaignWindowBlocked } from '../src/campaigns/queue-window';
+import { queuedCampaignWindowBlocked, queuedCampaignWindowDecision } from '../src/campaigns/queue-window';
 import { MemoryCampaignStorage } from '../src/campaigns/storage';
 
 const policy: DispatchPolicy = {
@@ -527,4 +527,36 @@ test('dispatch uses catalog values instead of stored imported built-in impersona
   }));
   assert.equal(await dispatcher.dispatch(definition, person, { region: '+1' }, [a]), 'sent');
   assert.deepEqual(sent, ['Miriam | Jan 5, 2026']);
+});
+
+
+test('follow-up stops for a reply and rechecks before queue transport', async () => {
+  const followUp = { ...campaign, followUpOfCampaignId: 'parent' };
+  const store = new MemoryCampaignStorage() as MemoryCampaignStorage & { followUpDecision: () => Promise<'eligible' | 'replied' | 'unavailable'> };
+  let response: 'eligible' | 'replied' | 'unavailable' = 'replied';
+  store.followUpDecision = async () => response;
+  await store.saveCampaign(followUp); await store.upsertRecipient(recipient(1));
+  await store.transitionLifecycle(followUp.id, 'draft', 'start');
+  let sends = 0;
+  const dispatcher = new CampaignDispatcher(store, { send: async () => { sends++; return { messageId: 'fake' }; } }, policy, () => new Date(noon));
+  assert.equal(await dispatcher.dispatch(followUp, recipient(1), { region: '+1' }, [a]), 'follow_up_replied');
+  response = 'unavailable';
+  assert.equal(await dispatcher.dispatch(followUp, recipient(1), { region: '+1' }, [a]), 'follow_up_evidence_unavailable');
+  assert.equal(sends, 0);
+  const queued = { findQueuedSend: async () => ({ campaignId: followUp.id, phone: recipient(1).phone } as any),
+    getLifecycle: async () => 'running' as const, listRecipients: async () => [recipient(1)],
+    getCampaign: async () => followUp, followUpDecision: async () => 'replied' as const };
+  assert.deepEqual(await queuedCampaignWindowDecision(queued, 'a', 'q', new Date(noon), true),
+    { kind: 'terminal', reason: 'follow_up_replied' });
+});
+
+
+test('unresolved direct opt-outs create a sender hold without inventing a phone', async () => {
+  const storage = new MemoryCampaignStorage() as MemoryCampaignStorage & { markUnattributedOptOut: (id: string) => Promise<void> };
+  const holds: string[] = [];
+  storage.markUnattributedOptOut = async id => { holds.push(id); };
+  const event = { key: { id: 'm', fromMe: false, remoteJid: '12345@lid' }, messageTimestamp: noon / 1000, message: { conversation: 'STOP' } };
+  await suppressInboundOptOut(storage, 'messages.upsert', event, new Date(noon).toISOString(), 'sender-a');
+  await suppressInboundOptOut(storage, 'messages.upsert', event, new Date(noon).toISOString());
+  assert.deepEqual(holds, ['sender-a', '']);
 });

@@ -90,6 +90,11 @@ function publicCampaign(campaign: CampaignDefinition) {
 
 export function validDefinition(value: unknown): value is Omit<CampaignDefinition, 'id'> {
   if (!object(value) || !string(value.name) || !string(value.fallbackLanguage)) return false;
+  if (
+    value.followUpOfCampaignId !== undefined &&
+    (!string(value.followUpOfCampaignId) || value.followUpOfCampaignId === value.id)
+  )
+    return false;
   const { audience, templates, variableDefaults, participatingInstances, routingRules, optOutKeywords } = value;
   const validDate = (date: unknown) =>
     typeof date === 'string' &&
@@ -265,6 +270,8 @@ export function createCampaignRouter(
           }
         : req.body;
       if (!validDefinition(input)) return res.status(400).json({ message: 'Invalid campaign definition' });
+      if (input.followUpOfCampaignId && !(await storage.getCampaign(input.followUpOfCampaignId)))
+        return res.status(400).json({ message: 'Follow-up campaign not found' });
       const definition: CampaignDefinition = { ...input, id: randomUUID() };
       delete (definition as unknown as Record<string, unknown>).outcomeHistory;
       delete (definition as unknown as Record<string, unknown>).outcomeLabelClaims;
@@ -336,6 +343,7 @@ export function createCampaignRouter(
         'fallbackLanguage',
         'participatingInstances',
         'defaultDailyCap',
+        'followUpOfCampaignId',
         'optOutPausePercent',
         'startDate',
         'endDate',
@@ -350,6 +358,7 @@ export function createCampaignRouter(
       if (!object(req.body) || Object.keys(req.body).some((key) => !allowed.includes(key))) return res.sendStatus(400);
       const updated = { ...current, ...req.body, id: current.id };
       for (const key of [
+        'followUpOfCampaignId',
         'webhook',
         'inboundTrigger',
         'optOutPausePercent',
@@ -360,6 +369,8 @@ export function createCampaignRouter(
       ] as const)
         if (req.body[key] === null) delete updated[key];
       if (!validDefinition(updated)) return res.status(400).json({ message: 'Invalid campaign definition' });
+      if (updated.followUpOfCampaignId && !(await storage.getCampaign(updated.followUpOfCampaignId)))
+        return res.status(400).json({ message: 'Follow-up campaign not found' });
       if (!(await storage.updateDraft(updated, current)))
         return res.status(409).json({ message: 'Draft changed, started, or has send records' });
       return res.json(publicCampaign(updated));
