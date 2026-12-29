@@ -43,12 +43,24 @@ test('sender protection holds admission and a later guard releases the reservati
   let calls = 0;
   const dispatcher = new CampaignDispatcher(store, { send: async () => { calls++; throw new CampaignQueueWindowError({ kind: 'hold' }); } },
     policy, () => new Date(noon));
-  assert.equal(await dispatcher.dispatch(campaign, recipient(1), { region: '+1' }, [a]), 'sender_protection_hold');
+  assert.equal(await dispatcher.dispatch(campaign, recipient(1), { region: '+1' }, [a]), 'no_eligible_sender');
   assert.equal(calls, 0);
   blocked = false;
   assert.equal(await dispatcher.dispatch(campaign, recipient(1), { region: '+1' }, [a]), 'sender_protection_hold');
   assert.equal(calls, 1);
   assert.equal((await store.listSends(campaign.id))[0].state, 'released');
+});
+
+test('a paused sender does not stop a different eligible sender', async () => {
+  const store = new MemoryCampaignStorage() as MemoryCampaignStorage & { senderProtection: (id: string) => Promise<'allowed'|'paused'> };
+  await store.saveCampaign(campaign);
+  await store.upsertRecipient(recipient(1));
+  await store.transitionLifecycle(campaign.id, 'draft', 'start');
+  store.senderProtection = async id => id === 'a' ? 'paused' : 'allowed';
+  const dispatcher = new CampaignDispatcher(store, { send: async id => {
+    assert.equal(id, 'b'); return { messageId: 'message' };
+  } }, policy, () => new Date(noon));
+  assert.equal(await dispatcher.dispatch(campaign, recipient(1), { region: '+1' }, [a, b]), 'sent');
 });
 
 test('local sending windows, midnight crossing and fail-closed calendar', () => {

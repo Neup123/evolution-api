@@ -84809,6 +84809,11 @@
                   "type": "integer",
                   "minimum": 0
                 },
+                "optOutPausePercent": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 100
+                },
                 "warmup": {
                   "type": "object",
                   "additionalProperties": false,
@@ -85439,6 +85444,11 @@
                           "type": "integer",
                           "minimum": 0
                         },
+                        "optOutPausePercent": {
+                          "type": "number",
+                          "exclusiveMinimum": 0,
+                          "maximum": 100
+                        },
                         "warmup": {
                           "type": "object",
                           "additionalProperties": false,
@@ -85804,6 +85814,11 @@
                         "dailyCap": {
                           "type": "integer",
                           "minimum": 0
+                        },
+                        "optOutPausePercent": {
+                          "type": "number",
+                          "exclusiveMinimum": 0,
+                          "maximum": 100
                         },
                         "warmup": {
                           "type": "object",
@@ -86840,6 +86855,11 @@
                   "type": "integer",
                   "minimum": 0
                 },
+                "optOutPausePercent": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 100
+                },
                 "warmup": {
                   "type": "object",
                   "additionalProperties": false,
@@ -87473,6 +87493,11 @@
                           "type": "integer",
                           "minimum": 0
                         },
+                        "optOutPausePercent": {
+                          "type": "number",
+                          "exclusiveMinimum": 0,
+                          "maximum": 100
+                        },
                         "warmup": {
                           "type": "object",
                           "additionalProperties": false,
@@ -87841,6 +87866,11 @@
                         "dailyCap": {
                           "type": "integer",
                           "minimum": 0
+                        },
+                        "optOutPausePercent": {
+                          "type": "number",
+                          "exclusiveMinimum": 0,
+                          "maximum": 100
                         },
                         "warmup": {
                           "type": "object",

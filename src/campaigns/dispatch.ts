@@ -146,7 +146,19 @@ export class CampaignDispatcher {
       const now = this.clock();
       if (!campaignWindowAllowed(campaign, recipient, now, this.policy)) return 'outside_window';
       if (await this.storage.getOptOut(recipient.phone)) return 'opted_out';
-      const available = senders.filter((sender) => (this.pausedUntil.get(sender.id) ?? 0) <= now.getTime());
+      const candidates = senders.filter(
+        (sender) =>
+          (this.pausedUntil.get(sender.id) ?? 0) <= now.getTime() &&
+          sender.connected &&
+          sender.campaignsAllowed &&
+          !sender.safetyDisabled &&
+          (campaign.participatingInstances === 'all' || campaign.participatingInstances.includes(sender.id)),
+      );
+      const protection = this.storage.senderProtection;
+      const decisions = protection
+        ? await Promise.all(candidates.map((sender) => protection.call(this.storage, sender.id, campaign.id)))
+        : candidates.map(() => 'allowed');
+      const available = candidates.filter((_, index) => decisions[index] === 'allowed');
       const planned = assignRecipient(campaign, recipient, context, available, now);
       if ('excluded' in planned) return planned.excluded;
       const database =

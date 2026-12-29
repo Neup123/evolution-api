@@ -87,6 +87,8 @@ test('preview explains every exclusion tier using the same rules as sender selec
     [{ tier: 'availability', reason: 'sticky_sender_unavailable', instanceId: 'missing' }]);
   assert.deepEqual(explain(campaign, { region: '+1' }, []).blockers,
     [{ tier: 'availability', reason: 'no_senders' }]);
+  assert.deepEqual(explain(campaign, { region: '+1' }, [{ ...b, senderPaused: true }]).blockers,
+    [{ tier: 'number', reason: 'sender_opt_out_paused', instanceId: 'b' }]);
   const blocked = { ...b, connected: false, campaignsAllowed: false, privateDailyCap: 1, usedToday: 1, region: '+30' };
   const definition: CampaignDefinition = { ...campaign, participatingInstances: ['other'], routingRules: [
     { dimension: 'region', recipientValue: '+1', senderValue: '+1', enforcement: 'mandatory' },

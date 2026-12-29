@@ -4,6 +4,7 @@ import { applyNumberOutreachLimit, normalizeAutomationSafety } from '@api/servic
 import { validateOutreachWarmup } from '../utils/outreach-warmup';
 import { readOutreachSnapshot } from './outreach-adapter';
 import { CoreCampaignPlanningSource } from './planning-source';
+import { readSenderPause } from './sender-protection-adapter';
 
 export function createCoreCampaignPlanningSource(
   prisma: PrismaRepository,
@@ -54,6 +55,7 @@ export function createCoreCampaignPlanningSource(
       if (!outreach) return undefined;
       return {
         campaignsAllowed: policy.allowed,
+        senderPaused: await readSenderPause(prisma, instanceId),
         region: policy.region,
         languages: policy.languages,
         ...outreach,

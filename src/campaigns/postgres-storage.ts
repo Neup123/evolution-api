@@ -21,6 +21,7 @@ import {
 } from './model';
 import { reconstructSenderOptOutRate } from './opt-out-rate';
 import type { CampaignReceipt, PendingCampaignReceipt } from './receipt-correlation';
+import { readNumberOptOutThreshold } from './sender-protection-adapter';
 import {
   CampaignOutcomeLabelClaim,
   CampaignOutcomeLabelResolution,
@@ -232,15 +233,9 @@ export class PostgresCampaignStorage implements CampaignStorage {
     if (paused.length) return 'paused';
     const optOuts = await this.listOptOutEvidence(instanceId);
     if (!optOuts.length) return 'allowed';
-    const [binding] = await this.db.$queryRawUnsafe<{ settings: unknown }[]>(
-      `SELECT t.settings FROM "SettingsTemplateBinding" b JOIN "SettingsTemplate" t ON t.id=b."templateId"
-       WHERE b."instanceId"=$1 AND b.scope='instance' AND b.target=''`,
-      instanceId,
-    );
+    const setting = await readNumberOptOutThreshold(this.db, instanceId);
     const campaign = campaignId ? await this.getCampaign(campaignId) : undefined;
-    if (!binding || (campaignId && !campaign)) return 'hold';
-    const setting = (binding.settings as { campaigns?: { optOutPausePercent?: unknown } })?.campaigns
-      ?.optOutPausePercent;
+    if (campaignId && !campaign) return 'hold';
     const campaignLimit = campaign?.optOutPausePercent;
     const valid = (value: unknown): value is number =>
       typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= 100;
