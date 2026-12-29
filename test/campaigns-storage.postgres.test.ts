@@ -1716,3 +1716,24 @@ test('missing message IDs require a unique corroborated record and evidence atta
     await db.instance.delete({where:{id:instance.id}});await db.$disconnect();
   }
 });
+
+test('sender enrollment survives start replays and only explicit approval adds a later number', async () => {
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL; assert.ok(url);
+  const db = new PrismaClient({ datasourceUrl: url }); const store = new PostgresCampaignStorage(db);
+  const id = 'sender-enrollment-' + randomUUID();
+  try {
+    await store.saveCampaign({ id, name: 'Enrollment', audience: { sources: ['imported'], combine: 'OR' },
+      templates: { en: { text: 'Synthetic' } }, variableDefaults: {}, fallbackLanguage: 'en',
+      participatingInstances: 'all', defaultDailyCap: 10, routingRules: [], cooldownDays: 0, optOutKeywords: {} });
+    assert.equal(await store.startIdempotent(id, 'start', ['first']), 'started');
+    assert.equal(await store.startIdempotent(id, 'start', ['later']), 'started');
+    assert.deepEqual((await store.getCampaign(id))?.enrolledInstanceIds, ['first']);
+    assert.deepEqual(await Promise.all([store.enrollSender(id, 'later'), store.enrollSender(id, 'later')]), [true, true]);
+    assert.deepEqual((await store.getCampaign(id))?.enrolledInstanceIds, ['first','later']);
+    await db.$executeRawUnsafe("UPDATE campaigns.definitions SET payload=payload-'enrolledInstanceIds' WHERE id=$1", id);
+    assert.equal(await store.enrollSender(id, 'reviewed'), true);
+    assert.deepEqual((await store.getCampaign(id))?.enrolledInstanceIds, ['reviewed']);
+  } finally {
+    await db.$executeRawUnsafe('DELETE FROM campaigns.definitions WHERE id=$1', id); await db.$disconnect();
+  }
+});

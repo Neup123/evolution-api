@@ -1,5 +1,5 @@
-import type { CampaignDatabase } from './postgres-storage';
 import { campaignNumberReady } from '../utils/outreach-warmup';
+import type { CampaignDatabase } from './postgres-storage';
 
 /** Re-read the current instance binding at the final delivery boundary. */
 export async function readCampaignNumberReady(db: CampaignDatabase, instanceId: string): Promise<boolean> {

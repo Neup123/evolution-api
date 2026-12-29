@@ -54,7 +54,7 @@ try {
   const schemaResult = spawnSync('git', ['show', baseline + ':prisma/mysql-schema.prisma'], { cwd: root, env });
   assert.equal(schemaResult.status, 0);
   writeFileSync(schema, schemaResult.stdout);
-  const expectedPending = ['20261211010000_direct_receipt_played_at', '20261211020000_archive_provider_parity', '20261211030000_group_history_import_ledger', '20261212010000_outbound_audit_millisecond_precision','20261214010000_linked_media_dispatch','20261214020000_message_status_kind','20261218010000_contact_username','20261225210000_outbound_outreach_claims'];
+  const expectedPending = ['20261211010000_direct_receipt_played_at', '20261211020000_archive_provider_parity', '20261211030000_group_history_import_ledger', '20261212010000_outbound_audit_millisecond_precision','20261214010000_linked_media_dispatch','20261214020000_message_status_kind','20261218010000_contact_username','20261225210000_outbound_outreach_claims','20261229130000_outbound_audit_provider_message'];
   for (const mode of ['canonical', 'simulated-legacy-checksums']) {
     const db = 'evolution_upgrade_' + randomBytes(8).toString('hex');
     assert(/^evolution_upgrade_[a-f0-9]{16}$/.test(db));
