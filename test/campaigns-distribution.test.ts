@@ -418,6 +418,15 @@ test('campaign-only opt-out cutoff requires the latest opt-out sender receipt an
     { kind: 'evaluated', numerator: 1, denominator: 2, percentage: 50, pause: true });
   assert.deepEqual(reconstructCampaignOptOutRate('b', rows, optOuts, 50), { kind: 'insufficient_evidence' });
   assert.deepEqual(reconstructCampaignOptOutRate('a', rows.slice(1), optOuts, 50), { kind: 'insufficient_evidence' });
+  // The later opt-out is from the earlier recipient; cutoff follows receipt order.
+  const reversedEvents = [
+    { instanceId: 'a', messageId: 'o2', phone: '+10004', optedOutAt: '2026-12-29T10:04:00Z' },
+    { instanceId: 'a', messageId: 'o1', phone: '+10001', optedOutAt: '2026-12-29T10:05:00Z' },
+  ];
+  assert.deepEqual(reconstructCampaignOptOutRate('a', rows, reversedEvents, 60),
+    { kind: 'evaluated', numerator: 2, denominator: 3, percentage: 200 / 3, pause: true });
+  assert.deepEqual(reconstructCampaignOptOutRate('a', rows.slice(0, 3), reversedEvents, 60),
+    { kind: 'insufficient_evidence' });
 });
 
 

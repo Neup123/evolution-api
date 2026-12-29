@@ -108,24 +108,21 @@ export function reconstructCampaignOptOutRate(
     evidence.some((entry) => !entry.phone || !entry.messageId || !Number.isFinite(Date.parse(entry.optedOutAt)))
   )
     return { kind: 'insufficient_evidence' };
-  const ordered = [...evidence].sort((a, b) => Date.parse(b.optedOutAt) - Date.parse(a.optedOutAt));
-  const latest = ordered[0];
-  const eventTime = Date.parse(latest.optedOutAt);
-  if (
-    ordered.some(
-      (entry) => entry !== latest && Date.parse(entry.optedOutAt) === eventTime && entry.phone !== latest.phone,
-    )
-  )
-    return { kind: 'insufficient_evidence' };
+  const eventTime = Math.max(...evidence.map((entry) => Date.parse(entry.optedOutAt)));
   const confirmed = sends.filter((send) => {
     if (send.instanceId !== instanceId || !send.messageId || !send.sentAt || !send.deliveredAt) return false;
     const sent = Date.parse(send.sentAt),
       delivered = Date.parse(send.deliveredAt);
     return Number.isFinite(sent) && Number.isFinite(delivered) && delivered >= sent && delivered <= eventTime;
   });
-  const latestRecipientSends = confirmed.filter((send) => send.phone === latest.phone);
-  if (!latestRecipientSends.length) return { kind: 'insufficient_evidence' };
-  const cutoff = Math.max(...latestRecipientSends.map((send) => Date.parse(send.deliveredAt!)));
+  // The cutoff is the latest receipt among all people who opted out, not the
+  // receipt belonging to the most recent opt-out event. An unattributed
+  // opt-out could move the cutoff, so do not estimate when its receipt is absent.
+  const optOutReceipts = evidence.map((entry) =>
+    confirmed.filter((send) => send.phone === entry.phone && Date.parse(send.deliveredAt!) <= Date.parse(entry.optedOutAt)),
+  );
+  if (optOutReceipts.some((matches) => !matches.length)) return { kind: 'insufficient_evidence' };
+  const cutoff = Math.max(...optOutReceipts.flat().map((send) => Date.parse(send.deliveredAt!)));
   const perRecipient = new Map<string, OptOutRateRecipient>();
   for (const send of confirmed) {
     const received = Date.parse(send.deliveredAt!);
