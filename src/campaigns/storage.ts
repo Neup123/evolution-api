@@ -145,7 +145,8 @@ export interface CampaignStorage {
     reference: string;
     operator: string;
     evidence: string;
-  }): Promise<{ outcome: 'attached' | 'stale' | 'blocked'; reason?: string }>;
+    action?: 'attach' | 'keep';
+  }): Promise<{ outcome: 'attached' | 'kept' | 'stale' | 'blocked'; reason?: string }>;
   reconcileUnattributedOptOut?(value: {
     instanceId: string;
     generation: string;

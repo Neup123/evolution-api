@@ -1364,7 +1364,8 @@ export class PostgresCampaignStorage implements CampaignStorage {
     reference: string;
     operator: string;
     evidence: string;
-  }): Promise<{ outcome: 'attached' | 'stale' | 'blocked'; reason?: string }> {
+    action?: 'attach' | 'keep';
+  }): Promise<{ outcome: 'attached' | 'kept' | 'stale' | 'blocked'; reason?: string }> {
     if (!this.db.$transaction) throw new Error('Unattributed evidence transaction unavailable');
     return this.db.$transaction(async (tx) => {
       await tx.$queryRawUnsafe('SELECT pg_advisory_xact_lock(hashtextextended($1, 1689002))::text', value.instanceId);
@@ -1381,9 +1382,15 @@ export class PostgresCampaignStorage implements CampaignStorage {
         : [];
       const stale =
         !holds.length || holds[0].generation !== value.generation || (!!value.observationId && !observations.length);
-      const outcome = stale ? 'stale' : !value.observationId && !holds[0].legacy_untracked ? 'blocked' : 'attached';
-      const generation = outcome === 'attached' ? randomUUID() : value.generation;
-      if (outcome === 'attached')
+      const outcome = stale
+        ? 'stale'
+        : !value.observationId && !holds[0].legacy_untracked
+          ? 'blocked'
+          : value.action === 'keep'
+            ? 'kept'
+            : 'attached';
+      const generation = outcome === 'attached' || outcome === 'kept' ? randomUUID() : value.generation;
+      if (outcome === 'attached' || outcome === 'kept')
         await tx.$executeRawUnsafe(
           'UPDATE campaigns.unattributed_optout_holds SET generation=$2 WHERE instance_id=$1',
           value.instanceId,
@@ -1395,10 +1402,10 @@ export class PostgresCampaignStorage implements CampaignStorage {
         value.instanceId,
         'unattributed',
         generation,
-        'attach_evidence:' + (value.observationId ?? 'legacy'),
+        (value.action === 'keep' ? 'keep_observation:' : 'attach_evidence:') + (value.observationId ?? 'legacy'),
         outcome,
         value.operator,
-        'Reference: ' + value.reference + '\n' + value.evidence,
+        value.action === 'keep' ? value.evidence : 'Reference: ' + value.reference + '\n' + value.evidence,
       );
       return { outcome, ...(outcome === 'blocked' ? { reason: 'no_legacy_hold' } : {}) };
     });

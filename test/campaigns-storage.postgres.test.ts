@@ -1681,7 +1681,9 @@ test('missing message IDs require a unique corroborated record and evidence atta
     const first=await archive(), duplicate=await archive();
     const observation=(await store.listUnattributedObservations(instance.id))[0]; assert.equal(observation.candidates.length,2);
     const before=(await hold()).generation;
-    const attachment={instanceId:instance.id,generation:before,observationId:observation.id,reference:'case:synthetic-42',operator:'Reviewer',evidence:'Independently reviewed original records'};
+    assert.equal((await store.attachUnattributedEvidence({instanceId:instance.id,generation:before,observationId:observation.id,
+      reference:'',operator:'Reviewer',evidence:'Keep pending independent evidence',action:'keep'})).outcome,'kept');
+    const attachment={instanceId:instance.id,generation:(await hold()).generation,observationId:observation.id,reference:'case:synthetic-42',operator:'Reviewer',evidence:'Independently reviewed original records'};
     assert.equal((await store.attachUnattributedEvidence(attachment)).outcome,'attached');
     assert.ok(await hold());
     assert.equal((await store.attachUnattributedEvidence(attachment)).outcome,'stale');
@@ -1697,6 +1699,7 @@ test('missing message IDs require a unique corroborated record and evidence atta
     assert.equal((await store.attachUnattributedEvidence({...attachment,generation:legacy.generation,observationId:undefined})).outcome,'attached');
     assert.ok((await hold()).legacyUntracked);
     const actions=await store.listSenderProtectionActions(instance.id);
+    assert.ok(actions.some(a=>a.action==='keep_observation:'+observation.id && a.outcome==='kept'));
     assert.ok(actions.some(a=>a.action==='attach_evidence:legacy' && a.evidence.includes('case:synthetic-42')));
     assert.ok(actions.some(a=>a.action==='attach_evidence:'+observation.id && a.outcome==='attached'));
   } finally {

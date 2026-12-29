@@ -316,25 +316,27 @@ export function createCampaignRouter(
         !string(v.generation) ||
         v.generation.length > 200 ||
         (v.observationId !== undefined && (!string(v.observationId) || v.observationId.length > 200)) ||
-        !string(v.reference) ||
-        v.reference.length > 500 ||
+        (v.action !== undefined && v.action !== 'attach' && v.action !== 'keep') ||
+        (v.action === 'keep' && !string(v.observationId)) ||
+        (v.action !== 'keep' &&
+          (!string(v.reference) || v.reference.length > 500 || v.independentlyVerified !== true)) ||
         !string(v.operator) ||
         v.operator.length > 120 ||
         !string(v.evidence) ||
         v.evidence.trim().length < 10 ||
-        v.evidence.length > 2000 ||
-        v.independentlyVerified !== true
+        v.evidence.length > 2000
       )
         return res.sendStatus(400);
       const result = await storage.attachUnattributedEvidence({
         instanceId: v.instanceId,
         generation: v.generation,
         observationId: v.observationId as string | undefined,
-        reference: v.reference.trim(),
+        reference: typeof v.reference === 'string' ? v.reference.trim() : '',
+        action: v.action as 'attach' | 'keep' | undefined,
         operator: v.operator.trim(),
         evidence: v.evidence.trim(),
       });
-      return res.status(result.outcome === 'attached' ? 200 : 409).json(result);
+      return res.status(result.outcome === 'attached' || result.outcome === 'kept' ? 200 : 409).json(result);
     } catch (error) {
       next(error);
     }
