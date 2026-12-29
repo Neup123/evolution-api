@@ -30,6 +30,7 @@ export type AutomationSafetySettings = {
   };
   rateLimit?: {
     instancePerMinute?: number;
+    instancePerHour?: number;
     instancePerDay?: number;
     recipientPerMinute?: number;
     recipientPerDay?: number;

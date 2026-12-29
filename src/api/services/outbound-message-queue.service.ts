@@ -11,6 +11,7 @@ export const QUEUEABLE_OUTBOUND_SAFETY_CODES = new Set([
   'concurrency_limit',
   'failure_circuit_open',
   'instance_rate_limit',
+  'instance_hourly_limit',
   'instance_daily_limit',
   'minimum_interval',
   'outreach_recipient_limit',

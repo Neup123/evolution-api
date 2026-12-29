@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 
 import {
+  applyNumberOutreachLimit,
   calculateTypingDelay,
   createSimilarityFingerprint,
   extractOutboundText,
@@ -78,6 +79,29 @@ async function main() {
   assert.equal(disabled.allowed, true);
   assert.equal(rows.length, 2);
 
+  const numberPolicy = { enabled: true, rateLimit: { instancePerHour: 2 }, outreach: { enabled: true } };
+  const scopedPolicy = { enabled: true, rateLimit: { instancePerHour: 8 }, outreach: { enabled: true } };
+  assert.equal(applyNumberOutreachLimit(scopedPolicy, numberPolicy, undefined, 50)?.rateLimit?.instancePerHour, 2);
+  assert.equal(applyNumberOutreachLimit({ ...scopedPolicy, rateLimit: { instancePerHour: 1 } }, numberPolicy, undefined, 50)?.rateLimit?.instancePerHour, 1);
+  const requestedAt = new Date(Date.now() - 5 * 60_000);
+  const auditRows: any[] = [
+    { instanceId: 'hour-fixture', recipient: 'a', status: 'SENT', requestedAt, sentAt: requestedAt },
+    { instanceId: 'hour-fixture', recipient: 'b', status: 'PENDING', requestedAt },
+  ];
+  const hourlyRepository = {
+    settingsTemplateBinding: { findUnique: async () => ({ Template: { settings: { automationSafety: numberPolicy } } }) },
+    recipientEngagement: { findUnique: async () => null, count: async () => 0 },
+    outboundMessageAudit: {
+      deleteMany: async () => ({ count: 0 }),
+      count: async ({ where }: any) => where.OR ? auditRows.filter(row => row.instanceId === where.instanceId && (row.status === 'PENDING' || (row.status === 'SENT' && row.sentAt >= where.OR[1].sentAt.gte) || (row.status === 'FAILED' && row.reason === 'delivery_unknown'))).length : auditRows.filter(row => row.instanceId === where.instanceId && (!where.recipient || row.recipient === where.recipient) && row.requestedAt >= where.requestedAt.gte && where.status.in.includes(row.status)).length,
+      findFirst: async ({ where }: any) => where.sentAt ? auditRows.find(row => row.status === 'SENT' && row.sentAt >= where.sentAt.gte) : null,
+      findMany: async () => [],
+      create: async ({ data }: any) => { auditRows.push({ ...data, requestedAt: new Date() }); return { id: 'blocked-audit' }; },
+    },
+  } as any;
+  const limited = await new OutboundSafetyService(hourlyRepository).begin('hour-fixture', '15550000001@s.whatsapp.net', message, scopedPolicy, 50);
+  assert.equal(limited.allowed, false);
+  if (!limited.allowed) { assert.equal(limited.code, 'instance_hourly_limit'); assert.ok(limited.retryAfterSeconds! > 0 && limited.retryAfterSeconds! <= 3600); }
   console.log('outbound-safety-tests-pass');
 }
 

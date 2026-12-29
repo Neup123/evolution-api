@@ -104,6 +104,13 @@ async function main() {
     assert.equal(reply.allowed, true);
     if (reply.allowed) await service.sent(instance.id, reply.auditId);
 
+    // The rolling hourly limit counts all sends for this instance, independent of the cold-opening quota.
+    const hourlyBlock = await service.begin(instance.id, '15550000004@s.whatsapp.net', { conversation: 'Synthetic hourly limit' }, {
+      ...outreachPolicy, rateLimit: { minimumIntervalMs: 0, instancePerHour: 1 },
+    });
+    assert.equal(hourlyBlock.allowed, false);
+    if (!hourlyBlock.allowed) assert.equal(hourlyBlock.code, 'instance_hourly_limit');
+
     const engagement = await prisma.recipientEngagement.findUnique({
       where: { instanceId_recipient: { instanceId: instance.id, recipient: '15550000003@s.whatsapp.net' } },
     });

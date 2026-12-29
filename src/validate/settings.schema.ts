@@ -79,6 +79,7 @@ export const settingsSchema: JSONSchema7 = {
           additionalProperties: false,
           properties: {
             instancePerMinute: { type: 'integer', minimum: 1, maximum: 10000 },
+            instancePerHour: { type: 'integer', minimum: 1, maximum: 1000000 },
             instancePerDay: { type: 'integer', minimum: 1, maximum: 1000000 },
             recipientPerMinute: { type: 'integer', minimum: 1, maximum: 1000 },
             recipientPerDay: { type: 'integer', minimum: 1, maximum: 100000 },

@@ -18,6 +18,7 @@ export const DEFAULT_AUTOMATION_SAFETY: Required<AutomationSafetySettings> = {
   },
   rateLimit: {
     instancePerMinute: 60,
+    instancePerHour: undefined as number | undefined,
     instancePerDay: 5000,
     recipientPerMinute: 10,
     recipientPerDay: 250,
@@ -108,6 +109,12 @@ export function applyNumberOutreachLimit(
     enabled: true,
     rateLimit: {
       instancePerMinute: limit('instancePerMinute'),
+      instancePerHour: [
+        hard.enabled ? hard.rateLimit.instancePerHour : undefined,
+        selected.enabled ? selected.rateLimit.instancePerHour : undefined,
+      ]
+        .filter((value): value is number => value !== undefined)
+        .reduce<number | undefined>((min, value) => (min === undefined ? value : Math.min(min, value)), undefined),
       instancePerDay: limit('instancePerDay'),
       recipientPerMinute: limit('recipientPerMinute'),
       recipientPerDay: limit('recipientPerDay'),
@@ -443,6 +450,12 @@ export class OutboundSafetyService {
     const now = new Date();
     const minuteAgo = new Date(now.getTime() - 60_000);
     const dayAgo = new Date(now.getTime() - 86_400_000);
+    const hourAgo = new Date(now.getTime() - 3_600_000);
+    if (
+      policy.rateLimit.instancePerHour !== undefined &&
+      (!Number.isSafeInteger(policy.rateLimit.instancePerHour) || policy.rateLimit.instancePerHour < 1)
+    )
+      throw new Error('Invalid hourly message limit');
     const countable = { in: ['PENDING', 'SENT'] };
     const engagement = isDirectRecipient(normalizedRecipient)
       ? await this.repository.recipientEngagement.findUnique({
@@ -526,6 +539,36 @@ export class OutboundSafetyService {
         this.retryAfterWindow(oldest?.requestedAt, 60_000, now),
         recipientCategory,
       );
+    }
+    if (policy.rateLimit.instancePerHour !== undefined) {
+      // Pending and delivery-unknown sends might still reach the provider. Keep them
+      // reserved until reconciled rather than risk exceeding the configured limit.
+      const hourly = await this.repository.outboundMessageAudit.count({
+        where: {
+          instanceId,
+          OR: [
+            { status: 'PENDING' },
+            { status: 'SENT', sentAt: { gte: hourAgo } },
+            { status: 'FAILED', reason: 'delivery_unknown' },
+          ],
+        },
+      });
+      if (hourly >= policy.rateLimit.instancePerHour) {
+        const oldest = await this.repository.outboundMessageAudit.findFirst({
+          where: { instanceId, status: 'SENT', sentAt: { gte: hourAgo } },
+          orderBy: { sentAt: 'asc' },
+          select: { sentAt: true },
+        });
+        return this.block(
+          instanceId,
+          normalizedRecipient,
+          messageHash,
+          messageType,
+          'instance_hourly_limit',
+          oldest?.sentAt ? this.retryAfterWindow(oldest.sentAt, 3_600_000, now) : 60,
+          recipientCategory,
+        );
+      }
     }
     if (instanceDay >= policy.rateLimit.instancePerDay) {
       const oldest = await this.repository.outboundMessageAudit.findFirst({

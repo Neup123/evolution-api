@@ -84865,6 +84865,11 @@
                       "minimum": 1,
                       "maximum": 10000
                     },
+                    "instancePerHour": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 1000000
+                    },
                     "instancePerDay": {
                       "type": "integer",
                       "minimum": 1,
@@ -85490,6 +85495,11 @@
                               "minimum": 1,
                               "maximum": 10000
                             },
+                            "instancePerHour": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 1000000
+                            },
                             "instancePerDay": {
                               "type": "integer",
                               "minimum": 1,
@@ -85850,6 +85860,11 @@
                               "type": "integer",
                               "minimum": 1,
                               "maximum": 10000
+                            },
+                            "instancePerHour": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 1000000
                             },
                             "instancePerDay": {
                               "type": "integer",
@@ -86881,6 +86896,11 @@
                       "minimum": 1,
                       "maximum": 10000
                     },
+                    "instancePerHour": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 1000000
+                    },
                     "instancePerDay": {
                       "type": "integer",
                       "minimum": 1,
@@ -87509,6 +87529,11 @@
                               "minimum": 1,
                               "maximum": 10000
                             },
+                            "instancePerHour": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 1000000
+                            },
                             "instancePerDay": {
                               "type": "integer",
                               "minimum": 1,
@@ -87872,6 +87897,11 @@
                               "type": "integer",
                               "minimum": 1,
                               "maximum": 10000
+                            },
+                            "instancePerHour": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 1000000
                             },
                             "instancePerDay": {
                               "type": "integer",
@@ -89479,6 +89509,11 @@
                   "minimum": 1,
                   "maximum": 10000
                 },
+                "instancePerHour": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000000
+                },
                 "instancePerDay": {
                   "type": "integer",
                   "minimum": 1,
@@ -90119,6 +90154,11 @@
                           "minimum": 1,
                           "maximum": 10000
                         },
+                        "instancePerHour": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 1000000
+                        },
                         "instancePerDay": {
                           "type": "integer",
                           "minimum": 1,
@@ -90484,6 +90524,11 @@
                           "type": "integer",
                           "minimum": 1,
                           "maximum": 10000
+                        },
+                        "instancePerHour": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 1000000
                         },
                         "instancePerDay": {
                           "type": "integer",
