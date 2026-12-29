@@ -1,5 +1,5 @@
 import type { CampaignDefinition } from './model';
-import defaults from './opt-out-lines.json';
+import defaults from './opt-out-line-defaults.json';
 
 export const defaultOptOutLines: Readonly<Record<string, { text: string; keyword: string }>> = defaults;
 
