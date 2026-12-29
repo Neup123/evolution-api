@@ -597,4 +597,6 @@ test('opt-out configuration rejects lines with no detectable response and suppor
   assert.ok(advertisedOptOutKeywords({ ...definition, inboundTrigger: { delayMinutes: 5, existing: true, newRecipients: false,
     templates: { el: { text: 'Γεια' } } } }).includes('παύση'));
   assert.equal(renderCampaignTemplate(definition, recipient(1), 'en').text, 'Test\nReply LEAVE, friend.');
+  const multiline = { ...recipient(1), variables: { name: 'first\nsecond' } };
+  assert.equal(renderCampaignTemplate(definition, multiline, 'en').text, 'Test\nReply LEAVE, first second.');
 });

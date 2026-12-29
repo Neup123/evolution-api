@@ -202,9 +202,10 @@ export function renderCampaignTemplate(campaign: CampaignDefinition, recipient: 
           ? campaign.variableDefaults[name]
           : '';
     });
+  const line = render(optOutLine(campaign, language)).replace(/[\r\n\u2028\u2029]+/g, ' ');
   return {
-    text: appendOptOutLine(render(template.text), render(optOutLine(campaign, language))),
-    optOutLine: render(optOutLine(campaign, language)),
+    text: appendOptOutLine(render(template.text), line),
+    optOutLine: line.trim(),
     ...(template.buttons
       ? { buttons: template.buttons.map((button) => ({ ...button, label: render(button.label) })) }
       : {}),
