@@ -136,6 +136,10 @@ async function main() {
   const uncertain = await new OutboundSafetyService(hourlyRepository).begin('hour-fixture', '15550000002@s.whatsapp.net', message, scopedPolicy, 50);
   assert.equal(uncertain.allowed, false);
   if (!uncertain.allowed) assert.equal(uncertain.code, 'instance_hourly_limit');
+  auditRows.splice(1);
+  const campaignLimited = await new OutboundSafetyService(hourlyRepository).begin('hour-fixture', '15550000003@s.whatsapp.net', message, scopedPolicy, 50, 1);
+  assert.equal(campaignLimited.allowed, false);
+  if (!campaignLimited.allowed) assert.equal(campaignLimited.code, 'instance_hourly_limit');
   console.log('outbound-safety-tests-pass');
 }
 
