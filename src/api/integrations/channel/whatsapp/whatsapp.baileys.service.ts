@@ -369,7 +369,12 @@ export class BaileysStartupService extends ChannelStartupService {
     private readonly providerFiles: ProviderFiles,
   ) {
     super(configService, eventEmitter, prismaRepository, chatwootCache);
-    this.outboundSafety = new OutboundSafetyService(prismaRepository);
+    this.outboundSafety = new OutboundSafetyService(
+      prismaRepository,
+      (process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql'
+        ? (instanceId) => new PostgresCampaignStorage(prismaRepository).senderProtection(instanceId)
+        : undefined,
+    );
     this.outboundMessageQueue = new OutboundMessageQueueService(
       prismaRepository,
       this.configService.get('OUTBOUND_QUEUE').MAX_TAIL_GAP_SECONDS * 1000,
@@ -3785,6 +3790,20 @@ export class BaileysStartupService extends ChannelStartupService {
     sendId: string,
     campaignDailyCap: number,
   ) {
+    const beforeTransport = async (signal: AbortSignal) => {
+      try {
+        const decision = await withCampaignEligibilityDeadline(
+          this.prismaRepository,
+          this.sendDeadlineMs(),
+          signal,
+          (db) => new PostgresCampaignStorage(db).directSendProtection(this.instanceId, sendId),
+        );
+        if (decision !== 'allowed') throw new CampaignQueueWindowError({ kind: 'hold' });
+      } catch (error) {
+        if (error instanceof CampaignQueueWindowError) throw error;
+        throw new CampaignQueueWindowError({ kind: 'hold' });
+      }
+    };
     if (template.buttons?.length) {
       const result = await this.buttonMessage(
         {
@@ -3793,6 +3812,7 @@ export class BaileysStartupService extends ChannelStartupService {
           buttons: template.buttons.map((button) => ({ type: 'reply', id: button.id, displayText: button.label })),
         },
         campaignDailyCap,
+        beforeTransport,
       );
       const messageId = result?.key?.id;
       if (!messageId) throw new Error('Campaign button acknowledgement missing');
@@ -3804,6 +3824,7 @@ export class BaileysStartupService extends ChannelStartupService {
       false,
       sendId,
       campaignDailyCap,
+      beforeTransport,
     );
     if ('queued' in result && result.queued === true) {
       if (!result.queueId) throw new Error('Campaign queue ID missing');
@@ -4864,7 +4885,11 @@ export class BaileysStartupService extends ChannelStartupService {
     ['random', 'EVP'],
   ]);
 
-  public async buttonMessage(data: SendButtonsDto, campaignDailyCap?: number) {
+  public async buttonMessage(
+    data: SendButtonsDto,
+    campaignDailyCap?: number,
+    beforeTransport?: (signal: AbortSignal) => Promise<void>,
+  ) {
     if (
       process.env.EVOLUTION_NATIVE_INTERACTIVE === 'true' ||
       (!data.thumbnailUrl && !data.buttons?.some((button) => button.type === 'pix'))
@@ -4883,6 +4908,7 @@ export class BaileysStartupService extends ChannelStartupService {
         false,
         data.settingsTemplateId,
         campaignDailyCap,
+        beforeTransport,
       );
     }
     if (data.buttons.length === 0) {
@@ -4936,6 +4962,7 @@ export class BaileysStartupService extends ChannelStartupService {
         false,
         data.settingsTemplateId,
         campaignDailyCap,
+        beforeTransport,
       );
     }
 
@@ -4993,6 +5020,7 @@ export class BaileysStartupService extends ChannelStartupService {
       false,
       data.settingsTemplateId,
       campaignDailyCap,
+      beforeTransport,
     );
   }
 

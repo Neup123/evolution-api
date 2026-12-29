@@ -81,6 +81,7 @@ export interface CampaignDefinition {
   fallbackLanguage: string;
   participatingInstances: 'all' | readonly InstanceId[];
   defaultDailyCap: number;
+  optOutPausePercent?: number;
   routingRules: readonly RoutingRule[];
   cooldownDays: number;
   optOutKeywords: Readonly<Record<string, readonly string[]>>;

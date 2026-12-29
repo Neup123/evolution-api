@@ -197,6 +197,14 @@ export function validDefinition(value: unknown): value is Omit<CampaignDefinitio
   if (participatingInstances !== 'all' && !strings(participatingInstances)) return false;
   if (!nonnegative(value.defaultDailyCap) || !nonnegative(value.cooldownDays)) return false;
   if (
+    value.optOutPausePercent !== undefined &&
+    (typeof value.optOutPausePercent !== 'number' ||
+      !Number.isFinite(value.optOutPausePercent) ||
+      value.optOutPausePercent <= 0 ||
+      value.optOutPausePercent > 100)
+  )
+    return false;
+  if (
     !Array.isArray(routingRules) ||
     !routingRules.every(
       (rule) =>
@@ -328,6 +336,7 @@ export function createCampaignRouter(
         'fallbackLanguage',
         'participatingInstances',
         'defaultDailyCap',
+        'optOutPausePercent',
         'startDate',
         'endDate',
         'sendingWindow',
@@ -343,6 +352,7 @@ export function createCampaignRouter(
       for (const key of [
         'webhook',
         'inboundTrigger',
+        'optOutPausePercent',
         'outcomeStatuses',
         'startDate',
         'endDate',

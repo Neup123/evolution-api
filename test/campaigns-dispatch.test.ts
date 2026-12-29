@@ -32,6 +32,25 @@ const recipient = (n: number): CampaignRecipient => ({
 });
 const noon = Date.parse('2026-01-05T12:00:00Z');
 
+test('sender protection holds admission and a later guard releases the reservation before transport', async () => {
+  const { CampaignQueueWindowError } = await import('../src/campaigns/pre-transport-error');
+  const store = new MemoryCampaignStorage() as MemoryCampaignStorage & { senderProtection: () => Promise<'allowed'|'paused'> };
+  await store.saveCampaign(campaign);
+  await store.upsertRecipient(recipient(1));
+  await store.transitionLifecycle(campaign.id, 'draft', 'start');
+  let blocked = true;
+  store.senderProtection = async () => blocked ? 'paused' : 'allowed';
+  let calls = 0;
+  const dispatcher = new CampaignDispatcher(store, { send: async () => { calls++; throw new CampaignQueueWindowError({ kind: 'hold' }); } },
+    policy, () => new Date(noon));
+  assert.equal(await dispatcher.dispatch(campaign, recipient(1), { region: '+1' }, [a]), 'sender_protection_hold');
+  assert.equal(calls, 0);
+  blocked = false;
+  assert.equal(await dispatcher.dispatch(campaign, recipient(1), { region: '+1' }, [a]), 'sender_protection_hold');
+  assert.equal(calls, 1);
+  assert.equal((await store.listSends(campaign.id))[0].state, 'released');
+});
+
 test('local sending windows, midnight crossing and fail-closed calendar', () => {
   const now = new Date(noon);
   assert.equal(withinSendingWindow(now, 'UTC', policy), true);

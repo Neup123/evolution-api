@@ -81,6 +81,9 @@ test('campaign HTTP routes validate, authorize, persist and preview without rese
     assert.deepEqual(await storage.getOptOutSentences(), {});
     assert.equal((await post(definition, false)).status, 401);
     assert.equal((await post({ ...definition, defaultDailyCap: -1 })).status, 400);
+    assert.equal((await post({ ...definition, optOutPausePercent: 0 })).status, 400);
+    assert.equal((await post({ ...definition, optOutPausePercent: 101 })).status, 400);
+    assert.equal((await post({ ...definition, optOutPausePercent: 12.5 })).status, 201);
     const { cooldownDays: _cooldownDays, ...withoutCooldown } = definition;
     const defaulted = await post(withoutCooldown);
     assert.equal(defaulted.status, 201);

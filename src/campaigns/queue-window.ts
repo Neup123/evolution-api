@@ -1,6 +1,7 @@
 import { campaignWindowAllowed } from './dispatch';
 import { productionCampaignPolicy } from './production-dispatch';
 import type { CampaignStorage } from './storage';
+export { CampaignQueueWindowError } from './pre-transport-error';
 
 export type QueueWindowDecision =
   | { kind: 'ordinary' | 'allowed' | 'hold' }
@@ -9,16 +10,13 @@ export type QueueWindowDecision =
       reason: 'dispatch_disabled' | 'campaign_cancelled' | 'campaign_completed' | 'campaign_expired';
     };
 
-/** A definite pre-transport block, propagated through typing cleanup to the queue worker. */
-export class CampaignQueueWindowError extends Error {
-  constructor(public readonly decision: QueueWindowDecision) {
-    super('Campaign is no longer eligible for transport');
-  }
-}
-
 /** Re-evaluate the current campaign and recipient, distinguishing permanent and temporary blocks. */
 export async function queuedCampaignWindowDecision(
-  storage: Pick<CampaignStorage, 'findQueuedSend' | 'getLifecycle' | 'listRecipients' | 'getCampaign'>,
+  storage: Pick<
+    CampaignStorage,
+    'findQueuedSend' | 'getLifecycle' | 'listRecipients' | 'getCampaign' | 'senderProtection'
+  > &
+    Partial<Pick<CampaignStorage, 'getOptOut'>>,
   instanceId: string,
   queueId: string,
   at = new Date(),
@@ -48,6 +46,9 @@ export async function queuedCampaignWindowDecision(
     return { kind: 'hold' };
   }
   if (state !== 'running') return { kind: 'hold' };
+  if (storage.getOptOut && (await storage.getOptOut(send.phone))) return { kind: 'hold' };
+  if (storage.senderProtection && (await storage.senderProtection(instanceId, send.campaignId)) !== 'allowed')
+    return { kind: 'hold' };
   return campaignWindowAllowed(campaign, recipient, at, productionCampaignPolicy())
     ? { kind: 'allowed' }
     : { kind: 'hold' };
@@ -55,7 +56,11 @@ export async function queuedCampaignWindowDecision(
 
 /** Backward-compatible boolean view used by existing callers. */
 export async function queuedCampaignWindowBlocked(
-  storage: Pick<CampaignStorage, 'findQueuedSend' | 'getLifecycle' | 'listRecipients' | 'getCampaign'>,
+  storage: Pick<
+    CampaignStorage,
+    'findQueuedSend' | 'getLifecycle' | 'listRecipients' | 'getCampaign' | 'senderProtection'
+  > &
+    Partial<Pick<CampaignStorage, 'getOptOut'>>,
   instanceId: string,
   queueId: string,
   at = new Date(),

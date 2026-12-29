@@ -287,7 +287,10 @@ export function isQuietHours(policy: NormalizedAutomationSafety, now = new Date(
 }
 
 export class OutboundSafetyService {
-  constructor(private readonly repository: PrismaRepository) {}
+  constructor(
+    private readonly repository: PrismaRepository,
+    private readonly senderProtection?: (instanceId: string) => Promise<'allowed' | 'hold' | 'paused'>,
+  ) {}
 
   public preflightBlockCode(
     recipient: string,
@@ -313,6 +316,8 @@ export class OutboundSafetyService {
     rawPolicy?: AutomationSafetySettings | null,
     campaignCap?: number,
   ): Promise<OutboundSafetyDecision> {
+    if (this.senderProtection && (await this.senderProtection(instanceId)) !== 'allowed')
+      return { allowed: false, code: 'sender_protection_hold' };
     const previous = beginLocksByInstance.get(instanceId) ?? Promise.resolve();
     let unlock: () => void;
     const lock = new Promise<void>((resolve) => {

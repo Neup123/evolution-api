@@ -79,6 +79,7 @@ export interface CampaignStorage {
   optOut(value: CampaignOptOut): Promise<void>;
   getOptOut(phone: string): Promise<CampaignOptOut | undefined>;
   listOptOutEvidence(instanceId: string): Promise<CampaignOptOutEvidence[]>;
+  senderProtection?(instanceId: string, campaignId: string): Promise<'allowed' | 'hold' | 'paused'>;
   recordIdempotency(value: CampaignIdempotencyRecord): Promise<CampaignIdempotencyRecord>;
 }
 

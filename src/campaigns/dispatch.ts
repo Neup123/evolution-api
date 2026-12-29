@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { assignRecipient, RecipientContext, selectAudience, SenderSnapshot } from './distribution';
 import { CampaignState } from './lifecycle';
 import { CampaignDefinition, CampaignRecipient, CampaignTemplate } from './model';
+import { CampaignQueueWindowError } from './pre-transport-error';
 import { CampaignStorage } from './storage';
 import { campaignVariableNames, isBuiltInCampaignVariable, resolveCampaignVariables } from './variable-fields';
 
@@ -191,6 +192,8 @@ export class CampaignDispatcher {
       if (assignment.instanceId !== planned.instanceId || assignment.language !== planned.language)
         return 'assignment_changed';
       const sender = assignment.instanceId;
+      if (this.storage.senderProtection && (await this.storage.senderProtection(sender, campaign.id)) !== 'allowed')
+        return 'sender_protection_hold';
       if ((this.nextAt.get(sender) ?? 0) > now.getTime()) return 'paced';
       const id = randomUUID();
       const at = now.toISOString();
@@ -229,12 +232,22 @@ export class CampaignDispatcher {
           throw new Error('Opted-out campaign dispatch could not be released');
         return 'opted_out';
       }
+      if (this.storage.senderProtection && (await this.storage.senderProtection(sender, campaign.id)) !== 'allowed') {
+        if (!(await this.storage.transition(id, 'dispatching', 'released', this.clock().toISOString())))
+          throw new Error('Protected sender reservation could not be released');
+        return 'sender_protection_hold';
+      }
       const interval = this.policy.minimumIntervalMs + this.random() * this.policy.jitterMs;
       this.nextAt.set(sender, now.getTime() + interval);
       let result: DispatchReceipt;
       try {
         result = await this.transport.send(sender, recipient.phone, assignment.template, id, campaign.defaultDailyCap);
-      } catch {
+      } catch (error) {
+        if (error instanceof CampaignQueueWindowError) {
+          if (!(await this.storage.transition(id, 'dispatching', 'released', this.clock().toISOString())))
+            throw new Error('Pre-transport hold could not release reservation');
+          return 'sender_protection_hold';
+        }
         const failures = (this.failures.get(sender) ?? 0) + 1;
         this.failures.set(sender, failures);
         if (failures >= this.policy.failureThreshold) {

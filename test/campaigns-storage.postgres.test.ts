@@ -102,6 +102,10 @@ test('sender receipt inbox survives early arrival and requires a unique sender a
   const db = new PrismaClient({ datasourceUrl: url });
   const store = new PostgresCampaignStorage(db);
   const instance = await db.instance.create({ data: { name: 'sender-receipt-' + randomUUID() } });
+  const campaignId = 'sender-protection-' + randomUUID();
+  const template = await db.settingsTemplate.create({ data: { name: 'sender-policy-' + randomUUID(),
+    settings: { campaigns: { allowed: true, region: '', languages: [], optOutPausePercent: 75 } } } });
+  await db.settingsTemplateBinding.create({ data: { instanceId: instance.id, templateId: template.id, scope: 'instance', target: '' } });
   const recipient = '12025550992@s.whatsapp.net';
   try {
     const audit = await db.outboundMessageAudit.create({ data: {
@@ -145,11 +149,47 @@ test('sender receipt inbox survives early arrival and requires a unique sender a
     );
     assert.deepEqual(await store.evaluateSenderOptOutRate(instance.id, 100),
       { kind: 'evaluated', numerator: 1, denominator: 1, percentage: 100, pause: true });
+    await store.saveCampaign({ id: campaignId, name: 'Protection', audience: { sources: ['imported'], combine: 'OR' },
+      templates: { en: { text: 'Test' } }, variableDefaults: {}, fallbackLanguage: 'en', participatingInstances: 'all',
+      defaultDailyCap: 10, optOutPausePercent: 50, routingRules: [], cooldownDays: 0, optOutKeywords: {} });
+    const earlier = new Date(Date.parse(receipt.occurredAt) - 2000);
+    const secondAudit = await db.outboundMessageAudit.create({ data: { instanceId: instance.id,
+      recipient: '12025550993@s.whatsapp.net', messageType: 'text', status: 'SENT', providerMessageId: 'earlier',
+      requestedAt: earlier, sentAt: earlier } });
+    await db.$executeRawUnsafe(
+      `INSERT INTO campaigns.sender_receipts(audit_id,kind,occurred_at) VALUES ($1,'delivered',$2),($1,'read',$2)`,
+      secondAudit.id, new Date(Date.parse(receipt.occurredAt) - 1000),
+    );
+    await db.$executeRawUnsafe("DELETE FROM campaigns.sender_receipts WHERE audit_id=$1 AND kind='delivered'", audit.id);
+    assert.equal(await store.senderProtection(instance.id, campaignId), 'hold');
+    await db.$executeRawUnsafe("INSERT INTO campaigns.sender_receipts(audit_id,kind,occurred_at) VALUES ($1,'delivered',$2)",
+      audit.id, new Date(receipt.occurredAt));
+    assert.equal(await store.senderProtection(instance.id, campaignId), 'paused');
+    const [pause] = await db.$queryRawUnsafe<any[]>(
+      'SELECT threshold_percent::float8 AS threshold, numerator, denominator FROM campaigns.sender_pauses WHERE instance_id=$1', instance.id,
+    );
+    assert.deepEqual(pause, { threshold: 50, numerator: 1, denominator: 2 });
+    await store.upsertRecipient({ campaignId, phone: '+12025550993', sources: ['imported'], variables: {},
+      timezone: 'Europe/Athens', location: { latitude: 37.9838, longitude: 23.7275 } });
+    await store.transitionLifecycle(campaignId, 'draft', 'start');
+    const sendId = randomUUID(), queueId = randomUUID(), now = '2026-01-05T12:00:00.000Z';
+    await store.reserve({ id: sendId, campaignId, phone: '+12025550993', instanceId: instance.id,
+      language: 'en', state: 'reserved', createdAt: now, updatedAt: now });
+    await store.transition(sendId, 'reserved', 'dispatching', now);
+    assert.equal(await store.directSendProtection(instance.id, sendId), 'paused');
+    await store.recordQueueAdmission(sendId, queueId, now);
+    assert.deepEqual(await queuedCampaignWindowDecision(store, instance.id, queueId, new Date(now), true), { kind: 'hold' });
+    await db.$executeRawUnsafe('DELETE FROM campaigns.opt_out_evidence WHERE instance_id=$1', instance.id);
+    assert.equal(await new PostgresCampaignStorage(db).senderProtection(instance.id, campaignId), 'paused');
   } finally {
     await db.$executeRawUnsafe('DELETE FROM campaigns.opt_out_evidence WHERE instance_id=$1', instance.id);
     await db.$executeRawUnsafe('DELETE FROM campaigns.sender_receipt_inbox WHERE instance_id=$1', instance.id);
     await db.outboundMessageAudit.deleteMany({ where: { instanceId: instance.id } });
+    await db.$executeRawUnsafe('DELETE FROM campaigns.sends WHERE campaign_id=$1', campaignId);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.recipients WHERE campaign_id=$1', campaignId);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.definitions WHERE id=$1', campaignId);
     await db.instance.delete({ where: { id: instance.id } });
+    await db.settingsTemplate.delete({ where: { id: template.id } });
     await db.$disconnect();
   }
 });
@@ -1322,6 +1362,10 @@ test('queued campaign terminal decisions and post-typing window use persisted st
   const db = new PrismaClient({ datasourceUrl: url });
   const store = new PostgresCampaignStorage(db);
   const restarted = new PostgresCampaignStorage(db);
+  const instance = await db.instance.create({ data: { name: 'queue-window-' + randomUUID() } });
+  const template = await db.settingsTemplate.create({ data: { name: 'queue-policy-' + randomUUID(),
+    settings: { campaigns: { allowed: true, region: '', languages: [], optOutPausePercent: 50 } } } });
+  await db.settingsTemplateBinding.create({ data: { instanceId: instance.id, templateId: template.id, scope: 'instance', target: '' } });
   const ids: string[] = [];
   const at = '2026-01-05T19:59:59.000Z';
   try {
@@ -1342,7 +1386,7 @@ test('queued campaign terminal decisions and post-typing window use persisted st
       });
       assert.equal(await store.transitionLifecycle(id, 'draft', 'start'), true);
       const send: CampaignSendRecord = {
-        id: randomUUID(), campaignId: id, phone, instanceId: 'synthetic', language: 'en',
+        id: randomUUID(), campaignId: id, phone, instanceId: instance.id, language: 'en',
         state: 'reserved', createdAt: at, updatedAt: at,
       };
       assert.equal(await store.reserve(send), true);
@@ -1350,11 +1394,11 @@ test('queued campaign terminal decisions and post-typing window use persisted st
       assert.equal(await store.recordQueueAdmission(send.id, queueId, at), true);
       if (kind === 'expiredPaused') assert.equal(await store.transitionLifecycle(id, 'running', 'pause'), true);
       if (kind === 'cancelled') assert.equal(await store.transitionLifecycle(id, 'running', 'cancel'), true);
-      const decision = await queuedCampaignWindowDecision(restarted, 'synthetic', queueId, new Date(at), kind !== 'disabled');
+      const decision = await queuedCampaignWindowDecision(restarted, instance.id, queueId, new Date(at), kind !== 'disabled');
       if (kind === 'window') {
         assert.equal(decision.kind, 'allowed');
         const afterTyping = await queuedCampaignWindowDecision(
-          restarted, 'synthetic', queueId, new Date('2026-01-05T20:00:00.000Z'), true,
+          restarted, instance.id, queueId, new Date('2026-01-05T20:00:00.000Z'), true,
         );
         assert.equal(afterTyping.kind, 'hold');
         assert.equal((await restarted.listSends(id))[0].state, 'uncertain');
@@ -1364,7 +1408,7 @@ test('queued campaign terminal decisions and post-typing window use persisted st
           reason: kind === 'expired' || kind === 'expiredPaused' ? 'campaign_expired' : kind === 'cancelled' ? 'campaign_cancelled' : 'dispatch_disabled',
         });
         assert.equal(await db.$transaction(tx =>
-          reconcileCampaignQueue(new PostgresCampaignStorage(tx), 'synthetic', queueId, { kind: 'rejected' }, at)
+          reconcileCampaignQueue(new PostgresCampaignStorage(tx), instance.id, queueId, { kind: 'rejected' }, at)
         ), true);
         assert.equal((await restarted.listSends(id))[0].state, 'failed');
       }
@@ -1375,6 +1419,8 @@ test('queued campaign terminal decisions and post-typing window use persisted st
       await db.$executeRaw`DELETE FROM campaigns.recipients WHERE campaign_id=${id}`;
       await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${id}`;
     }
+    await db.instance.delete({ where: { id: instance.id } });
+    await db.settingsTemplate.delete({ where: { id: template.id } });
     await db.$disconnect();
   }
 });

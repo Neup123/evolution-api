@@ -16,6 +16,7 @@ const templateSettings: JSONSchema7 = {
         region: { type: 'string' },
         languages: { type: 'array', items: { type: 'string' } },
         dailyCap: { type: 'integer', minimum: 0 },
+        optOutPausePercent: { type: 'number', exclusiveMinimum: 0, maximum: 100 },
         warmup: {
           type: 'object',
           additionalProperties: false,

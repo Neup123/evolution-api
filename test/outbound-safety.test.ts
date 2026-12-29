@@ -95,6 +95,10 @@ async function main() {
   const disabled = await service.begin('instance-1', '15550000000@s.whatsapp.net', message, { enabled: false });
   assert.equal(disabled.allowed, true);
   assert.equal(rows.length, 2);
+  const senderHold = new OutboundSafetyService(repository, async () => 'paused');
+  assert.deepEqual(await senderHold.begin('instance-1', '15550000000@s.whatsapp.net', message, { enabled: false }),
+    { allowed: false, code: 'sender_protection_hold' });
+  assert.equal(rows.length, 2);
 
   const numberPolicy = { enabled: true, rateLimit: { instancePerHour: 2 }, outreach: { enabled: true } };
   const scopedPolicy = { enabled: true, rateLimit: { instancePerHour: 8 }, outreach: { enabled: true } };

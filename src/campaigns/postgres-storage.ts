@@ -223,6 +223,53 @@ export class PostgresCampaignStorage implements CampaignStorage {
     return reconstructSenderOptOutRate(instanceId, audits, optOuts, thresholdPercent);
   }
 
+  /** Existing pauses are durable; missing or ambiguous evidence holds the sender without inventing a rate. */
+  async senderProtection(instanceId: string, campaignId?: string): Promise<'allowed' | 'hold' | 'paused'> {
+    const paused = await this.db.$queryRawUnsafe<{ instance_id: string }[]>(
+      'SELECT instance_id FROM campaigns.sender_pauses WHERE instance_id=$1',
+      instanceId,
+    );
+    if (paused.length) return 'paused';
+    const optOuts = await this.listOptOutEvidence(instanceId);
+    if (!optOuts.length) return 'allowed';
+    const [binding] = await this.db.$queryRawUnsafe<{ settings: unknown }[]>(
+      `SELECT t.settings FROM "SettingsTemplateBinding" b JOIN "SettingsTemplate" t ON t.id=b."templateId"
+       WHERE b."instanceId"=$1 AND b.scope='instance' AND b.target=''`,
+      instanceId,
+    );
+    const campaign = campaignId ? await this.getCampaign(campaignId) : undefined;
+    if (!binding || (campaignId && !campaign)) return 'hold';
+    const setting = (binding.settings as { campaigns?: { optOutPausePercent?: unknown } })?.campaigns
+      ?.optOutPausePercent;
+    const campaignLimit = campaign?.optOutPausePercent;
+    const valid = (value: unknown): value is number =>
+      typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= 100;
+    if ((setting !== undefined && !valid(setting)) || (campaignLimit !== undefined && !valid(campaignLimit)))
+      return 'hold';
+    // An unset number threshold fails closed after an opt-out; a campaign
+    // cannot weaken that implicit hold by supplying its own threshold.
+    if (!valid(setting)) return 'hold';
+    const limits = [setting, campaignLimit].filter(valid);
+    const threshold = Math.min(...limits);
+    const result = reconstructSenderOptOutRate(
+      instanceId,
+      await this.listSenderAuditReceipts(instanceId),
+      optOuts,
+      threshold,
+    );
+    if (result.kind === 'insufficient_evidence') return 'hold';
+    if (!result.pause) return 'allowed';
+    await this.db.$executeRawUnsafe(
+      `INSERT INTO campaigns.sender_pauses(instance_id,threshold_percent,numerator,denominator)
+       VALUES ($1,$2,$3,$4) ON CONFLICT(instance_id) DO NOTHING`,
+      instanceId,
+      threshold,
+      result.numerator,
+      result.denominator,
+    );
+    return 'paused';
+  }
+
   /** Match all exact campaign references and atomically update state, outbox, and inbox. */
   async applyCampaignReceipt(id: string, phone?: string): Promise<boolean> {
     const rows = await this.db.$queryRawUnsafe<{ applied: boolean }[]>(
@@ -761,6 +808,18 @@ export class PostgresCampaignStorage implements CampaignStorage {
       queueId,
     );
     return rows[0];
+  }
+
+  async directSendProtection(instanceId: string, sendId: string): Promise<'allowed' | 'hold' | 'paused'> {
+    const [send] = await this.rows<CampaignSendRecord>(
+      "SELECT payload FROM campaigns.sends WHERE id=$1 AND payload->>'instanceId'=$2",
+      sendId,
+      instanceId,
+    );
+    if (!send || send.state !== 'dispatching' || (await this.getLifecycle(send.campaignId)) !== 'running')
+      return 'hold';
+    if (await this.getOptOut(send.phone)) return 'hold';
+    return this.senderProtection(instanceId, send.campaignId);
   }
 
   async recordQueueAdmission(id: string, queueId: string, at: string): Promise<boolean> {
