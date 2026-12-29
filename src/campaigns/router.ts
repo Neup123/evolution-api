@@ -332,7 +332,10 @@ export function createCampaignRouter(
         v.operator.length > 120 ||
         !string(v.evidence) ||
         v.evidence.trim().length < 10 ||
-        v.evidence.length > 2000
+        v.evidence.length > 2000 ||
+        (v.resolution !== undefined && v.resolution !== 'opt_out' && v.resolution !== 'false_positive') ||
+        (v.verifiedFalsePositive !== undefined && typeof v.verifiedFalsePositive !== 'boolean') ||
+        (v.resolution === 'false_positive' && v.verifiedFalsePositive !== true)
       )
         return res.sendStatus(400);
       const result = await storage.reconcileUnattributedOptOut({
@@ -342,6 +345,8 @@ export function createCampaignRouter(
         archiveRecordId: v.archiveRecordId,
         operator: v.operator.trim(),
         evidence: v.evidence.trim(),
+        resolution: v.resolution as 'opt_out' | 'false_positive' | undefined,
+        verifiedFalsePositive: v.verifiedFalsePositive as boolean | undefined,
       });
       return res.status(result.outcome === 'reconciled' ? 200 : 409).json(result);
     } catch (error) {

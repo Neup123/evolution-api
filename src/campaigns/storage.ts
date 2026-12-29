@@ -70,6 +70,7 @@ export interface UnattributedObservation {
   jidAlt?: string;
   occurredAt?: string;
   observedAt: string;
+  messageText: string;
   candidates: Array<{ id: string; instanceName: string }>;
 }
 export interface UnattributedCapture {
@@ -144,6 +145,8 @@ export interface CampaignStorage {
     archiveRecordId: string;
     operator: string;
     evidence: string;
+    resolution?: 'opt_out' | 'false_positive';
+    verifiedFalsePositive?: boolean;
   }): Promise<{ outcome: 'reconciled' | 'stale' | 'blocked'; reason?: string }>;
   senderProtection?(instanceId: string, campaignId: string): Promise<'allowed' | 'hold' | 'paused'>;
   listSenderProtection?(): Promise<{

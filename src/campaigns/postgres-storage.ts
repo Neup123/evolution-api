@@ -1332,10 +1332,11 @@ export class PostgresCampaignStorage implements CampaignStorage {
         jidAlt: string | null;
         occurredAt: Date | null;
         observedAt: Date;
+        messageText: string;
       }>
     >(
       `SELECT id,hold_instance_id AS "holdInstanceId",message_id AS "messageId",jid,jid_alt AS "jidAlt",
-       occurred_at AS "occurredAt",observed_at AS "observedAt" FROM campaigns.unattributed_optout_observations
+       occurred_at AS "occurredAt",observed_at AS "observedAt",message_text AS "messageText" FROM campaigns.unattributed_optout_observations
        WHERE hold_instance_id=$1 AND resolved_at IS NULL ORDER BY observed_at,id`,
       instanceId,
     );
@@ -1357,6 +1358,7 @@ export class PostgresCampaignStorage implements CampaignStorage {
           ...(row.jidAlt ? { jidAlt: row.jidAlt } : {}),
           ...(row.occurredAt ? { occurredAt: row.occurredAt.toISOString() } : {}),
           observedAt: row.observedAt.toISOString(),
+          messageText: row.messageText,
           candidates,
         };
       }),
@@ -1371,6 +1373,8 @@ export class PostgresCampaignStorage implements CampaignStorage {
     archiveRecordId: string;
     operator: string;
     evidence: string;
+    resolution?: 'opt_out' | 'false_positive';
+    verifiedFalsePositive?: boolean;
   }): Promise<{ outcome: 'reconciled' | 'stale' | 'blocked'; reason?: string }> {
     if (!this.db.$transaction) throw new Error('Unattributed reconciliation transaction unavailable');
     return this.db.$transaction(
@@ -1400,6 +1404,8 @@ export class PostgresCampaignStorage implements CampaignStorage {
         if (!holds.length || holds[0].generation !== value.generation || !o) {
           outcome = 'stale';
           reason = 'stale';
+        } else if (value.resolution === 'false_positive' && value.verifiedFalsePositive !== true) {
+          reason = 'verification_required';
         } else if (!o.message_id) {
           reason = 'message_id_missing';
         } else {
@@ -1445,22 +1451,34 @@ export class PostgresCampaignStorage implements CampaignStorage {
             row.messageTimestamp > 0 &&
             (!o.occurred_at || Math.abs(row.messageTimestamp * 1000 - o.occurred_at.getTime()) < 1000) &&
             row.messageTimestamp * 1000 <= o.observed_at.getTime() + 5000;
-          if (consistent && row) {
+          const conflicts =
+            consistent && row && value.resolution === 'false_positive'
+              ? await tx.$queryRawUnsafe<Array<{ conflict: boolean }>>(
+                  `SELECT EXISTS(SELECT 1 FROM campaigns.opt_out_evidence WHERE message_id=$1) OR
+                  EXISTS(SELECT 1 FROM campaigns.suppressions WHERE phone=$2) AS conflict`,
+                  o.message_id,
+                  phones[0],
+                )
+              : [];
+          if (consistent && row && conflicts[0]?.conflict) reason = 'conflicting_opt_out_evidence';
+          if (consistent && row && !conflicts[0]?.conflict) {
             const phone = phones[0];
             const at = new Date(row.messageTimestamp * 1000).toISOString();
-            await new PostgresCampaignStorage(tx).optOut({
-              phone,
-              optedOutAt: o.observed_at.toISOString(),
-              instanceId: row.instanceId,
-              messageId: o.message_id,
-              evidenceAt: at,
-            });
+            if (value.resolution !== 'false_positive')
+              await new PostgresCampaignStorage(tx).optOut({
+                phone,
+                optedOutAt: o.observed_at.toISOString(),
+                instanceId: row.instanceId,
+                messageId: o.message_id,
+                evidenceAt: at,
+              });
             await tx.$executeRawUnsafe(
-              'UPDATE campaigns.unattributed_optout_observations SET resolved_at=now(),resolved_instance_id=$2,resolved_phone=$3,archive_record_id=$4 WHERE id=$1',
+              'UPDATE campaigns.unattributed_optout_observations SET resolved_at=now(),resolved_instance_id=$2,resolved_phone=$3,archive_record_id=$4,resolution_kind=$5 WHERE id=$1',
               value.observationId,
-              row.instanceId,
-              phone,
+              value.resolution === 'false_positive' ? null : row.instanceId,
+              value.resolution === 'false_positive' ? null : phone,
               row.id,
+              value.resolution === 'false_positive' ? 'false_positive' : 'opt_out',
             );
             const pending = await tx.$queryRawUnsafe<Array<{ count: bigint }>>(
               'SELECT count(*) AS count FROM campaigns.unattributed_optout_observations WHERE hold_instance_id=$1 AND resolved_at IS NULL',
@@ -1479,7 +1497,7 @@ export class PostgresCampaignStorage implements CampaignStorage {
                 randomUUID(),
               );
             outcome = 'reconciled';
-            reason = 'recorded';
+            reason = value.resolution === 'false_positive' ? 'false_positive_recorded' : 'recorded';
           }
         }
         await tx.$executeRawUnsafe(
@@ -1488,7 +1506,10 @@ export class PostgresCampaignStorage implements CampaignStorage {
           value.instanceId,
           'unattributed',
           value.generation,
-          'reconcile:' + value.observationId + ':' + value.archiveRecordId,
+          (value.resolution === 'false_positive' ? 'false_positive:' : 'reconcile:') +
+            value.observationId +
+            ':' +
+            value.archiveRecordId,
           outcome,
           value.operator,
           value.evidence,
