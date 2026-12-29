@@ -3110,6 +3110,11 @@ export class BaileysStartupService extends ChannelStartupService {
         campaignDailyCap,
       );
       if (preflight.allowed === false) {
+        if (
+          campaignDailyCap !== undefined &&
+          ['campaign_number_not_ready', 'campaign_safety_disabled'].includes(preflight.code)
+        )
+          throw new CampaignQueueWindowError({ kind: 'hold' });
         throw new TooManyRequestsException({
           code: preflight.code,
           retryAfterSeconds: preflight.retryAfterSeconds,
@@ -3128,6 +3133,11 @@ export class BaileysStartupService extends ChannelStartupService {
 
     const safety = await this.outboundSafety.begin(this.instanceId, sender, message, effectiveSafety, campaignDailyCap);
     if (safety.allowed === false) {
+      if (
+        campaignDailyCap !== undefined &&
+        ['campaign_number_not_ready', 'campaign_safety_disabled'].includes(safety.code)
+      )
+        throw new CampaignQueueWindowError({ kind: 'hold' });
       throw new TooManyRequestsException({
         code: safety.code,
         retryAfterSeconds: safety.retryAfterSeconds,

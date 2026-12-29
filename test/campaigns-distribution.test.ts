@@ -320,7 +320,7 @@ test('warm-up shares number caps, respects active replies and projects increasin
   assert.equal('instanceId' in assignRecipient(definition, recipient, active, [sender], now), true);
 
   // Exercise the real shared admission path with a synthetic engagement repository.
-  const binding: any = { Template: { settings: { campaigns: { dailyCap: 3,
+  const binding: any = { Template: { settings: { campaigns: { allowed: true, dailyCap: 3,
     warmup: { startedAt: new Date(Date.now() - 1000).toISOString(), dailyCaps: [1, 2, 4] } },
     automationSafety: { enabled: true, typing: { enabled: false }, duplicate: { enabled: false },
       failurePause: { enabled: false }, rateLimit: { minimumIntervalMs: 0 },
@@ -453,4 +453,14 @@ test('number-wide opt-out calculation accepts only unambiguous canonical audit e
     { kind: 'insufficient_evidence' });
   assert.deepEqual(reconstructSenderOptOutRate('sender-a', [...audits, { ...audits[0], providerMessageId: null }], optOuts, 50),
     { kind: 'insufficient_evidence' });
+});
+
+test('number readiness requires a bound ramp and enabled outreach tracking', async () => {
+  const { campaignNumberReady } = await import('../src/utils/outreach-warmup');
+  const settings = { campaigns: { allowed: true, warmup: { startedAt: '2026-01-05T00:00:00Z', dailyCaps: [17,25,35,50] } },
+    automationSafety: { enabled: true, outreach: { enabled: true } } };
+  assert.equal(campaignNumberReady(settings), true);
+  assert.equal(campaignNumberReady({ ...settings, campaigns: { allowed: true } }), false);
+  assert.equal(campaignNumberReady({ ...settings, automationSafety: { enabled: false } }), false);
+  assert.equal(campaignNumberReady({ ...settings, automationSafety: { enabled: true, outreach: null } }), false);
 });

@@ -1,4 +1,15 @@
 import type { CampaignDatabase } from './postgres-storage';
+import { campaignNumberReady } from '../utils/outreach-warmup';
+
+/** Re-read the current instance binding at the final delivery boundary. */
+export async function readCampaignNumberReady(db: CampaignDatabase, instanceId: string): Promise<boolean> {
+  const [binding] = await db.$queryRawUnsafe<{ settings: unknown }[]>(
+    `SELECT t.settings FROM "SettingsTemplateBinding" b JOIN "SettingsTemplate" t ON t.id=b."templateId"
+     WHERE b."instanceId"=$1 AND b.scope='instance' AND b.target=''`,
+    instanceId,
+  );
+  return campaignNumberReady(binding?.settings);
+}
 
 /** Core number-template boundary; campaign code owns neither binding nor settings records. */
 export async function readNumberOptOutThreshold(db: CampaignDatabase, instanceId: string): Promise<unknown> {

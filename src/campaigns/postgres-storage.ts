@@ -21,7 +21,11 @@ import {
 } from './model';
 import { reconstructSenderOptOutRate } from './opt-out-rate';
 import type { CampaignReceipt, PendingCampaignReceipt } from './receipt-correlation';
-import { hasUnattributedSuppression, readNumberOptOutThreshold } from './sender-protection-adapter';
+import {
+  hasUnattributedSuppression,
+  readCampaignNumberReady,
+  readNumberOptOutThreshold,
+} from './sender-protection-adapter';
 import {
   CampaignOutcomeLabelClaim,
   CampaignOutcomeLabelResolution,
@@ -764,7 +768,7 @@ export class PostgresCampaignStorage implements CampaignStorage {
 
   async saveCampaign(value: CampaignDefinition) {
     await this.db.$executeRawUnsafe(
-      "INSERT INTO campaigns.definitions(id,payload) VALUES ($1,$2::jsonb) ON CONFLICT(id) DO UPDATE SET payload=EXCLUDED.payload || jsonb_build_object('lifecycle', COALESCE(campaigns.definitions.payload->>'lifecycle', 'draft'), 'startKey', campaigns.definitions.payload->>'startKey', 'startOrder', campaigns.definitions.payload->'startOrder', 'outcomeHistory', COALESCE(campaigns.definitions.payload->'outcomeHistory', '[]'::jsonb), 'outcomeLabelClaims', COALESCE(campaigns.definitions.payload->'outcomeLabelClaims', '{}'::jsonb), 'outcomeLabelResolutions', COALESCE(campaigns.definitions.payload->'outcomeLabelResolutions', '[]'::jsonb))",
+      "INSERT INTO campaigns.definitions(id,payload) VALUES ($1,$2::jsonb) ON CONFLICT(id) DO UPDATE SET payload=EXCLUDED.payload || jsonb_build_object('lifecycle', COALESCE(campaigns.definitions.payload->>'lifecycle', 'draft'), 'startKey', campaigns.definitions.payload->>'startKey', 'startOrder', campaigns.definitions.payload->'startOrder', 'enrolledInstanceIds', campaigns.definitions.payload->'enrolledInstanceIds', 'outcomeHistory', COALESCE(campaigns.definitions.payload->'outcomeHistory', '[]'::jsonb), 'outcomeLabelClaims', COALESCE(campaigns.definitions.payload->'outcomeLabelClaims', '{}'::jsonb), 'outcomeLabelResolutions', COALESCE(campaigns.definitions.payload->'outcomeLabelResolutions', '[]'::jsonb))",
       value.id,
       JSON.stringify(value),
     );
@@ -819,7 +823,12 @@ export class PostgresCampaignStorage implements CampaignStorage {
   }
 
   /** Compare-and-set: concurrent commands cannot both advance the same state. */
-  async transitionLifecycle(id: string, expected: CampaignState, command: CampaignCommand): Promise<boolean> {
+  async transitionLifecycle(
+    id: string,
+    expected: CampaignState,
+    command: CampaignCommand,
+    enrolled: readonly string[] = [],
+  ): Promise<boolean> {
     const next = nextCampaignState(expected, command);
     if (!next) return false;
     return (
@@ -828,7 +837,7 @@ export class PostgresCampaignStorage implements CampaignStorage {
           `WITH changed AS (
            UPDATE campaigns.definitions
            SET payload = jsonb_set(payload, '{lifecycle}', to_jsonb($3::text)) ||
-             CASE WHEN $7::text = 'start' THEN jsonb_build_object('startOrder', nextval('campaigns.start_order')::text)
+             CASE WHEN $7::text = 'start' THEN jsonb_build_object('startOrder', nextval('campaigns.start_order')::text, 'enrolledInstanceIds', $8::jsonb)
                ELSE '{}'::jsonb END
            WHERE id=$1 AND COALESCE(payload->>'lifecycle', 'draft')=$2
            RETURNING id, payload->'webhook' AS webhook
@@ -847,18 +856,23 @@ export class PostgresCampaignStorage implements CampaignStorage {
           lifecycleWebhookEvents[command] ?? null,
           new Date().toISOString(),
           command,
+          JSON.stringify(enrolled),
         )
       ).length === 1
     );
   }
 
   /** Atomically persist the start receipt alongside the state in the same locked row. */
-  async startIdempotent(id: string, key: string): Promise<'started' | 'missing' | 'conflict'> {
+  async startIdempotent(
+    id: string,
+    key: string,
+    enrolled: readonly string[] = [],
+  ): Promise<'started' | 'missing' | 'conflict'> {
     const changed = await this.db.$queryRawUnsafe<{ id: string }[]>(
       `WITH changed AS (
          UPDATE campaigns.definitions
          SET payload = payload || jsonb_build_object('lifecycle', 'running', 'startKey', $2::text,
-           'startOrder', nextval('campaigns.start_order')::text)
+           'startOrder', nextval('campaigns.start_order')::text, 'enrolledInstanceIds', $6::jsonb)
          WHERE id=$1 AND COALESCE(payload->>'lifecycle', 'draft')='draft'
          RETURNING id, payload->'webhook' AS webhook
        ), queued AS (
@@ -874,6 +888,7 @@ export class PostgresCampaignStorage implements CampaignStorage {
       randomUUID(),
       lifecycleWebhookEvents.start,
       new Date().toISOString(),
+      JSON.stringify(enrolled),
     );
     if (changed.length === 1) return 'started';
     const rows = await this.db.$queryRawUnsafe<{ matches: boolean }[]>(
@@ -883,6 +898,19 @@ export class PostgresCampaignStorage implements CampaignStorage {
     );
     if (!rows.length) return 'missing';
     return rows[0].matches ? 'started' : 'conflict';
+  }
+
+  async enrollSender(id: string, instanceId: string): Promise<boolean> {
+    const changed = await this.db.$queryRawUnsafe<{ id: string }[]>(
+      `UPDATE campaigns.definitions SET payload=jsonb_set(payload,'{enrolledInstanceIds}',
+       CASE WHEN jsonb_typeof(payload->'enrolledInstanceIds')='array' AND payload->'enrolledInstanceIds' ? $2 THEN payload->'enrolledInstanceIds'
+         ELSE (CASE WHEN jsonb_typeof(payload->'enrolledInstanceIds')='array' THEN payload->'enrolledInstanceIds' ELSE '[]'::jsonb END) || to_jsonb($2::text) END)
+       WHERE id=$1 AND payload->>'lifecycle' IN ('running','paused')
+       AND (payload->>'participatingInstances'='all' OR payload->'participatingInstances' ? $2) RETURNING id`,
+      id,
+      instanceId,
+    );
+    return changed.length === 1;
   }
 
   async importRecipients(
@@ -1082,15 +1110,21 @@ export class PostgresCampaignStorage implements CampaignStorage {
     );
     if (!send || send.state !== 'dispatching' || (await this.getLifecycle(send.campaignId)) !== 'running')
       return 'hold';
+    if (!(await this.senderReady(instanceId))) return 'hold';
     if (await this.getOptOut(send.phone)) return 'hold';
     const campaign = await this.getCampaign(send.campaignId);
     if (!campaign) return 'hold';
+    if (!campaign.enrolledInstanceIds?.includes(instanceId)) return 'hold';
     if (
       campaign.followUpOfCampaignId &&
       (await this.followUpDecision(campaign.followUpOfCampaignId, send.phone)) !== 'eligible'
     )
       return 'hold';
     return this.senderProtection(instanceId, send.campaignId);
+  }
+
+  async senderReady(instanceId: string): Promise<boolean> {
+    return readCampaignNumberReady(this.db, instanceId);
   }
 
   async recordQueueAdmission(id: string, queueId: string, at: string): Promise<boolean> {

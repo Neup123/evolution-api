@@ -2,7 +2,7 @@ import { TemplateSettings } from '@api/dto/settingsTemplate.dto';
 import { PrismaRepository } from '@api/repository/repository.service';
 import { BadRequestException, NotFoundException } from '@exceptions';
 
-import { validateOutreachWarmup } from '../../utils/outreach-warmup';
+import { campaignNumberReady, validateOutreachWarmup } from '../../utils/outreach-warmup';
 import { resolveSettingsTemplate } from './settings-template-resolution';
 
 export class SettingsTemplateService {
@@ -11,6 +11,10 @@ export class SettingsTemplateService {
   private validate(settings?: TemplateSettings) {
     if (settings?.campaigns?.warmup !== undefined && !validateOutreachWarmup(settings.campaigns.warmup))
       throw new BadRequestException('campaigns.warmup must contain a UTC start and nondecreasing daily caps.');
+    if (settings?.campaigns?.allowed && !campaignNumberReady(settings))
+      throw new BadRequestException(
+        'Campaign-enabled number templates require a valid warm-up and enabled safety tracking.',
+      );
     if (settings?.mistakesGenerator && settings.mistakesGenerator.minLetters > settings.mistakesGenerator.maxLetters)
       throw new BadRequestException('mistakesGenerator.minLetters must not exceed maxLetters.');
   }
@@ -67,7 +71,8 @@ export class SettingsTemplateService {
     return this.prisma.settingsTemplate.delete({ where: { id: templateId } });
   }
   async assignByName(instanceName: string, templateId: string, scope: string, target?: string) {
-    await this.get(templateId);
+    const template = await this.get(templateId);
+    if (scope === 'instance') this.validate(template.settings as TemplateSettings);
     const instanceId = await this.instanceId(instanceName);
     const normalized = this.target(scope, target);
     return this.prisma.settingsTemplateBinding.upsert({

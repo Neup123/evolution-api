@@ -278,7 +278,7 @@ async function main() {
     const lowerInstance = await prisma.instance.create({ data: { name: `outreach-lower-${Date.now()}` } });
     const lowerTemplate = await prisma.settingsTemplate.create({ data: {
       name: `outreach-lower-template-${Date.now()}`,
-      settings: { campaigns: { allowed: true, region: '+1', languages: ['en'], dailyCap: 4 },
+      settings: { campaigns: { allowed: true, region: '+1', languages: ['en'], dailyCap: 4, warmup: { startedAt: '2025-01-01T00:00:00Z', dailyCaps: [100000] } },
         automationSafety: { enabled: true, typing: { enabled: false }, rateLimit: { minimumIntervalMs: 0 },
           duplicate: { enabled: false }, outreach: { enabled: true, newOrDormantRecipientsPerDay: 20, dormantAfterDays: 180 } } },
     } });

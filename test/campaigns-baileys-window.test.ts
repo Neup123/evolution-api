@@ -75,7 +75,7 @@ test('real Baileys queue and typing recheck after typing and native cooldown bef
       if (scenario === 'reply-after-typing') (store as any).followUpDecision = async () => now > started ? 'replied' : 'eligible';
       await store.saveCampaign({ id, name: 'Synthetic', ...(scenario === 'reply-after-typing' ? { followUpOfCampaignId: 'parent' } : {}), audience: { sources: ['imported'], combine: 'OR' }, templates: { en: { text: 'Hello' } }, variableDefaults: {}, fallbackLanguage: 'en', participatingInstances: 'all', defaultDailyCap: 45, routingRules: [], cooldownDays: 2, optOutKeywords: {} });
       await store.upsertRecipient({ campaignId: id, phone, sources: ['imported'], variables: {}, timezone: 'Europe/Athens', location: { latitude: 37.9838, longitude: 23.7275 } });
-      assert.equal(await store.transitionLifecycle(id, 'draft', 'start'), true);
+      assert.equal(await store.transitionLifecycle(id, 'draft', 'start', [instanceId]), true);
       await store.reserve({ id: 'send-' + scenario, campaignId: id, phone, instanceId, language: 'en', state: 'reserved', createdAt: at, updatedAt: at });
       await store.transition('send-' + scenario, 'reserved', 'dispatching', at);
       await store.recordQueueAdmission('send-' + scenario, queueId, at);

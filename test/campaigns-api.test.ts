@@ -306,6 +306,7 @@ test('HTTP lifecycle commands authorize and enforce valid transitions', async ()
   const receipts = new Map<string, string>();
   const storage = Object.assign(new MemoryCampaignStorage(), {
     getLifecycle: async (id: string) => states.get(id),
+    getCampaign: async (id: string) => states.has(id) ? { id, participatingInstances: 'all' as const } as CampaignDefinition : undefined,
     startIdempotent: async (id: string, key: string): Promise<'started' | 'missing' | 'conflict'> => {
       if (!states.has(id)) return 'missing';
       if (receipts.get(id) === key) return 'started';
@@ -324,7 +325,7 @@ test('HTTP lifecycle commands authorize and enforce valid transitions', async ()
   });
   const app = express();
   app.use('/campaigns', createCampaignRouter(storage, {
-    snapshot: async () => { throw new Error('Lifecycle commands must not invoke planning'); },
+    snapshot: async () => ({ recipients: [], contexts: new Map(), senders: [] }),
   }, (req, res, next) => {
     if (req.get('apikey') !== 'synthetic-test-key') {
       res.sendStatus(401);

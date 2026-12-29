@@ -141,7 +141,7 @@ test('production worker looks up imported-recipient stickiness and binds campaig
   const store = new MemoryCampaignStorage();
   await store.saveCampaign(campaign);
   await store.upsertRecipient(recipient);
-  await store.startIdempotent(campaign.id, 'start');
+  await store.startIdempotent(campaign.id, 'start', ['original']);
   const calls: string[] = [];
   const source = new CoreCampaignPlanningSource(
     { instance: { findMany: async () => [{ id: 'original', name: 'one' }, { id: 'other', name: 'two' }] } } as any,
@@ -175,7 +175,7 @@ test('preview then add number and duplicate recipient, start and send once', asy
   const store = new MemoryCampaignStorage();
   const definition: CampaignDefinition = { ...campaign, audience: { sources: ['imported', 'contacts'], combine: 'AND' } };
   await store.saveCampaign(definition);
-  const sender = { id: 'original', connected: true, campaignsAllowed: true, region: '+1', languages: ['en'], usedToday: 0 };
+  const sender = { id: 'original', connected: true, campaignsAllowed: true, region: '+1', languages: ['en'], usedToday: 0, warmup: { startedAt: '2026-01-05T00:00:00Z', dailyCaps: [50] } };
   const contact: CampaignRecipient = { ...recipient, sources: ['contacts'] };
   const contacts: CampaignRecipient[] = [];
   const senders: typeof sender[] = [];
@@ -220,12 +220,49 @@ test('preview then add number and duplicate recipient, start and send once', asy
   } finally { await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
 });
 
+test('a later number requires an explicit enrollment and a ready template', async () => {
+  const express = (await import('express')).default;
+  const { once } = await import('node:events');
+  const { createCampaignRouter } = await import('../src/campaigns/router');
+  const store = new MemoryCampaignStorage();
+  await store.saveCampaign(campaign);
+  await store.upsertRecipient(recipient);
+  const ramp = { startedAt: '2026-01-05T00:00:00Z', dailyCaps: [17,25,35,50] };
+  const first = { id: 'first', connected: true, campaignsAllowed: true, region: '+1', languages: ['en'], usedToday: 0, warmup: ramp };
+  const later = { id: 'later', connected: true, campaignsAllowed: true, region: '+1', languages: ['en'], usedToday: 0, warmup: ramp };
+  const senders = [first];
+  const source = { snapshot: async () => ({ recipients: [], contexts: new Map(), senders: [...senders] }), contextFor: async () => ({ region: '+1' }) };
+  const app = express(); app.use('/campaigns', createCampaignRouter(store, source, (_req, _res, next) => next()));
+  const server = app.listen(0, '127.0.0.1'); await once(server, 'listening');
+  try {
+    const address = server.address(); assert.ok(address && typeof address !== 'string');
+    const base = `http://127.0.0.1:${address.port}/campaigns/${campaign.id}`;
+    assert.equal((await fetch(base + '/start', { method: 'POST' })).status, 200);
+    assert.deepEqual((await store.getCampaign(campaign.id))?.enrolledInstanceIds, ['first']);
+    first.connected = false; senders.push(later);
+    const attempts: string[] = [];
+    const worker = new CampaignDispatchWorker(store, source, { send: async id => { attempts.push(id); return { messageId: 'ack' }; } },
+      { startHour: 0, endHour: 24, minimumIntervalMs: 0, jitterMs: 0, failureThreshold: 1, breakerPauseMs: 1000, isShabbat: () => false }, () => new Date('2026-01-05T12:00:00Z'));
+    await worker.tick(); assert.deepEqual(attempts, []);
+    const preview = await (await fetch(base + '/preview')).json() as any;
+    assert.ok(preview.assignments[0].blockers.some((b: any) => b.reason === 'sender_enrollment_required'));
+    later.campaignsAllowed = false;
+    assert.equal((await fetch(base + '/senders/later/enroll', { method: 'POST' })).status, 409);
+    later.campaignsAllowed = true;
+    later.warmup = undefined as any;
+    assert.equal((await fetch(base + '/senders/later/enroll', { method: 'POST' })).status, 409);
+    later.warmup = ramp;
+    assert.equal((await fetch(base + '/senders/later/enroll', { method: 'POST' })).status, 200);
+    await worker.tick(); assert.deepEqual(attempts, ['later']);
+  } finally { await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
+});
+
 test('queued campaign delivery rechecks Shabbat, lifecycle and missing location', async () => {
   const { queuedCampaignWindowBlocked, queuedCampaignLimit } = await import('../src/campaigns/queue-window');
   const store = new MemoryCampaignStorage();
   await store.saveCampaign(campaign);
   await store.upsertRecipient(recipient);
-  await store.startIdempotent(campaign.id, 'start');
+  await store.startIdempotent(campaign.id, 'start', ['original']);
   const at = '2026-01-05T12:00:00Z';
   assert.equal(await store.reserve({
     id: 'send', campaignId: campaign.id, phone: recipient.phone, instanceId: 'original',
@@ -259,6 +296,16 @@ test('instance template schema accepts a campaign policy and rejects invalid cap
   const { SettingsTemplateService } = await import('../src/api/services/settings-template.service');
   const templates = new SettingsTemplateService({ settingsTemplate: { create: async ({ data }: any) => data } } as any);
   await assert.rejects(templates.create('Synthetic', { campaigns: { ...settings.campaigns, warmup: { ...warmup, dailyCaps: [2, 1] } } }), (error: any) => error.status === 400 && error.message?.[0]?.includes('nondecreasing'));
+  await assert.rejects(templates.create('Synthetic', { campaigns: settings.campaigns }), (error: any) => error.status === 400);
+  await templates.create('Ready', { campaigns: { ...settings.campaigns, warmup }, automationSafety: { enabled: true, outreach: { enabled: true } } });
+  let bound = false;
+  const binder = new SettingsTemplateService({
+    settingsTemplate: { findUnique: async () => ({ settings }) },
+    instance: { findUnique: async () => ({ id: 'number' }) },
+    settingsTemplateBinding: { upsert: async () => { bound = true; } },
+  } as any);
+  await assert.rejects(binder.assignByName('number', 'unready', 'instance'), (error: any) => error.status === 400);
+  assert.equal(bound, false);
   assert.equal(validate({ name: 'Synthetic', settings: { campaigns: { ...settings.campaigns, dailyCap: -1 } } }), false);
 });
 
@@ -284,7 +331,7 @@ test('inbound trigger schedules once, waits five minutes, rechecks safety, and d
   await store.transition('earlier-send', 'reserved', 'dispatching', new Date(start).toISOString());
   await store.transition('earlier-send', 'dispatching', 'sent', new Date(start).toISOString(), 'earlier-message');
   await store.upsertRecipient(recipient);
-  await store.startIdempotent(campaign.id, 'start');
+  await store.startIdempotent(campaign.id, 'start', ['original']);
   const msg = { key: { id: 'm1', fromMe: false, remoteJid: recipient.phone.slice(1) + '@s.whatsapp.net' },
     messageTimestamp: start / 1000, message: { conversation: 'Hello' } };
   await captureInboundTriggers(store, 'original', 'messages.upsert', msg, new Date(now));
@@ -348,8 +395,8 @@ test('new inbound person stays outside the audience until location is supplied a
   store.pendingInboundTriggers = async () => done ? [] : [trigger];
   store.finishInboundTrigger = async () => { done = true; };
   await store.saveCampaign({ ...campaign, inboundTrigger: { delayMinutes: 5, existing: false, newRecipients: true } });
-  await store.startIdempotent(campaign.id, 'start');
-  const sender = { id: 'original', connected: true, campaignsAllowed: true, region: '+1', languages: ['en'], usedToday: 0 };
+  await store.startIdempotent(campaign.id, 'start', ['original']);
+  const sender = { id: 'original', connected: true, campaignsAllowed: true, region: '+1', languages: ['en'], usedToday: 0, warmup: { startedAt: '2026-01-05T00:00:00Z', dailyCaps: [50] } };
   const source = { snapshot: async () => ({ recipients: [], contexts: new Map(), senders: [sender] }),
     contextFor: async () => ({ region: '+1', engagementByInstance: { original: { lastInboundAt: trigger.receivedAt } } }) };
   let sends = 0;

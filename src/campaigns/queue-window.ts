@@ -21,6 +21,7 @@ export async function queuedCampaignWindowDecision(
     CampaignStorage,
     'findQueuedSend' | 'getLifecycle' | 'listRecipients' | 'getCampaign' | 'senderProtection' | 'followUpDecision'
   > &
+    Partial<Pick<CampaignStorage, 'senderReady'>> &
     Partial<Pick<CampaignStorage, 'getOptOut'>>,
   instanceId: string,
   queueId: string,
@@ -56,6 +57,8 @@ export async function queuedCampaignWindowDecision(
     return { kind: 'hold' };
   }
   if (state !== 'running') return { kind: 'hold' };
+  if (!campaign.enrolledInstanceIds?.includes(instanceId)) return { kind: 'hold' };
+  if (storage.senderReady && !(await storage.senderReady(instanceId))) return { kind: 'hold' };
   if (storage.getOptOut && (await storage.getOptOut(send.phone))) return { kind: 'hold' };
   if (storage.senderProtection && (await storage.senderProtection(instanceId, send.campaignId)) !== 'allowed')
     return { kind: 'hold' };
@@ -70,6 +73,7 @@ export async function queuedCampaignWindowBlocked(
     CampaignStorage,
     'findQueuedSend' | 'getLifecycle' | 'listRecipients' | 'getCampaign' | 'senderProtection' | 'followUpDecision'
   > &
+    Partial<Pick<CampaignStorage, 'senderReady'>> &
     Partial<Pick<CampaignStorage, 'getOptOut'>>,
   instanceId: string,
   queueId: string,

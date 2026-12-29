@@ -112,8 +112,14 @@ export interface CampaignStorage {
   updateDraft(value: CampaignDefinition, expected: CampaignDefinition): Promise<boolean>;
   deleteDraft(id: string): Promise<boolean>;
   getLifecycle(id: string): Promise<CampaignState | undefined>;
-  transitionLifecycle(id: string, expected: CampaignState, command: CampaignCommand): Promise<boolean>;
-  startIdempotent(id: string, key: string): Promise<'started' | 'missing' | 'conflict'>;
+  transitionLifecycle(
+    id: string,
+    expected: CampaignState,
+    command: CampaignCommand,
+    enrolled?: readonly string[],
+  ): Promise<boolean>;
+  startIdempotent(id: string, key: string, enrolled?: readonly string[]): Promise<'started' | 'missing' | 'conflict'>;
+  enrollSender?(id: string, instanceId: string): Promise<boolean>;
   upsertRecipient(value: CampaignRecipient): Promise<void>;
   resolveRecipientDefaults(value: CampaignRecipient): Promise<CampaignRecipient>;
   importRecipients?(request: CampaignIdempotencyRecord, rows: CampaignRecipient[]): Promise<'imported' | 'conflict'>;
@@ -124,6 +130,7 @@ export interface CampaignStorage {
   reconcileQueueFailure(id: string, queueId: string, at: string): Promise<boolean>;
   findQueuedSend(instanceId: string, queueId: string): Promise<CampaignSendRecord | undefined>;
   recordQueueAdmission(id: string, queueId: string, at: string): Promise<boolean>;
+  senderReady?(instanceId: string): Promise<boolean>;
   listSends(campaignId: string): Promise<CampaignSendRecord[]>;
   followUpDecision?(parentCampaignId: string, phone: string): Promise<'eligible' | 'replied' | 'unavailable'>;
   listFollowUpReviews?(): Promise<FollowUpReview[]>;
@@ -336,7 +343,15 @@ export class MemoryCampaignStorage implements CampaignStorage {
   }
 
   async saveCampaign(value: CampaignDefinition) {
-    this.campaigns.set(value.id, copy(value));
+    const previous = this.campaigns.get(value.id);
+    this.campaigns.set(
+      value.id,
+      copy(
+        previous && this.lifecycle.get(value.id) !== 'draft'
+          ? { ...value, enrolledInstanceIds: previous.enrolledInstanceIds }
+          : value,
+      ),
+    );
     if (!this.lifecycle.has(value.id)) this.lifecycle.set(value.id, 'draft');
   }
 
@@ -367,25 +382,48 @@ export class MemoryCampaignStorage implements CampaignStorage {
     return this.lifecycle.get(id);
   }
 
-  async transitionLifecycle(id: string, expected: CampaignState, command: CampaignCommand): Promise<boolean> {
+  async transitionLifecycle(
+    id: string,
+    expected: CampaignState,
+    command: CampaignCommand,
+    enrolled: readonly string[] = [],
+  ): Promise<boolean> {
     if (this.lifecycle.get(id) !== expected) return false;
     const next = nextCampaignState(expected, command);
     if (!next) return false;
     this.lifecycle.set(id, next);
+    if (command === 'start') this.campaigns.set(id, { ...this.campaigns.get(id)!, enrolledInstanceIds: [...enrolled] });
     if (command === 'start') this.startOrder.set(id, ++this.nextStartOrder);
     this.recordLifecycleWebhook(id, expected, next, command);
     return true;
   }
 
-  async startIdempotent(id: string, key: string): Promise<'started' | 'missing' | 'conflict'> {
+  async startIdempotent(
+    id: string,
+    key: string,
+    enrolled: readonly string[] = [],
+  ): Promise<'started' | 'missing' | 'conflict'> {
     if (!this.lifecycle.has(id)) return 'missing';
     if (this.startKeys.get(id) === key) return 'started';
     if (this.lifecycle.get(id) !== 'draft') return 'conflict';
     this.lifecycle.set(id, 'running');
+    this.campaigns.set(id, { ...this.campaigns.get(id)!, enrolledInstanceIds: [...enrolled] });
     this.startOrder.set(id, ++this.nextStartOrder);
     this.startKeys.set(id, key);
     this.recordLifecycleWebhook(id, 'draft', 'running', 'start');
     return 'started';
+  }
+
+  async enrollSender(id: string, instanceId: string): Promise<boolean> {
+    const campaign = this.campaigns.get(id);
+    if (!campaign || !['running', 'paused'].includes(this.lifecycle.get(id) ?? '')) return false;
+    if (campaign.participatingInstances !== 'all' && !campaign.participatingInstances.includes(instanceId))
+      return false;
+    this.campaigns.set(id, {
+      ...campaign,
+      enrolledInstanceIds: [...new Set([...(campaign.enrolledInstanceIds ?? []), instanceId])],
+    });
+    return true;
   }
 
   private recordLifecycleWebhook(

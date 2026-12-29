@@ -105,7 +105,7 @@ test('sender receipt inbox survives early arrival and requires a unique sender a
   const instance = await db.instance.create({ data: { name: 'sender-receipt-' + randomUUID() } });
   const campaignId = 'sender-protection-' + randomUUID();
   const template = await db.settingsTemplate.create({ data: { name: 'sender-policy-' + randomUUID(),
-    settings: { campaigns: { allowed: true, region: '', languages: [], optOutPausePercent: 75 } } } });
+    settings: { campaigns: { allowed: true, region: '', languages: [], optOutPausePercent: 75, warmup: { startedAt: '2025-01-01T00:00:00Z', dailyCaps: [100000] } }, automationSafety: { enabled: true, outreach: { enabled: true } } } } });
   await db.settingsTemplateBinding.create({ data: { instanceId: instance.id, templateId: template.id, scope: 'instance', target: '' } });
   const recipient = '12025550992@s.whatsapp.net';
   try {
@@ -182,7 +182,7 @@ test('sender receipt inbox survives early arrival and requires a unique sender a
     assert.deepEqual(pause, { threshold: 50, numerator: 1, denominator: 2 });
     await store.upsertRecipient({ campaignId, phone: '+12025550993', sources: ['imported'], variables: {},
       timezone: 'Europe/Athens', location: { latitude: 37.9838, longitude: 23.7275 } });
-    await store.transitionLifecycle(campaignId, 'draft', 'start');
+    await store.transitionLifecycle(campaignId, 'draft', 'start', [instance.id]);
     const sendId = randomUUID(), queueId = randomUUID(), now = '2026-01-05T12:00:00.000Z';
     await store.reserve({ id: sendId, campaignId, phone: '+12025550993', instanceId: instance.id,
       language: 'en', state: 'reserved', createdAt: now, updatedAt: now });
@@ -242,6 +242,10 @@ test('follow-up eligibility stops after a sender-scoped reply and retains it acr
   const db = new PrismaClient({ datasourceUrl: url }); const store = new PostgresCampaignStorage(db);
   const instance = await db.instance.create({ data: { name: 'follow-up-' + randomUUID() } });
   const otherInstance = await db.instance.create({ data: { name: 'follow-up-other-' + randomUUID() } });
+  const readyTemplate = await db.settingsTemplate.create({ data: { name: 'follow-up-policy-' + randomUUID(),
+    settings: { campaigns: { allowed: true, region: '', languages: [], warmup: { startedAt: '2025-01-01T00:00:00Z', dailyCaps: [100] } },
+      automationSafety: { enabled: true, outreach: { enabled: true } } } } });
+  await db.settingsTemplateBinding.create({ data: { instanceId: instance.id, templateId: readyTemplate.id, scope: 'instance', target: '' } });
   const parent = 'follow-up-parent-' + randomUUID(); const child = 'follow-up-child-' + randomUUID(); const phone = '+12025550995'; const sentAt = new Date();
   try {
     await store.saveCampaign({ id: parent, name: 'Parent', audience: { sources: ['imported'], combine: 'OR' },
@@ -261,7 +265,7 @@ test('follow-up eligibility stops after a sender-scoped reply and retains it acr
       routingRules: [], cooldownDays: 0, optOutKeywords: {} });
     await store.upsertRecipient({ campaignId: child, phone, sources: ['imported'], variables: {}, timezone: 'UTC',
       location: { latitude: 0, longitude: 0 } });
-    await store.transitionLifecycle(child, 'draft', 'start');
+    await store.transitionLifecycle(child, 'draft', 'start', [instance.id]);
     const childSend = 'child-send-' + randomUUID(); const queue = 'queue-' + randomUUID();
     await store.reserve({ id: childSend, campaignId: child, phone, instanceId: instance.id, language: 'en',
       state: 'reserved', createdAt: at, updatedAt: at });
@@ -297,7 +301,8 @@ test('follow-up eligibility stops after a sender-scoped reply and retains it acr
     await db.$executeRawUnsafe('DELETE FROM campaigns.definitions WHERE id=$1', parent);
     await db.recipientEngagement.deleteMany({ where: { instanceId: { in: [instance.id, otherInstance.id] } } });
     await db.instance.delete({ where: { id: instance.id } });
-    await db.instance.delete({ where: { id: otherInstance.id } }); await db.$disconnect();
+    await db.instance.delete({ where: { id: otherInstance.id } });
+    await db.settingsTemplate.delete({ where: { id: readyTemplate.id } }); await db.$disconnect();
   }
 });
 
@@ -373,10 +378,10 @@ test('PostgreSQL workers prioritize the first campaign and serialize a shared co
       for (const phone of phones) await firstStore.upsertRecipient({ campaignId: definition.id, phone,
         sources: ['imported'], variables: {}, timezone: 'UTC' });
     }
-    assert.equal(await firstStore.startIdempotent(first.id, 'first'), 'started');
-    assert.equal(await secondStore.startIdempotent(second.id, 'second'), 'started');
+    assert.equal(await firstStore.startIdempotent(first.id, 'first', ['shared']), 'started');
+    assert.equal(await secondStore.startIdempotent(second.id, 'second', ['shared']), 'started');
     await firstStore.transitionLifecycle(first.id, 'running', 'pause');
-    await firstStore.startIdempotent(first.id, 'first');
+    await firstStore.startIdempotent(first.id, 'first', ['shared']);
     await secondStore.saveCampaign({ ...first, name: 'Edited' });
     await firstStore.transitionLifecycle(first.id, 'paused', 'resume');
     assert.deepEqual((await secondStore.listCampaigns()).filter(row => [first.id, second.id].includes(row.id)).map(row => row.id), [first.id, second.id]);
@@ -1175,7 +1180,7 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     assert.equal((await source.contextFor(phone)).previousInstanceId, undefined);
     await db.archiveIdentityMapping.update({ where: { id: identityMapping.id }, data: { validTo: null } });
     await db.chat.create({ data: { instanceId: senderId, remoteJid: phone.slice(1) + '@s.whatsapp.net', labels: [] } });
-    await db.settingsTemplate.create({ data: { id: senderId, name: senderId, settings: { campaigns: { allowed: true, region: '+1', languages: ['en'], dailyCap: 10 }, automationSafety: { enabled: true, typing: { enabled: false }, rateLimit: { minimumIntervalMs: 0 }, duplicate: { enabled: false }, outreach: { enabled: true, newOrDormantRecipientsPerDay: 10, dormantAfterDays: 180 } } } } });
+    await db.settingsTemplate.create({ data: { id: senderId, name: senderId, settings: { campaigns: { allowed: true, region: '+1', languages: ['en'], dailyCap: 10, warmup: { startedAt: '2025-01-01T00:00:00Z', dailyCaps: [100000] } }, automationSafety: { enabled: true, typing: { enabled: false }, rateLimit: { minimumIntervalMs: 0 }, duplicate: { enabled: false }, outreach: { enabled: true, newOrDormantRecipientsPerDay: 10, dormantAfterDays: 180 } } } } });
     await db.settingsTemplateBinding.create({ data: { instanceId: senderId, templateId: senderId, scope: 'instance', target: '' } });
     await db.settingsTemplateBinding.create({ data: { instanceId: otherSenderId, templateId: senderId, scope: 'instance', target: '' } });
     await db.contact.create({ data: { instanceId: senderId, remoteJid: '306944444444@s.whatsapp.net' } });
@@ -1477,7 +1482,7 @@ test('queued campaign terminal decisions and post-typing window use persisted st
   const restarted = new PostgresCampaignStorage(db);
   const instance = await db.instance.create({ data: { name: 'queue-window-' + randomUUID() } });
   const template = await db.settingsTemplate.create({ data: { name: 'queue-policy-' + randomUUID(),
-    settings: { campaigns: { allowed: true, region: '', languages: [], optOutPausePercent: 50 } } } });
+    settings: { campaigns: { allowed: true, region: '', languages: [], optOutPausePercent: 50, warmup: { startedAt: '2025-01-01T00:00:00Z', dailyCaps: [100000] } }, automationSafety: { enabled: true, outreach: { enabled: true } } } } });
   await db.settingsTemplateBinding.create({ data: { instanceId: instance.id, templateId: template.id, scope: 'instance', target: '' } });
   const ids: string[] = [];
   const at = '2026-01-05T19:59:59.000Z';
@@ -1497,7 +1502,7 @@ test('queued campaign terminal decisions and post-typing window use persisted st
         campaignId: id, phone, sources: ['imported'], variables: {}, timezone: 'Europe/Athens',
         location: { latitude: 37.9838, longitude: 23.7275 },
       });
-      assert.equal(await store.transitionLifecycle(id, 'draft', 'start'), true);
+      assert.equal(await store.transitionLifecycle(id, 'draft', 'start', [instance.id]), true);
       const send: CampaignSendRecord = {
         id: randomUUID(), campaignId: id, phone, instanceId: instance.id, language: 'en',
         state: 'reserved', createdAt: at, updatedAt: at,

@@ -80,6 +80,8 @@ export interface CampaignDefinition {
   variableDefaults: Readonly<Record<string, string>>;
   fallbackLanguage: string;
   participatingInstances: 'all' | readonly InstanceId[];
+  /** Immutable start snapshot, extended only by an explicit operator action. */
+  enrolledInstanceIds?: readonly InstanceId[];
   defaultDailyCap: number;
   /** Optional parent: only send a follow-up when its recipient has not replied. */
   followUpOfCampaignId?: string;

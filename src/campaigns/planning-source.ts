@@ -11,6 +11,7 @@ import { discoverVariableFields } from './variable-fields';
 export interface CampaignSenderPolicy {
   campaignsAllowed: boolean;
   safetyDisabled?: boolean;
+  warmupMissing?: boolean;
   senderPaused?: boolean;
   region: string;
   languages: readonly string[];

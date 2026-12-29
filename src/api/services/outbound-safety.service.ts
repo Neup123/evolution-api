@@ -3,7 +3,7 @@ import { PrismaRepository } from '@api/repository/repository.service';
 import { classifyOutreachRecipient } from '@utils/outreach-classification';
 import { createHash } from 'crypto';
 
-import { numberCapWithWarmup } from '../../utils/outreach-warmup';
+import { campaignNumberReady, numberCapWithWarmup } from '../../utils/outreach-warmup';
 
 export const DEFAULT_AUTOMATION_SAFETY: Required<AutomationSafetySettings> = {
   enabled: false,
@@ -354,6 +354,7 @@ export class OutboundSafetyService {
           !scopedPolicy.outreach.enabled
         )
           return { allowed: false, code: 'campaign_safety_disabled' };
+        if (!campaignNumberReady(numberSettings)) return { allowed: false, code: 'campaign_number_not_ready' };
       }
       const effectivePolicy = applyNumberOutreachLimit(
         rawPolicy,

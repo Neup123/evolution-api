@@ -42,6 +42,8 @@ export class CampaignDispatchWorker {
       for (const campaign of campaigns) {
         if ((await this.storage.getLifecycle(campaign.id)) !== 'running') continue;
         const snapshot = await this.source.snapshot(campaign);
+        // Legacy running campaigns without a start snapshot must be explicitly enrolled.
+        snapshot.senders = snapshot.senders.filter((sender) => campaign.enrolledInstanceIds?.includes(sender.id));
         const allRecipients = [...(await this.storage.listRecipients(campaign.id)), ...snapshot.recipients];
         const recipients = selectAudience(campaign, allRecipients);
         const currentSends = await this.storage.listSends(campaign.id);

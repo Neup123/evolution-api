@@ -227,9 +227,18 @@ export function validDefinition(value: unknown): value is Omit<CampaignDefinitio
 /** Mount only behind the Evo global API-key guard, not an instance-scoped credential. */
 export function createCampaignRouter(
   storage: CampaignStorage & {
-    startIdempotent?(id: string, key: string): Promise<'started' | 'missing' | 'conflict'>;
+    startIdempotent?(
+      id: string,
+      key: string,
+      enrolled?: readonly string[],
+    ): Promise<'started' | 'missing' | 'conflict'>;
     getLifecycle?(id: string): Promise<CampaignState | undefined>;
-    transitionLifecycle?(id: string, expected: CampaignState, command: CampaignCommand): Promise<boolean>;
+    transitionLifecycle?(
+      id: string,
+      expected: CampaignState,
+      command: CampaignCommand,
+      enrolled?: readonly string[],
+    ): Promise<boolean>;
   },
   source: CampaignPlanningSource,
   auth: RequestHandler,
@@ -470,6 +479,7 @@ export function createCampaignRouter(
       delete (definition as unknown as Record<string, unknown>).lifecycle;
       delete (definition as unknown as Record<string, unknown>).startKey;
       delete (definition as unknown as Record<string, unknown>).startOrder;
+      delete (definition as unknown as Record<string, unknown>).enrolledInstanceIds;
       await storage.saveCampaign(definition);
       return res.status(201).json(publicCampaign(definition));
     } catch (error) {
@@ -741,6 +751,53 @@ export function createCampaignRouter(
       next(error);
     }
   });
+  router.get('/:id/senders', async (req, res, next) => {
+    try {
+      const campaign = await storage.getCampaign(req.params.id);
+      if (!campaign) return res.sendStatus(404);
+      const snapshot = await source.snapshot(campaign);
+      return res.json({
+        senders: snapshot.senders.map((sender) => ({
+          id: sender.id,
+          name: sender.name ?? sender.id,
+          enrolled: !!campaign.enrolledInstanceIds?.includes(sender.id),
+          selected: campaign.participatingInstances === 'all' || campaign.participatingInstances.includes(sender.id),
+          ready:
+            sender.connected &&
+            sender.campaignsAllowed &&
+            !sender.safetyDisabled &&
+            !sender.senderPaused &&
+            !!sender.warmup,
+        })),
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+  router.post('/:id/senders/:instanceId/enroll', async (req, res, next) => {
+    try {
+      const campaign = await storage.getCampaign(req.params.id);
+      if (!campaign) return res.sendStatus(404);
+      if (!storage.enrollSender) return res.sendStatus(503);
+      const snapshot = await source.snapshot(campaign);
+      const sender = snapshot.senders.find((item) => item.id === req.params.instanceId);
+      if (
+        !sender ||
+        !sender.connected ||
+        !sender.campaignsAllowed ||
+        sender.safetyDisabled ||
+        sender.senderPaused ||
+        !sender.warmup
+      )
+        return res
+          .status(409)
+          .json({ message: 'Number must be connected and have an active safety and warm-up template.' });
+      if (!(await storage.enrollSender(campaign.id, sender.id))) return res.sendStatus(409);
+      return res.json({ campaignId: campaign.id, instanceId: sender.id, enrolled: true });
+    } catch (error) {
+      next(error);
+    }
+  });
   for (const command of ['start', 'pause', 'resume', 'cancel'] as const) {
     router.post(`/:id/${command}`, async (req, res, next) => {
       try {
@@ -749,10 +806,28 @@ export function createCampaignRouter(
         }
         const id = req.params.id;
         const key = req.get('Idempotency-Key');
+        const stateBeforeStart = command === 'start' ? await storage.getLifecycle(id) : undefined;
+        let enrolled: string[] = [];
+        if (command === 'start' && stateBeforeStart === 'draft') {
+          const campaign = await storage.getCampaign(id);
+          if (!campaign) return res.sendStatus(404);
+          const snapshot = await source.snapshot(campaign);
+          enrolled = snapshot.senders
+            .filter(
+              (sender) =>
+                sender.connected &&
+                sender.campaignsAllowed &&
+                !sender.safetyDisabled &&
+                !sender.senderPaused &&
+                !!sender.warmup &&
+                (campaign.participatingInstances === 'all' || campaign.participatingInstances.includes(sender.id)),
+            )
+            .map((sender) => sender.id);
+        }
         if (command === 'start' && key !== undefined) {
           if (!key.trim() || key.length > 255) return res.status(400).json({ message: 'Invalid idempotency key' });
           if (!storage.startIdempotent) return res.status(503).json({ message: 'Idempotent start unavailable' });
-          const result = await storage.startIdempotent(id, key);
+          const result = await storage.startIdempotent(id, key, enrolled);
           if (result === 'missing') return res.status(404).json({ message: 'Campaign not found' });
           if (result === 'conflict') return res.status(409).json({ message: 'Invalid lifecycle transition' });
           return res.json({ campaignId: id, state: 'running' });
@@ -761,7 +836,7 @@ export function createCampaignRouter(
         if (!state) return res.status(404).json({ message: 'Campaign not found' });
         const target = nextCampaignState(state, command);
         if (!target) return res.status(409).json({ message: 'Invalid lifecycle transition', state });
-        if (!(await storage.transitionLifecycle(id, state, command))) {
+        if (!(await storage.transitionLifecycle(id, state, command, enrolled))) {
           return res.status(409).json({ message: 'Campaign state changed concurrently' });
         }
         return res.json({ campaignId: id, state: target });
@@ -1353,6 +1428,12 @@ export function createCampaignRouter(
       const campaign = await storage.getCampaign(req.params.id);
       if (!campaign) return res.status(404).json({ message: 'Campaign not found' });
       const snapshot = await source.snapshot(campaign);
+      const state = await storage.getLifecycle(campaign.id);
+      if (state !== 'draft')
+        snapshot.senders = snapshot.senders.map((sender) => ({
+          ...sender,
+          enrollmentPending: !campaign.enrolledInstanceIds?.includes(sender.id),
+        }));
       const recipients = [...(await storage.listRecipients(campaign.id)), ...snapshot.recipients];
       if (campaign.cooldownDays > 0 && !storage.listCampaigns) return res.sendStatus(503);
       const otherCampaigns =

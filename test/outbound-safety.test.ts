@@ -116,7 +116,7 @@ async function main() {
     { instanceId: 'hour-fixture', recipient: 'b', status: 'PENDING', requestedAt },
   ];
   const hourlyRepository = {
-    settingsTemplateBinding: { findUnique: async () => ({ Template: { settings: { automationSafety: numberPolicy } } }) },
+    settingsTemplateBinding: { findUnique: async () => ({ Template: { settings: { automationSafety: numberPolicy, campaigns: { allowed: true, warmup: { startedAt: "2026-01-01T00:00:00Z", dailyCaps: [1000] } } } } }) },
     recipientEngagement: { findUnique: async () => null, count: async () => 0 },
     outboundMessageAudit: {
       deleteMany: async () => ({ count: 0 }),

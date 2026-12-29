@@ -1,7 +1,7 @@
 import type { PrismaRepository } from '@api/repository/repository.service';
 import { applyNumberOutreachLimit, normalizeAutomationSafety } from '@api/services/outbound-safety.service';
 
-import { validateOutreachWarmup } from '../utils/outreach-warmup';
+import { campaignNumberReady, validateOutreachWarmup } from '../utils/outreach-warmup';
 import { readOutreachSnapshot } from './outreach-adapter';
 import { CoreCampaignPlanningSource } from './planning-source';
 import { readSenderPause } from './sender-protection-adapter';
@@ -54,7 +54,8 @@ export function createCoreCampaignPlanningSource(
       );
       if (!outreach) return undefined;
       return {
-        campaignsAllowed: policy.allowed,
+        campaignsAllowed: campaignNumberReady(settings),
+        warmupMissing: policy.allowed && !validateOutreachWarmup(policy.warmup),
         senderPaused: await readSenderPause(prisma, instanceId),
         region: policy.region,
         languages: policy.languages,
