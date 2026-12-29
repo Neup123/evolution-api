@@ -115,16 +115,19 @@ export function reconstructCampaignOptOutRate(
       delivered = Date.parse(send.deliveredAt);
     return Number.isFinite(sent) && Number.isFinite(delivered) && delivered >= sent && delivered <= eventTime;
   });
-  // The cutoff is the latest receipt among all people who opted out, not the
-  // receipt belonging to the most recent opt-out event. An unattributed
-  // opt-out could move the cutoff, so do not estimate when its receipt is absent.
+  // Every opt-out must have correlated receipt evidence. The cutoff is the
+  // last receipt of the person who opted out most recently, not the latest
+  // receipt of an earlier opt-out. Tied people are ambiguous and fail closed.
   const optOutReceipts = evidence.map((entry) =>
     confirmed.filter(
       (send) => send.phone === entry.phone && Date.parse(send.deliveredAt!) <= Date.parse(entry.optedOutAt),
     ),
   );
   if (optOutReceipts.some((matches) => !matches.length)) return { kind: 'insufficient_evidence' };
-  const cutoff = Math.max(...optOutReceipts.flat().map((send) => Date.parse(send.deliveredAt!)));
+  const latest = evidence.filter((entry) => Date.parse(entry.optedOutAt) === eventTime);
+  if (new Set(latest.map((entry) => entry.phone)).size !== 1) return { kind: 'insufficient_evidence' };
+  const latestReceipts = optOutReceipts.flat().filter((send) => send.phone === latest[0].phone);
+  const cutoff = Math.max(...latestReceipts.map((send) => Date.parse(send.deliveredAt!)));
   const perRecipient = new Map<string, OptOutRateRecipient>();
   for (const send of confirmed) {
     const received = Date.parse(send.deliveredAt!);
