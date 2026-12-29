@@ -72,6 +72,7 @@ export class PostgresCampaignStorage implements CampaignStorage {
          ((payload->'inboundTrigger'->>'delayMinutes')::integer * interval '1 minute')
        FROM campaigns.definitions WHERE payload->>'lifecycle'='running'
          AND jsonb_typeof(payload->'inboundTrigger')='object'
+         AND COALESCE(payload->'inboundTrigger'->>'messageMode','same') <> 'none'
        ON CONFLICT(campaign_id,phone) DO NOTHING`,
       event.phone,
       event.instanceId,

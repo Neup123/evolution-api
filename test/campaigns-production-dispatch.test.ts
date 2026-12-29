@@ -316,6 +316,23 @@ test('inbound trigger schedules once, waits five minutes, rechecks safety, and d
   assert.equal(send.state, 'sent');
 });
 
+test('none mode retires an already pending trigger without dispatching', async () => {
+  const store = new MemoryCampaignStorage() as MemoryCampaignStorage & any;
+  const configured = { ...campaign, inboundTrigger: { delayMinutes: 5, existing: true, newRecipients: false, messageMode: 'none' as const } };
+  await store.saveCampaign(configured);
+  await store.startIdempotent(campaign.id, 'none');
+  let finished = false;
+  store.pendingInboundTriggers = async () => finished ? [] : [{ campaignId: campaign.id, phone: recipient.phone,
+    instanceId: 'original', messageId: 'm', receivedAt: '2026-01-05T12:00:00Z', dueAt: '2026-01-05T12:05:00Z' }];
+  store.finishInboundTrigger = async () => { finished = true; };
+  const source = { snapshot: async () => ({ recipients: [], contexts: new Map(), senders: [] }), contextFor: async () => ({}) };
+  const worker = new CampaignDispatchWorker(store, source, { send: async () => { throw new Error('unexpected send'); } },
+    { startHour: 0, endHour: 24, minimumIntervalMs: 0, jitterMs: 0, failureThreshold: 1, breakerPauseMs: 1000, isShabbat: () => false });
+  await worker.tick();
+  assert.equal(finished, true);
+  assert.equal((await store.listSends(campaign.id)).length, 0);
+});
+
 test('new inbound person stays outside the audience until location is supplied and uses the original sender', async () => {
   const express = (await import('express')).default;
   const { once } = await import('node:events');

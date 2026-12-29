@@ -97,6 +97,12 @@ test('campaign HTTP routes validate, authorize, persist and preview without rese
       templates: { en: { text: 'Inbound greeting' } } } })).status, 201);
     assert.equal((await post({ ...definition, inboundTrigger: { existing: true, newRecipients: false,
       templates: { en: { text: '{{contact.remoteJid}}' } } } })).status, 400);
+    assert.equal((await post({ ...definition, inboundTrigger: { existing: true, newRecipients: false,
+      delayMinutes: 1440, messageMode: 'none' } })).status, 201);
+    assert.equal((await post({ ...definition, inboundTrigger: { existing: true, newRecipients: false,
+      delayMinutes: 60, messageMode: 'different' } })).status, 400);
+    assert.equal((await post({ ...definition, inboundTrigger: { existing: true, newRecipients: false,
+      delayMinutes: 60, messageMode: 'same', templates: { en: { text: 'unused' } } } })).status, 400);
     assert.equal((await post({ ...definition, inboundTrigger: { existing: true, newRecipients: false, delayMinutes: 4 } })).status, 400);
     assert.equal((await post({ ...definition, cooldownDays: null })).status, 400);
     assert.equal((await post({ ...definition, cooldownDays: -1 })).status, 400);

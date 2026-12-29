@@ -72,6 +72,7 @@ export interface CampaignDefinition {
     delayMinutes: number;
     existing: boolean;
     newRecipients: boolean;
+    messageMode?: 'same' | 'different' | 'none';
     templates?: Readonly<Record<string, CampaignTemplate>>;
   };
   audience: AudienceSelection;

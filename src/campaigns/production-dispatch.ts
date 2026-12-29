@@ -52,6 +52,10 @@ export class CampaignDispatchWorker {
             ? await this.storage.pendingInboundTriggers(campaign.id)
             : [];
         for (const trigger of triggers) {
+          if (campaign.inboundTrigger?.messageMode === 'none') {
+            await this.storage.finishInboundTrigger?.(campaign.id, trigger.phone);
+            continue;
+          }
           if (currentSends.some((row) => row.phone === trigger.phone && row.state !== 'released')) {
             await this.storage.finishInboundTrigger?.(campaign.id, trigger.phone);
             continue;

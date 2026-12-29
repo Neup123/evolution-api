@@ -137,11 +137,19 @@ export function validDefinition(value: unknown): value is Omit<CampaignDefinitio
       typeof trigger.delayMinutes !== 'number' ||
       !nonnegative(trigger.delayMinutes) ||
       trigger.delayMinutes < 5 ||
-      trigger.delayMinutes > 10080 ||
+      trigger.delayMinutes > 525600 ||
       typeof trigger.existing !== 'boolean' ||
       typeof trigger.newRecipients !== 'boolean' ||
       (!trigger.existing && !trigger.newRecipients)
     )
+      return false;
+    if (
+      trigger.messageMode !== undefined &&
+      (typeof trigger.messageMode !== 'string' || !['same', 'different', 'none'].includes(trigger.messageMode))
+    )
+      return false;
+    if (trigger.messageMode === 'different' && trigger.templates === undefined) return false;
+    if ((trigger.messageMode === 'same' || trigger.messageMode === 'none') && trigger.templates !== undefined)
       return false;
   }
   if (value.webhook !== undefined) {
