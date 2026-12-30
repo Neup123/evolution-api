@@ -474,12 +474,16 @@ test('campaign reply HTTP endpoints enforce scope, original sender and transport
     assert.equal((await fetch(base + route)).status, 401);
     assert.equal((await post({ phone, text: 'Reply' }, route, false)).status, 401);
     assert.equal((await fetch(base + '/campaigns/missing/replies', { headers })).status, 404);
+    assert.equal((await fetch(base + route, { headers })).status, 200);
+    assert.equal((await storage.listOutcomes('target', phone)).length, 0);
+    assert.equal(labels.length, 0);
+    assert.equal((await post({}, route + '/initialize-outcomes')).status, 204);
     const list = await fetch(base + route, { headers });
     assert.equal(list.status, 200);
     const { conversations } = await list.json();
     assert.equal(conversations.length, 2);
     assert.equal((await storage.listOutcomes('target', phone)).length, 1);
-    await Promise.all([fetch(base + route, { headers }), fetch(base + route, { headers })]);
+    await Promise.all([post({}, route + '/initialize-outcomes'), post({}, route + '/initialize-outcomes')]);
     assert.equal((await storage.listOutcomes('target', phone)).length, 1);
     assert.deepEqual(labels.sort(), [`original:${phone}:follow-up:add`, `original:${suppressed}:follow-up:add`].sort());
     assert.equal(conversations.find((row: { phone: string }) => row.phone === suppressed).replied, true);

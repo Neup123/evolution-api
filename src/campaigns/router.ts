@@ -1354,13 +1354,12 @@ export function createCampaignRouter(
       next(error);
     }
   });
-  router.get('/:id/replies', async (req, res, next) => {
+  router.post('/:id/replies/initialize-outcomes', async (req, res, next) => {
     try {
       const id = req.params.id;
       const campaign = await storage.getCampaign(id);
       if (!campaign) return res.status(404).json({ message: 'Campaign not found' });
       const sends = (await storage.listSends(id)).filter(confirmedSend);
-      const replies = await storage.listReplies(id);
       const defaultStatus = (campaign.outcomeStatuses ?? defaultOutcomeStatuses).find(
         (status) => status.id === 'needs-follow-up',
       );
@@ -1428,6 +1427,17 @@ export function createCampaignRouter(
           );
         }
       }
+      return res.sendStatus(204);
+    } catch (error) {
+      next(error);
+    }
+  });
+  router.get('/:id/replies', async (req, res, next) => {
+    try {
+      const id = req.params.id;
+      if (!(await storage.getCampaign(id))) return res.status(404).json({ message: 'Campaign not found' });
+      const sends = (await storage.listSends(id)).filter(confirmedSend);
+      const replies = await storage.listReplies(id);
       const people = new Map((await storage.listRecipients(id)).map((person) => [person.phone, person]));
       const names = new Map<string, string[]>();
       if (source.variablesFor) {

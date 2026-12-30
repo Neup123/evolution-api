@@ -1814,7 +1814,7 @@ test('sender enrollment survives start replays and only explicit approval adds a
   }
 });
 
-test('concurrent reply reads preserve operator outcomes and create one mapped automatic outcome', async () => {
+test('concurrent outcome initialization preserves operator outcomes and creates one mapped automatic outcome', async () => {
   const { default: express } = await import('express');
   const { createCampaignRouter } = await import('../src/campaigns/router');
   const url = process.env.CAMPAIGNS_TEST_DATABASE_URL; assert.ok(url);
@@ -1854,11 +1854,11 @@ test('concurrent reply reads preserve operator outcomes and create one mapped au
     await store.appendOutcome({ id: randomUUID(), campaignId: id, phone: markedPhone, statusId: 'done', markedBy: 'operator', markedAt: at });
     const address = server.address(); assert.ok(address && typeof address !== 'string');
     const base = `http://127.0.0.1:${address.port}`;
-    const first = fetch(`${base}/a/${id}/replies`);
+    const first = fetch(`${base}/a/${id}/replies/initialize-outcomes`, { method: 'POST' });
     await Promise.race([started, new Promise<never>((_, reject) => { const timer = setTimeout(() => reject(new Error('label not entered')), 10000); timer.unref(); })]);
-    const concurrent = await fetch(`${base}/b/${id}/replies`); assert.equal(concurrent.status, 200);
+    const concurrent = await fetch(`${base}/b/${id}/replies/initialize-outcomes`, { method: 'POST' }); assert.equal(concurrent.status, 204);
     assert.equal(labels, 1); assert.ok(await second.getOutcomeLabelClaim(id, phone));
-    release(); assert.equal((await first).status, 200);
+    release(); assert.equal((await first).status, 204);
     const outcomes = await second.listOutcomes(id, phone);
     assert.equal(outcomes.length, 1); assert.equal(outcomes[0].statusId, 'needs-follow-up');
     assert.equal((await second.listOutcomes(id, markedPhone))[0].statusId, 'done');
