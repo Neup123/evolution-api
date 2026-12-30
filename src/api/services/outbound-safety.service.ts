@@ -460,7 +460,21 @@ export class OutboundSafetyService {
     const messageType = messageHasMedia(message) ? 'media' : text ? 'text' : 'other';
 
     if (!policy.enabled) {
-      return { allowed: true, auditId: '', delayMs: 0, presence: policy.typing.presence };
+      // Legacy disabled policies can still contain explicit wait values. Honor those
+      // values without inventing a delay from defaults or changing safety controls.
+      const minMs = rawPolicy?.typing?.minMs ?? 0;
+      const maxMs = rawPolicy?.typing?.maxMs ?? minMs;
+      const waitPolicy = normalizeAutomationSafety({
+        ...rawPolicy,
+        enabled: true,
+        typing: { ...rawPolicy?.typing, enabled: true, minMs, maxMs },
+      });
+      return {
+        allowed: true,
+        auditId: '',
+        delayMs: calculateTypingDelay(Array.from(text ?? '').length, waitPolicy),
+        presence: policy.typing.presence,
+      };
     }
 
     await this.cleanup(instanceId, policy);

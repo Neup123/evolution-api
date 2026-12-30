@@ -95,6 +95,16 @@ async function main() {
   const disabled = await service.begin('instance-1', '15550000000@s.whatsapp.net', message, { enabled: false });
   assert.equal(disabled.allowed, true);
   assert.equal(rows.length, 2);
+  const legacyWait = await service.begin('instance-1', '15550000000@s.whatsapp.net', message, {
+    enabled: false,
+    typing: { enabled: false, minMs: 1200, maxMs: 1200 },
+  });
+  assert.equal(legacyWait.allowed && legacyWait.delayMs, 1200);
+  const legacyZero = await service.begin('instance-1', '15550000000@s.whatsapp.net', message, {
+    enabled: false,
+    typing: { minMs: 0, maxMs: 0 },
+  });
+  assert.equal(legacyZero.allowed && legacyZero.delayMs, 0);
   const senderHold = new OutboundSafetyService(repository, async () => 'paused');
   assert.deepEqual(await senderHold.begin('instance-1', '15550000000@s.whatsapp.net', message, { enabled: false }),
     { allowed: false, code: 'sender_protection_hold' });
