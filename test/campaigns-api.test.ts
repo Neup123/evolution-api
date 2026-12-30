@@ -445,7 +445,7 @@ test('campaign reply HTTP endpoints enforce scope, original sender and transport
   const labels: string[] = [];
   const makeRouter = (sender?: CampaignReplyTransport) => createCampaignRouter(storage, {
     snapshot: async () => { throw new Error('Reply endpoints must not invoke planning'); },
-    variablesFor: async (recipient, instance) => recipient === phone && instance === 'original' ? { 'contact.pushName': 'Miriam' } : {},
+    variablesFor: async (recipient, instance) => recipient === phone && instance === 'original' ? { 'contact.pushName': 'Miriam', 'chat.name': 'Miriam Cohen', 'contact.username': 'miri' } : {},
   }, (req, res, next) => {
     if (req.get('apikey') !== 'synthetic-test-key') {
       res.sendStatus(401);
@@ -484,7 +484,7 @@ test('campaign reply HTTP endpoints enforce scope, original sender and transport
     assert.deepEqual(labels.sort(), [`original:${phone}:follow-up:add`, `original:${suppressed}:follow-up:add`].sort());
     assert.equal(conversations.find((row: { phone: string }) => row.phone === suppressed).replied, true);
     assert.deepEqual(conversations.find((row: { phone: string }) => row.phone === phone), {
-      campaignId: 'target', phone, instanceId: 'original', historyUrl: `/campaigns/target/replies/${encodeURIComponent(phone)}/history`, language: 'en', name: 'Miriam', outcomeStatusId: 'needs-follow-up', optedOut: false, replied: true, replies: [inbound],
+      campaignId: 'target', phone, instanceId: 'original', historyUrl: `/campaigns/target/replies/${encodeURIComponent(phone)}/history`, language: 'en', name: 'Miriam', searchNames: ['Miriam', 'Miriam Cohen', 'miri'], outcomeStatusId: 'needs-follow-up', optedOut: false, replied: true, replies: [inbound],
     });
     assert.equal(conversations.find((row: { phone: string }) => row.phone === suppressed).optedOut, true);
     assert.equal((await post({ phone: unrelated, text: 'Reply' })).status, 404);
