@@ -122,6 +122,16 @@ async function main() {
   assert.equal(applyNumberOutreachLimit(scopedPolicy, numberPolicy, undefined, 50, 1)?.rateLimit?.instancePerHour, 1);
   assert.equal(applyNumberOutreachLimit(scopedPolicy, numberPolicy, undefined, 50, 20)?.rateLimit?.instancePerHour, 2);
   assert.equal(applyNumberOutreachLimit({ ...scopedPolicy, rateLimit: { instancePerHour: 1 } }, numberPolicy, undefined, 50)?.rateLimit?.instancePerHour, 1);
+  // A scoped legacy switch-off must never relax an enabled number's limits.
+  const inherited = normalizeAutomationSafety(applyNumberOutreachLimit(
+    { enabled: false, rateLimit: { instancePerHour: 99 } },
+    { enabled: true, rateLimit: { instancePerHour: 2 }, duplicate: { enabled: true, windowSeconds: 90 } },
+    undefined,
+    50,
+  ));
+  assert.equal(inherited.rateLimit.instancePerHour, 2);
+  assert.equal(inherited.duplicate.enabled, true);
+  assert.equal(inherited.duplicate.windowSeconds, 90);
   const requestedAt = new Date(Date.now() - 5 * 60_000);
   const auditRows: any[] = [
     { instanceId: 'hour-fixture', recipient: 'a', status: 'SENT', requestedAt, sentAt: requestedAt },
