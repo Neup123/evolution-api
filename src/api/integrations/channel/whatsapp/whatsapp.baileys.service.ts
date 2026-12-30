@@ -3865,7 +3865,12 @@ export class BaileysStartupService extends ChannelStartupService {
       return { messageId };
     }
     const result = await this.textMessage(
-      { number: phone.slice(1), text: template.text, campaignOptOutLine: template.optOutLine } as SendTextDto,
+      {
+        number: phone.slice(1),
+        text: template.text,
+        campaignOptOutLine: template.optOutLine,
+        linkPreview: template.linkPreview ?? true,
+      } as SendTextDto,
       false,
       false,
       sendId,

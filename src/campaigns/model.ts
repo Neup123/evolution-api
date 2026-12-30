@@ -23,6 +23,8 @@ export interface CampaignButton {
 
 export interface CampaignTemplate {
   text: string;
+  /** Whether a plain-text URL should generate a preview card. */
+  linkPreview?: boolean;
   optOutLine?: string;
   buttons?: readonly CampaignButton[];
 }

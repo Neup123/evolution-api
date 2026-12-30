@@ -53,6 +53,18 @@ test('language fallback, default variables and author-selected buttons', () => {
     { instanceId: 'b', language: 'el', template: { text: 'Hi\nΓια εξαίρεση, απαντήστε παύση.', optOutLine: 'Για εξαίρεση, απαντήστε παύση.', buttons: [{ id: 'yes', label: 'Yes' }] } });
 });
 
+test('rendering retains an explicit link-preview choice in plain-text templates', () => {
+  for (const linkPreview of [true, false]) {
+    const definition = { ...campaign, templates: { en: { text: 'See https://example.com', linkPreview } } };
+    const result = route(definition, { region: '+1' }, [b]);
+    assert.ok('template' in result);
+    if ('template' in result) {
+      assert.equal(result.template.linkPreview, linkPreview);
+      assert.ok(result.template.text.includes('https://example.com'));
+    }
+  }
+});
+
 test('preview never mutates counters and includes additions on recomputation', () => {
   const rows = [recipient, { ...recipient, phone: '+12025550124' }];
   const first = planCampaign(campaign, rows, new Map(), [a], now);
@@ -479,4 +491,17 @@ test('campaign ramps tighten number limits and leave unconfigured limits intact'
   assert.equal(preview.numbers[0].campaignWarmupDailyCap, 5);
   assert.equal(preview.numbers[0].effectiveHourlyCap, 3);
   assert.equal(preview.numbers[0].hourlyUsed, 2);
+});
+
+test('campaign text transport receives the explicit preview setting', async () => {
+  const { fixtureClass } = await import('./helpers/production-method-fixture');
+  const Sender = fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts', 'BaileysStartupService', ['sendCampaignMessage'], { CampaignQueueWindowError: Error });
+  const sender = new Sender();
+  const sent: any[] = [];
+  sender.textMessage = async (data: any) => { sent.push(data); return { key: { id: 'synthetic-id' } }; };
+  for (const linkPreview of [true, false, undefined]) {
+    await sender.sendCampaignMessage('+12025550123', { text: 'https://example.com\nSTOP', optOutLine: 'STOP', linkPreview }, 'synthetic', 1);
+  }
+  assert.deepEqual(sent.map(row => row.linkPreview), [true, false, true]);
+  assert.ok(sent.every(row => row.text.includes('https://example.com')));
 });

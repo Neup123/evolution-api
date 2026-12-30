@@ -210,6 +210,7 @@ export function renderCampaignTemplate(campaign: CampaignDefinition, recipient: 
   return {
     text: appendOptOutLine(render(template.text), line),
     optOutLine: line.trim(),
+    ...(template.linkPreview === undefined ? {} : { linkPreview: template.linkPreview }),
     ...(template.buttons
       ? { buttons: template.buttons.map((button) => ({ ...button, label: render(button.label) })) }
       : {}),
