@@ -505,3 +505,20 @@ test('campaign text transport receives the explicit preview setting', async () =
   assert.deepEqual(sent.map(row => row.linkPreview), [true, false, true]);
   assert.ok(sent.every(row => row.text.includes('https://example.com')));
 });
+
+test('synthetic Baileys URL preview encodes a card and retains the URL text', async () => {
+  const { generateWAMessageContent } = await import('baileys');
+  const url = 'https://example.com/synthetic';
+  const text = `Visit ${url}\nSTOP`;
+  let lookups = 0;
+  const options = { getUrlInfo: async () => { lookups++; return { 'matched-text': url, title: 'Synthetic title', description: 'Synthetic description' }; } } as any;
+  const preview = await generateWAMessageContent({ text }, options);
+  assert.equal(preview.extendedTextMessage?.text, text);
+  assert.equal(preview.extendedTextMessage?.matchedText, url);
+  assert.equal(preview.extendedTextMessage?.title, 'Synthetic title');
+  assert.equal(lookups, 1);
+  const disabled = await generateWAMessageContent({ text, linkPreview: false } as any, options);
+  assert.equal(disabled.extendedTextMessage?.text, text);
+  assert.equal(disabled.extendedTextMessage?.matchedText, undefined);
+  assert.equal(lookups, 1);
+});
