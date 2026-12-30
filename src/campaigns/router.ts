@@ -1360,6 +1360,7 @@ export function createCampaignRouter(
       if (!(await storage.getCampaign(id))) return res.status(404).json({ message: 'Campaign not found' });
       const sends = (await storage.listSends(id)).filter(confirmedSend);
       const replies = await storage.listReplies(id);
+      const people = new Map((await storage.listRecipients(id)).map((person) => [person.phone, person]));
       const conversations = await Promise.all(
         sends.map(async (send) => ({
           campaignId: id,
@@ -1367,6 +1368,13 @@ export function createCampaignRouter(
           instanceId: send.instanceId,
           historyUrl: `/campaigns/${encodeURIComponent(id)}/replies/${encodeURIComponent(send.phone)}/history`,
           language: send.language,
+          name:
+            people.get(send.phone)?.variableOrigins?.['contact.pushName'] === 'database'
+              ? (people.get(send.phone)?.variables?.['contact.pushName'] ?? null)
+              : null,
+          outcomeStatusId: storage.listOutcomes
+            ? ((await storage.listOutcomes(id, send.phone)).slice(-1)[0]?.statusId ?? null)
+            : null,
           optedOut: Boolean(await storage.getOptOut(send.phone)),
           replied:
             send.state === 'replied' ||
