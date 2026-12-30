@@ -1813,3 +1813,64 @@ test('sender enrollment survives start replays and only explicit approval adds a
     await db.$executeRawUnsafe('DELETE FROM campaigns.definitions WHERE id=$1', id); await db.$disconnect();
   }
 });
+
+test('concurrent reply reads preserve operator outcomes and create one mapped automatic outcome', async () => {
+  const { default: express } = await import('express');
+  const { createCampaignRouter } = await import('../src/campaigns/router');
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL; assert.ok(url);
+  const db = new PrismaClient({ datasourceUrl: url });
+  const other = new PrismaClient({ datasourceUrl: url });
+  const store = new PostgresCampaignStorage(db), second = new PostgresCampaignStorage(other);
+  const id = randomUUID(), phone = '+12025550981', markedPhone = '+12025550982', sender = 'synthetic-' + id;
+  const at = new Date().toISOString();
+  let entered!: () => void, release!: () => void;
+  const started = new Promise<void>(resolve => { entered = resolve; });
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let labels = 0;
+  const source = { snapshot: async () => { throw new Error('unexpected planning'); } };
+  const app = express(); app.use(express.json());
+  const label = async (_instance: string, recipient: string) => {
+    assert.equal(recipient, phone); labels++;
+    assert.ok(await second.getOutcomeLabelClaim(id, phone));
+    entered(); await gate;
+  };
+  app.use('/a', createCampaignRouter(store, source, (_req, _res, next) => next(), undefined, label));
+  app.use('/b', createCampaignRouter(second, source, (_req, _res, next) => next(), undefined, label));
+  const server = app.listen(0, '127.0.0.1'); await once(server, 'listening');
+  try {
+    await store.saveCampaign({ id, name: 'Concurrent defaults', audience: { sources: ['imported'], combine: 'OR' },
+      templates: { en: { text: 'Synthetic' } }, variableDefaults: {}, fallbackLanguage: 'en',
+      participatingInstances: 'all', defaultDailyCap: 10, routingRules: [], cooldownDays: 0, optOutKeywords: {},
+      webhook: { targetUrl: 'https://example.invalid/hooks', signingSecret: 'synthetic-only' },
+      outcomeStatuses: [{ id: 'needs-follow-up', name: 'Needs follow-up', color: '#000000', countsAsSuccess: false, labelId: 'follow-up' },
+        { id: 'done', name: 'Done', color: '#111111', countsAsSuccess: true }] });
+    for (const recipient of [phone, markedPhone]) {
+      await store.upsertRecipient({ campaignId: id, phone: recipient, sources: ['imported'], variables: {} });
+      const send = randomUUID();
+      assert.equal(await store.reserve({ id: send, campaignId: id, phone: recipient, instanceId: sender, language: 'en', state: 'reserved', createdAt: at, updatedAt: at }), true);
+      assert.equal(await store.transition(send, 'reserved', 'dispatching', at), true);
+      assert.equal(await store.transition(send, 'dispatching', 'sent', at, randomUUID()), true);
+    }
+    await store.appendOutcome({ id: randomUUID(), campaignId: id, phone: markedPhone, statusId: 'done', markedBy: 'operator', markedAt: at });
+    const address = server.address(); assert.ok(address && typeof address !== 'string');
+    const base = `http://127.0.0.1:${address.port}`;
+    const first = fetch(`${base}/a/${id}/replies`);
+    await Promise.race([started, new Promise<never>((_, reject) => { const timer = setTimeout(() => reject(new Error('label not entered')), 10000); timer.unref(); })]);
+    const concurrent = await fetch(`${base}/b/${id}/replies`); assert.equal(concurrent.status, 200);
+    assert.equal(labels, 1); assert.ok(await second.getOutcomeLabelClaim(id, phone));
+    release(); assert.equal((await first).status, 200);
+    const outcomes = await second.listOutcomes(id, phone);
+    assert.equal(outcomes.length, 1); assert.equal(outcomes[0].statusId, 'needs-follow-up');
+    assert.equal((await second.listOutcomes(id, markedPhone))[0].statusId, 'done');
+    assert.equal((await second.listOutcomes(id, markedPhone)).length, 1);
+    assert.equal(await second.getOutcomeLabelClaim(id, phone), undefined);
+    assert.equal((await second.listWebhookEvents(id)).filter(event => event.event === 'recipient.outcome_changed' && event.data.phone === phone).length, 1);
+  } finally {
+    release(); await new Promise<void>(resolve => server.close(() => resolve()));
+    await db.$executeRaw`DELETE FROM campaigns.webhook_events WHERE campaign_id=${id}`;
+    await db.$executeRaw`DELETE FROM campaigns.sends WHERE campaign_id=${id}`;
+    await db.$executeRaw`DELETE FROM campaigns.recipients WHERE campaign_id=${id}`;
+    await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${id}`;
+    await Promise.all([db.$disconnect(), other.$disconnect()]);
+  }
+});
