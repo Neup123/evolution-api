@@ -113,6 +113,23 @@ export function applyNumberOutreachLimit(
   return {
     ...base,
     enabled: true,
+    // Legacy scoped policies could carry explicit waits even with the old
+    // master switch off. Keep those waits without reducing the number policy.
+    typing:
+      hard.enabled &&
+      !selected.enabled &&
+      scoped?.typing &&
+      (scoped.typing.minMs !== undefined || scoped.typing.maxMs !== undefined)
+        ? {
+            ...hard.typing,
+            enabled: true,
+            minMs: Math.max(hard.typing.enabled ? hard.typing.minMs : 0, scoped.typing.minMs ?? 0),
+            maxMs: Math.max(
+              hard.typing.enabled ? hard.typing.maxMs : 0,
+              scoped.typing.maxMs ?? scoped.typing.minMs ?? 0,
+            ),
+          }
+        : base.typing,
     rateLimit: {
       instancePerMinute: limit('instancePerMinute'),
       instancePerHour: [

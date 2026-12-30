@@ -132,6 +132,13 @@ async function main() {
   assert.equal(inherited.rateLimit.instancePerHour, 2);
   assert.equal(inherited.duplicate.enabled, true);
   assert.equal(inherited.duplicate.windowSeconds, 90);
+  const legacyScopedWait = normalizeAutomationSafety(applyNumberOutreachLimit(
+    { enabled: false, typing: { minMs: 1200, maxMs: 9000 } },
+    { enabled: true, rateLimit: { instancePerHour: 2 } }, undefined, 50,
+  ));
+  assert.equal(legacyScopedWait.typing.minMs, 1200);
+  assert.equal(legacyScopedWait.typing.maxMs, 9000);
+  assert.equal(legacyScopedWait.rateLimit.instancePerHour, 2);
   const requestedAt = new Date(Date.now() - 5 * 60_000);
   const auditRows: any[] = [
     { instanceId: 'hour-fixture', recipient: 'a', status: 'SENT', requestedAt, sentAt: requestedAt },
