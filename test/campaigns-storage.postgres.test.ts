@@ -441,7 +441,6 @@ test('killed dispatch owner recovers uncertain delivery without resend and resum
   const store = new PostgresCampaignStorage(db);
   const suffix = randomUUID();
   const id = 'fence-recovery-' + suffix;
-  const sendId = 'fence-send-' + suffix;
   const firstPhone = '+12025550681';
   const nextPhone = '+12025550682';
   const campaign: CampaignDefinition = { id, name: 'Fence recovery', audience: { sources: ['imported'], combine: 'OR' },
@@ -463,7 +462,7 @@ test('killed dispatch owner recovers uncertain delivery without resend and resum
     for (const phone of [firstPhone, nextPhone])
       await store.upsertRecipient({ campaignId: id, phone, sources: ['imported'], variables: {}, timezone: 'UTC' });
     assert.equal(await store.startIdempotent(id, 'synthetic-start', ['synthetic-fence']), 'started');
-    child = spawn(process.execPath, ['--import', 'tsx', 'test/fixtures/campaign-fence-kill.ts', url, id, firstPhone, sendId], { stdio: ['ignore', 'pipe', 'pipe'] });
+    child = spawn(process.execPath, ['--import', 'tsx', 'test/fixtures/campaign-fence-kill.ts', url], { stdio: ['ignore', 'pipe', 'pipe'] });
     let stderr = '';
     child.stderr!.on('data', chunk => { stderr += String(chunk); });
     await Promise.race([
@@ -478,7 +477,7 @@ test('killed dispatch owner recovers uncertain delivery without resend and resum
     await exited;
     await runCampaignTickWithLock(pool, worker);
     const sends = await store.listSends(id);
-    assert.equal(sends.find(row => row.id === sendId)?.state, 'uncertain');
+    assert.equal(sends.find(row => row.phone === firstPhone)?.state, 'uncertain');
     assert.deepEqual(sent, [nextPhone]);
     assert.equal(sends.find(row => row.phone === nextPhone)?.state, 'sent');
     await runCampaignTickWithLock(pool, worker);

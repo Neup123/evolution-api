@@ -1,13 +1,20 @@
+import { PrismaClient } from '@prisma/client';
 import { Pool } from 'pg';
-import { runCampaignTickWithLock } from '../../src/campaigns/production-dispatch';
+import { CampaignDispatchWorker, runCampaignTickWithLock } from '../../src/campaigns/production-dispatch';
+import { PostgresCampaignStorage } from '../../src/campaigns/postgres-storage';
 
-const [url, campaignId, phone, sendId] = process.argv.slice(2);
+const [url] = process.argv.slice(2);
 const fence = new Pool({ connectionString: url, max: 2 });
-const writer = new Pool({ connectionString: url, max: 2 });
-void runCampaignTickWithLock(fence, { tick: async () => {
-  const at = new Date().toISOString();
-  await writer.query('INSERT INTO campaigns.sends (id, campaign_id, phone, payload) VALUES ($1,$2,$3,$4::jsonb)',
-    [sendId, campaignId, phone, JSON.stringify({ id: sendId, campaignId, phone, instanceId: 'synthetic-fence', language: 'en', state: 'dispatching', createdAt: at, updatedAt: at })]);
+const db = new PrismaClient({ datasourceUrl: url });
+const store = new PostgresCampaignStorage(db);
+const source = {
+  snapshot: async () => ({ recipients: [], contexts: new Map(), senders: [{ id: 'synthetic-fence', connected: true,
+    campaignsAllowed: true, region: '+1', languages: ['en'], privateDailyCap: 10, usedToday: 0 }] }),
+  contextFor: async () => ({ region: '+1' }),
+};
+const worker = new CampaignDispatchWorker(store, source, { send: async () => {
   process.stdout.write('dispatching\n');
-  await new Promise(() => {});
-} });
+  return await new Promise<never>(() => {});
+} }, { startHour: 0, endHour: 24, minimumIntervalMs: 0, jitterMs: 0,
+  failureThreshold: 1, breakerPauseMs: 1000, isShabbat: () => false }, () => new Date('2026-01-05T12:00:00Z'));
+void runCampaignTickWithLock(fence, worker);
