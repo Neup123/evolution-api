@@ -65,6 +65,19 @@ export function normalizeAutomationSafety(value?: AutomationSafetySettings | nul
   };
 }
 
+/** Prepare legacy settings for the independent-controls policy without weakening any controls. */
+export function migrateLegacyAutomationSafety(value?: AutomationSafetySettings | null) {
+  const explicitTyping = value?.typing;
+  const minMs = explicitTyping?.minMs ?? 0;
+  const maxMs = explicitTyping?.maxMs ?? minMs;
+  const normalized = normalizeAutomationSafety({
+    ...value,
+    typing: { ...explicitTyping, minMs, maxMs, enabled: minMs > 0 || maxMs > 0 },
+  });
+  const { enabled: _legacyMasterSwitch, ...independentControls } = normalized;
+  return independentControls;
+}
+
 /** Number-level outreach limits cannot be weakened by request or campaign settings. */
 export function applyNumberOutreachLimit(
   scoped: AutomationSafetySettings | null | undefined,

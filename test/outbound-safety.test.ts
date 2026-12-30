@@ -12,12 +12,34 @@ import {
   extractOutboundText,
   fingerprintSimilarityPercent,
   isQuietHours,
+  migrateLegacyAutomationSafety,
   normalizeDuplicateText,
   normalizeAutomationSafety,
   OutboundSafetyService,
 } from '../src/api/services/outbound-safety.service';
 
 async function main() {
+  const migrated = migrateLegacyAutomationSafety({
+    enabled: false,
+    typing: { enabled: false, minMs: 1200, maxMs: 1800 },
+    rateLimit: { instancePerHour: 7 },
+    outreach: { enabled: true, newOrDormantRecipientsPerDay: 12 },
+    duplicate: { enabled: true, windowSeconds: 90 },
+    suppression: { recipients: ['+1 (555) 000-0000'] },
+    failurePause: { enabled: true, threshold: 3 },
+  });
+  assert.equal('enabled' in migrated, false);
+  assert.deepEqual([migrated.typing.enabled, migrated.typing.minMs, migrated.typing.maxMs], [true, 1200, 1800]);
+  assert.equal(migrated.rateLimit.instancePerHour, 7);
+  assert.equal(migrated.outreach.newOrDormantRecipientsPerDay, 12);
+  assert.equal(migrated.duplicate.windowSeconds, 90);
+  assert.deepEqual(migrated.suppression.recipients, ['15550000000']);
+  assert.equal(migrated.failurePause.threshold, 3);
+  assert.equal(migrated.audit.retentionDays, 90);
+  const emptyMigration = migrateLegacyAutomationSafety({ enabled: false });
+  assert.deepEqual([emptyMigration.typing.enabled, emptyMigration.typing.minMs, emptyMigration.typing.maxMs], [false, 0, 0]);
+  assert.equal(emptyMigration.duplicate.enabled, true);
+  assert.equal(emptyMigration.outreach.enabled, true);
   const ajv = new Ajv({ strict: false });
   const settings = ajv.compile(settingsSchema.properties!.automationSafety as any);
   const messageSchema = ajv.compile(textMessageSchema);
