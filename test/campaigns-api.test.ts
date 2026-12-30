@@ -443,6 +443,7 @@ test('campaign reply HTTP endpoints enforce scope, original sender and transport
   };
   const makeRouter = (sender?: CampaignReplyTransport) => createCampaignRouter(storage, {
     snapshot: async () => { throw new Error('Reply endpoints must not invoke planning'); },
+    variablesFor: async (recipient, instance) => recipient === phone && instance === 'original' ? { 'contact.pushName': 'Miriam' } : {},
   }, (req, res, next) => {
     if (req.get('apikey') !== 'synthetic-test-key') {
       res.sendStatus(401);
@@ -474,7 +475,7 @@ test('campaign reply HTTP endpoints enforce scope, original sender and transport
     assert.equal(conversations.length, 2);
     assert.equal(conversations.find((row: { phone: string }) => row.phone === suppressed).replied, true);
     assert.deepEqual(conversations.find((row: { phone: string }) => row.phone === phone), {
-      campaignId: 'target', phone, instanceId: 'original', historyUrl: `/campaigns/target/replies/${encodeURIComponent(phone)}/history`, language: 'en', name: null, outcomeStatusId: null, optedOut: false, replied: true, replies: [inbound],
+      campaignId: 'target', phone, instanceId: 'original', historyUrl: `/campaigns/target/replies/${encodeURIComponent(phone)}/history`, language: 'en', name: 'Miriam', outcomeStatusId: null, optedOut: false, replied: true, replies: [inbound],
     });
     assert.equal(conversations.find((row: { phone: string }) => row.phone === suppressed).optedOut, true);
     assert.equal((await post({ phone: unrelated, text: 'Reply' })).status, 404);

@@ -1361,6 +1361,23 @@ export function createCampaignRouter(
       const sends = (await storage.listSends(id)).filter(confirmedSend);
       const replies = await storage.listReplies(id);
       const people = new Map((await storage.listRecipients(id)).map((person) => [person.phone, person]));
+      const names = new Map<string, string>();
+      if (source.variablesFor) {
+        for (let offset = 0; offset < sends.length; offset += 10) {
+          await Promise.all(
+            sends.slice(offset, offset + 10).map(async (send) => {
+              const fields = await source.variablesFor!(
+                send.phone,
+                send.instanceId,
+                send.language,
+                people.get(send.phone)?.timezone,
+              ).catch(() => undefined);
+              const name = fields?.['contact.pushName']?.trim();
+              if (name) names.set(`${send.instanceId}:${send.phone}`, name);
+            }),
+          );
+        }
+      }
       const conversations = await Promise.all(
         sends.map(async (send) => ({
           campaignId: id,
@@ -1369,9 +1386,10 @@ export function createCampaignRouter(
           historyUrl: `/campaigns/${encodeURIComponent(id)}/replies/${encodeURIComponent(send.phone)}/history`,
           language: send.language,
           name:
-            people.get(send.phone)?.variableOrigins?.['contact.pushName'] === 'database'
+            names.get(`${send.instanceId}:${send.phone}`) ??
+            (people.get(send.phone)?.variableOrigins?.['contact.pushName'] === 'database'
               ? (people.get(send.phone)?.variables?.['contact.pushName'] ?? null)
-              : null,
+              : null),
           outcomeStatusId: storage.listOutcomes
             ? ((await storage.listOutcomes(id, send.phone)).slice(-1)[0]?.statusId ?? null)
             : null,
