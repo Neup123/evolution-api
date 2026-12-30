@@ -75,6 +75,7 @@ export function migrateLegacyAutomationSafety(value?: AutomationSafetySettings |
     typing: { ...explicitTyping, minMs, maxMs, enabled: minMs > 0 || maxMs > 0 },
   });
   const { enabled: _legacyMasterSwitch, ...independentControls } = normalized;
+  void _legacyMasterSwitch;
   return independentControls;
 }
 
