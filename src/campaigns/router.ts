@@ -1357,9 +1357,36 @@ export function createCampaignRouter(
   router.get('/:id/replies', async (req, res, next) => {
     try {
       const id = req.params.id;
-      if (!(await storage.getCampaign(id))) return res.status(404).json({ message: 'Campaign not found' });
+      const campaign = await storage.getCampaign(id);
+      if (!campaign) return res.status(404).json({ message: 'Campaign not found' });
       const sends = (await storage.listSends(id)).filter(confirmedSend);
       const replies = await storage.listReplies(id);
+      const defaultStatus = (campaign.outcomeStatuses ?? defaultOutcomeStatuses).find(
+        (status) => status.id === 'needs-follow-up',
+      );
+      if (defaultStatus && !defaultStatus.labelId && storage.withOutcomeLock) {
+        const phones = [...new Set(sends.map((send) => send.phone))];
+        for (let offset = 0; offset < phones.length; offset += 10) {
+          await Promise.all(
+            phones.slice(offset, offset + 10).map((phone) =>
+              storage.withOutcomeLock!(id, phone, async (locked) => {
+                if (!locked.listOutcomes || !locked.appendOutcome || !locked.getOutcomeLabelClaim)
+                  throw new Error('Outcome storage unavailable');
+                if ((await locked.listOutcomes(id, phone)).length || (await locked.getOutcomeLabelClaim(id, phone)))
+                  return;
+                await locked.appendOutcome({
+                  id: randomUUID(),
+                  campaignId: id,
+                  phone,
+                  statusId: defaultStatus.id,
+                  markedBy: 'system',
+                  markedAt: new Date().toISOString(),
+                });
+              }),
+            ),
+          );
+        }
+      }
       const people = new Map((await storage.listRecipients(id)).map((person) => [person.phone, person]));
       const names = new Map<string, string>();
       if (source.variablesFor) {

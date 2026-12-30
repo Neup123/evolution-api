@@ -473,9 +473,12 @@ test('campaign reply HTTP endpoints enforce scope, original sender and transport
     assert.equal(list.status, 200);
     const { conversations } = await list.json();
     assert.equal(conversations.length, 2);
+    assert.equal((await storage.listOutcomes('target', phone)).length, 1);
+    await Promise.all([fetch(base + route, { headers }), fetch(base + route, { headers })]);
+    assert.equal((await storage.listOutcomes('target', phone)).length, 1);
     assert.equal(conversations.find((row: { phone: string }) => row.phone === suppressed).replied, true);
     assert.deepEqual(conversations.find((row: { phone: string }) => row.phone === phone), {
-      campaignId: 'target', phone, instanceId: 'original', historyUrl: `/campaigns/target/replies/${encodeURIComponent(phone)}/history`, language: 'en', name: 'Miriam', outcomeStatusId: null, optedOut: false, replied: true, replies: [inbound],
+      campaignId: 'target', phone, instanceId: 'original', historyUrl: `/campaigns/target/replies/${encodeURIComponent(phone)}/history`, language: 'en', name: 'Miriam', outcomeStatusId: 'needs-follow-up', optedOut: false, replied: true, replies: [inbound],
     });
     assert.equal(conversations.find((row: { phone: string }) => row.phone === suppressed).optedOut, true);
     assert.equal((await post({ phone: unrelated, text: 'Reply' })).status, 404);
