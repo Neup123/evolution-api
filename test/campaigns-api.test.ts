@@ -401,6 +401,7 @@ test('campaign reply HTTP endpoints enforce scope, original sender and transport
     routingRules: [],
     cooldownDays: 2,
     optOutKeywords: { en: ['STOP'] },
+    outcomeStatuses: [{ id: 'needs-follow-up', name: 'Needs follow-up', color: '#000000', countsAsSuccess: false, labelId: 'follow-up' }],
   };
   await storage.saveCampaign(definition);
   await storage.saveCampaign({ ...definition, id: 'other' });
@@ -441,6 +442,7 @@ test('campaign reply HTTP endpoints enforce scope, original sender and transport
       return { messageId: 'reply-ack' };
     },
   };
+  const labels: string[] = [];
   const makeRouter = (sender?: CampaignReplyTransport) => createCampaignRouter(storage, {
     snapshot: async () => { throw new Error('Reply endpoints must not invoke planning'); },
     variablesFor: async (recipient, instance) => recipient === phone && instance === 'original' ? { 'contact.pushName': 'Miriam' } : {},
@@ -450,7 +452,10 @@ test('campaign reply HTTP endpoints enforce scope, original sender and transport
       return;
     }
     next();
-  }, sender);
+  }, sender, async (instance, recipient, label, action) => {
+    assert.ok(await storage.getOutcomeLabelClaim('target', recipient));
+    labels.push([instance, recipient, label, action].join(':'));
+  });
   const app = express();
   app.use(express.json());
   app.use('/campaigns', makeRouter(transport));
@@ -476,6 +481,7 @@ test('campaign reply HTTP endpoints enforce scope, original sender and transport
     assert.equal((await storage.listOutcomes('target', phone)).length, 1);
     await Promise.all([fetch(base + route, { headers }), fetch(base + route, { headers })]);
     assert.equal((await storage.listOutcomes('target', phone)).length, 1);
+    assert.deepEqual(labels.sort(), [`original:${phone}:follow-up:add`, `original:${suppressed}:follow-up:add`].sort());
     assert.equal(conversations.find((row: { phone: string }) => row.phone === suppressed).replied, true);
     assert.deepEqual(conversations.find((row: { phone: string }) => row.phone === phone), {
       campaignId: 'target', phone, instanceId: 'original', historyUrl: `/campaigns/target/replies/${encodeURIComponent(phone)}/history`, language: 'en', name: 'Miriam', outcomeStatusId: 'needs-follow-up', optedOut: false, replied: true, replies: [inbound],

@@ -1364,25 +1364,66 @@ export function createCampaignRouter(
       const defaultStatus = (campaign.outcomeStatuses ?? defaultOutcomeStatuses).find(
         (status) => status.id === 'needs-follow-up',
       );
-      if (defaultStatus && !defaultStatus.labelId && storage.withOutcomeLock) {
+      if (defaultStatus && storage.withOutcomeLock) {
         const phones = [...new Set(sends.map((send) => send.phone))];
         for (let offset = 0; offset < phones.length; offset += 10) {
           await Promise.all(
             phones.slice(offset, offset + 10).map((phone) =>
-              storage.withOutcomeLock!(id, phone, async (locked) => {
-                if (!locked.listOutcomes || !locked.appendOutcome || !locked.getOutcomeLabelClaim)
-                  throw new Error('Outcome storage unavailable');
-                if ((await locked.listOutcomes(id, phone)).length || (await locked.getOutcomeLabelClaim(id, phone)))
-                  return;
-                await locked.appendOutcome({
-                  id: randomUUID(),
-                  campaignId: id,
-                  phone,
-                  statusId: defaultStatus.id,
-                  markedBy: 'system',
-                  markedAt: new Date().toISOString(),
+              (async () => {
+                const sender = sends.find((send) => send.phone === phone)?.instanceId;
+                const claim = await storage.withOutcomeLock!(id, phone, async (locked) => {
+                  if (
+                    !locked.listOutcomes ||
+                    !locked.appendOutcome ||
+                    !locked.getOutcomeLabelClaim ||
+                    !locked.claimOutcomeLabel
+                  )
+                    throw new Error('Outcome storage unavailable');
+                  if ((await locked.listOutcomes(id, phone)).length || (await locked.getOutcomeLabelClaim(id, phone)))
+                    return;
+                  const change = {
+                    id: randomUUID(),
+                    campaignId: id,
+                    phone,
+                    statusId: defaultStatus.id,
+                    markedBy: 'system',
+                    markedAt: new Date().toISOString(),
+                  };
+                  if (!defaultStatus.labelId) {
+                    await locked.appendOutcome(change);
+                    return;
+                  }
+                  if (!sender || !outcomeLabel) return;
+                  const pending = {
+                    claimId: randomUUID(),
+                    change,
+                    instanceId: sender,
+                    addLabelId: defaultStatus.labelId,
+                  };
+                  return (await locked.claimOutcomeLabel(pending)) ? pending : undefined;
                 });
-              }),
+                if (!claim) return;
+                try {
+                  await outcomeLabel!(claim.instanceId, phone, claim.addLabelId, 'add');
+                } catch {
+                  // Keep the claim for operator reconciliation; the provider may have applied the label.
+                  return;
+                }
+                await storage.withOutcomeLock!(id, phone, async (locked) => {
+                  if (!locked.getOutcomeLabelClaim || !locked.releaseOutcomeLabel || !locked.appendOutcome)
+                    throw new Error('Campaign outcome claim storage unavailable');
+                  const pending = await locked.getOutcomeLabelClaim(id, phone);
+                  if (
+                    !pending ||
+                    pending.change.id !== claim.change.id ||
+                    outcomeLabelClaimId(pending) !== claim.claimId
+                  )
+                    throw new Error('Campaign outcome label claim changed');
+                  await locked.appendOutcome(claim.change);
+                  if (!(await locked.releaseOutcomeLabel(id, phone, claim.change.id, claim.claimId)))
+                    throw new Error('Campaign outcome label claim release failed');
+                });
+              })(),
             ),
           );
         }
