@@ -315,6 +315,29 @@ export function startCampaignDispatchWorker(
   return timer;
 }
 
+/** Bind the live sender without dropping campaign limits. */
+export function bindCampaignService(service: {
+  connectionStatus?: { state?: string };
+  sendCampaignMessage: (
+    phone: string,
+    template: import('./model').CampaignTemplate,
+    sendId: string,
+    campaignDailyCap: number,
+    campaignHourlyCap?: number,
+  ) => Promise<import('./dispatch').DispatchReceipt>;
+}) {
+  return {
+    connected: service.connectionStatus?.state === 'open',
+    sendCampaignMessage: (
+      phone: string,
+      template: import('./model').CampaignTemplate,
+      sendId: string,
+      campaignDailyCap: number,
+      campaignHourlyCap?: number,
+    ) => service.sendCampaignMessage(phone, template, sendId, campaignDailyCap, campaignHourlyCap),
+  };
+}
+
 /** Restrict this boundary to services that explicitly implement campaign admission. */
 export function createCoreCampaignTransport(
   resolve: (instanceId: string) => Promise<

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import { CampaignDefinition, CampaignRecipient } from '../src/campaigns/model';
 import { CoreCampaignPlanningSource } from '../src/campaigns/planning-source';
-import { CampaignDispatchWorker, createCoreCampaignTransport } from '../src/campaigns/production-dispatch';
+import { bindCampaignService, CampaignDispatchWorker, createCoreCampaignTransport } from '../src/campaigns/production-dispatch';
 import { isShabbatBlocked } from '../src/campaigns/shabbat-calendar';
 import { MemoryCampaignStorage } from '../src/campaigns/storage';
 import { captureCampaignReceipts, extractCampaignReceipts, reconcileCampaignReceipts } from '../src/campaigns/receipt-correlation';
@@ -139,7 +139,7 @@ test('Shabbat calendar blocks missing inputs and conservative Jerusalem boundari
 
 test('production worker looks up imported-recipient stickiness and binds campaign transport', async () => {
   const store = new MemoryCampaignStorage();
-  await store.saveCampaign(campaign);
+  await store.saveCampaign({ ...campaign, hourlyCap: 3 });
   await store.upsertRecipient(recipient);
   await store.startIdempotent(campaign.id, 'start', ['original']);
   const calls: string[] = [];
@@ -149,10 +149,10 @@ test('production worker looks up imported-recipient stickiness and binds campaig
     async id => ({ campaignsAllowed: true, region: id === 'other' ? '+1' : '+2', languages: ['en'], usedToday: 0 }),
     async phone => { calls.push('context:' + phone); return { region: '+1', previousInstanceId: 'original' }; },
   );
-  const transport = createCoreCampaignTransport(async id => ({
-    connected: true,
-    sendCampaignMessage: async (phone, template, sendId, campaignCap) => {
-      calls.push([id, phone, template.text, Boolean(sendId), campaignCap].join(':'));
+  const transport = createCoreCampaignTransport(async id => bindCampaignService({
+    connectionStatus: { state: 'open' },
+    sendCampaignMessage: async (phone, template, sendId, campaignCap, hourlyCap) => {
+      calls.push([id, phone, template.text, Boolean(sendId), campaignCap, hourlyCap].join(':'));
       return { messageId: 'synthetic-ack' };
     },
   }));
@@ -162,7 +162,7 @@ test('production worker looks up imported-recipient stickiness and binds campaig
   }, () => new Date('2026-01-05T12:00:00Z'));
   await worker.tick();
   await worker.tick();
-  assert.deepEqual(calls, ['context:' + recipient.phone, 'original:' + recipient.phone + ':Hello\nTo opt out, reply STOP.:true:10']);
+  assert.deepEqual(calls, ['context:' + recipient.phone, 'original:' + recipient.phone + ':Hello\nTo opt out, reply STOP.:true:10:3']);
   const [send] = await store.listSends(campaign.id);
   assert.equal(send.instanceId, 'original');
   assert.equal(send.state, 'sent');

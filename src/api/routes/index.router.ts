@@ -27,6 +27,7 @@ import YAML from 'yaml';
 import { createCoreCampaignPlanningSource } from '../../campaigns/core-planning-source';
 import { PostgresCampaignStorage } from '../../campaigns/postgres-storage';
 import {
+  bindCampaignService,
   CampaignDispatchWorker,
   createCoreCampaignTransport,
   productionCampaignPolicy,
@@ -300,11 +301,7 @@ if ((process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql') {
       });
       const service = instance && waMonitor.waInstances[instance.name];
       if (!service || typeof service.sendCampaignMessage !== 'function') return undefined;
-      return {
-        connected: service.connectionStatus?.state === 'open',
-        sendCampaignMessage: (phone, template, sendId, campaignDailyCap) =>
-          service.sendCampaignMessage(phone, template, sendId, campaignDailyCap),
-      };
+      return bindCampaignService(service);
     });
     const worker = new CampaignDispatchWorker(campaignStorage, campaignSource, transport, productionCampaignPolicy());
     // One transaction pins the advisory lock; a second connection commits recovery.
