@@ -5,12 +5,11 @@ import { createHash } from 'crypto';
 
 import { campaignNumberReady, numberCapWithWarmup } from '../../utils/outreach-warmup';
 
-export const DEFAULT_AUTOMATION_SAFETY: Required<AutomationSafetySettings> = {
-  enabled: false,
+export const DEFAULT_AUTOMATION_SAFETY: Omit<Required<AutomationSafetySettings>, 'enabled'> = {
   typing: {
     enabled: true,
-    minMs: 500,
-    maxMs: 5000,
+    minMs: 0,
+    maxMs: 0,
     charactersPerSecond: 18,
     jitterPercent: 10,
     presence: 'composing',
@@ -22,7 +21,7 @@ export const DEFAULT_AUTOMATION_SAFETY: Required<AutomationSafetySettings> = {
     instancePerDay: 5000,
     recipientPerMinute: 10,
     recipientPerDay: 250,
-    minimumIntervalMs: 750,
+    minimumIntervalMs: 0,
     maxConcurrentSends: 1,
   },
   outreach: { enabled: true, newOrDormantRecipientsPerDay: 50, dormantAfterDays: 180 },
@@ -45,9 +44,9 @@ const beginLocksByInstance = new Map<string, Promise<void>>();
 
 export function normalizeAutomationSafety(value?: AutomationSafetySettings | null): NormalizedAutomationSafety {
   const typing = { ...DEFAULT_AUTOMATION_SAFETY.typing, ...(value?.typing ?? {}) };
+  typing.enabled = typing.minMs > 0 || typing.maxMs > 0;
   typing.maxMs = Math.max(typing.minMs, typing.maxMs);
   return {
-    enabled: value?.enabled ?? DEFAULT_AUTOMATION_SAFETY.enabled,
     typing,
     rateLimit: { ...DEFAULT_AUTOMATION_SAFETY.rateLimit, ...(value?.rateLimit ?? {}), maxConcurrentSends: 1 },
     outreach: { ...DEFAULT_AUTOMATION_SAFETY.outreach, ...(value?.outreach ?? {}) },
@@ -70,13 +69,10 @@ export function migrateLegacyAutomationSafety(value?: AutomationSafetySettings |
   const explicitTyping = value?.typing;
   const minMs = explicitTyping?.minMs ?? 0;
   const maxMs = explicitTyping?.maxMs ?? minMs;
-  const normalized = normalizeAutomationSafety({
+  return normalizeAutomationSafety({
     ...value,
     typing: { ...explicitTyping, minMs, maxMs, enabled: minMs > 0 || maxMs > 0 },
   });
-  const { enabled: _legacyMasterSwitch, ...independentControls } = normalized;
-  void _legacyMasterSwitch;
-  return independentControls;
 }
 
 /** Number-level outreach limits cannot be weakened by request or campaign settings. */
@@ -87,8 +83,11 @@ export function applyNumberOutreachLimit(
   campaignCap?: number,
   campaignHourlyCap?: number,
 ): AutomationSafetySettings | null | undefined {
-  const hard = normalizeAutomationSafety(numberSafety);
-  const selected = normalizeAutomationSafety(scoped);
+  // The retired master flag must not disable independent number limits.
+  // Migrate both inputs before combining them so scoped values can only tighten
+  // the number policy, including when either legacy flag was false.
+  const hard = migrateLegacyAutomationSafety(numberSafety ?? scoped);
+  const selected = migrateLegacyAutomationSafety(scoped ?? numberSafety);
   if (
     privateCap !== undefined &&
     (typeof privateCap !== 'number' || !Number.isSafeInteger(privateCap) || privateCap < 0)
@@ -101,18 +100,17 @@ export function applyNumberOutreachLimit(
     (!Number.isSafeInteger(campaignHourlyCap) || campaignHourlyCap < 1 || campaignHourlyCap > 1000000)
   )
     throw new Error('Invalid campaign hourly cap');
-  const hasHard = hard.enabled && hard.outreach.enabled;
-  if (!hard.enabled && privateCap === undefined && campaignCap === undefined) return scoped;
-  const base = selected.enabled ? selected : hard.enabled ? hard : selected;
+  const hasHard = hard.outreach.enabled;
+  const base = selected;
   const limits = [
     privateCap as number | undefined,
     campaignCap,
     hasHard ? hard.outreach.newOrDormantRecipientsPerDay : undefined,
-    selected.enabled && selected.outreach.enabled ? selected.outreach.newOrDormantRecipientsPerDay : undefined,
+    selected.outreach.enabled ? selected.outreach.newOrDormantRecipientsPerDay : undefined,
   ].filter((value): value is number => value !== undefined);
   const days = [
     hasHard ? hard.outreach.dormantAfterDays : undefined,
-    selected.enabled && selected.outreach.enabled ? selected.outreach.dormantAfterDays : undefined,
+    selected.outreach.enabled ? selected.outreach.dormantAfterDays : undefined,
   ].filter((value): value is number => value !== undefined);
   if (!days.length) days.push(hard.outreach.dormantAfterDays);
   if (
@@ -120,81 +118,60 @@ export function applyNumberOutreachLimit(
     !days.every((value) => Number.isSafeInteger(value) && value >= 0)
   )
     throw new Error('Invalid outreach policy');
-  const both = hard.enabled && selected.enabled;
   const limit = (
     field: 'instancePerMinute' | 'instancePerDay' | 'recipientPerMinute' | 'recipientPerDay' | 'maxConcurrentSends',
-  ) => (both ? Math.min(hard.rateLimit[field], selected.rateLimit[field]) : base.rateLimit[field]);
+  ) => Math.min(hard.rateLimit[field], selected.rateLimit[field]);
   return {
     ...base,
-    enabled: true,
-    // Legacy scoped policies could carry explicit waits even with the old
-    // master switch off. Keep those waits without reducing the number policy.
-    typing:
-      hard.enabled &&
-      !selected.enabled &&
-      scoped?.typing &&
-      (scoped.typing.minMs !== undefined || scoped.typing.maxMs !== undefined)
-        ? {
-            ...hard.typing,
-            enabled: true,
-            minMs: Math.max(hard.typing.enabled ? hard.typing.minMs : 0, scoped.typing.minMs ?? 0),
-            maxMs: Math.max(
-              hard.typing.enabled ? hard.typing.maxMs : 0,
-              scoped.typing.maxMs ?? scoped.typing.minMs ?? 0,
-            ),
-          }
-        : base.typing,
+    typing: scoped?.typing
+      ? {
+          ...base.typing,
+          enabled: hard.typing.enabled || base.typing.enabled,
+          minMs: Math.max(hard.typing.minMs, base.typing.minMs),
+          maxMs: Math.max(hard.typing.maxMs, base.typing.maxMs),
+        }
+      : hard.typing,
     rateLimit: {
       instancePerMinute: limit('instancePerMinute'),
-      instancePerHour: [
-        hard.enabled ? hard.rateLimit.instancePerHour : undefined,
-        selected.enabled ? selected.rateLimit.instancePerHour : undefined,
-        campaignHourlyCap,
-      ]
+      instancePerHour: [hard.rateLimit.instancePerHour, selected.rateLimit.instancePerHour, campaignHourlyCap]
         .filter((value): value is number => value !== undefined)
         .reduce<number | undefined>((min, value) => (min === undefined ? value : Math.min(min, value)), undefined),
       instancePerDay: limit('instancePerDay'),
       recipientPerMinute: limit('recipientPerMinute'),
       recipientPerDay: limit('recipientPerDay'),
       maxConcurrentSends: limit('maxConcurrentSends'),
-      minimumIntervalMs: both
-        ? Math.max(hard.rateLimit.minimumIntervalMs, selected.rateLimit.minimumIntervalMs)
-        : base.rateLimit.minimumIntervalMs,
+      minimumIntervalMs: Math.max(hard.rateLimit.minimumIntervalMs, selected.rateLimit.minimumIntervalMs),
     },
-    duplicate: both
-      ? {
-          enabled: hard.duplicate.enabled || selected.duplicate.enabled,
-          windowSeconds:
-            hard.duplicate.enabled && selected.duplicate.enabled
-              ? Math.max(hard.duplicate.windowSeconds, selected.duplicate.windowSeconds)
-              : hard.duplicate.enabled
-                ? hard.duplicate.windowSeconds
-                : selected.duplicate.windowSeconds,
-          similarityThresholdPercent:
-            hard.duplicate.enabled && selected.duplicate.enabled
-              ? Math.min(hard.duplicate.similarityThresholdPercent, selected.duplicate.similarityThresholdPercent)
-              : hard.duplicate.enabled
-                ? hard.duplicate.similarityThresholdPercent
-                : selected.duplicate.similarityThresholdPercent,
-        }
-      : base.duplicate,
-    failurePause: both
-      ? {
-          enabled: hard.failurePause.enabled || selected.failurePause.enabled,
-          threshold:
-            hard.failurePause.enabled && selected.failurePause.enabled
-              ? Math.min(hard.failurePause.threshold, selected.failurePause.threshold)
-              : hard.failurePause.enabled
-                ? hard.failurePause.threshold
-                : selected.failurePause.threshold,
-          pauseSeconds:
-            hard.failurePause.enabled && selected.failurePause.enabled
-              ? Math.max(hard.failurePause.pauseSeconds, selected.failurePause.pauseSeconds)
-              : hard.failurePause.enabled
-                ? hard.failurePause.pauseSeconds
-                : selected.failurePause.pauseSeconds,
-        }
-      : base.failurePause,
+    duplicate: {
+      enabled: hard.duplicate.enabled || selected.duplicate.enabled,
+      windowSeconds:
+        hard.duplicate.enabled && selected.duplicate.enabled
+          ? Math.max(hard.duplicate.windowSeconds, selected.duplicate.windowSeconds)
+          : hard.duplicate.enabled
+            ? hard.duplicate.windowSeconds
+            : selected.duplicate.windowSeconds,
+      similarityThresholdPercent:
+        hard.duplicate.enabled && selected.duplicate.enabled
+          ? Math.min(hard.duplicate.similarityThresholdPercent, selected.duplicate.similarityThresholdPercent)
+          : hard.duplicate.enabled
+            ? hard.duplicate.similarityThresholdPercent
+            : selected.duplicate.similarityThresholdPercent,
+    },
+    failurePause: {
+      enabled: hard.failurePause.enabled || selected.failurePause.enabled,
+      threshold:
+        hard.failurePause.enabled && selected.failurePause.enabled
+          ? Math.min(hard.failurePause.threshold, selected.failurePause.threshold)
+          : hard.failurePause.enabled
+            ? hard.failurePause.threshold
+            : selected.failurePause.threshold,
+      pauseSeconds:
+        hard.failurePause.enabled && selected.failurePause.enabled
+          ? Math.max(hard.failurePause.pauseSeconds, selected.failurePause.pauseSeconds)
+          : hard.failurePause.enabled
+            ? hard.failurePause.pauseSeconds
+            : selected.failurePause.pauseSeconds,
+    },
     outreach: {
       ...base.outreach,
       enabled: limits.length > 0,
@@ -293,14 +270,14 @@ export function calculateTypingDelay(
   policy: NormalizedAutomationSafety,
   random: () => number = Math.random,
 ): number {
-  if (!policy.enabled || !policy.typing.enabled || textLength <= 0) return 0;
+  if (!policy.typing.enabled || textLength <= 0) return 0;
   const base = (textLength / policy.typing.charactersPerSecond) * 1000;
   const jitter = (random() * 2 - 1) * (policy.typing.jitterPercent / 100);
   return Math.round(Math.min(policy.typing.maxMs, Math.max(policy.typing.minMs, base * (1 + jitter))));
 }
 
 export function isQuietHours(policy: NormalizedAutomationSafety, now = new Date()): boolean {
-  if (!policy.enabled || !policy.quietHours.enabled || policy.quietHours.start === policy.quietHours.end) return false;
+  if (!policy.quietHours.enabled || policy.quietHours.start === policy.quietHours.end) return false;
   let hour: number;
   let minute: number;
   try {
@@ -338,7 +315,6 @@ export class OutboundSafetyService {
     rawPolicy?: AutomationSafetySettings | null,
   ): 'recipient_suppressed' | 'recipient_not_allowed' | 'quiet_hours' | null {
     const policy = normalizeAutomationSafety(rawPolicy);
-    if (!policy.enabled) return null;
     const normalizedRecipient = normalizeRecipient(recipient);
     const recipientMatches = (candidate: string) =>
       candidate === normalizedRecipient || candidate === normalizedRecipient.split('@')[0];
@@ -386,12 +362,7 @@ export class OutboundSafetyService {
       if (campaignCap !== undefined) {
         const numberPolicy = normalizeAutomationSafety(numberSettings?.automationSafety);
         const scopedPolicy = rawPolicy == null ? numberPolicy : normalizeAutomationSafety(rawPolicy);
-        if (
-          !numberPolicy.enabled ||
-          !numberPolicy.outreach.enabled ||
-          !scopedPolicy.enabled ||
-          !scopedPolicy.outreach.enabled
-        )
+        if (!numberPolicy.outreach.enabled || !scopedPolicy.outreach.enabled)
           return { allowed: false, code: 'campaign_safety_disabled' };
         if (!campaignNumberReady(numberSettings)) return { allowed: false, code: 'campaign_number_not_ready' };
       }
@@ -403,7 +374,6 @@ export class OutboundSafetyService {
         campaignHourlyCap,
       );
       if (
-        !normalizeAutomationSafety(effectivePolicy).enabled ||
         (process.env.DATABASE_PROVIDER ?? 'postgresql') !== 'postgresql' ||
         typeof this.repository.$transaction !== 'function'
       ) {
@@ -489,24 +459,6 @@ export class OutboundSafetyService {
     const messageHash = text ? createHash('sha256').update(text).digest('hex') : null;
     const messageFingerprint = text ? createSimilarityFingerprint(text) : null;
     const messageType = messageHasMedia(message) ? 'media' : text ? 'text' : 'other';
-
-    if (!policy.enabled) {
-      // Legacy disabled policies can still contain explicit wait values. Honor those
-      // values without inventing a delay from defaults or changing safety controls.
-      const minMs = rawPolicy?.typing?.minMs ?? 0;
-      const maxMs = rawPolicy?.typing?.maxMs ?? minMs;
-      const waitPolicy = normalizeAutomationSafety({
-        ...rawPolicy,
-        enabled: true,
-        typing: { ...rawPolicy?.typing, enabled: true, minMs, maxMs },
-      });
-      return {
-        allowed: true,
-        auditId: '',
-        delayMs: calculateTypingDelay(Array.from(text ?? '').length, waitPolicy),
-        presence: policy.typing.presence,
-      };
-    }
 
     await this.cleanup(instanceId, policy);
 

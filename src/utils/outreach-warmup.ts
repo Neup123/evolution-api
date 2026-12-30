@@ -11,7 +11,7 @@ export function campaignNumberReady(settings: unknown): boolean {
   if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return false;
   const value = settings as {
     campaigns?: { allowed?: unknown; warmup?: unknown };
-    automationSafety?: { enabled?: unknown; outreach?: unknown };
+    automationSafety?: { outreach?: unknown };
   };
   const outreach = value.automationSafety?.outreach;
   const outreachEnabled =
@@ -21,12 +21,7 @@ export function campaignNumberReady(settings: unknown): boolean {
       !Array.isArray(outreach) &&
       ((outreach as { enabled?: unknown }).enabled === undefined ||
         (outreach as { enabled?: unknown }).enabled === true));
-  return (
-    value.campaigns?.allowed === true &&
-    validateOutreachWarmup(value.campaigns.warmup) &&
-    value.automationSafety?.enabled === true &&
-    outreachEnabled
-  );
+  return value.campaigns?.allowed === true && validateOutreachWarmup(value.campaigns.warmup) && outreachEnabled;
 }
 
 export function validateOutreachWarmup(value: unknown): value is OutreachWarmup {

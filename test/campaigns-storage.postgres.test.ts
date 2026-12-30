@@ -1250,10 +1250,9 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
       { startHour: 0, endHour: 24, minimumIntervalMs: 0, jitterMs: 0, failureThreshold: 1, breakerPauseMs: 1000, isShabbat: () => false },
       () => new Date(workerNow));
     await db.$executeRaw`UPDATE "SettingsTemplate" SET settings=jsonb_set(settings, '{automationSafety,enabled}', 'false'::jsonb) WHERE id=${senderId}`;
-    assert.equal((await source.snapshot(sourceDefinition)).senders.find((entry) => entry.id === senderId)?.safetyDisabled, true);
-    const disabledPreview = await (await fetch(base + '/preview')).json();
-    assert.ok(disabledPreview.assignments[0].blockers.some((blocker: { reason: string }) => blocker.reason === 'safety_tracking_disabled'));
-    await worker.tick(); assert.deepEqual(attempts, []); assert.equal((await store.listSends(id)).length, 0);
+    assert.notEqual((await source.snapshot(sourceDefinition)).senders.find((entry) => entry.id === senderId)?.safetyDisabled, true);
+    const legacyPreview = await (await fetch(base + '/preview')).json();
+    assert.equal(legacyPreview.assignments[0].instanceId, senderId);
     await db.$executeRaw`UPDATE "SettingsTemplate" SET settings=jsonb_set(settings, '{automationSafety,enabled}', 'true'::jsonb) WHERE id=${senderId}`;
     await db.$executeRaw`UPDATE "SettingsTemplate" SET settings=jsonb_set(settings, '{automationSafety,outreach,enabled}', 'false'::jsonb) WHERE id=${senderId}`;
     assert.equal((await source.snapshot(sourceDefinition)).senders.find((entry) => entry.id === senderId)?.safetyDisabled, true);

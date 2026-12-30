@@ -288,7 +288,8 @@ async function main() {
       assert.equal(first.allowed, true);
       if (first.allowed) await safetyService.sent(lowerInstance.id, first.auditId);
       const blocked = await safetyService.begin(lowerInstance.id, '15550003009@s.whatsapp.net', { conversation: 'Synthetic' }, { enabled: false }, 1);
-      assert.deepEqual(blocked, { allowed: false, code: 'campaign_safety_disabled' });
+      assert.equal(blocked.allowed, false);
+      if (!blocked.allowed) { assert.equal(blocked.code, 'outreach_recipient_limit'); assert.ok(blocked.retryAfterSeconds); }
       const second = await safetyService.begin(lowerInstance.id, '15550003002@s.whatsapp.net', { conversation: 'Synthetic' }, outreachPolicy, 1);
       assert.equal(second.allowed, false);
       if (!second.allowed) assert.equal(second.code, 'outreach_recipient_limit');

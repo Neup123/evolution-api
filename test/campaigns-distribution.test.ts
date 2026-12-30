@@ -216,7 +216,8 @@ test('outreach snapshot counts unique cold private and queued recipients, not ac
   assert.deepEqual(await readOutreachSnapshot(prisma, 'synthetic', {
     enabled: true, outreach: { enabled: true, newOrDormantRecipientsPerDay: 4, dormantAfterDays: 180 },
   }, 2, adapterNow), { usedToday: 2, privateDailyCap: 2, dormantAfterDays: 180 });
-  assert.equal(await readOutreachSnapshot(prisma, 'synthetic', { enabled: false }, 4, adapterNow), undefined);
+  assert.deepEqual(await readOutreachSnapshot(prisma, 'synthetic', { enabled: false }, 4, adapterNow), { usedToday: 2, privateDailyCap: 4, dormantAfterDays: 180 });
+  assert.equal(await readOutreachSnapshot(prisma, 'synthetic', { outreach: { enabled: false } }, 4, adapterNow), undefined);
 });
 
 
@@ -224,7 +225,7 @@ test('scoped and campaign settings cannot disable or raise a number cold-opening
   const hard = { enabled: true, rateLimit: { instancePerDay: 5, minimumIntervalMs: 2000 },
     outreach: { enabled: true, newOrDormantRecipientsPerDay: 4, dormantAfterDays: 180 } };
   const disabled = normalizeAutomationSafety(applyNumberOutreachLimit({ enabled: false }, hard, 3));
-  assert.equal(disabled.enabled, true);
+  assert.equal(disabled.rateLimit.instancePerDay, 5);
   assert.equal(disabled.outreach.enabled, true);
   assert.equal(disabled.outreach.newOrDormantRecipientsPerDay, 3);
   const tighter = normalizeAutomationSafety(applyNumberOutreachLimit({ enabled: true,
@@ -346,12 +347,14 @@ test('warm-up shares number caps, respects active replies and projects increasin
   };
   const service = new OutboundSafetyService(repository);
   binding.Template.settings.automationSafety.enabled = false;
-  assert.deepEqual(await service.begin('number', '15550000009@s.whatsapp.net', {}, { enabled: true }, 45), { allowed: false, code: 'campaign_safety_disabled' });
+  binding.Template.settings.automationSafety.suppression = { recipients: ['15550000009'] };
+  assert.deepEqual(await service.begin('number', '15550000009@s.whatsapp.net', {}, { enabled: true }, 45), { allowed: false, code: 'recipient_suppressed', retryAfterSeconds: undefined });
   binding.Template.settings.automationSafety.enabled = true;
   binding.Template.settings.automationSafety.outreach.enabled = false;
   assert.deepEqual(await service.begin('number', '15550000009@s.whatsapp.net', {}, { enabled: true }, 45), { allowed: false, code: 'campaign_safety_disabled' });
   binding.Template.settings.automationSafety.outreach.enabled = true;
-  assert.deepEqual(await service.begin('number', '15550000009@s.whatsapp.net', {}, { enabled: false }, 45), { allowed: false, code: 'campaign_safety_disabled' });
+  assert.deepEqual(await service.begin('number', '15550000009@s.whatsapp.net', {}, { enabled: false }, 45), { allowed: false, code: 'recipient_suppressed', retryAfterSeconds: undefined });
+  delete binding.Template.settings.automationSafety.suppression;
   assert.deepEqual(await service.begin('number', '15550000009@s.whatsapp.net', {}, { enabled: true, outreach: { enabled: false } }, 45), { allowed: false, code: 'campaign_safety_disabled' });
   const first = await service.begin('number', '15550000001@s.whatsapp.net', {});
   assert.equal(first.allowed, true);
@@ -461,7 +464,7 @@ test('number readiness requires a bound ramp and enabled outreach tracking', asy
     automationSafety: { enabled: true, outreach: { enabled: true } } };
   assert.equal(campaignNumberReady(settings), true);
   assert.equal(campaignNumberReady({ ...settings, campaigns: { allowed: true } }), false);
-  assert.equal(campaignNumberReady({ ...settings, automationSafety: { enabled: false } }), false);
+  assert.equal(campaignNumberReady({ ...settings, automationSafety: { enabled: false } }), true);
   assert.equal(campaignNumberReady({ ...settings, automationSafety: { enabled: true, outreach: null } }), false);
 });
 

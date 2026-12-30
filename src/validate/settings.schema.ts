@@ -62,7 +62,6 @@ export const settingsSchema: JSONSchema7 = {
       type: ['object', 'null'],
       additionalProperties: false,
       properties: {
-        enabled: { type: 'boolean' },
         typing: {
           type: 'object',
           additionalProperties: false,

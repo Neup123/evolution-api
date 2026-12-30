@@ -82,7 +82,11 @@ async function main() {
 
   const rows: any[] = [];
   const repository = {
+    recipientEngagement: { findUnique: async () => null, count: async () => 0, upsert: async () => ({}) },
     outboundMessageAudit: {
+      count: async () => 0,
+      findFirst: async () => null,
+      findMany: async () => [],
       create: async ({ data }: any) => {
         const row = { id: `audit-${rows.length + 1}`, requestedAt: new Date(), sentAt: null, ...data };
         rows.push(row);
@@ -114,15 +118,15 @@ async function main() {
   assert.deepEqual(notAllowed, { allowed: false, code: 'recipient_not_allowed', retryAfterSeconds: undefined });
   assert.equal(rows[1].reason, 'recipient_not_allowed');
 
-  const disabled = await service.begin('instance-1', '15550000000@s.whatsapp.net', message, { enabled: false });
+  const disabled = await service.begin('instance-disabled', '15550000000@s.whatsapp.net', message, { enabled: false });
   assert.equal(disabled.allowed, true);
-  assert.equal(rows.length, 2);
-  const legacyWait = await service.begin('instance-1', '15550000000@s.whatsapp.net', message, {
+  assert.equal(rows.at(-1).status, 'PENDING');
+  const legacyWait = await service.begin('instance-wait', '15550000000@s.whatsapp.net', message, {
     enabled: false,
     typing: { enabled: false, minMs: 1200, maxMs: 1200 },
   });
   assert.equal(legacyWait.allowed && legacyWait.delayMs, 1200);
-  const legacyZero = await service.begin('instance-1', '15550000000@s.whatsapp.net', message, {
+  const legacyZero = await service.begin('instance-zero', '15550000000@s.whatsapp.net', message, {
     enabled: false,
     typing: { minMs: 0, maxMs: 0 },
   });
@@ -130,7 +134,7 @@ async function main() {
   const senderHold = new OutboundSafetyService(repository, async () => 'paused');
   assert.deepEqual(await senderHold.begin('instance-1', '15550000000@s.whatsapp.net', message, { enabled: false }),
     { allowed: false, code: 'sender_protection_hold' });
-  assert.equal(rows.length, 2);
+  assert.equal(rows.filter(row => row.status === 'PENDING').length, 3);
   const order: string[] = [];
   const transactional = { $transaction: async (action: any) => action({ $queryRawUnsafe: async () => { order.push('lock'); } }) } as any;
   const checked = new OutboundSafetyService(transactional, async (_id, tx) => { assert.ok(tx); order.push('protection'); return 'paused'; });

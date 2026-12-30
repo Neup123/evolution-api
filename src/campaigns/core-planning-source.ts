@@ -36,7 +36,7 @@ export function createCoreCampaignPlanningSource(
       // The rolling counter is not maintained when number-level protection is off.
       // Reject before applying campaign limits, which otherwise enable the effective policy.
       const numberSafety = normalizeAutomationSafety(settings?.automationSafety);
-      if (!numberSafety.enabled || !numberSafety.outreach.enabled)
+      if (!numberSafety.outreach.enabled)
         return {
           campaignsAllowed: false,
           region: policy.region,

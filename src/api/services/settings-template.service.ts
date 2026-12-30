@@ -3,7 +3,14 @@ import { PrismaRepository } from '@api/repository/repository.service';
 import { BadRequestException, NotFoundException } from '@exceptions';
 
 import { campaignNumberReady, validateOutreachWarmup } from '../../utils/outreach-warmup';
+import { migrateLegacyAutomationSafety } from './outbound-safety.service';
 import { resolveSettingsTemplate } from './settings-template-resolution';
+
+function migrateSettings(settings: TemplateSettings): TemplateSettings {
+  return settings.automationSafety == null
+    ? settings
+    : { ...settings, automationSafety: migrateLegacyAutomationSafety(settings.automationSafety) };
+}
 
 export class SettingsTemplateService {
   constructor(private readonly prisma: PrismaRepository) {}
@@ -40,10 +47,12 @@ export class SettingsTemplateService {
   }
 
   async create(name: string, settings: TemplateSettings) {
+    settings = migrateSettings(settings);
     this.validate(settings);
     return this.prisma.settingsTemplate.create({ data: { name: name.trim(), settings: settings as any } });
   }
   async edit(templateId: string, name?: string, settings?: TemplateSettings) {
+    if (settings) settings = migrateSettings(settings);
     this.validate(settings);
     await this.get(templateId);
     return this.prisma.settingsTemplate.update({
@@ -59,12 +68,16 @@ export class SettingsTemplateService {
     return this.create(name, source.settings as TemplateSettings);
   }
   async list() {
-    return this.prisma.settingsTemplate.findMany({ orderBy: { name: 'asc' }, include: { bindings: true } });
+    const items = await this.prisma.settingsTemplate.findMany({
+      orderBy: { name: 'asc' },
+      include: { bindings: true },
+    });
+    return items.map((item) => ({ ...item, settings: migrateSettings(item.settings as TemplateSettings) }));
   }
   async get(templateId: string) {
     const item = await this.prisma.settingsTemplate.findUnique({ where: { id: templateId } });
     if (!item) throw new NotFoundException(`Settings template ${templateId} not found`);
-    return item;
+    return { ...item, settings: migrateSettings(item.settings as TemplateSettings) };
   }
   async delete(templateId: string) {
     await this.get(templateId);

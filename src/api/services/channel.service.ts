@@ -20,6 +20,7 @@ import EventEmitter2 from 'eventemitter2';
 import { v4 } from 'uuid';
 
 import { CacheService } from './cache.service';
+import { migrateLegacyAutomationSafety } from './outbound-safety.service';
 
 export class ChannelStartupService {
   constructor(
@@ -166,7 +167,10 @@ export class ChannelStartupService {
     this.localSettings.readStatus = data?.readStatus;
     this.localSettings.syncFullHistory = data?.syncFullHistory;
     this.localSettings.wavoipToken = data?.wavoipToken;
-    this.localSettings.automationSafety = data?.automationSafety as wa.LocalSettings['automationSafety'];
+    this.localSettings.automationSafety =
+      data?.automationSafety == null
+        ? (data?.automationSafety as null | undefined)
+        : migrateLegacyAutomationSafety(data.automationSafety as wa.LocalSettings['automationSafety']);
     this.localSettings.mistakesGenerator = data?.mistakesGenerator as wa.LocalSettings['mistakesGenerator'];
   }
 
@@ -187,7 +191,10 @@ export class ChannelStartupService {
         wavoipToken: data.wavoipToken,
         localReadTtlSeconds: data.localReadTtlSeconds,
         localReadTtlOverrides: data.localReadTtlOverrides,
-        automationSafety: data.automationSafety,
+        automationSafety:
+          data.automationSafety == null
+            ? data.automationSafety
+            : JSON.parse(JSON.stringify(migrateLegacyAutomationSafety(data.automationSafety))),
         mistakesGenerator: data.mistakesGenerator,
       },
       create: {
@@ -201,7 +208,10 @@ export class ChannelStartupService {
         wavoipToken: data.wavoipToken,
         localReadTtlSeconds: data.localReadTtlSeconds,
         localReadTtlOverrides: data.localReadTtlOverrides,
-        automationSafety: data.automationSafety,
+        automationSafety:
+          data.automationSafety == null
+            ? data.automationSafety
+            : JSON.parse(JSON.stringify(migrateLegacyAutomationSafety(data.automationSafety))),
         mistakesGenerator: data.mistakesGenerator,
         instanceId: this.instanceId,
       },
@@ -242,7 +252,10 @@ export class ChannelStartupService {
       wavoipToken: data.wavoipToken,
       localReadTtlSeconds: data.localReadTtlSeconds,
       localReadTtlOverrides: data.localReadTtlOverrides as Record<string, number> | null,
-      automationSafety: data.automationSafety as wa.LocalSettings['automationSafety'],
+      automationSafety:
+        data.automationSafety == null
+          ? null
+          : migrateLegacyAutomationSafety(data.automationSafety as wa.LocalSettings['automationSafety']),
       mistakesGenerator: data.mistakesGenerator as wa.LocalSettings['mistakesGenerator'],
     };
   }

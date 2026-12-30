@@ -13,7 +13,7 @@ export async function readOutreachSnapshot(
 ): Promise<{ usedToday: number; privateDailyCap: number; dormantAfterDays: number } | undefined> {
   const safety = normalizeAutomationSafety(rawSafety);
   // The core counter is not maintained with safety or outreach disabled.
-  if (!safety.enabled || !safety.outreach.enabled) return undefined;
+  if (!safety.outreach.enabled) return undefined;
   const start = new Date(now.getTime() - 86_400_000);
   const queued = await prisma.outboundMessageQueue.findMany({
     where: { instanceId, status: { in: ['PENDING', 'PROCESSING'] } },
