@@ -88,12 +88,16 @@ export class SettingsTemplateService {
     if (scope === 'instance') this.validate(template.settings as TemplateSettings);
     const instanceId = await this.instanceId(instanceName);
     const normalized = this.target(scope, target);
-    return this.prisma.settingsTemplateBinding.upsert({
+    const binding = await this.prisma.settingsTemplateBinding.upsert({
       where: { instanceId_scope_target: { instanceId, scope, target: normalized } },
       create: { instanceId, templateId, scope, target: normalized },
       update: { templateId },
       include: { Template: true },
     });
+    return {
+      ...binding,
+      Template: { ...binding.Template, settings: migrateSettings(binding.Template.settings as TemplateSettings) },
+    };
   }
   async unassignByName(instanceName: string, scope: string, target?: string) {
     const instanceId = await this.instanceId(instanceName);
@@ -102,18 +106,22 @@ export class SettingsTemplateService {
   }
   async bindingsByName(instanceName: string) {
     const instanceId = await this.instanceId(instanceName);
-    return this.prisma.settingsTemplateBinding.findMany({
+    const bindings = await this.prisma.settingsTemplateBinding.findMany({
       where: { instanceId },
       include: { Template: true },
       orderBy: [{ scope: 'asc' }, { target: 'asc' }],
     });
+    return bindings.map((binding) => ({
+      ...binding,
+      Template: { ...binding.Template, settings: migrateSettings(binding.Template.settings as TemplateSettings) },
+    }));
   }
   async resolve(
     instanceId: string,
     recipient?: string,
     requestedTemplateId?: string,
   ): Promise<TemplateSettings | null> {
-    return resolveSettingsTemplate(
+    const settings = await resolveSettingsTemplate(
       {
         getTemplate: (id) => this.prisma.settingsTemplate.findUnique({ where: { id } }),
         getBinding: (scope, target) =>
@@ -125,5 +133,6 @@ export class SettingsTemplateService {
       recipient,
       requestedTemplateId,
     );
+    return settings ? migrateSettings(settings) : null;
   }
 }

@@ -358,7 +358,7 @@ export class OutboundSafetyService {
         | null
         | undefined;
       // Campaign accounting depends on the number-level tracker being active.
-      // Do not let a campaign cap synthesize an enabled policy from disabled settings.
+      // Do not let a campaign cap bypass explicitly disabled outreach tracking.
       if (campaignCap !== undefined) {
         const numberPolicy = normalizeAutomationSafety(numberSettings?.automationSafety);
         const scopedPolicy = rawPolicy == null ? numberPolicy : normalizeAutomationSafety(rawPolicy);
