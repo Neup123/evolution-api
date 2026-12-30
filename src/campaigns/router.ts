@@ -1368,6 +1368,12 @@ export function createCampaignRouter(
           historyUrl: `/campaigns/${encodeURIComponent(id)}/replies/${encodeURIComponent(send.phone)}/history`,
           language: send.language,
           optedOut: Boolean(await storage.getOptOut(send.phone)),
+          replied:
+            send.state === 'replied' ||
+            replies.some(
+              (reply) =>
+                reply.phone === send.phone && reply.instanceId === send.instanceId && reply.direction === 'inbound',
+            ),
           replies: replies
             .filter((reply) => reply.phone === send.phone && reply.instanceId === send.instanceId)
             .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),

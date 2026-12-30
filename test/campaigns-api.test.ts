@@ -423,6 +423,7 @@ test('campaign reply HTTP endpoints enforce scope, original sender and transport
       assert.equal(await storage.transition(id, 'dispatching', 'sent', at, 'initial-' + id), true);
     }
   }
+  assert.equal(await storage.transition('second', 'sent', 'replied', at), true);
   await storage.optOut({ phone: suppressed, sourceCampaignId: 'target', optedOutAt: at });
   const inbound = {
     id: 'inbound', campaignId: 'target', phone, instanceId: 'original', messageId: 'incoming',
@@ -471,8 +472,9 @@ test('campaign reply HTTP endpoints enforce scope, original sender and transport
     assert.equal(list.status, 200);
     const { conversations } = await list.json();
     assert.equal(conversations.length, 2);
+    assert.equal(conversations.find((row: { phone: string }) => row.phone === suppressed).replied, true);
     assert.deepEqual(conversations.find((row: { phone: string }) => row.phone === phone), {
-      campaignId: 'target', phone, instanceId: 'original', historyUrl: `/campaigns/target/replies/${encodeURIComponent(phone)}/history`, language: 'en', optedOut: false, replies: [inbound],
+      campaignId: 'target', phone, instanceId: 'original', historyUrl: `/campaigns/target/replies/${encodeURIComponent(phone)}/history`, language: 'en', optedOut: false, replied: true, replies: [inbound],
     });
     assert.equal(conversations.find((row: { phone: string }) => row.phone === suppressed).optedOut, true);
     assert.equal((await post({ phone: unrelated, text: 'Reply' })).status, 404);
