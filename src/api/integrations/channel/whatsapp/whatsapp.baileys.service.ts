@@ -275,6 +275,7 @@ import sharp from 'sharp';
 import { PassThrough, Readable } from 'stream';
 import { v4 } from 'uuid';
 
+import { resolveCampaignLinkPreview } from '../../../../campaigns/link-preview';
 import { queuedCampaignOptOut } from '../../../../campaigns/opt-out';
 import { appendOptOutLine, optOutLine, validOptOutLine } from '../../../../campaigns/opt-out-lines';
 import { PostgresCampaignStorage } from '../../../../campaigns/postgres-storage';
@@ -3182,7 +3183,11 @@ export class BaileysStartupService extends ChannelStartupService {
       }
       await this.applyOutboundPresence(sender, pacingDelay, pacingPresence as WAPresence);
 
-      const linkPreview = options?.linkPreview != false ? undefined : false;
+      const linkPreview = protectedSuffix
+        ? await resolveCampaignLinkPreview(String((message as any)?.conversation ?? ''), options?.linkPreview !== false)
+        : options?.linkPreview !== false
+          ? undefined
+          : false;
 
       let quoted: WAMessage;
 

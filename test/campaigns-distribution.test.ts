@@ -522,3 +522,17 @@ test('synthetic Baileys URL preview encodes a card and retains the URL text', as
   assert.equal(disabled.extendedTextMessage?.matchedText, undefined);
   assert.equal(lookups, 1);
 });
+
+
+test('campaign preview explicitly resolves metadata and respects disabled control', async () => {
+  const { resolveCampaignLinkPreview } = await import('../src/campaigns/link-preview');
+  const url = 'https://example.com/synthetic';
+  const metadata = { 'matched-text': url, 'canonical-url': url, title: 'Synthetic' };
+  let calls = 0;
+  const lookup = async () => { calls++; return metadata as any; };
+  assert.deepEqual(await resolveCampaignLinkPreview('Visit ' + url, true, lookup), metadata);
+  assert.equal(await resolveCampaignLinkPreview('Visit ' + url, false, lookup), false);
+  assert.equal(await resolveCampaignLinkPreview('No URL', true, lookup), false);
+  assert.equal(await resolveCampaignLinkPreview('Visit ' + url, true, async () => { throw new Error('offline'); }), false);
+  assert.equal(calls, 1);
+});
