@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
+import type { Pool, PoolClient } from 'pg';
+
 import { CampaignDispatcher, DispatchPolicy, DispatchTransport } from './dispatch';
 import { latestPriorCampaignTimes, outreachCategory, selectAudience } from './distribution';
 import type { InboundTrigger } from './inbound-trigger';
@@ -11,6 +13,7 @@ import type { CampaignStorage } from './storage';
 export class CampaignDispatchWorker {
   private running = false;
   private readonly dispatcher: CampaignDispatcher;
+  private fenceGuard: () => Promise<void> = async () => {};
 
   constructor(
     private readonly storage: CampaignStorage & {
@@ -24,7 +27,12 @@ export class CampaignDispatchWorker {
   ) {
     this.dispatcher = new CampaignDispatcher(
       storage,
-      transport,
+      {
+        send: async (...args) => {
+          await this.fenceGuard();
+          return transport.send(...args);
+        },
+      },
       policy,
       this.clock,
       Math.random,
@@ -32,9 +40,10 @@ export class CampaignDispatchWorker {
     );
   }
 
-  async tick(): Promise<void> {
+  async tick(guard: () => Promise<void> = async () => {}): Promise<void> {
     if (this.running) return;
     this.running = true;
+    this.fenceGuard = guard;
     try {
       if (!this.storage.listCampaigns || !this.source.contextFor)
         throw new Error('Campaign planning source unavailable');
@@ -165,28 +174,118 @@ export class CampaignDispatchWorker {
       }
     } finally {
       this.running = false;
+      this.fenceGuard = async () => {};
     }
   }
 }
 
-/** A durable fence is not expired automatically while an external send may still be in flight. */
-export async function runCampaignTickWithLock(
-  db: { $queryRawUnsafe<T>(sql: string, ...args: unknown[]): Promise<T> },
-  worker: Pick<CampaignDispatchWorker, 'tick'>,
-): Promise<void> {
-  const token = randomUUID();
-  const rows = await db.$queryRawUnsafe<{ token: string }[]>(
-    'UPDATE campaigns.dispatch_fence SET token=$1 WHERE id=1 AND token IS NULL RETURNING token',
-    token,
-  );
-  if (!rows.length) return;
+// A dedicated PostgreSQL transaction holds this lock until the tick ends or its
+// connection dies. Transaction pooling is safe because the transaction pins its backend. The row remains an ownership marker for crash recovery and
+// compatibility with installations that still have a legacy token.
+const FENCE_KEY = 1689002187;
+type FencePool = Pick<Pool, 'connect'>;
+type FenceState = { busy: boolean; blockedSince?: number; lastAlert?: number };
+const fenceStates = new WeakMap<object, FenceState>();
+
+/** Commit recovery on a second connection while the lock transaction remains open. */
+async function recoverFence(pool: FencePool, token: string | null, expectedToken?: string): Promise<void> {
+  const client = await pool.connect();
+  let failed = false;
+  const onError = () => {
+    failed = true;
+  };
+  client.on('error', onError);
   try {
-    await worker.tick();
-  } finally {
-    await db.$queryRawUnsafe(
-      'UPDATE campaigns.dispatch_fence SET token=NULL WHERE id=1 AND token=$1 RETURNING id',
-      token,
+    await client.query('BEGIN');
+    const current = await client.query<{ token: string | null }>(
+      'SELECT token FROM campaigns.dispatch_fence WHERE id=1 FOR UPDATE',
     );
+    if (current.rows.length !== 1 || (expectedToken !== undefined && current.rows[0].token !== expectedToken))
+      throw new Error('Campaign dispatch fence ownership changed');
+    await client.query(`UPDATE campaigns.sends SET payload = payload || jsonb_build_object(
+      'state', 'uncertain', 'updatedAt', to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+      'recoveryReason', 'dispatch_fence_recovery') WHERE payload->>'state' = 'dispatching'`);
+    const marker = await client.query('UPDATE campaigns.dispatch_fence SET token=$1 WHERE id=1', [token]);
+    if (marker.rowCount !== 1) throw new Error('Campaign dispatch fence marker missing');
+    await client.query('COMMIT');
+  } catch (error) {
+    failed = true;
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally {
+    client.removeListener('error', onError);
+    client.release(failed ? new Error('Campaign fence recovery failed') : undefined);
+  }
+}
+
+/** One owner per database; a dead PostgreSQL session automatically releases the lock. */
+export async function runCampaignTickWithLock(
+  pool: FencePool,
+  worker: Pick<CampaignDispatchWorker, 'tick'>,
+  alertMs = Number(process.env.CAMPAIGN_FENCE_ALERT_MS ?? 180000),
+): Promise<void> {
+  if (!Number.isSafeInteger(alertMs) || alertMs < 1000) throw new Error('Invalid campaign fence alert interval');
+  const state = fenceStates.get(pool) ?? { busy: false };
+  fenceStates.set(pool, state);
+  const blocked = () => {
+    const now = Date.now();
+    state.blockedSince ??= now;
+    if (now - state.blockedSince >= alertMs && (!state.lastAlert || now - state.lastAlert >= alertMs)) {
+      console.error('Campaign dispatch fence has blocked dispatch for at least %d ms', now - state.blockedSince);
+      state.lastAlert = now;
+    }
+  };
+  if (state.busy) {
+    blocked();
+    return;
+  }
+  state.busy = true;
+  let client: PoolClient | undefined;
+  let broken = false;
+  const onError = () => {
+    broken = true;
+  };
+  try {
+    client = await pool.connect();
+    client.on('error', onError);
+    await client.query('BEGIN');
+    const acquired = await client.query<{ acquired: boolean }>('SELECT pg_try_advisory_xact_lock($1) AS acquired', [
+      FENCE_KEY,
+    ]);
+    if (!acquired.rows[0]?.acquired) {
+      blocked();
+      return;
+    }
+    state.blockedSince = undefined;
+    state.lastAlert = undefined;
+    const token = randomUUID();
+    await recoverFence(pool, token);
+    const guard = async () => {
+      if (broken) throw new Error('Campaign dispatch fence connection lost');
+      await client!.query('SELECT 1');
+      if (broken) throw new Error('Campaign dispatch fence connection lost');
+    };
+    await guard();
+    await worker.tick(guard);
+    // Never clear the marker until any interrupted dispatches are uncertain.
+    await guard();
+    await recoverFence(pool, null, token);
+  } catch (error) {
+    broken = true;
+    throw error;
+  } finally {
+    if (client) {
+      if (!broken) {
+        try {
+          await client.query('ROLLBACK');
+        } catch {
+          broken = true;
+        }
+      }
+      client.removeListener('error', onError);
+      client.release(broken ? new Error('Campaign fence connection lost') : undefined);
+    }
+    state.busy = false;
   }
 }
 

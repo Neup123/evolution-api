@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { Pool } from 'pg';
 
 import { PrismaClient } from '@prisma/client';
 
@@ -340,6 +343,8 @@ test('PostgreSQL workers prioritize the first campaign and serialize a shared co
   assert.ok(url, 'CAMPAIGNS_TEST_DATABASE_URL is required');
   const db = new PrismaClient({ datasourceUrl: url });
   const otherDb = new PrismaClient({ datasourceUrl: url });
+  const fence1 = new Pool({ connectionString: url, max: 2 });
+  const fence2 = new Pool({ connectionString: url, max: 2 });
   const firstStore = new PostgresCampaignStorage(db);
   const secondStore = new PostgresCampaignStorage(otherDb);
   const suffix = randomUUID();
@@ -385,26 +390,37 @@ test('PostgreSQL workers prioritize the first campaign and serialize a shared co
     await secondStore.saveCampaign({ ...first, name: 'Edited' });
     await firstStore.transitionLifecycle(first.id, 'paused', 'resume');
     assert.deepEqual((await secondStore.listCampaigns()).filter(row => [first.id, second.id].includes(row.id)).map(row => row.id), [first.id, second.id]);
-    const ongoing = runCampaignTickWithLock(db, worker1);
+    const ongoing = runCampaignTickWithLock(fence1, worker1);
     await Promise.race([inTransport, new Promise<never>((_, reject) => {
       const timer = setTimeout(() => reject(new Error('synthetic transport did not start')), 15000); timer.unref();
     })]);
-    await runCampaignTickWithLock(otherDb, worker2);
+    await runCampaignTickWithLock(fence2, worker2, 1000);
+    assert.deepEqual(sent, ['first\nTo opt out, reply STOP.']);
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    const errors: unknown[][] = [];
+    const originalError = console.error;
+    try {
+      console.error = (...args: unknown[]) => { errors.push(args); };
+      await runCampaignTickWithLock(fence2, worker2, 1000);
+    } finally { console.error = originalError; }
+    assert.ok(errors.some(args => String(args[0]).includes('fence has blocked dispatch')));
     assert.deepEqual(sent, ['first\nTo opt out, reply STOP.']);
     release();
     await ongoing;
-    await runCampaignTickWithLock(otherDb, worker2);
-    await runCampaignTickWithLock(db, worker1);
+    await runCampaignTickWithLock(fence2, worker2);
+    await runCampaignTickWithLock(fence1, worker1);
     assert.deepEqual(sent, ['first\nTo opt out, reply STOP.', 'first\nTo opt out, reply STOP.']);
     assert.equal(used, 2);
     assert.equal((await secondStore.listSends(second.id)).length, 0);
-    await assert.rejects(runCampaignTickWithLock(db, { tick: async () => { throw new Error('synthetic'); } }));
+    await assert.rejects(runCampaignTickWithLock(fence1, { tick: async () => { throw new Error('synthetic'); } }));
     let runs = 0;
-    await runCampaignTickWithLock(otherDb, { tick: async () => { runs++; } });
+    await runCampaignTickWithLock(fence2, { tick: async () => { runs++; } });
     assert.equal(runs, 1);
     await db.$executeRaw`UPDATE campaigns.dispatch_fence SET token='synthetic-crashed-worker' WHERE id=1`;
-    await runCampaignTickWithLock(otherDb, { tick: async () => { runs++; } });
-    assert.equal(runs, 1);
+    await runCampaignTickWithLock(fence2, { tick: async () => { runs++; } });
+    assert.equal(runs, 2);
+    const cleared = await db.$queryRawUnsafe<any[]>('SELECT token FROM campaigns.dispatch_fence WHERE id=1');
+    assert.equal(cleared[0].token, null);
   } finally {
     release();
     await db.$executeRaw`UPDATE campaigns.dispatch_fence SET token=NULL WHERE id=1 AND token='synthetic-crashed-worker'`;
@@ -413,7 +429,68 @@ test('PostgreSQL workers prioritize the first campaign and serialize a shared co
       await db.$executeRaw`DELETE FROM campaigns.recipients WHERE campaign_id=${id}`;
       await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${id}`;
     }
-    await Promise.all([db.$disconnect(), otherDb.$disconnect()]);
+    await Promise.all([db.$disconnect(), otherDb.$disconnect(), fence1.end(), fence2.end()]);
+  }
+});
+
+test('killed dispatch owner recovers uncertain delivery without resend and resumes', async () => {
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL;
+  assert.ok(url, 'CAMPAIGNS_TEST_DATABASE_URL is required');
+  const db = new PrismaClient({ datasourceUrl: url });
+  const pool = new Pool({ connectionString: url, max: 2 });
+  const store = new PostgresCampaignStorage(db);
+  const suffix = randomUUID();
+  const id = 'fence-recovery-' + suffix;
+  const sendId = 'fence-send-' + suffix;
+  const firstPhone = '+12025550681';
+  const nextPhone = '+12025550682';
+  const campaign: CampaignDefinition = { id, name: 'Fence recovery', audience: { sources: ['imported'], combine: 'OR' },
+    templates: { en: { text: 'Synthetic' } }, variableDefaults: {}, fallbackLanguage: 'en',
+    participatingInstances: 'all', defaultDailyCap: 10, routingRules: [], cooldownDays: 0, optOutKeywords: {} };
+  const sent: string[] = [];
+  const source = {
+    snapshot: async () => ({ recipients: [], contexts: new Map(), senders: [{ id: 'synthetic-fence', connected: true,
+      campaignsAllowed: true, region: '+1', languages: ['en'], privateDailyCap: 10, usedToday: 0 }] }),
+    contextFor: async () => ({ region: '+1' }),
+  };
+  const worker = new CampaignDispatchWorker(store, source, { send: async (_instance, phone) => {
+    sent.push(phone); return { messageId: 'synthetic-resumed-send' };
+  } }, { startHour: 0, endHour: 24, minimumIntervalMs: 0, jitterMs: 0,
+    failureThreshold: 1, breakerPauseMs: 1000, isShabbat: () => false }, () => new Date('2026-01-05T12:00:00Z'));
+  let child: ReturnType<typeof spawn> | undefined;
+  try {
+    await store.saveCampaign(campaign);
+    for (const phone of [firstPhone, nextPhone])
+      await store.upsertRecipient({ campaignId: id, phone, sources: ['imported'], variables: {}, timezone: 'UTC' });
+    assert.equal(await store.startIdempotent(id, 'synthetic-start', ['synthetic-fence']), 'started');
+    child = spawn(process.execPath, ['--import', 'tsx', 'test/fixtures/campaign-fence-kill.ts', url, id, firstPhone, sendId], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stderr = '';
+    child.stderr!.on('data', chunk => { stderr += String(chunk); });
+    await Promise.race([
+      new Promise<void>((resolve, reject) => {
+        child!.stdout!.on('data', chunk => { if (String(chunk).includes('dispatching')) resolve(); });
+        child!.once('exit', () => reject(new Error('fence child exited before dispatching: ' + stderr)));
+      }),
+      new Promise<never>((_, reject) => { const timer = setTimeout(() => reject(new Error('fence child did not reach dispatching')), 20000); timer.unref(); }),
+    ]);
+    const exited = once(child, 'exit');
+    child.kill('SIGKILL');
+    await exited;
+    await runCampaignTickWithLock(pool, worker);
+    const sends = await store.listSends(id);
+    assert.equal(sends.find(row => row.id === sendId)?.state, 'uncertain');
+    assert.deepEqual(sent, [nextPhone]);
+    assert.equal(sends.find(row => row.phone === nextPhone)?.state, 'sent');
+    await runCampaignTickWithLock(pool, worker);
+    assert.deepEqual(sent, [nextPhone]);
+    const marker = await db.$queryRawUnsafe<any[]>('SELECT token FROM campaigns.dispatch_fence WHERE id=1');
+    assert.equal(marker[0].token, null);
+  } finally {
+    child?.kill('SIGKILL');
+    await db.$executeRaw`DELETE FROM campaigns.sends WHERE campaign_id=${id}`;
+    await db.$executeRaw`DELETE FROM campaigns.recipients WHERE campaign_id=${id}`;
+    await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${id}`;
+    await Promise.all([db.$disconnect(), pool.end()]);
   }
 });
 

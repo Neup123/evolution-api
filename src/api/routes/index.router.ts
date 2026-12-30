@@ -20,6 +20,7 @@ import { NextFunction, Request, Response, Router } from 'express';
 import fs from 'fs';
 import mimeTypes from 'mime-types';
 import path from 'path';
+import { Pool } from 'pg';
 import swaggerUi from 'swagger-ui-express';
 import YAML from 'yaml';
 
@@ -306,8 +307,15 @@ if ((process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql') {
       };
     });
     const worker = new CampaignDispatchWorker(campaignStorage, campaignSource, transport, productionCampaignPolicy());
+    // One transaction pins the advisory lock; a second connection commits recovery.
+    const fencePool = new Pool({
+      connectionString: configService.get<Database>('DATABASE').CONNECTION.URI,
+      max: 2,
+      connectionTimeoutMillis: 10000,
+    });
+    fencePool.on('error', () => console.error('Campaign dispatch fence pool connection failed'));
     startCampaignDispatchWorker(worker, Number(process.env.CAMPAIGN_DISPATCH_POLL_MS ?? 1000), async () => {
-      await runCampaignTickWithLock(prismaRepository, worker);
+      await runCampaignTickWithLock(fencePool, worker);
     });
   }
   router.use(
