@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { numberCapWithWarmup } from '../utils/outreach-warmup';
 import { assignRecipient, RecipientContext, selectAudience, SenderSnapshot } from './distribution';
 import { CampaignState } from './lifecycle';
+import { campaignHasMedia, campaignMediaDispatchEnabled } from './media';
 import { CampaignDefinition, CampaignRecipient, CampaignTemplate } from './model';
 import { CampaignQueueWindowError } from './pre-transport-error';
 import { CampaignStorage } from './storage';
@@ -28,6 +29,8 @@ export interface DispatchTransport {
     sendId: string,
     campaignDailyCap: number,
     campaignHourlyCap?: number,
+    /** Internal current worker advisory-fence check, required only for media. */
+    transportFence?: () => Promise<void>,
   ): Promise<DispatchReceipt>;
 }
 
@@ -146,6 +149,9 @@ export class CampaignDispatcher {
       if (!this.storage.getLifecycle || (await this.storage.getLifecycle(campaign.id)) !== 'running') {
         return 'campaign_inactive';
       }
+      // A prepared media definition is not a permission to start delivery.
+      // Fail closed on the entire mixed campaign until media lifecycle review.
+      if (campaignHasMedia(campaign) && !campaignMediaDispatchEnabled()) return 'media_dispatch_unavailable';
       const now = this.clock();
       if (!campaignWindowAllowed(campaign, recipient, now, this.policy)) return 'outside_window';
       if (await this.storage.getOptOut(recipient.phone)) return 'opted_out';
@@ -211,6 +217,11 @@ export class CampaignDispatcher {
         if (followUp !== 'eligible')
           return followUp === 'replied' ? 'follow_up_replied' : 'follow_up_evidence_unavailable';
       }
+      const media = assignment.template.media;
+      if ((assignment.template.type !== undefined && assignment.template.type !== 'text') || media !== undefined) {
+        if (!campaignMediaDispatchEnabled() || !media || assignment.template.type !== media.type)
+          return 'media_dispatch_unavailable';
+      }
       const sender = assignment.instanceId;
       if (this.storage.senderProtection && (await this.storage.senderProtection(sender, campaign.id)) !== 'allowed')
         return 'sender_protection_hold';
@@ -225,6 +236,7 @@ export class CampaignDispatcher {
           instanceId: sender,
           language: assignment.language,
           ...(campaign.contentRevision ? { contentRevision: campaign.contentRevision } : {}),
+          ...(media ? { mediaReferenceId: media.id, mediaSha256: media.sha256 } : {}),
           ...(source ? { source } : {}),
           state: 'reserved',
           createdAt: at,

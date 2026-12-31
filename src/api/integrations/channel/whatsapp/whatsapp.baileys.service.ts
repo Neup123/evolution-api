@@ -277,9 +277,18 @@ import { v4 } from 'uuid';
 
 import { campaignFooterAtRevision } from '../../../../campaigns/content-edit';
 import { resolveCampaignLinkPreview } from '../../../../campaigns/link-preview';
+import {
+  campaignMediaDispatchEnabled,
+  sameCampaignMediaReference,
+  validCampaignMediaReference,
+  validRenderedCampaignMediaCaption,
+  verifyCampaignMediaAsset,
+} from '../../../../campaigns/media';
+import type { CampaignTemplate } from '../../../../campaigns/model';
 import { queuedCampaignOptOut } from '../../../../campaigns/opt-out';
 import { appendOptOutLine, canonicalQueuedOptOutText, validOptOutCopy } from '../../../../campaigns/opt-out-lines';
 import { PostgresCampaignStorage } from '../../../../campaigns/postgres-storage';
+import { type CampaignMediaSocketScope, CampaignPreparedMediaCache } from '../../../../campaigns/prepared-media';
 import { campaignQueueAdmission } from '../../../../campaigns/queue-admission';
 import { withCampaignEligibilityDeadline } from '../../../../campaigns/queue-eligibility-postgres';
 import { QueueOutcome, reconcileCampaignQueue } from '../../../../campaigns/queue-reconciliation';
@@ -3015,7 +3024,10 @@ export class BaileysStartupService extends ChannelStartupService {
     }
 
     if (!message['audio'] && !message['poll'] && !message['sticker'] && sender != 'status@broadcast') {
-      return await this.sendBaileysMessage(
+      // The existing prepared-media forward path is also a native transport.
+      // Ordinary callers still supply no callback; campaign media must recheck.
+      return await this.sendBaileysMessageAfterCheck(
+        beforeTransport,
         sender,
         {
           forward: { key: { remoteJid: this.instance.wuid, fromMe: true }, message },
@@ -3104,7 +3116,14 @@ export class BaileysStartupService extends ChannelStartupService {
     protectedSuffix?: string,
     campaignHourlyCap?: number,
     manualCampaignReply?: typeof CHECKED_MANUAL_CAMPAIGN_REPLY,
+    requireExactCampaignRecipient = false,
+    prepareCampaignMedia?: () => Promise<T>,
   ) {
+    if (
+      prepareCampaignMedia &&
+      (!requireExactCampaignRecipient || campaignDailyCap === undefined || manualCampaignReply || !beforeTransport)
+    )
+      throw new CampaignQueueWindowError({ kind: 'hold' });
     const identifierValidation = validateOutboundIdentifier(number);
     if (identifierValidation.valid === false) {
       throw new BadRequestException({
@@ -3114,10 +3133,13 @@ export class BaileysStartupService extends ChannelStartupService {
       });
     }
     const checkedManual = manualCampaignReply === CHECKED_MANUAL_CAMPAIGN_REPLY;
-    if (checkedManual && !/^[1-9][0-9]{1,14}$/.test(number)) throw new ManualCampaignReplyIdentityError();
+    // Campaign media reuses the exact PN/LID identity proof, NOT the checked
+    // manual-reply capability. Its number/sender-protection admission remains.
+    const checkedRecipient = checkedManual || requireExactCampaignRecipient;
+    if (checkedRecipient && !/^[1-9][0-9]{1,14}$/.test(number)) throw new ManualCampaignReplyIdentityError();
     // The checked original phone is already canonical; createJid can rewrite
     // country-specific digits. Never resolve a different contact's policy.
-    const requestedRecipient = checkedManual ? number + '@s.whatsapp.net' : createJid(number).toLowerCase();
+    const requestedRecipient = checkedRecipient ? number + '@s.whatsapp.net' : createJid(number).toLowerCase();
     const templateSettings = await this.settingsTemplates.resolve(
       this.instanceId,
       requestedRecipient,
@@ -3148,28 +3170,38 @@ export class BaileysStartupService extends ChannelStartupService {
           message: 'Outbound message blocked by the instance automation safety policy.',
         });
       }
+      if (prepareCampaignMedia) {
+        // If a preflight restriction changed before this admission, do not
+        // orphan the now-allowed audit or admit media a second time.
+        try {
+          await this.outboundSafety.failed(this.instanceId, preflight.auditId, undefined, true);
+        } catch {
+          this.logger.warn('Campaign media preflight audit requires reconciliation');
+        }
+        throw new CampaignQueueWindowError({ kind: 'hold' });
+      }
     }
 
-    const resolutionSocket = checkedManual ? this.client : undefined;
+    const resolutionSocket = checkedRecipient ? this.client : undefined;
     let isWA: OnWhatsAppDto | undefined;
     try {
-      const verified = await this.whatsappNumber({ numbers: [checkedManual ? requestedRecipient : number] });
-      if (checkedManual && (!Array.isArray(verified) || verified.length !== 1))
+      const verified = await this.whatsappNumber({ numbers: [checkedRecipient ? requestedRecipient : number] });
+      if (checkedRecipient && (!Array.isArray(verified) || verified.length !== 1))
         throw new ManualCampaignReplyIdentityError();
       isWA = verified?.shift();
     } catch (error) {
-      if (checkedManual) throw new ManualCampaignReplyIdentityError();
+      if (checkedRecipient) throw new ManualCampaignReplyIdentityError();
       throw error;
     }
 
-    if (!checkedManual && !isWA.exists && !isJidGroup(isWA.jid) && !isWA.jid.includes('@broadcast')) {
+    if (!checkedRecipient && !isWA.exists && !isJidGroup(isWA.jid) && !isWA.jid.includes('@broadcast')) {
       throw new BadRequestException(isWA);
     }
 
-    const sender = checkedManual
+    const sender = checkedRecipient
       ? await this.verifiedManualCampaignRecipient(number, isWA, resolutionSocket)
       : isWA.jid.toLowerCase();
-    if (checkedManual) {
+    if (checkedRecipient) {
       const suppressionGuard = beforeTransport;
       if (!suppressionGuard) throw new ManualCampaignReplyIdentityError();
       beforeTransport = async (signal) => {
@@ -3213,6 +3245,10 @@ export class BaileysStartupService extends ChannelStartupService {
     this.logger.verbose(`Sending message to ${sender}`);
 
     try {
+      // Media uses the exact same caption/type for safety admission. Only
+      // after that single admission may the campaign resolve/upload the
+      // immutable asset using the existing individual media preparation.
+      if (prepareCampaignMedia) message = await prepareCampaignMedia();
       if (effectiveMistakes?.enabled && effectiveMistakes.mode === 'cumulative') {
         if ((process.env.DATABASE_PROVIDER ?? 'postgresql') !== 'postgresql')
           throw new Error('Cumulative mistakes require PostgreSQL');
@@ -3227,6 +3263,16 @@ export class BaileysStartupService extends ChannelStartupService {
         mistakeReservation = prepared;
       } else {
         message = applyMistakesToMessage(message, effectiveMistakes, protectedSuffix);
+      }
+      if (prepareCampaignMedia) {
+        const media = message as proto.IMessage;
+        const components = [media.imageMessage, media.videoMessage, media.documentMessage].filter(Boolean);
+        const caption = components.length === 1 ? components[0]?.caption : undefined;
+        const canonical = canonicalQueuedOptOutText(caption, protectedSuffix);
+        // Keep the entire required footer and caption limit through the
+        // existing per-message/cumulative natural-mistakes pipeline.
+        if (!canonical || canonical.text !== caption || !validRenderedCampaignMediaCaption(caption))
+          throw new CampaignQueueWindowError({ kind: 'hold' });
       }
       await this.applyOutboundPresence(sender, pacingDelay, pacingPresence as WAPresence);
 
@@ -3873,13 +3919,55 @@ export class BaileysStartupService extends ChannelStartupService {
   /** Campaign transport retains core safety checks and correlates queued text atomically. */
   public async sendCampaignMessage(
     phone: string,
-    template: import('../../../../campaigns/model').CampaignTemplate,
+    template: CampaignTemplate,
     sendId: string,
     campaignDailyCap: number,
     campaignHourlyCap?: number,
+    transportFence?: () => Promise<void>,
   ) {
     if (!template.optOutLine || !template.text.endsWith(template.optOutLine))
       throw new CampaignQueueWindowError({ kind: 'hold' });
+    if (template.media !== undefined || (template.type !== undefined && template.type !== 'text')) {
+      // The first media slice is explicitly not enabled for real dispatch.
+      // Neither a malformed/stored draft nor a missing worker fence falls back
+      // to text or enters a provider preparation/upload.
+      if (!campaignMediaDispatchEnabled() || !transportFence || !validCampaignMediaReference(template.media))
+        throw new CampaignQueueWindowError({ kind: 'hold' });
+      const reference = Object.freeze({ ...template.media });
+      const mediaTemplate = { ...template, media: reference };
+      const mediaBeforeTransport = async (signal: AbortSignal) => {
+        try {
+          if (!campaignMediaDispatchEnabled()) throw new CampaignQueueWindowError({ kind: 'hold' });
+          // The worker still owns its exact advisory-lock connection. Recheck
+          // before the final current recipient/number/window/asset reads.
+          await transportFence();
+          const decision = await withCampaignEligibilityDeadline(
+            this.prismaRepository,
+            this.sendDeadlineMs(),
+            signal,
+            async (db) => {
+              const storage = new PostgresCampaignStorage(db);
+              if (
+                (await storage.directSendProtection(this.instanceId, sendId, campaignDailyCap, campaignHourlyCap)) !==
+                'allowed'
+              )
+                return 'hold';
+              return storage.directCampaignMediaProtection(this.instanceId, sendId, phone, reference);
+            },
+          );
+          if (decision !== 'allowed') throw new CampaignQueueWindowError({ kind: 'hold' });
+        } catch {
+          throw new CampaignQueueWindowError({ kind: 'hold' });
+        }
+      };
+      return this.sendCampaignMediaMessage(
+        phone,
+        mediaTemplate,
+        campaignDailyCap,
+        mediaBeforeTransport,
+        campaignHourlyCap,
+      );
+    }
     const beforeTransport = async (signal: AbortSignal) => {
       try {
         const decision = await withCampaignEligibilityDeadline(
@@ -4253,7 +4341,9 @@ export class BaileysStartupService extends ChannelStartupService {
                 payload.campaignHourlyCap,
               )
             : { kind: 'ordinary' as const };
-        if (cap.kind === 'hold') {
+        if (cap.kind === 'hold' || payload.kind === 'campaign-media') {
+          // No campaign-media queue transport exists in this bounded slice.
+          // An unexpected media queue kind must not fall through to text.
           await this.outboundMessageQueue.defer(queued.id, queued, 60000);
           return;
         }
@@ -4557,6 +4647,147 @@ export class BaileysStartupService extends ChannelStartupService {
   // Preparation uploads media but cannot dispatch a WhatsApp message. Keep its
   // lease until the native work settles, even when the caller's deadline expires.
   private readonly mediaPreparationGate = new NativeSendGate();
+  private readonly campaignPreparedMedia = new CampaignPreparedMediaCache();
+
+  /**
+   * Future direct-only campaign media seam. Called solely after the disabled
+   * media lifecycle gate and exact current worker fence in sendCampaignMessage.
+   * Reuses individual media preparation and shared admission/typing/native
+   * transport; never creates a media queue or a recipient-specific upload.
+   */
+  private async sendCampaignMediaMessage(
+    phone: string,
+    template: CampaignTemplate,
+    campaignDailyCap: number,
+    beforeTransport: (signal: AbortSignal) => Promise<void>,
+    campaignHourlyCap?: number,
+  ) {
+    const reference = template.media;
+    const type = template.type;
+    const canonical = canonicalQueuedOptOutText(template.text, template.optOutLine);
+    if (
+      !/^\+[1-9][0-9]{1,14}$/.test(phone) ||
+      (type !== 'image' && type !== 'video' && type !== 'document') ||
+      !validCampaignMediaReference(reference) ||
+      reference.type !== type ||
+      template.buttons !== undefined ||
+      template.linkPreview !== undefined ||
+      !canonical ||
+      canonical.text !== template.text ||
+      canonical.line !== template.optOutLine ||
+      !validRenderedCampaignMediaCaption(template.text)
+    )
+      throw new CampaignQueueWindowError({ kind: 'hold' });
+    const mediaKey = `${type}Message` as 'imageMessage' | 'videoMessage' | 'documentMessage';
+    const caption = template.text;
+    const socket = this.client;
+    const scope: CampaignMediaSocketScope = {
+      socket,
+      instanceId: this.instanceId,
+      socketAccount: socket?.user?.id ? jidNormalizedUser(socket.user.id) : '',
+      instanceAccount: this.instance?.wuid ? jidNormalizedUser(this.instance.wuid) : '',
+    };
+    const assertMediaSocket = () => {
+      if (
+        !socket ||
+        socket !== this.client ||
+        this.endSession ||
+        this.nativeStopping ||
+        !scope.socketAccount ||
+        !scope.instanceAccount ||
+        !socket.user?.id ||
+        !this.instance.wuid ||
+        jidNormalizedUser(socket.user.id) !== scope.socketAccount ||
+        jidNormalizedUser(this.instance.wuid) !== scope.instanceAccount ||
+        this.instanceId !== scope.instanceId
+      )
+        throw new CampaignQueueWindowError({ kind: 'hold' });
+    };
+    const checkedMediaGuard = async (signal: AbortSignal) => {
+      assertMediaSocket();
+      await beforeTransport(signal);
+      assertMediaSocket();
+    };
+    const preparedComponent = (message: proto.IMessage) => {
+      const component = message?.[mediaKey];
+      const mimeType = type === 'image' ? 'image/jpeg' : reference.mimeType;
+      if (
+        !component ||
+        component.mimetype !== mimeType ||
+        (type === 'document' && message.documentMessage?.fileName !== reference.fileName) ||
+        !(component.mediaKey instanceof Uint8Array) ||
+        component.mediaKey.byteLength !== 32 ||
+        !(component.fileSha256 instanceof Uint8Array) ||
+        component.fileSha256.byteLength !== 32 ||
+        !(component.fileEncSha256 instanceof Uint8Array) ||
+        component.fileEncSha256.byteLength !== 32 ||
+        (!component.directPath && !component.url)
+      )
+        throw new CampaignQueueWindowError({ kind: 'hold' });
+      return component;
+    };
+    const prepare = async (): Promise<proto.IMessage> => {
+      try {
+        await checkedMediaGuard(new AbortController().signal);
+        const prepared = await this.campaignPreparedMedia.prepare(scope, reference, async () => {
+          assertMediaSocket();
+          const asset = await new PostgresCampaignStorage(this.prismaRepository).getCampaignMedia(reference.id);
+          if (!asset || !sameCampaignMediaReference(reference, asset.reference) || !verifyCampaignMediaAsset(asset))
+            throw new CampaignQueueWindowError({ kind: 'hold' });
+          await checkedMediaGuard(new AbortController().signal);
+          // The individual image path converts to JPEG. Use a matching
+          // provider filename/mime so its extension lookup cannot restore PNG.
+          const generated = await this.prepareMediaMessage({
+            mediatype: type,
+            media: asset.bytes.toString('base64'),
+            fileName: type === 'image' ? 'campaign-image.jpg' : reference.fileName,
+            mimetype: type === 'image' ? 'image/jpeg' : reference.mimeType,
+          });
+          assertMediaSocket();
+          const component = preparedComponent(generated.message);
+          // Cache only serialized provider media metadata, without a caption,
+          // on the exact current socket/account/reference. Never persist it.
+          return proto.Message.encode({ [mediaKey]: { ...component, caption: undefined } } as proto.IMessage).finish();
+        });
+        assertMediaSocket();
+        const component = preparedComponent(proto.Message.decode(prepared));
+        return { [mediaKey]: { ...component, caption } } as proto.IMessage;
+      } catch {
+        // Preparation/upload of a media asset is not a recipient send.
+        // The shared audit knows transport has not started; never queue or
+        // convert to text, and don't automatically re-upload a failed ref.
+        throw new CampaignQueueWindowError({ kind: 'hold' });
+      }
+    };
+    try {
+      await checkedMediaGuard(new AbortController().signal);
+      const result = await this.sendMessageWithTyping<proto.IMessage>(
+        phone.slice(1),
+        { [mediaKey]: { caption } } as proto.IMessage,
+        { presence: 'composing', linkPreview: false },
+        false,
+        undefined,
+        campaignDailyCap,
+        checkedMediaGuard,
+        canonical.line,
+        campaignHourlyCap,
+        undefined,
+        true,
+        prepare,
+      );
+      const messageId = result?.key?.id;
+      if (!messageId) throw new Error('Campaign media acknowledgement missing');
+      return { messageId };
+    } catch (error) {
+      // A typed safety refusal occurs before native recipient transport.
+      // Existing individual plain media has no queue; release/hold it instead.
+      if (error instanceof CampaignQueueWindowError || this.parseOutboundSafetyError(error))
+        throw new CampaignQueueWindowError({ kind: 'hold' });
+      // Generic/post-native failures remain uncertain in the campaign
+      // dispatcher. Never turn unknown delivery into a replayable hold.
+      throw error;
+    }
+  }
 
   private async prepareMediaMessage(mediaMessage: MediaMessage) {
     const socket = this.client;

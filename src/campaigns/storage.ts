@@ -4,8 +4,19 @@ import { applyCampaignContentEdit, type CampaignContentEdit } from './content-ed
 import type { InboundTrigger } from './inbound-trigger';
 import { CampaignCommand, CampaignState, lifecycleWebhookEvents, nextCampaignState } from './lifecycle';
 import {
+  campaignHasMedia,
+  campaignMediaDispatchEnabled,
+  campaignMediaReferenceForSend,
+  campaignMediaReferencesValid,
+  isValidatedCampaignMediaAsset,
+  sameCampaignMediaReference,
+  verifyCampaignMediaAsset,
+} from './media';
+import {
   CampaignDefinition,
   CampaignIdempotencyRecord,
+  CampaignMediaAsset,
+  CampaignMediaReference,
   CampaignOptOut,
   CampaignOptOutEvidence,
   CampaignOutcomeChange,
@@ -117,6 +128,16 @@ export interface SenderProtectionResolution {
 
 /** Implementations must make reservation, transition and idempotency writes atomic. */
 export interface CampaignStorage {
+  campaignMediaAvailable?(): Promise<boolean>;
+  saveCampaignMedia?(asset: CampaignMediaAsset): Promise<CampaignMediaReference>;
+  getCampaignMediaReference?(id: string): Promise<CampaignMediaReference | undefined>;
+  getCampaignMedia?(id: string): Promise<CampaignMediaAsset | undefined>;
+  directCampaignMediaProtection?(
+    instanceId: string,
+    sendId: string,
+    phone: string,
+    reference: CampaignMediaReference,
+  ): Promise<'allowed' | 'hold'>;
   recordWebhookAttempt?(attempt: CampaignWebhookAttempt): Promise<boolean>;
   listWebhookAttempts?(campaignId: string): Promise<CampaignWebhookAttempt[]>;
   enqueueWebhook?(event: CampaignWebhookEvent): Promise<boolean>;
@@ -245,6 +266,46 @@ export const defaultOptOutSentences = (): Record<string, string[]> => ({
 
 /** Reference adapter for isolated unit tests only; not durable across restarts. */
 export class MemoryCampaignStorage implements CampaignStorage {
+  private campaignMedia = new Map<string, CampaignMediaAsset>();
+
+  async campaignMediaAvailable(): Promise<boolean> {
+    return true; // Isolated fixture adapter, not durable production storage.
+  }
+
+  async saveCampaignMedia(asset: CampaignMediaAsset): Promise<CampaignMediaReference> {
+    if (!isValidatedCampaignMediaAsset(asset)) throw new Error('Invalid campaign media asset');
+    const { reference, bytes } = asset;
+    const existing = [...this.campaignMedia.values()].find(
+      (item) =>
+        item.reference.type === reference.type &&
+        item.reference.mimeType === reference.mimeType &&
+        item.reference.fileName === reference.fileName &&
+        item.reference.sha256 === reference.sha256,
+    );
+    if (existing) {
+      if (!verifyCampaignMediaAsset(existing)) throw new Error('Campaign media integrity failure');
+      return { ...existing.reference };
+    }
+    if (this.campaignMedia.has(reference.id)) throw new Error('Campaign media reference conflict');
+    this.campaignMedia.set(reference.id, { reference: { ...reference }, bytes: Buffer.from(bytes) });
+    return { ...reference };
+  }
+
+  async getCampaignMedia(id: string): Promise<CampaignMediaAsset | undefined> {
+    const asset = this.campaignMedia.get(id);
+    return asset && verifyCampaignMediaAsset(asset)
+      ? { reference: { ...asset.reference }, bytes: Buffer.from(asset.bytes) }
+      : undefined;
+  }
+
+  async getCampaignMediaReference(id: string): Promise<CampaignMediaReference | undefined> {
+    return (await this.getCampaignMedia(id))?.reference;
+  }
+
+  async directCampaignMediaProtection(): Promise<'allowed' | 'hold'> {
+    return 'hold'; // This reference adapter has no native delivery authority.
+  }
+
   private webhookEvents = new Map<string, CampaignWebhookEvent>();
   private webhookAttempts = new Map<string, CampaignWebhookAttempt>();
 
@@ -386,7 +447,14 @@ export class MemoryCampaignStorage implements CampaignStorage {
   }
 
   async saveCampaign(value: CampaignDefinition) {
+    if (
+      campaignHasMedia(value) &&
+      !(await campaignMediaReferencesValid(value, (id) => this.getCampaignMediaReference(id)))
+    )
+      throw new Error('Invalid campaign media reference');
     const previous = this.campaigns.get(value.id);
+    if (previous && this.lifecycle.get(value.id) !== 'draft' && (campaignHasMedia(previous) || campaignHasMedia(value)))
+      throw new Error('Campaign media definition is sealed');
     this.campaigns.set(
       value.id,
       copy(
@@ -403,6 +471,11 @@ export class MemoryCampaignStorage implements CampaignStorage {
   }
 
   async updateDraft(value: CampaignDefinition, expected: CampaignDefinition): Promise<boolean> {
+    if (
+      campaignHasMedia(value) &&
+      !(await campaignMediaReferencesValid(value, (id) => this.getCampaignMediaReference(id)))
+    )
+      return false;
     if (
       this.lifecycle.get(value.id) !== 'draft' ||
       JSON.stringify(this.campaigns.get(value.id)) !== JSON.stringify(expected) ||
@@ -445,6 +518,14 @@ export class MemoryCampaignStorage implements CampaignStorage {
     enrolled: readonly string[] = [],
   ): Promise<boolean> {
     if (this.lifecycle.get(id) !== expected) return false;
+    const campaign = this.campaigns.get(id);
+    if (
+      (command === 'start' || command === 'resume') &&
+      campaign &&
+      campaignHasMedia(campaign) &&
+      !campaignMediaDispatchEnabled()
+    )
+      return false;
     const next = nextCampaignState(expected, command);
     if (!next) return false;
     this.lifecycle.set(id, next);
@@ -460,6 +541,8 @@ export class MemoryCampaignStorage implements CampaignStorage {
     enrolled: readonly string[] = [],
   ): Promise<'started' | 'missing' | 'conflict'> {
     if (!this.lifecycle.has(id)) return 'missing';
+    const campaign = this.campaigns.get(id);
+    if (campaign && campaignHasMedia(campaign) && !campaignMediaDispatchEnabled()) return 'conflict';
     if (this.startKeys.get(id) === key) return 'started';
     if (this.lifecycle.get(id) !== 'draft') return 'conflict';
     this.lifecycle.set(id, 'running');
@@ -579,6 +662,13 @@ export class MemoryCampaignStorage implements CampaignStorage {
 
   async recordRetroMatch(value: CampaignSendRecord) {
     if (value.state !== 'sent' || value.source !== 'retro-matched' || !value.messageId) return false;
+    const definition = this.campaigns.get(value.campaignId);
+    if (
+      value.mediaReferenceId !== undefined ||
+      value.mediaSha256 !== undefined ||
+      (definition && campaignHasMedia(definition))
+    )
+      return false;
     if (this.sends.has(value.id)) return false;
     if (
       [...this.sends.values()].some(
@@ -601,6 +691,24 @@ export class MemoryCampaignStorage implements CampaignStorage {
 
   async reserve(value: CampaignSendRecord, expectedContentRevision?: string | null) {
     if (value.state !== 'reserved' || this.sends.has(value.id)) return false;
+    const definition = this.campaigns.get(value.campaignId);
+    if (
+      !campaignMediaDispatchEnabled() &&
+      (value.mediaReferenceId !== undefined ||
+        value.mediaSha256 !== undefined ||
+        (definition && campaignHasMedia(definition)))
+    )
+      return false;
+    if (value.mediaReferenceId !== undefined || value.mediaSha256 !== undefined) {
+      const expected = definition && campaignMediaReferenceForSend(definition, value);
+      if (
+        !expected ||
+        expected.id !== value.mediaReferenceId ||
+        expected.sha256 !== value.mediaSha256 ||
+        !sameCampaignMediaReference(expected, await this.getCampaignMediaReference(expected.id))
+      )
+        return false;
+    }
     if (expectedContentRevision !== undefined) {
       const current = this.campaigns.get(value.campaignId);
       if (
@@ -675,7 +783,14 @@ export class MemoryCampaignStorage implements CampaignStorage {
 
   async recordQueueAdmission(id: string, queueId: string, at: string): Promise<boolean> {
     const row = this.sends.get(id);
-    if (!queueId || !row || row.state !== 'dispatching') return false;
+    if (
+      !queueId ||
+      !row ||
+      row.state !== 'dispatching' ||
+      row.mediaReferenceId !== undefined ||
+      row.mediaSha256 !== undefined
+    )
+      return false;
     this.sends.set(id, { ...row, state: 'uncertain', queueId, updatedAt: at });
     return true;
   }

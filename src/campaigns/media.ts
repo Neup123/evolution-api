@@ -1,0 +1,344 @@
+import { createHash, randomUUID } from 'node:crypto';
+
+import sharp from 'sharp';
+
+import type {
+  CampaignDefinition,
+  CampaignMediaAsset,
+  CampaignMediaKind,
+  CampaignMediaReference,
+  CampaignSendRecord,
+  CampaignTemplate,
+} from './model';
+
+const own = (value: object, key: string) => Object.prototype.hasOwnProperty.call(value, key);
+const record = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === 'object' && !Array.isArray(value);
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const sha = /^[0-9a-f]{64}$/;
+export const campaignMediaCaptionLimit = 1024;
+export const campaignMediaPolicy = Object.freeze({
+  image: Object.freeze({
+    maxBytes: 8 * 1024 * 1024,
+    mimeTypes: Object.freeze(['image/jpeg', 'image/png']),
+    extensions: Object.freeze(['.jpg', '.jpeg', '.png']),
+  }),
+  video: Object.freeze({
+    maxBytes: 16 * 1024 * 1024,
+    mimeTypes: Object.freeze(['video/mp4']),
+    extensions: Object.freeze(['.mp4']),
+  }),
+  document: Object.freeze({
+    maxBytes: 16 * 1024 * 1024,
+    mimeTypes: Object.freeze(['application/pdf']),
+    extensions: Object.freeze(['.pdf']),
+  }),
+});
+export const campaignMediaMaxBytes = Math.max(...Object.values(campaignMediaPolicy).map((value) => value.maxBytes));
+
+/** Review gate, not a configurable production feature. Direct media dispatch is NOT admitted by this draft. */
+export function campaignMediaDispatchEnabled(): boolean {
+  return false;
+}
+
+export function isCampaignMediaKind(value: unknown): value is CampaignMediaKind {
+  return value === 'image' || value === 'video' || value === 'document';
+}
+
+export function campaignMediaFileName(value: unknown): value is string {
+  if (
+    typeof value !== 'string' ||
+    value.trim() !== value ||
+    value.length === 0 ||
+    value.length > 120 ||
+    Buffer.byteLength(value) > 240 ||
+    value.startsWith('.')
+  )
+    return false;
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index);
+    if (
+      code <= 31 ||
+      code === 47 ||
+      code === 58 ||
+      code === 92 ||
+      code === 127 ||
+      (code >= 0x202a && code <= 0x202e) ||
+      (code >= 0x2066 && code <= 0x2069)
+    )
+      return false;
+  }
+  return true;
+}
+
+function expectedMime(type: CampaignMediaKind, name: string): string | undefined {
+  const lower = name.toLowerCase();
+  if (type === 'image') {
+    if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+    if (lower.endsWith('.png')) return 'image/png';
+  } else if (type === 'video' && lower.endsWith('.mp4')) return 'video/mp4';
+  else if (type === 'document' && lower.endsWith('.pdf')) return 'application/pdf';
+  return undefined;
+}
+
+export const validRenderedCampaignMediaCaption = (value: unknown): value is string =>
+  typeof value === 'string' && !!value.trim() && value.length <= campaignMediaCaptionLimit;
+
+export function validCampaignMediaReference(value: unknown): value is CampaignMediaReference {
+  if (
+    !record(value) ||
+    Object.keys(value).length !== 6 ||
+    !['id', 'type', 'mimeType', 'fileName', 'sizeBytes', 'sha256'].every((key) => own(value, key))
+  )
+    return false;
+  return (
+    typeof value.id === 'string' &&
+    uuid.test(value.id) &&
+    isCampaignMediaKind(value.type) &&
+    campaignMediaFileName(value.fileName) &&
+    typeof value.mimeType === 'string' &&
+    expectedMime(value.type, value.fileName) === value.mimeType &&
+    typeof value.sizeBytes === 'number' &&
+    Number.isSafeInteger(value.sizeBytes) &&
+    value.sizeBytes > 0 &&
+    value.sizeBytes <= campaignMediaPolicy[value.type].maxBytes &&
+    typeof value.sha256 === 'string' &&
+    sha.test(value.sha256)
+  );
+}
+
+export function sameCampaignMediaReference(left: unknown, right: unknown): boolean {
+  return (
+    validCampaignMediaReference(left) &&
+    validCampaignMediaReference(right) &&
+    left.id === right.id &&
+    left.type === right.type &&
+    left.mimeType === right.mimeType &&
+    left.fileName === right.fileName &&
+    left.sizeBytes === right.sizeBytes &&
+    left.sha256 === right.sha256
+  );
+}
+
+function hasMediaTemplate(value: unknown): boolean {
+  return record(value) && (own(value, 'media') || (own(value, 'type') && value.type !== 'text'));
+}
+
+function containsMedia(value: unknown): boolean {
+  return record(value) && Object.values(value).some(hasMediaTemplate);
+}
+
+export function campaignHasMedia(campaign: Pick<CampaignDefinition, 'templates' | 'inboundTrigger'>): boolean {
+  return containsMedia(campaign.templates) || containsMedia(campaign.inboundTrigger?.templates);
+}
+
+/** Strict transport shape: media cannot carry arbitrary URLs, binary data, buttons or link previews. */
+export function validCampaignTemplateMedia(value: unknown): value is CampaignTemplate {
+  if (!record(value)) return false;
+  if (!hasMediaTemplate(value)) return !own(value, 'media') && (!own(value, 'type') || value.type === 'text');
+  return (
+    isCampaignMediaKind(value.type) &&
+    validRenderedCampaignMediaCaption(value.text) &&
+    validCampaignMediaReference(value.media) &&
+    value.media.type === value.type &&
+    (!own(value, 'linkPreview') || value.linkPreview === false) &&
+    (!own(value, 'buttons') || (Array.isArray(value.buttons) && value.buttons.length === 0)) &&
+    (!own(value, 'optOutLine') || validRenderedCampaignMediaCaption(value.optOutLine)) &&
+    Object.keys(value).every((key) => ['type', 'media', 'text', 'linkPreview', 'buttons', 'optOutLine'].includes(key))
+  );
+}
+
+export async function campaignMediaReferencesValid(
+  campaign: Pick<CampaignDefinition, 'templates' | 'inboundTrigger'>,
+  lookup?: (id: string) => Promise<CampaignMediaReference | undefined>,
+): Promise<boolean> {
+  const templates = [...Object.values(campaign.templates), ...Object.values(campaign.inboundTrigger?.templates ?? {})];
+  const stored = new Map<string, CampaignMediaReference | undefined>();
+  const mediaCampaign = campaignHasMedia(campaign);
+  for (const template of templates) {
+    if (!validCampaignTemplateMedia(template)) return false;
+    if (
+      mediaCampaign &&
+      (Object.keys(template).some(
+        (key) => !['type', 'media', 'text', 'linkPreview', 'buttons', 'optOutLine'].includes(key),
+      ) ||
+        (own(template, 'optOutLine') && !validRenderedCampaignMediaCaption(template.optOutLine)))
+    )
+      return false;
+    if (template.media) {
+      if (!lookup) return false;
+      if (!stored.has(template.media.id)) stored.set(template.media.id, await lookup(template.media.id));
+      if (!sameCampaignMediaReference(template.media, stored.get(template.media.id))) return false;
+    }
+  }
+  return true;
+}
+
+/** An admitted template's transport kind/reference never follows a later body revision or locale fallback. */
+export function campaignMediaReferenceForSend(
+  campaign: CampaignDefinition,
+  send: Pick<CampaignSendRecord, 'source' | 'language'>,
+): CampaignMediaReference | undefined {
+  if (send.source === 'inbound-trigger' && campaign.inboundTrigger?.messageMode === 'none') return undefined;
+  const templates =
+    send.source === 'inbound-trigger' && campaign.inboundTrigger?.templates
+      ? campaign.inboundTrigger.templates
+      : campaign.templates;
+  const template = templates?.[send.language];
+  return validCampaignTemplateMedia(template) && template.media ? template.media : undefined;
+}
+
+function mp4Structure(bytes: Buffer): boolean {
+  let offset = 0;
+  let ftyp = false,
+    moov = false,
+    mdat = false;
+  while (offset + 8 <= bytes.length) {
+    let size = bytes.readUInt32BE(offset);
+    const kind = bytes.toString('ascii', offset + 4, offset + 8);
+    let header = 8;
+    if (size === 1) {
+      if (offset + 16 > bytes.length) return false;
+      const extended = bytes.readBigUInt64BE(offset + 8);
+      if (extended > BigInt(bytes.length - offset)) return false;
+      size = Number(extended);
+      header = 16;
+    } else if (size === 0) size = bytes.length - offset;
+    if (size < header || offset + size > bytes.length) return false;
+    if (offset === 0 && kind !== 'ftyp') return false;
+    if (kind === 'ftyp') {
+      if (ftyp || size < header + 8) return false;
+      ftyp = true;
+    }
+    if (kind === 'moov') moov = true;
+    if (kind === 'mdat' && size > header) mdat = true;
+    offset += size;
+  }
+  return offset === bytes.length && ftyp && moov && mdat;
+}
+
+function signatureMatches(reference: CampaignMediaReference, bytes: Buffer): boolean {
+  if (reference.mimeType === 'image/png')
+    return bytes.length >= 24 && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+  if (reference.mimeType === 'image/jpeg')
+    return (
+      bytes.length >= 4 &&
+      bytes[0] === 0xff &&
+      bytes[1] === 0xd8 &&
+      bytes[2] === 0xff &&
+      bytes[bytes.length - 2] === 0xff &&
+      bytes[bytes.length - 1] === 0xd9
+    );
+  if (reference.mimeType === 'video/mp4') return mp4Structure(bytes);
+  if (reference.mimeType === 'application/pdf') {
+    const tail = bytes.subarray(Math.max(0, bytes.length - 2048)).toString('latin1');
+    return (
+      /^%PDF-[12]\.\d(?:\r?\n|\r)/.test(bytes.subarray(0, 16).toString('latin1')) &&
+      /startxref\s+\d+\s+%%EOF\s*$/.test(tail)
+    );
+  }
+  return false;
+}
+
+/** Synchronous integrity check on private store readback: never trust caller metadata or altered bytes. */
+export function verifyCampaignMediaAsset(asset: CampaignMediaAsset): boolean {
+  return (
+    !!asset &&
+    validCampaignMediaReference(asset.reference) &&
+    Buffer.isBuffer(asset.bytes) &&
+    asset.bytes.length === asset.reference.sizeBytes &&
+    createHash('sha256').update(asset.bytes).digest('hex') === asset.reference.sha256 &&
+    signatureMatches(asset.reference, asset.bytes)
+  );
+}
+
+const validated = new WeakSet<CampaignMediaAsset>();
+export function isValidatedCampaignMediaAsset(asset: CampaignMediaAsset): boolean {
+  return validated.has(asset) && verifyCampaignMediaAsset(asset);
+}
+
+/** Bounded, binary-only ingestion. No network, path, provider upload, or malware-scan claim. */
+export async function validateCampaignMediaUpload(input: {
+  type: unknown;
+  fileName: unknown;
+  mimeType: unknown;
+  bytes: unknown;
+}): Promise<CampaignMediaAsset | undefined> {
+  if (
+    !isCampaignMediaKind(input.type) ||
+    !campaignMediaFileName(input.fileName) ||
+    !Buffer.isBuffer(input.bytes) ||
+    !input.bytes.length ||
+    input.bytes.length > campaignMediaPolicy[input.type].maxBytes
+  )
+    return undefined;
+  const mimeType = expectedMime(input.type, input.fileName);
+  if (
+    !mimeType ||
+    (input.mimeType !== '' && input.mimeType !== 'application/octet-stream' && input.mimeType !== mimeType)
+  )
+    return undefined;
+  const bytes = Buffer.from(input.bytes);
+  const reference: CampaignMediaReference = {
+    id: randomUUID(),
+    type: input.type,
+    mimeType,
+    fileName: input.fileName,
+    sizeBytes: bytes.length,
+    sha256: createHash('sha256').update(bytes).digest('hex'),
+  };
+  if (!verifyCampaignMediaAsset({ reference, bytes })) return undefined;
+  try {
+    if (reference.type === 'image') {
+      const image = sharp(bytes, { limitInputPixels: 16_000_000, failOn: 'error' });
+      const metadata = await image.metadata();
+      if (
+        metadata.format !== (mimeType === 'image/png' ? 'png' : 'jpeg') ||
+        !metadata.width ||
+        !metadata.height ||
+        metadata.width > 8192 ||
+        metadata.height > 8192 ||
+        metadata.width * metadata.height > 16_000_000 ||
+        (metadata.pages ?? 1) !== 1
+      )
+        return undefined;
+      // Decode actual pixels under the bounded input policy, rather than trusting a header.
+      await image.resize({ width: 1, height: 1, fit: 'fill' }).raw().toBuffer();
+    } else if (reference.type === 'video') {
+      const MediaInfoFactory = (await import('mediainfo.js')).default;
+      const info = await MediaInfoFactory({ format: 'JSON' });
+      try {
+        const raw = await info.analyzeData(
+          () => bytes.length,
+          (size, offset) => bytes.subarray(offset, offset + size),
+        );
+        const parsed = JSON.parse(raw) as { media?: { track?: Array<Record<string, unknown>> } };
+        const tracks = parsed.media?.track;
+        const video = tracks?.filter((track) => track['@type'] === 'Video');
+        if (!tracks?.some((track) => track['@type'] === 'General' && track.Format === 'MPEG-4') || video?.length !== 1)
+          return undefined;
+        const width = Number(video[0].Width),
+          height = Number(video[0].Height);
+        const duration = Number(video[0].Duration ?? tracks.find((t) => t['@type'] === 'General')?.Duration);
+        if (
+          !Number.isFinite(width) ||
+          !Number.isFinite(height) ||
+          width < 1 ||
+          height < 1 ||
+          width > 4096 ||
+          height > 4096 ||
+          !Number.isFinite(duration) ||
+          duration <= 0
+        )
+          return undefined;
+      } finally {
+        info.close();
+      }
+    }
+  } catch {
+    return undefined;
+  }
+  const asset = Object.freeze({ reference: Object.freeze(reference), bytes });
+  validated.add(asset);
+  return asset;
+}

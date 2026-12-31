@@ -2,11 +2,24 @@ import { randomUUID } from 'node:crypto';
 
 import { numberCapWithWarmup } from '../utils/outreach-warmup';
 import { applyCampaignContentEdit, type CampaignContentEdit } from './content-edit';
+import { campaignWindowAllowed } from './dispatch';
 import type { InboundTrigger } from './inbound-trigger';
 import { CampaignCommand, CampaignState, lifecycleWebhookEvents, nextCampaignState } from './lifecycle';
 import {
+  campaignHasMedia,
+  campaignMediaDispatchEnabled,
+  campaignMediaReferenceForSend,
+  campaignMediaReferencesValid,
+  isValidatedCampaignMediaAsset,
+  sameCampaignMediaReference,
+  validCampaignMediaReference,
+  verifyCampaignMediaAsset,
+} from './media';
+import {
   CampaignDefinition,
   CampaignIdempotencyRecord,
+  CampaignMediaAsset,
+  CampaignMediaReference,
   CampaignOptOut,
   CampaignOptOutEvidence,
   CampaignOutcomeChange,
@@ -29,6 +42,7 @@ import {
   resolveSenderOptOutThreshold,
 } from './opt-out-rate';
 import { campaignOptOutTagSummary } from './opt-out-tag';
+import { productionCampaignPolicy } from './production-dispatch';
 import type { CampaignReceipt, PendingCampaignReceipt } from './receipt-correlation';
 import {
   countUnattributedSuppressions,
@@ -60,6 +74,21 @@ export interface CampaignDatabase {
   ): Promise<T>;
 }
 
+/** The same explicit media markers as campaignHasMedia, in a current locked JSON row.
+ * Only constant SQL aliases are interpolated; every caller value remains a parameter. */
+function campaignMediaPresentSql(payload: 'payload' | 'd.payload' | 'campaigns.definitions.payload') {
+  const hasMedia = (templates: string) => `EXISTS (
+    SELECT 1 FROM jsonb_each(CASE WHEN jsonb_typeof(${templates})='object'
+      THEN ${templates} ELSE '{}'::jsonb END) AS media_template(language, template)
+    WHERE jsonb_typeof(template)='object' AND
+      (template ? 'media' OR (template ? 'type' AND template->>'type' IS DISTINCT FROM 'text'))
+  )`;
+  return `(${hasMedia(`${payload}->'templates'`)} OR ${hasMedia(`${payload}->'inboundTrigger'->'templates'`)})`;
+}
+
+const mediaColumns =
+  'id, media_type AS type, mime_type AS "mimeType", file_name AS "fileName", size_bytes AS "sizeBytes", sha256';
+
 export class PostgresCampaignStorage implements CampaignStorage {
   constructor(private readonly db: CampaignDatabase) {}
 
@@ -88,6 +117,64 @@ export class PostgresCampaignStorage implements CampaignStorage {
   private async rows<T>(sql: string, ...args: unknown[]): Promise<T[]> {
     const rows = await this.db.$queryRawUnsafe<{ payload: T }[]>(sql, ...args);
     return rows.map((row) => row.payload);
+  }
+
+  async campaignMediaAvailable(): Promise<boolean> {
+    const [row] = await this.db.$queryRawUnsafe<{ available: boolean }[]>(
+      "SELECT to_regclass('campaigns.media_assets') IS NOT NULL AS available",
+    );
+    return row?.available === true;
+  }
+
+  async saveCampaignMedia(asset: CampaignMediaAsset): Promise<CampaignMediaReference> {
+    if (!isValidatedCampaignMediaAsset(asset)) throw new Error('Invalid campaign media asset');
+    const { reference, bytes } = asset;
+    // A repeat upload retrieves the original immutable reference, never replaces its bytes.
+    await this.db.$executeRawUnsafe(
+      `INSERT INTO campaigns.media_assets(id,media_type,mime_type,file_name,size_bytes,sha256,content)
+       VALUES ($1,$2,$3,$4,$5,$6,$7::bytea) ON CONFLICT DO NOTHING`,
+      reference.id,
+      reference.type,
+      reference.mimeType,
+      reference.fileName,
+      reference.sizeBytes,
+      reference.sha256,
+      Buffer.from(bytes),
+    );
+    const [existing] = await this.db.$queryRawUnsafe<CampaignMediaReference[]>(
+      `SELECT ${mediaColumns} FROM campaigns.media_assets
+       WHERE media_type=$1 AND mime_type=$2 AND file_name=$3 AND sha256=$4`,
+      reference.type,
+      reference.mimeType,
+      reference.fileName,
+      reference.sha256,
+    );
+    if (
+      !validCampaignMediaReference(existing) ||
+      !sameCampaignMediaReference(existing, { ...reference, id: existing.id }) ||
+      !(await this.getCampaignMedia(existing.id))
+    )
+      throw new Error('Campaign media integrity failure');
+    return existing;
+  }
+
+  async getCampaignMediaReference(id: string): Promise<CampaignMediaReference | undefined> {
+    const [reference] = await this.db.$queryRawUnsafe<CampaignMediaReference[]>(
+      `SELECT ${mediaColumns} FROM campaigns.media_assets WHERE id=$1 AND octet_length(content)=size_bytes`,
+      id,
+    );
+    return validCampaignMediaReference(reference) && reference.id === id ? reference : undefined;
+  }
+
+  async getCampaignMedia(id: string): Promise<CampaignMediaAsset | undefined> {
+    const [row] = await this.db.$queryRawUnsafe<(CampaignMediaReference & { content: Uint8Array })[]>(
+      `SELECT ${mediaColumns},content FROM campaigns.media_assets WHERE id=$1 AND octet_length(content)=size_bytes`,
+      id,
+    );
+    if (!row || !(row.content instanceof Uint8Array)) return undefined;
+    const { content, ...reference } = row;
+    const asset = { reference, bytes: Buffer.from(content) };
+    return reference.id === id && verifyCampaignMediaAsset(asset) ? asset : undefined;
   }
 
   async scheduleInboundTrigger(event: Omit<InboundTrigger, 'campaignId' | 'dueAt'>): Promise<void> {
@@ -863,11 +950,19 @@ export class PostgresCampaignStorage implements CampaignStorage {
   }
 
   async saveCampaign(value: CampaignDefinition) {
-    await this.db.$executeRawUnsafe(
-      "INSERT INTO campaigns.definitions(id,payload) VALUES ($1,$2::jsonb) ON CONFLICT(id) DO UPDATE SET payload=EXCLUDED.payload || jsonb_build_object('lifecycle', COALESCE(campaigns.definitions.payload->>'lifecycle', 'draft'), 'startKey', campaigns.definitions.payload->>'startKey', 'startOrder', campaigns.definitions.payload->'startOrder', 'enrolledInstanceIds', campaigns.definitions.payload->'enrolledInstanceIds', 'outcomeHistory', COALESCE(campaigns.definitions.payload->'outcomeHistory', '[]'::jsonb), 'outcomeLabelClaims', COALESCE(campaigns.definitions.payload->'outcomeLabelClaims', '{}'::jsonb), 'outcomeLabelResolutions', COALESCE(campaigns.definitions.payload->'outcomeLabelResolutions', '[]'::jsonb))",
+    if (!(await campaignMediaReferencesValid(value, (id) => this.getCampaignMediaReference(id))))
+      throw new Error('Invalid campaign media reference');
+    const changed = await this.db.$executeRawUnsafe(
+      `INSERT INTO campaigns.definitions(id,payload)
+       SELECT $1,$2::jsonb WHERE NOT $3::boolean OR COALESCE($2::jsonb->>'lifecycle','draft')='draft'
+       ON CONFLICT(id) DO UPDATE SET payload=EXCLUDED.payload || jsonb_build_object('lifecycle', COALESCE(campaigns.definitions.payload->>'lifecycle', 'draft'), 'startKey', campaigns.definitions.payload->>'startKey', 'startOrder', campaigns.definitions.payload->'startOrder', 'enrolledInstanceIds', campaigns.definitions.payload->'enrolledInstanceIds', 'outcomeHistory', COALESCE(campaigns.definitions.payload->'outcomeHistory', '[]'::jsonb), 'outcomeLabelClaims', COALESCE(campaigns.definitions.payload->'outcomeLabelClaims', '{}'::jsonb), 'outcomeLabelResolutions', COALESCE(campaigns.definitions.payload->'outcomeLabelResolutions', '[]'::jsonb))
+       WHERE COALESCE(campaigns.definitions.payload->>'lifecycle','draft')='draft' OR
+       (NOT ${campaignMediaPresentSql('campaigns.definitions.payload')} AND NOT $3::boolean)`,
       value.id,
       JSON.stringify(value),
+      campaignHasMedia(value),
     );
+    if (changed !== 1) throw new Error('Campaign media definition is sealed');
   }
 
   async listCampaigns() {
@@ -886,6 +981,7 @@ export class PostgresCampaignStorage implements CampaignStorage {
   }
 
   async updateDraft(value: CampaignDefinition, expected: CampaignDefinition): Promise<boolean> {
+    if (!(await campaignMediaReferencesValid(value, (id) => this.getCampaignMediaReference(id)))) return false;
     if (
       outcomeStatusConfigChanged(expected, value) &&
       changedUsedOutcomeStatusIds(expected, value, await this.listUsedOutcomeStatusIds(value.id)).length
@@ -967,6 +1063,7 @@ export class PostgresCampaignStorage implements CampaignStorage {
              CASE WHEN $7::text = 'start' THEN jsonb_build_object('startOrder', nextval('campaigns.start_order')::text, 'enrolledInstanceIds', $8::jsonb)
                ELSE '{}'::jsonb END
            WHERE id=$1 AND COALESCE(payload->>'lifecycle', 'draft')=$2
+             AND ($7::text NOT IN ('start','resume') OR $9::boolean OR NOT ${campaignMediaPresentSql('payload')})
            RETURNING id, payload->'webhook' AS webhook
          ), queued AS (
            INSERT INTO campaigns.webhook_events(campaign_id,id,payload)
@@ -984,6 +1081,7 @@ export class PostgresCampaignStorage implements CampaignStorage {
           new Date().toISOString(),
           command,
           JSON.stringify(enrolled),
+          campaignMediaDispatchEnabled(),
         )
       ).length === 1
     );
@@ -1001,6 +1099,7 @@ export class PostgresCampaignStorage implements CampaignStorage {
          SET payload = payload || jsonb_build_object('lifecycle', 'running', 'startKey', $2::text,
            'startOrder', nextval('campaigns.start_order')::text, 'enrolledInstanceIds', $6::jsonb)
          WHERE id=$1 AND COALESCE(payload->>'lifecycle', 'draft')='draft'
+           AND ($7::boolean OR NOT ${campaignMediaPresentSql('payload')})
          RETURNING id, payload->'webhook' AS webhook
        ), queued AS (
          INSERT INTO campaigns.webhook_events(campaign_id,id,payload)
@@ -1016,12 +1115,16 @@ export class PostgresCampaignStorage implements CampaignStorage {
       lifecycleWebhookEvents.start,
       new Date().toISOString(),
       JSON.stringify(enrolled),
+      campaignMediaDispatchEnabled(),
     );
     if (changed.length === 1) return 'started';
     const rows = await this.db.$queryRawUnsafe<{ matches: boolean }[]>(
-      "SELECT COALESCE(payload->>'startKey'=$2, false) AS matches FROM campaigns.definitions WHERE id=$1 AND COALESCE(payload->>'lifecycle','draft') <> 'deleted'",
+      `SELECT (COALESCE(payload->>'startKey'=$2, false) AND
+       ($3::boolean OR NOT ${campaignMediaPresentSql('payload')})) AS matches
+       FROM campaigns.definitions WHERE id=$1 AND COALESCE(payload->>'lifecycle','draft') <> 'deleted'`,
       id,
       key,
+      campaignMediaDispatchEnabled(),
     );
     if (!rows.length) return 'missing';
     return rows[0].matches ? 'started' : 'conflict';
@@ -1118,16 +1221,25 @@ export class PostgresCampaignStorage implements CampaignStorage {
   }
 
   async recordRetroMatch(value: CampaignSendRecord) {
-    if (value.state !== 'sent' || value.source !== 'retro-matched' || !value.messageId) return false;
+    if (
+      value.state !== 'sent' ||
+      value.source !== 'retro-matched' ||
+      !value.messageId ||
+      value.mediaReferenceId !== undefined ||
+      value.mediaSha256 !== undefined
+    )
+      return false;
     return (
       (await this.db.$executeRawUnsafe(
-        `WITH recipient AS (
+        `WITH allowed_campaign AS (
+           SELECT id FROM campaigns.definitions WHERE id=$2 AND NOT ${campaignMediaPresentSql('payload')} FOR SHARE
+         ), recipient AS (
            INSERT INTO campaigns.recipients(campaign_id,phone,payload)
-           VALUES ($2,$3,jsonb_build_object('campaignId',$2::text,'phone',$3::text,'sources',jsonb_build_array('imported'),'variables','{}'::jsonb))
-           ON CONFLICT DO NOTHING
+           SELECT id,$3,jsonb_build_object('campaignId',$2::text,'phone',$3::text,'sources',jsonb_build_array('imported'),'variables','{}'::jsonb)
+           FROM allowed_campaign ON CONFLICT DO NOTHING
          )
          INSERT INTO campaigns.sends(id,campaign_id,phone,payload)
-         VALUES ($1,$2,$3,$4::jsonb) ON CONFLICT DO NOTHING`,
+         SELECT $1,id,$3,$4::jsonb FROM allowed_campaign ON CONFLICT DO NOTHING`,
         value.id,
         value.campaignId,
         value.phone,
@@ -1138,6 +1250,9 @@ export class PostgresCampaignStorage implements CampaignStorage {
 
   async reserve(value: CampaignSendRecord, expectedContentRevision?: string | null) {
     if (value.state !== 'reserved') return false;
+    const mediaEnabled = campaignMediaDispatchEnabled();
+    const mediaSnapshot = value.mediaReferenceId !== undefined || value.mediaSha256 !== undefined;
+    if (!mediaEnabled && mediaSnapshot) return false;
     if (!this.db.$transaction) throw new Error('Campaign reservation transaction unavailable');
     return this.db.$transaction(
       async (tx) => {
@@ -1147,20 +1262,44 @@ export class PostgresCampaignStorage implements CampaignStorage {
         );
         // A definition edit and a new durable reservation must observe a single
         // order. If a stale tick prepared old body text, reject before insertion.
-        // Lock only when the dispatcher supplies a revision, preserving the
-        // existing lower-level storage contract for migration/fixture callers.
-        if (expectedContentRevision !== undefined) {
-          const [current] = await tx.$queryRawUnsafe<{ revision: string | null; lifecycle: string | null }[]>(
-            "SELECT payload->>'contentRevision' AS revision, payload->>'lifecycle' AS lifecycle FROM campaigns.definitions WHERE id=$1 FOR SHARE",
-            value.campaignId,
-          );
-          if (
-            !current ||
+        // The media admission gate applies even to the legacy lower-level caller.
+        // Lock the definition before checking both template groups and revision.
+        const [current] = await tx.$queryRawUnsafe<
+          {
+            payload: CampaignDefinition;
+            revision: string | null;
+            lifecycle: string | null;
+            hasMedia: boolean;
+          }[]
+        >(
+          `SELECT payload,payload->>'contentRevision' AS revision,payload->>'lifecycle' AS lifecycle,
+           ${campaignMediaPresentSql('payload')} AS "hasMedia"
+           FROM campaigns.definitions WHERE id=$1 FOR SHARE`,
+          value.campaignId,
+        );
+        if (!mediaEnabled && current?.hasMedia) return false;
+        if (
+          expectedContentRevision !== undefined &&
+          (!current ||
             current.lifecycle !== 'running' ||
             current.revision !== expectedContentRevision ||
-            (value.contentRevision ?? null) !== expectedContentRevision
-          )
-            return false;
+            (value.contentRevision ?? null) !== expectedContentRevision)
+        )
+          return false;
+        if (mediaSnapshot || current?.hasMedia) {
+          const expected = current && campaignMediaReferenceForSend(current.payload, value);
+          if (mediaSnapshot || expected) {
+            if (
+              !expected ||
+              expected.id !== value.mediaReferenceId ||
+              expected.sha256 !== value.mediaSha256 ||
+              !sameCampaignMediaReference(
+                expected,
+                await new PostgresCampaignStorage(tx).getCampaignMediaReference(expected.id),
+              )
+            )
+              return false;
+          }
         }
         return (
           (await tx.$executeRawUnsafe(
@@ -1263,6 +1402,14 @@ export class PostgresCampaignStorage implements CampaignStorage {
     if (await this.getOptOut(send.phone)) return 'hold';
     const campaign = await this.getCampaign(send.campaignId);
     if (!campaign) return 'hold';
+    const mediaSnapshot = send.mediaReferenceId !== undefined || send.mediaSha256 !== undefined;
+    if (!campaignMediaDispatchEnabled() && (mediaSnapshot || campaignHasMedia(campaign))) return 'hold';
+    if (mediaSnapshot || campaignHasMedia(campaign)) {
+      const expected = campaignMediaReferenceForSend(campaign, send);
+      if (mediaSnapshot || expected) {
+        if (!expected || expected.id !== send.mediaReferenceId || expected.sha256 !== send.mediaSha256) return 'hold';
+      }
+    }
     try {
       const cap = numberCapWithWarmup(campaign.defaultDailyCap, campaign.warmup, new Date());
       if (admittedCap !== undefined && (cap === undefined || cap < admittedCap)) return 'hold';
@@ -1283,6 +1430,56 @@ export class PostgresCampaignStorage implements CampaignStorage {
     return this.senderProtection(instanceId, send.campaignId);
   }
 
+  /** Additional direct media proof; caller must also recheck directSendProtection
+   * with the same admitted cap, and retain the actual worker/native connection fence. */
+  async directCampaignMediaProtection(
+    instanceId: string,
+    sendId: string,
+    phone: string,
+    reference: CampaignMediaReference,
+  ): Promise<'allowed' | 'hold'> {
+    if (
+      !campaignMediaDispatchEnabled() ||
+      process.env.CAMPAIGN_DISPATCH_ENABLED !== 'true' ||
+      !/^\+[1-9][0-9]{1,14}$/.test(phone) ||
+      !validCampaignMediaReference(reference)
+    )
+      return 'hold';
+    const [send] = await this.rows<CampaignSendRecord>(
+      "SELECT payload FROM campaigns.sends WHERE id=$1 AND phone=$2 AND payload->>'instanceId'=$3",
+      sendId,
+      phone,
+      instanceId,
+    );
+    if (
+      !send ||
+      send.phone !== phone ||
+      send.instanceId !== instanceId ||
+      send.state !== 'dispatching' ||
+      send.mediaReferenceId !== reference.id ||
+      send.mediaSha256 !== reference.sha256
+    )
+      return 'hold';
+    const campaign = await this.getCampaign(send.campaignId);
+    if (
+      !campaign ||
+      (await this.getLifecycle(send.campaignId)) !== 'running' ||
+      !campaign.enrolledInstanceIds?.includes(instanceId) ||
+      !sameCampaignMediaReference(reference, campaignMediaReferenceForSend(campaign, send)) ||
+      !sameCampaignMediaReference(reference, await this.getCampaignMediaReference(reference.id))
+    )
+      return 'hold';
+    const [recipient] = await this.rows<CampaignRecipient>(
+      'SELECT payload FROM campaigns.recipients WHERE campaign_id=$1 AND phone=$2',
+      send.campaignId,
+      phone,
+    );
+    if (!recipient || recipient.phone !== phone || recipient.campaignId !== send.campaignId) return 'hold';
+    if (await this.getOptOut(phone)) return 'hold';
+    if (!campaignWindowAllowed(campaign, recipient, new Date(), productionCampaignPolicy())) return 'hold';
+    return campaignMediaDispatchEnabled() && process.env.CAMPAIGN_DISPATCH_ENABLED === 'true' ? 'allowed' : 'hold';
+  }
+
   async senderReady(instanceId: string): Promise<boolean> {
     return readCampaignNumberReady(this.db, instanceId);
   }
@@ -1290,7 +1487,11 @@ export class PostgresCampaignStorage implements CampaignStorage {
   async recordQueueAdmission(id: string, queueId: string, at: string): Promise<boolean> {
     if (!queueId) return false;
     const changed = await this.db.$executeRawUnsafe(
-      "UPDATE campaigns.sends SET payload=payload || $2::jsonb WHERE id=$1 AND payload->>'state'='dispatching'",
+      `UPDATE campaigns.sends AS s SET payload=s.payload || $2::jsonb
+       WHERE s.id=$1 AND s.payload->>'state'='dispatching'
+       AND NOT (s.payload ? 'mediaReferenceId' OR s.payload ? 'mediaSha256')
+       AND NOT EXISTS (SELECT 1 FROM campaigns.definitions d WHERE d.id=s.campaign_id
+         AND ${campaignMediaPresentSql('d.payload')})`,
       id,
       JSON.stringify({ state: 'uncertain', queueId, updatedAt: at }),
     );

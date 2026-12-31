@@ -32,6 +32,37 @@ For the first upgrade to this advisory-lock version, stop dispatch on all old wo
 
 For a synthetic check, run the campaign unit suite and `npm run test:outbound-queue:postgres` against a disposable migrated PostgreSQL database. The PostgreSQL test holds queue admission open on one connection, checks visibility from another, then reconciles the result before the dispatcher receives the admission receipt. It also exercises hard limits, cross-process admission, definite-failure rollback and uncertain outcomes with synthetic data. It never contacts WhatsApp and does not certify real WhatsApp delivery, historical counter completeness or production location data.
 
+### Campaign media templates (issue #192, first draft slice — delivery disabled)
+
+Text remains the default: an existing template without `type` keeps its previous text behavior. Media drafts use one language-specific logical `type` (`image`, `video` or `document`), its ordinary `text` field as the caption, and one immutable `media` descriptor:
+
+```json
+{
+  "type": "image",
+  "text": "Hello {{first_name}}",
+  "media": {
+    "id": "<returned media UUID>",
+    "type": "image",
+    "mimeType": "image/png",
+    "fileName": "illustration.png",
+    "sizeBytes": 1234,
+    "sha256": "<returned SHA-256>"
+  }
+}
+```
+
+This is a schematic payload: use the **exact** returned descriptor, not a client-generated ID, digest or size. The existing authenticated campaign API accepts `POST /campaigns/media` with multipart form fields `type` and a single `file`, and returns HTTP 201 with `{ media: descriptor }`. The policy and metadata endpoints are `GET /campaigns/media/policy` and `GET /campaigns/media/:id`. The policy reports upload availability and `dispatchAvailable: false`; an unknown media ID returns 404. Metadata is not a binary download, remote URL, provider key, filesystem path or base64. Only JPEG/PNG images (up to 8 MiB), MP4 video and PDF documents (up to 16 MiB each) are admitted in this slice. File names must be safe base names, and server-side validation checks format, size and content; MIME and file name claims alone are not authorization or validation. Format validation is **not** malware screening. Invalid/unknown/contradictory inputs fail closed.
+
+The additive PostgreSQL migration `20261231231500_campaign_media_assets` stores validated immutable asset bytes with the authoritative reference and content digest; draft create/edit verifies the complete descriptor. Apply it only in the isolated draft fixture until release is separately approved. One asset can be reused by multiple language templates; do not upload again for each recipient. Changing a draft reference does not mutate the asset or old history. No public deletion, general download, arbitrary media URL fetching, provider-media credential exposure or automatic retention/garbage-collection policy is introduced; retention, backup/restore and bounded operational cleanup are release gates.
+
+A media caption is nonblank, at most 1024 characters before and after variable resolution and insertion of the complete localized opt-out footer. Preview/renderer apply the existing variable catalog, safe fallback and exact-footer deduplication to the caption; overlong results are not silently truncated. Media templates do not enable link-preview cards or interactive buttons. The existing active-content revision fence continues to permit only future caption/opt-out-copy changes; adding languages, changing type/reference or rewriting admitted/queued/uncertain/sent content is not permitted by that action. **Active media delivery/editing is not admitted in this draft**.
+
+The media-dispatch capability is deliberately disabled in code for this first slice. Start/resume with primary or inbound media is rejected by the campaign lifecycle boundary (HTTP 409, reason `campaign_media_dispatch_unavailable`); the storage, reservation and transport boundaries also refuse media dispatch. There is no environment setting, UI toggle or test bypass to turn it on. Draft save/readback and a non-reserving plan are not a delivery guarantee. Existing text dispatch/settings remain unchanged.
+
+A private direct-only native preparation seam is being staged for a future accepted release: it reuses individual-message media preparation and the existing outbound safety/pacing/receipt path; validated immutable bytes are resolved only by reference, and a bounded captionless prepared-media cache is scoped to the exact sender/socket/reference. Recipient-specific captions are copied rather than mutating the shared preparation. The intended scope is one preparation/provider upload per immutable reference on the same live sender/socket while that cache entry remains valid, not a persistent cross-instance/provider upload claim. Reconnect, restart or cache expiry can require fresh preparation. No media queue format, queued-media delivery, cross-socket reuse or text fallback is admitted; a known pre-message refusal must not dispatch, while an ambiguous native message outcome remains uncertain/no-resend. Source-only private tests do not establish connected provider, migration/retention, or live behavior.
+
+Evidence for this draft remains limited to synthetic tests. The existing campaign CI normal-branch unit command includes `test/campaigns-media.test.ts` and `test/campaigns-media-baileys.test.ts`; the disposable PostgreSQL journey `campaign media immutable draft storage and activation gate` in `test/campaigns-link-preview.postgres.test.ts` verifies one real synthetic uploaded image, exact durable metadata/bytes readback, three-language rendered captions with a single footer, changed-descriptor rejection and no activation/reservation/queue/audit. The builders have not run these tests; a passing result requires exact-head CI evidence. Package/provider-parity jobs remain subject to their existing branch allowlists; a skipped job is not acceptance. Connected media dispatch, actual queued-media safety, provider preparation expiry/reconnection, retention and backup/restore, mobile recipient display, and human HE/EN/EL visual acceptance remain **NOT_RUN**. Never enable the media gate, merge, publish or deploy this draft without those accepted prerequisites and the owner's approval.
+
 ### Inbound-trigger scheduling
 
 After applying `20261226230000_campaign_inbound_triggers`, an optional campaign definition can include `inboundTrigger: { delayMinutes: 5, existing: true, newRecipients: false }`. Delay may be 5–525600 minutes; at least one recipient category must be enabled. Only fresh, direct, identifiable inbound message events observed while dispatch is enabled and the campaign is running are captured. A durable per-campaign/person row retains the first receiving instance and waits at least the configured delay. Replays do not create a second row. The worker rechecks running state, audience membership, sender eligibility, engagement on that instance, cooldown, opt-out, sending window and Shabbat, then uses the normal reservation, outbound safety and transport path. It does not complete trigger-enabled campaigns automatically. Pending triggers remain pending when a guard blocks them; changing settings or stopping a campaign can therefore require operator attention.

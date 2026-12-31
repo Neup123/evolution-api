@@ -95,6 +95,9 @@ export async function queuedCampaignLimit(
 ): Promise<{ kind: 'ordinary' } | { kind: 'hold' } | { kind: 'campaign'; cap: number; hourlyCap?: number }> {
   const send = await storage.findQueuedSend(instanceId, queueId);
   if (!send) return { kind: 'ordinary' };
+  // Individual plain media has no durable outbound-queue path. An admitted
+  // media marker must never be treated as an ordinary/legacy queued text body.
+  if (send.mediaReferenceId !== undefined || send.mediaSha256 !== undefined) return { kind: 'hold' };
   const campaign = await storage.getCampaign(send.campaignId);
   if (
     !campaign ||
