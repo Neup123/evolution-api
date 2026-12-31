@@ -2,12 +2,15 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomBytes, createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { readFileSync, existsSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { readFileSync, existsSync, mkdirSync, writeFileSync, rmSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 assert(process.argv.includes('--disposable'), 'Disposable local image and databases only');
 assert(!existsSync('.env'), 'Remove example .env in test-only image overlay; never use deployment configuration');
 assert(/^[a-f0-9]{40}$/.test(process.env.SOURCE_REVISION || ''), 'Exact source revision required');
+// This process and its server child are the disposable, account-free fixture only.
+process.env.CAMPAIGN_DISPATCH_ENABLED = 'false';
 const source = process.env.SOURCE_REVISION;
 const managerRevision = readFileSync('manager/source-revision.pin', 'utf8').trim();
 assert(/^[a-f0-9]{40}$/.test(managerRevision), 'Exact Manager revision required');
@@ -29,6 +32,7 @@ const env = {
   SERVER_TYPE: 'http', SERVER_PORT: '18080', SERVER_URL: base, SERVER_NAME: 'evolution-fixture',
   DATABASE_PROVIDER: 'postgresql', DATABASE_CONNECTION_URI: 'postgresql://postgres@127.0.0.1:5432/evolution_test?schema=public',
   DATABASE_SAVE_DATA_INSTANCE: 'true', DATABASE_CONNECTION_CLIENT_NAME: 'staging-fixture',
+  CAMPAIGN_DISPATCH_ENABLED: 'false', // Disposable fixture only; never start the campaign dispatcher.
   CACHE_REDIS_ENABLED: 'true', CACHE_REDIS_URI: 'redis://127.0.0.1:56379',
   CACHE_REDIS_PREFIX_KEY: 'synthetic-staging', CACHE_REDIS_SAVE_INSTANCES: 'false',
   CACHE_LOCAL_ENABLED: 'false', AUTHENTICATION_API_KEY: apiKey, AUTHENTICATION_EXPOSE_IN_FETCH_INSTANCES: 'false',
@@ -48,6 +52,23 @@ const results = [];
 let child, childExited, logs = '';
 function record(name) { results.push(name); console.log('STAGING_CHECK ' + name); }
 function redact(value) { return fixtureSecrets.reduce((text, key) => text.replaceAll(key, '[FIXTURE_KEY]'), value).replace(/(?:postgresql|mysql|redis):\/\/[^\s]+/g, '[FIXTURE_URI]'); }
+function redactEvidenceJson(directory) {
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) redactEvidenceJson(path);
+    else if (entry.isFile() && entry.name.endsWith('.json')) {
+      const sanitize = value => typeof value === 'string' ? redact(value) : Array.isArray(value) ? value.map(sanitize) :
+        value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, item]) => [redact(key), sanitize(item)])) : value;
+      try {
+        const safe = sanitize(JSON.parse(readFileSync(path, 'utf8')));
+        writeFileSync(path, JSON.stringify(safe, null, 2), 'utf8');
+      } catch {
+        // Never upload an invalid ledger which might contain unredacted debug material.
+        writeFileSync(path, JSON.stringify({ error: 'Invalid generated evidence omitted' }), 'utf8');
+      }
+    }
+  }
+}
 async function request(path, status, { method = 'GET', headers = {}, body } = {}) {
   const url = new URL(path, base);
   assert.equal(url.origin, base);
@@ -324,6 +345,75 @@ try {
       await stop();
       await lookupPrisma.instance.deleteMany({ where: { name: { in: names } } });
       await lookupPrisma.$disconnect();
+    }
+  }
+
+  if (process.argv.includes('--manager-browser')) {
+    const evidenceDir = process.env.STAGING_EVIDENCE_DIR || '/tmp/campaign-staging-evidence';
+    assert(['/evidence', '/tmp/campaign-staging-evidence'].includes(evidenceDir), 'Dedicated disposable evidence directory required');
+    mkdirSync(evidenceDir, { recursive: true });
+    const journeyPrisma = new PrismaClient({ datasourceUrl: env.DATABASE_CONNECTION_URI });
+    const names = ['staging-campaign-editor', 'staging-campaign-operator-a', 'staging-campaign-operator-b'];
+    const failures = [];
+    const report = { source, managerRevision, fixtureInstances: names, dispatchEnabled: false, status: 'running' };
+    const saveReport = () => writeFileSync(join(evidenceDir, 'runtime-evidence.json'), JSON.stringify({ ...report, checks: results, failures }, null, 2));
+    saveReport();
+    let primaryFailure;
+    try {
+      // Seed closed synthetic accounts before startup. No account is paired and the
+      // packaged API never receives real credentials or an enabled dispatcher.
+      const seeded = await Promise.all(names.map(name => journeyPrisma.instance.create({
+        data: { name, connectionStatus: 'close', integration: 'WHATSAPP-BAILEYS', clientName: env.DATABASE_CONNECTION_CLIENT_NAME, token: fixtureKey() },
+        select: { id: true, name: true },
+      })));
+      await start('127.0.0.1');
+      const actual = await json('/instance/fetchInstances', 200, { headers: authHeader });
+      assert.deepEqual(actual.map(row => row.name).sort(), [...names].sort());
+      assert(!logs.includes('Auto-connecting instance "staging-campaign-'), 'Closed campaign fixtures must never auto-connect');
+      assert.equal(await journeyPrisma.outboundMessageQueue.count(), 0, 'Disposable queue must start empty');
+      // The independent browser flows have distinct synthetic account IDs. Run both
+      // even if one exposes a UI failure so the artifact retains both test results.
+      for (const [label, run, instances] of [
+        ['actual-packaged-campaign-editor-journey', async context => (await import('./test-manager-campaign-editor-browser.mjs')).testCampaignEditorBrowser(context), [seeded[0]]],
+        ['actual-packaged-campaign-operator-journey', async context => (await import('./test-campaign-operator-browser.mjs')).testCampaignOperatorBrowser(context), seeded.slice(1)],
+      ]) {
+        try {
+          await run({ base, apiKey, prisma: journeyPrisma, evidenceDir, instances });
+          record(label);
+        } catch (err) {
+          const detail = redact(String(err.stack || err));
+          failures.push({ label, detail });
+          console.error(label + ' failed: ' + detail);
+        }
+      }
+      const closed = await journeyPrisma.instance.findMany({ where: { id: { in: seeded.map(row => row.id) } }, select: { name: true, connectionStatus: true } });
+      assert.equal(closed.length, names.length);
+      assert(closed.every(row => row.connectionStatus === 'close'), 'No synthetic account may connect');
+      assert(!logs.includes('Auto-connecting instance "staging-campaign-'), 'Closed campaign fixtures must never auto-connect');
+      assert.equal(await journeyPrisma.outboundMessageQueue.count(), 0, 'No outbound queue rows may be created by browser journeys');
+      record('actual-browser-journeys-no-outbound-queue-or-connected-accounts');
+      report.outboundQueueRows = 0;
+      report.allFixturesClosed = true;
+      assert.equal(failures.length, 0, 'Packaged browser campaign journey failures (see redacted evidence)');
+      report.status = 'passed';
+    } catch (error) {
+      primaryFailure = error;
+      report.status = 'failed';
+      report.error = redact(String(error.stack || error));
+      throw error;
+    } finally {
+      const cleanupErrors = [];
+      try { await stop(); } catch (error) { cleanupErrors.push(redact(String(error))); }
+      try { await journeyPrisma.$disconnect(); } catch (error) { cleanupErrors.push(redact(String(error))); }
+      if (cleanupErrors.length) {
+        report.status = 'failed';
+        report.cleanupErrors = cleanupErrors;
+      }
+      saveReport();
+      // Only generated PNGs and redacted JSON ledgers are collected from this
+      // dedicated directory. Never retain cookies, storage state, keys or DB files.
+      redactEvidenceJson(evidenceDir);
+      if (!primaryFailure && cleanupErrors.length) throw new Error('Disposable browser journey cleanup failed');
     }
   }
 
