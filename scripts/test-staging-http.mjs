@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomBytes, createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { readFileSync, existsSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 
@@ -13,7 +14,7 @@ assert(/^[a-f0-9]{40}$/.test(managerRevision), 'Exact Manager revision required'
 assert.equal(readFileSync('manager/dist/source-revision.txt', 'utf8').trim(), managerRevision);
 const apiKey = randomBytes(24).toString('hex');
 const metricsPassword = randomBytes(24).toString('hex');
-const fixtureSecrets = [apiKey, metricsPassword];
+const fixtureSecrets = [apiKey, metricsPassword, Buffer.from('fixture:' + metricsPassword).toString('base64')];
 function fixtureKey() {
   const key = randomBytes(24).toString('hex');
   fixtureSecrets.push(key);
@@ -51,7 +52,10 @@ async function request(path, status, { method = 'GET', headers = {}, body } = {}
   const url = new URL(path, base);
   assert.equal(url.origin, base);
   const response = await fetch(url, { method, headers: { ...headers, ...(body ? {'content-type':'application/json'} : {}) }, ...(body ? { body: JSON.stringify(body) } : {}), redirect: 'manual', signal: AbortSignal.timeout(10000) });
-  assert.equal(response.status, status, method + ' ' + path);
+  if (response.status !== status) {
+    const detail = redact(await response.text()).slice(0, 2000);
+    assert.equal(response.status, status, method + ' ' + path + ' response: ' + detail);
+  }
   return response;
 }
 async function json(path, status, options) { return (await request(path, status, options)).json(); }
@@ -156,11 +160,28 @@ try {
   await request('/campaigns/variable-fields', 401);
   const campaignFields = await json('/campaigns/variable-fields', 200, { headers: authHeader });
   assert(Array.isArray(campaignFields.fields));
-  const campaign = await call('/campaigns/create', 201, 'POST', {
+  const definition = {
     name: 'synthetic-staging-campaign', audience: { sources: ['imported'], combine: 'OR' },
-    templates: { en: { text: 'Synthetic' } }, variableDefaults: {}, fallbackLanguage: 'en',
+    templates: { en: { text: 'Synthetic' }, he: { text: 'בדיקה' }, el: { text: 'Δοκιμή' } }, variableDefaults: {}, fallbackLanguage: 'en',
     participatingInstances: 'all', defaultDailyCap: 1, routingRules: [], cooldownDays: 0, optOutKeywords: {},
-  });
+  };
+  // Exercise the packaged modules (both build formats), not source-loader behavior.
+  const builtCjs = createRequire(import.meta.url)('../dist/campaigns/opt-out-lines.js');
+  const builtEsm = await import('../dist/campaigns/opt-out-lines.mjs');
+  for (const built of [builtCjs, builtEsm]) {
+    assert.deepEqual(Object.keys(built.defaultOptOutLines).sort(), ['el', 'en', 'he']);
+    for (const language of Object.keys(definition.templates)) {
+      const entry = built.defaultOptOutLines[language];
+      assert.equal(typeof entry.text, 'string');
+      assert.equal(typeof entry.keyword, 'string');
+      assert.equal(built.optOutLine(definition, language), entry.text);
+      assert(built.optOutKeywords(definition, language).includes(entry.keyword));
+      assert(built.validOptOutLine(definition, language), 'Packaged default must validate: ' + language);
+    }
+  }
+  assert.deepEqual(builtCjs.defaultOptOutLines, builtEsm.defaultOptOutLines);
+  record('packaged-localized-opt-out-defaults');
+  const campaign = await call('/campaigns/create', 201, 'POST', definition);
   assert.equal(typeof campaign.id, 'string');
   const campaignBase = '/campaigns/' + encodeURIComponent(campaign.id);
   const phone = '+12025550987';
