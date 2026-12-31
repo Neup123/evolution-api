@@ -1470,7 +1470,14 @@ export function createCampaignRouter(
             (people.get(send.phone)?.variableOrigins?.['contact.pushName'] === 'database'
               ? (people.get(send.phone)?.variables?.['contact.pushName'] ?? null)
               : null),
-          searchNames: names.get(`${send.instanceId}:${send.phone}`) ?? [],
+          searchNames: [
+            ...new Set([
+              ...(names.get(`${send.instanceId}:${send.phone}`) ?? []),
+              ...['name', 'full_name', 'first_name', 'last_name', 'firstName', 'lastName']
+                .map((key) => people.get(send.phone)?.variables?.[key]?.trim())
+                .filter((value): value is string => Boolean(value)),
+            ]),
+          ],
           outcomeStatusId: storage.listOutcomes
             ? ((await storage.listOutcomes(id, send.phone)).slice(-1)[0]?.statusId ?? null)
             : null,
