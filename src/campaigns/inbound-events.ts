@@ -1,3 +1,4 @@
+import { captureInboundReplies } from './inbound-replies';
 import { captureInboundTriggers } from './inbound-trigger';
 import { suppressInboundOptOut } from './opt-out';
 import type { PostgresCampaignStorage } from './postgres-storage';
@@ -32,6 +33,13 @@ export function createCampaignInboundHandler({ storage, resolveInstanceId, recon
           await storage.senderProtection(instanceId);
         } catch {
           warn('Sender opt-out protection evaluation failed');
+        }
+      }
+      if (instanceId) {
+        try {
+          await captureInboundReplies(storage, instanceId, data, new Date());
+        } catch {
+          warn('Campaign inbound reply capture failed');
         }
       }
       if (process.env.CAMPAIGN_DISPATCH_ENABLED === 'true') {

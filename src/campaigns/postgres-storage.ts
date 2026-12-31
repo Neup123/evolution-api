@@ -1300,6 +1300,52 @@ export class PostgresCampaignStorage implements CampaignStorage {
     );
   }
 
+  /**
+   * Attribute a received message only to one verified sender/phone/confirmed-send thread.
+   * Non-exclusive conversation activity remains available through the core engagement adapter.
+   */
+  async recordInboundReply(value: Omit<CampaignReply, 'id' | 'campaignId' | 'direction'>, quotedMessageId?: string) {
+    if (!this.db.$transaction) throw new Error('Campaign inbound reply transaction unavailable');
+    await this.db.$transaction(
+      async (tx) => {
+        await tx.$queryRawUnsafe(
+          'SELECT pg_advisory_xact_lock(hashtextextended($1, 1689004))::text',
+          JSON.stringify([value.instanceId, value.messageId]),
+        );
+        const seen = await tx.$queryRawUnsafe<{ seen: boolean }[]>(
+          'SELECT EXISTS(SELECT 1 FROM campaigns.replies WHERE instance_id=$1 AND message_id=$2) AS seen',
+          value.instanceId,
+          value.messageId,
+        );
+        if (seen[0]?.seen) return;
+        const storage = new PostgresCampaignStorage(tx);
+        const sends = await storage.rows<CampaignSendRecord>(
+          `SELECT s.payload FROM campaigns.sends s JOIN campaigns.definitions d ON d.id=s.campaign_id
+         WHERE s.phone=$1 AND s.payload->>'instanceId'=$2
+           AND s.payload->>'state' IN ('sent','delivered','read','replied')
+           AND NULLIF(s.payload->>'messageId','') IS NOT NULL
+           AND COALESCE(d.payload->>'lifecycle','draft') <> 'deleted'`,
+          value.phone,
+          value.instanceId,
+        );
+        const eligible = sends.filter(
+          (send) =>
+            send.sentAt &&
+            Date.parse(send.sentAt) <= Date.parse(value.createdAt) &&
+            (quotedMessageId === undefined || send.messageId === quotedMessageId),
+        );
+        if (eligible.length !== 1) return;
+        await storage.saveReply({
+          ...value,
+          id: randomUUID(),
+          campaignId: eligible[0].campaignId,
+          direction: 'inbound',
+        });
+      },
+      { timeout: 15000 },
+    );
+  }
+
   async saveReply(value: CampaignReply) {
     const inserted = await this.db.$queryRawUnsafe<{ campaign_id: string }[]>(
       `WITH inserted AS (

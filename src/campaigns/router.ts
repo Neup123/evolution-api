@@ -19,7 +19,7 @@ import {
   CampaignRecipient,
   CampaignReply,
   CampaignSendRecord,
-  defaultOutcomeStatuses,
+  effectiveOutcomeStatuses,
 } from './model';
 import { defaultOptOutLines, validOptOutLine } from './opt-out-lines';
 import { resolveRecipientHints } from './planning-source';
@@ -58,6 +58,7 @@ const confirmedSend = (row: CampaignSendRecord) =>
 export interface CampaignPlanningSource {
   senderNameFor?(instanceId: string): Promise<string | undefined>;
   contextFor?(phone: string): Promise<RecipientContext>;
+  lastInboundAt?(phone: string, instanceId: string): Promise<string | undefined>;
   variablesFor?(
     phone: string,
     instanceId: string,
@@ -881,7 +882,7 @@ export function createCampaignRouter(
     ]);
     const sends = await storage.listSends(campaign.id);
     const replies = await storage.listReplies(campaign.id);
-    const statuses = campaign.outcomeStatuses ?? defaultOutcomeStatuses;
+    const statuses = effectiveOutcomeStatuses(campaign);
     const phones = [...new Set([...recipients.map((row) => row.phone), ...sends.map((row) => row.phone)])].sort();
     return Promise.all(
       phones.map(async (phone) => {
@@ -1011,7 +1012,7 @@ export function createCampaignRouter(
           [field]: value,
           ...summarize(rows.filter((row) => row[field] === value)),
         }));
-      const statuses = campaign.outcomeStatuses ?? defaultOutcomeStatuses;
+      const statuses = effectiveOutcomeStatuses(campaign);
       const outcomes = [
         ...statuses.map((status) => ({ statusId: status.id, name: status.name, color: status.color })),
         { statusId: null, name: 'Unmarked', color: null },
@@ -1133,7 +1134,7 @@ export function createCampaignRouter(
     try {
       const campaign = await storage.getCampaign(req.params.id);
       if (!campaign) return res.sendStatus(404);
-      return res.json(campaign.outcomeStatuses ?? defaultOutcomeStatuses);
+      return res.json(effectiveOutcomeStatuses(campaign));
     } catch (error) {
       next(error);
     }
@@ -1209,7 +1210,7 @@ export function createCampaignRouter(
       )
         return res.sendStatus(400);
       const markedBy = body.markedBy;
-      const statuses = campaign.outcomeStatuses ?? defaultOutcomeStatuses;
+      const statuses = effectiveOutcomeStatuses(campaign);
       const status = statuses.find((item) => item.id === body.statusId);
       if (!status) return res.sendStatus(400);
       const sends = (await storage.listSends(campaign.id)).filter((row) => row.phone === phone && confirmedSend(row));
@@ -1360,9 +1361,7 @@ export function createCampaignRouter(
       const campaign = await storage.getCampaign(id);
       if (!campaign) return res.status(404).json({ message: 'Campaign not found' });
       const sends = (await storage.listSends(id)).filter(confirmedSend);
-      const defaultStatus = (campaign.outcomeStatuses ?? defaultOutcomeStatuses).find(
-        (status) => status.id === 'needs-follow-up',
-      );
+      const defaultStatus = effectiveOutcomeStatuses(campaign).find((status) => status.id === 'needs-follow-up');
       if (defaultStatus && storage.withOutcomeLock) {
         const phones = [...new Set(sends.map((send) => send.phone))];
         for (let offset = 0; offset < phones.length; offset += 10) {
@@ -1435,63 +1434,75 @@ export function createCampaignRouter(
   router.get('/:id/replies', async (req, res, next) => {
     try {
       const id = req.params.id;
-      if (!(await storage.getCampaign(id))) return res.status(404).json({ message: 'Campaign not found' });
+      const campaign = await storage.getCampaign(id);
+      if (!campaign) return res.status(404).json({ message: 'Campaign not found' });
+      const statuses = effectiveOutcomeStatuses(campaign);
       const sends = (await storage.listSends(id)).filter(confirmedSend);
       const replies = await storage.listReplies(id);
       const people = new Map((await storage.listRecipients(id)).map((person) => [person.phone, person]));
       const names = new Map<string, string[]>();
-      if (source.variablesFor) {
-        for (let offset = 0; offset < sends.length; offset += 10) {
-          await Promise.all(
-            sends.slice(offset, offset + 10).map(async (send) => {
-              const fields = await source.variablesFor!(
-                send.phone,
-                send.instanceId,
-                send.language,
-                people.get(send.phone)?.timezone,
-              ).catch(() => undefined);
-              const aliases = [fields?.['contact.pushName'], fields?.['chat.name'], fields?.['contact.username']]
-                .map((value) => value?.trim())
-                .filter((value): value is string => Boolean(value));
-              if (aliases.length) names.set(`${send.instanceId}:${send.phone}`, aliases);
-            }),
-          );
-        }
+      const activity = new Set<string>();
+      for (let offset = 0; offset < sends.length; offset += 10) {
+        await Promise.all(
+          sends.slice(offset, offset + 10).map(async (send) => {
+            const key = `${send.instanceId}:${send.phone}`;
+            const [fields, lastInboundAt] = await Promise.all([
+              source
+                .variablesFor?.(send.phone, send.instanceId, send.language, people.get(send.phone)?.timezone)
+                .catch(() => undefined),
+              // Existing core engagement covers historical, delayed and non-exclusively attributed replies.
+              source.lastInboundAt?.(send.phone, send.instanceId).catch(() => undefined),
+            ]);
+            const aliases = [fields?.['contact.pushName'], fields?.['chat.name'], fields?.['contact.username']]
+              .map((value) => value?.trim())
+              .filter((value): value is string => Boolean(value));
+            if (aliases.length) names.set(key, aliases);
+            if (send.sentAt && lastInboundAt && Date.parse(lastInboundAt) >= Date.parse(send.sentAt)) activity.add(key);
+          }),
+        );
       }
       const conversations = await Promise.all(
-        sends.map(async (send) => ({
-          campaignId: id,
-          phone: send.phone,
-          instanceId: send.instanceId,
-          historyUrl: `/campaigns/${encodeURIComponent(id)}/replies/${encodeURIComponent(send.phone)}/history`,
-          language: send.language,
-          name:
-            names.get(`${send.instanceId}:${send.phone}`)?.[0] ??
-            (people.get(send.phone)?.variableOrigins?.['contact.pushName'] === 'database'
-              ? (people.get(send.phone)?.variables?.['contact.pushName'] ?? null)
-              : null),
-          searchNames: [
-            ...new Set([
-              ...(names.get(`${send.instanceId}:${send.phone}`) ?? []),
-              ...['name', 'full_name', 'first_name', 'last_name', 'firstName', 'lastName']
-                .map((key) => people.get(send.phone)?.variables?.[key]?.trim())
-                .filter((value): value is string => Boolean(value)),
-            ]),
-          ],
-          outcomeStatusId: storage.listOutcomes
-            ? ((await storage.listOutcomes(id, send.phone)).slice(-1)[0]?.statusId ?? null)
-            : null,
-          optedOut: Boolean(await storage.getOptOut(send.phone)),
-          replied:
-            send.state === 'replied' ||
-            replies.some(
-              (reply) =>
-                reply.phone === send.phone && reply.instanceId === send.instanceId && reply.direction === 'inbound',
-            ),
-          replies: replies
+        sends.map(async (send) => {
+          const key = `${send.instanceId}:${send.phone}`;
+          const outcomeStatusId = (await storage.listOutcomes?.(id, send.phone))?.slice(-1)[0]?.statusId ?? null;
+          const conversationReplies = replies
             .filter((reply) => reply.phone === send.phone && reply.instanceId === send.instanceId)
-            .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
-        })),
+            .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+          const attributed =
+            send.state === 'replied' ||
+            conversationReplies.some(
+              (reply) =>
+                reply.direction === 'inbound' &&
+                (!send.sentAt || Date.parse(reply.createdAt) >= Date.parse(send.sentAt)),
+            );
+          const replyEvidence = attributed ? 'attributed' : activity.has(key) ? 'activity' : null;
+          return {
+            campaignId: id,
+            phone: send.phone,
+            instanceId: send.instanceId,
+            historyUrl: `/campaigns/${encodeURIComponent(id)}/replies/${encodeURIComponent(send.phone)}/history`,
+            language: send.language,
+            name:
+              names.get(`${send.instanceId}:${send.phone}`)?.[0] ??
+              (people.get(send.phone)?.variableOrigins?.['contact.pushName'] === 'database'
+                ? (people.get(send.phone)?.variables?.['contact.pushName'] ?? null)
+                : null),
+            searchNames: [
+              ...new Set([
+                ...(names.get(`${send.instanceId}:${send.phone}`) ?? []),
+                ...['name', 'full_name', 'first_name', 'last_name', 'firstName', 'lastName']
+                  .map((key) => people.get(send.phone)?.variables?.[key]?.trim())
+                  .filter((value): value is string => Boolean(value)),
+              ]),
+            ],
+            outcomeStatusId,
+            outcomeStatusName: statuses.find((status) => status.id === outcomeStatusId)?.name ?? null,
+            optedOut: Boolean(await storage.getOptOut(send.phone)),
+            replied: replyEvidence !== null,
+            replyEvidence,
+            replies: conversationReplies,
+          };
+        }),
       );
       return res.json({ conversations });
     } catch (error) {

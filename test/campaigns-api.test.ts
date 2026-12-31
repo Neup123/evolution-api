@@ -489,7 +489,7 @@ test('campaign reply HTTP endpoints enforce scope, original sender and transport
     assert.deepEqual(labels.sort(), [`original:${phone}:follow-up:add`, `original:${suppressed}:follow-up:add`].sort());
     assert.equal(conversations.find((row: { phone: string }) => row.phone === suppressed).replied, true);
     assert.deepEqual(conversations.find((row: { phone: string }) => row.phone === phone), {
-      campaignId: 'target', phone, instanceId: 'original', historyUrl: `/campaigns/target/replies/${encodeURIComponent(phone)}/history`, language: 'en', name: 'Miriam', searchNames: ['Miriam', 'Miriam Cohen', 'miri', 'Miriam Example'], outcomeStatusId: 'needs-follow-up', optedOut: false, replied: true, replies: [inbound],
+      campaignId: 'target', phone, instanceId: 'original', historyUrl: `/campaigns/target/replies/${encodeURIComponent(phone)}/history`, language: 'en', name: 'Miriam', searchNames: ['Miriam', 'Miriam Cohen', 'miri', 'Miriam Example'], outcomeStatusId: 'needs-follow-up', outcomeStatusName: 'Needs follow-up', optedOut: false, replied: true, replyEvidence: 'attributed', replies: [inbound],
     });
     assert.equal(conversations.find((row: { phone: string }) => row.phone === suppressed).optedOut, true);
     assert.equal((await post({ phone: unrelated, text: 'Reply' })).status, 404);

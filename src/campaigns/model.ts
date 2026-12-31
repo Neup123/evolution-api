@@ -46,6 +46,13 @@ export const defaultOutcomeStatuses: readonly CampaignOutcomeStatus[] = [
   { id: 'not-relevant', name: 'Not relevant', color: '#475569', countsAsSuccess: false },
 ];
 
+/** The workflow default is always available, even in a legacy custom status list. */
+export function effectiveOutcomeStatuses(campaign: Pick<CampaignDefinition, 'outcomeStatuses'>) {
+  const statuses = campaign.outcomeStatuses ?? defaultOutcomeStatuses;
+  if (statuses.some((status) => status.id === 'needs-follow-up')) return statuses;
+  return [...statuses, defaultOutcomeStatuses.find((status) => status.id === 'needs-follow-up')!];
+}
+
 export interface CampaignOutcomeChange {
   id: string;
   campaignId: CampaignId;

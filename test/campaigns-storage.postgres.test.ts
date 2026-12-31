@@ -1907,3 +1907,186 @@ test('concurrent outcome initialization preserves operator outcomes and creates 
     await Promise.all([db.$disconnect(), other.$disconnect()]);
   }
 });
+
+
+test('real inbound activity and quoted reply attribution drive campaign-scoped replies and canonical outcomes without duplicate events', async () => {
+  const { default: express } = await import('express');
+  const { createCampaignRouter } = await import('../src/campaigns/router');
+  const { createCampaignInboundHandler } = await import('../src/campaigns/inbound-events');
+  const { CoreCampaignPlanningSource } = await import('../src/campaigns/planning-source');
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL;
+  assert.ok(url);
+  assert.equal(process.env.DATABASE_CONNECTION_URI, url);
+  const db = new PrismaClient({ datasourceUrl: url });
+  const reader = new PrismaClient({ datasourceUrl: url });
+  const store = new PostgresCampaignStorage(db), reopened = new PostgresCampaignStorage(reader);
+  const activity = new OutboundSafetyService(db as any);
+  const source = new CoreCampaignPlanningSource(reader as any, () => false, async () => undefined,
+    async () => { throw new Error('unexpected campaign planning'); });
+  const id = randomUUID(), overlapId = randomUUID();
+  const ids = [id, overlapId];
+  const sendTime = Math.floor((Date.now() - 3600000) / 1000) * 1000;
+  const at = new Date(sendTime).toISOString();
+  const inboundAt = new Date(sendTime + 60000);
+  const single = '+12025550951', shared = '+12025550952', wrong = '+12025550953';
+  const outgoingOnly = '+12025550954', historic = '+12025550955', old = '+12025550956';
+  const jid = (phone: string) => phone.slice(1) + '@s.whatsapp.net';
+  const sender = await db.instance.create({ data: { name: 'replies-a-' + id } });
+  const different = await db.instance.create({ data: { name: 'replies-b-' + id } });
+  const warns: string[] = [];
+  const capture = (storage: PostgresCampaignStorage) => createCampaignInboundHandler({
+    storage,
+    resolveInstanceId: async (name) => name === sender.name ? sender.id : name === different.name ? different.id : undefined,
+    reconcileReceipts: async () => undefined,
+    warn: message => warns.push(message),
+  });
+  const ingest = capture(store), ingestOther = capture(reopened);
+  const definition: CampaignDefinition = {
+    id, name: 'Reply evidence fixture', audience: { sources: ['imported'], combine: 'OR' },
+    templates: { en: { text: 'Synthetic' } }, variableDefaults: {}, fallbackLanguage: 'en',
+    participatingInstances: 'all', defaultDailyCap: 10, routingRules: [], cooldownDays: 0, optOutKeywords: {},
+    outcomeStatuses: [{ id: 'custom-resolved', name: 'Resolved with operator', color: '#000000', countsAsSuccess: true }],
+    webhook: { targetUrl: 'https://example.invalid/hooks', signingSecret: 'synthetic-only' },
+  };
+  const ops: string[] = [];
+  const app = express(); app.use(express.json());
+  app.use('/campaigns', createCampaignRouter(reopened, source, (_req, _res, next) => next(), {
+    send: async (instanceId, phone, message) => {
+      assert.equal(instanceId, sender.id); assert.equal(phone, single);
+      ops.push(message); return { messageId: 'synthetic-operator-answer' };
+    },
+  }));
+  const server = app.listen(0, '127.0.0.1'); await once(server, 'listening');
+  try {
+    await store.saveCampaign(definition);
+    await store.saveCampaign({ ...definition, id: overlapId });
+    const sendIds = new Map<string, string>();
+    for (const [campaignId, phone] of [
+      [id, single], [id, shared], [id, wrong], [id, outgoingOnly], [id, historic], [id, old], [overlapId, shared],
+    ]) {
+      const rowId = randomUUID(), providerId = randomUUID();
+      sendIds.set(campaignId + phone, providerId);
+      await store.upsertRecipient({ campaignId, phone, sources: ['imported'], variables: phone === single ? { full_name: 'Imported Example' } : {} });
+      assert.equal(await store.reserve({ id: rowId, campaignId, phone, instanceId: sender.id,
+        language: 'en', state: 'reserved', createdAt: at, updatedAt: at }), true);
+      assert.equal(await store.transition(rowId, 'reserved', 'dispatching', at), true);
+      assert.equal(await store.transition(rowId, 'dispatching', 'sent', at, providerId), true);
+    }
+    await db.contact.create({ data: { instanceId: sender.id, remoteJid: jid(single), pushName: 'Synthetic Ada', username: 'ada-demo' } });
+    await db.chat.create({ data: { instanceId: sender.id, remoteJid: jid(single), name: 'Ada Saved' } });
+    await db.contact.create({ data: { instanceId: different.id, remoteJid: jid(single), pushName: 'Wrong sender name' } });
+    await store.appendOutcome({ id: randomUUID(), campaignId: id, phone: single, statusId: 'custom-resolved',
+      markedBy: 'operator', markedAt: at });
+
+    const address = server.address(); assert.ok(address && typeof address !== 'string');
+    const base = `http://127.0.0.1:${address.port}/campaigns`;
+    const list = async (campaignId: string) => {
+      const response = await fetch(`${base}/${campaignId}/replies`);
+      assert.equal(response.status, 200); return (await response.json()).conversations as any[];
+    };
+    const get = (rows: any[], phone: string) => rows.find(row => row.phone === phone);
+    const replyEvents = async (campaignId: string) =>
+      (await reopened.listWebhookEvents(campaignId)).filter(event => event.event === 'recipient.reply_received');
+    const event = (phone: string, messageId: string, time: Date, options: { quoted?: string; fromMe?: boolean; instanceId?: string; lid?: string } = {}) => ({
+      key: { remoteJid: options.lid ?? jid(phone), ...(options.lid ? { remoteJidAlt: jid(phone) } : {}),
+        id: messageId, fromMe: options.fromMe ?? false },
+      instanceId: options.instanceId ?? sender.id, messageTimestamp: time.getTime() / 1000,
+      message: { conversation: 'Synthetic hello' },
+      ...(options.quoted ? { contextInfo: { stanzaId: options.quoted } } : {}),
+    });
+
+    assert.equal(get(await list(id), shared).replied, false);
+    assert.equal(get(await list(id), shared).outcomeStatusId, null);
+    assert.equal((await reopened.listOutcomes(id, shared)).length, 0); // GET remains pure.
+    // Conflicting explicit phone aliases, status publications, future timestamps and LID-only events
+    // must not be attributed by guessing.
+    const rejected = event(wrong, 'conflicting-pn', inboundAt);
+    await ingest('messages.upsert', { ...rejected, key: { ...rejected.key, remoteJidAlt: jid(single) } }, '', sender.name);
+    await ingest('messages.upsert', { ...event(wrong, 'status-publication', inboundAt), statusKind: 'group' }, '', sender.name);
+    await ingest('messages.upsert', event(wrong, 'future-event', new Date(Math.floor(Date.now() / 1000) * 1000 + 30000)), '', sender.name);
+    const lidOnly = event(wrong, 'unknown-lid', inboundAt, { lid: '123456789@lid' });
+    await ingest('messages.upsert', { ...lidOnly, key: { ...lidOnly.key, remoteJidAlt: undefined } }, '', sender.name);
+    await activity.recordActivity(sender.id, jid(single), false, inboundAt);
+    const reply = event(single, 'real-inbound-single', inboundAt, { lid: '123456789@lid' });
+    // The exact production campaign inbound callback receives duplicate provider events on independent connections.
+    await Promise.all([ingest('messages.upsert', reply, '', sender.name), ingestOther('messages.upsert', reply, '', sender.name)]);
+    await activity.recordActivity(sender.id, jid(shared), false, inboundAt);
+    await ingest('messages.upsert', event(shared, 'overlap-unquoted', inboundAt), '', sender.name);
+    await activity.recordActivity(different.id, jid(wrong), false, inboundAt);
+    await ingest('messages.upsert', event(wrong, 'wrong-sender', inboundAt, { instanceId: different.id }), '', different.name);
+    await activity.recordActivity(sender.id, jid(outgoingOnly), true, inboundAt);
+    await ingest('messages.upsert', event(outgoingOnly, 'outbound-not-reply', inboundAt, { fromMe: true }), '', sender.name);
+    await activity.recordActivity(sender.id, jid(old), false, new Date(sendTime - 10000));
+    await ingest('messages.upsert', event(old, 'before-campaign', new Date(sendTime - 10000)), '', sender.name);
+    // Historical core activity exists even if the campaign callback wasn't yet installed.
+    await activity.recordActivity(sender.id, jid(historic), false, inboundAt);
+    // Unmatched provider quote cannot manufacture campaign attribution.
+    await ingest('messages.upsert', event(shared, 'unknown-quote', inboundAt, { quoted: 'noncampaign' }), '', sender.name);
+    const ambiguous = await list(id);
+    assert.equal(get(ambiguous, single).replyEvidence, 'attributed');
+    assert.equal(get(ambiguous, single).replies.length, 1);
+    assert.equal(get(ambiguous, single).outcomeStatusName, 'Resolved with operator');
+    assert.deepEqual(get(ambiguous, single).searchNames, ['Synthetic Ada', 'Ada Saved', 'ada-demo', 'Imported Example']);
+    assert.equal(get(ambiguous, shared).replyEvidence, 'activity');
+    assert.equal(get(ambiguous, shared).replies.length, 0);
+    assert.equal(get(await list(overlapId), shared).replyEvidence, 'activity');
+    assert.equal(get(ambiguous, historic).replyEvidence, 'activity');
+    for (const phone of [wrong, outgoingOnly, old]) {
+      assert.equal(get(ambiguous, phone).replied, false);
+      assert.equal(get(ambiguous, phone).replyEvidence, null);
+    }
+    assert.equal((await replyEvents(id)).length, 1);
+    assert.equal((await replyEvents(overlapId)).length, 0);
+    assert.equal((await reopened.listOutcomes(id, shared)).length, 0); // Ambiguous activity caused no write.
+
+    const quote = event(shared, 'exact-quoted', inboundAt, { quoted: sendIds.get(overlapId + shared) });
+    await Promise.all([ingest('messages.upsert', quote, '', sender.name), ingestOther('messages.upsert', quote, '', sender.name)]);
+    assert.equal(get(await list(id), shared).replyEvidence, 'activity');
+    assert.equal(get(await list(overlapId), shared).replyEvidence, 'attributed');
+    assert.equal((await replyEvents(id)).length, 1);
+    assert.equal((await replyEvents(overlapId)).length, 1);
+    assert.equal((await replyEvents(overlapId))[0].data.messageId, 'exact-quoted');
+
+    const statuses = await (await fetch(`${base}/${id}/outcome-statuses`)).json();
+    assert.deepEqual(statuses.map((status: any) => status.id), ['custom-resolved', 'needs-follow-up']);
+    assert.equal(statuses[1].countsAsSuccess, false); assert.equal(statuses[1].labelId, undefined);
+    const initialize = () => fetch(`${base}/${id}/replies/initialize-outcomes`, { method: 'POST' });
+    assert.deepEqual((await Promise.all([initialize(), initialize()])).map(response => response.status), [204, 204]);
+    const initialized = await list(id);
+    assert.equal(get(initialized, single).outcomeStatusId, 'custom-resolved');
+    assert.equal(get(initialized, single).outcomeStatusName, 'Resolved with operator');
+    assert.equal(get(initialized, shared).outcomeStatusId, 'needs-follow-up');
+    assert.equal(get(initialized, wrong).outcomeStatusId, 'needs-follow-up'); // Workflow default is independent of evidence.
+    assert.equal(get(initialized, shared).outcomeStatusName, 'Needs follow-up');
+    assert.equal((await reopened.listOutcomes(id, single)).length, 1);
+    assert.equal((await reopened.listOutcomes(id, shared)).length, 1);
+    assert.equal((await reopened.listWebhookEvents(id)).filter(event =>
+      event.event === 'recipient.outcome_changed' && event.data.phone === shared).length, 1);
+    const media = event(single, 'real-inbound-media', new Date(inboundAt.getTime() + 1000));
+    await ingest('messages.upsert', { ...media, message: { imageMessage: { caption: 'Synthetic caption', mediaKey: 'not copied' } } }, '', sender.name);
+    const recordedMedia = (await reopened.listReplies(id)).find(row => row.messageId === 'real-inbound-media');
+    assert.equal(recordedMedia?.text, 'Synthetic caption');
+    assert.equal((await replyEvents(id)).length, 2);
+    const answered = await fetch(`${base}/${id}/replies`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ phone: single, text: 'Synthetic answer' }),
+    });
+    assert.equal(answered.status, 201); assert.deepEqual(ops, ['Synthetic answer']);
+    const after = get(await list(id), single);
+    assert.equal(after.replied, true); assert.equal(after.replyEvidence, 'attributed');
+    assert.deepEqual(after.replies.map((row: any) => row.direction), ['inbound', 'inbound', 'outbound']);
+    assert.equal(after.outcomeStatusId, 'custom-resolved');
+    assert.equal((await replyEvents(id)).length, 2); assert.deepEqual(warns, []);
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    for (const campaignId of ids) {
+      await db.$executeRaw`DELETE FROM campaigns.webhook_events WHERE campaign_id=${campaignId}`;
+      await db.$executeRaw`DELETE FROM campaigns.replies WHERE campaign_id=${campaignId}`;
+      await db.$executeRaw`DELETE FROM campaigns.sends WHERE campaign_id=${campaignId}`;
+      await db.$executeRaw`DELETE FROM campaigns.recipients WHERE campaign_id=${campaignId}`;
+      await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${campaignId}`;
+    }
+    await db.instance.deleteMany({ where: { id: { in: [sender.id, different.id] } } });
+    await Promise.all([db.$disconnect(), reader.$disconnect()]);
+  }
+});

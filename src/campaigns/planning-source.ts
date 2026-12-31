@@ -60,6 +60,15 @@ export class CoreCampaignPlanningSource implements CampaignPlanningSource {
     return resolveRecipientHints(phone, await this.recipientContext(phone));
   }
 
+  /** Post-send conversation activity, independent of optional archive storage. No campaign attribution inferred. */
+  async lastInboundAt(phone: string, instanceId: string): Promise<string | undefined> {
+    const row = await this.prisma.recipientEngagement.findUnique({
+      where: { instanceId_recipient: { instanceId, recipient: phone.slice(1) + '@s.whatsapp.net' } },
+      select: { lastInboundAt: true },
+    });
+    return row?.lastInboundAt?.toISOString();
+  }
+
   /** Read only schema-approved values on the selected instance, never from another sender. */
   async variablesFor(
     phone: string,
