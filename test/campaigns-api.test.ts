@@ -11,7 +11,7 @@ import { CampaignDefinition, CampaignRecipient } from '../src/campaigns/model';
 import { phoneFromJid, resolveRecipientHints } from '../src/campaigns/planning-source';
 import { CampaignReplyTransport, createCampaignRouter } from '../src/campaigns/router';
 import { MemoryCampaignStorage } from '../src/campaigns/storage';
-import { discoverVariableFields, resolveCampaignVariables } from '../src/campaigns/variable-fields';
+import { discoverCustomVariablePolicy, discoverVariableFields, isAllowedCustomVariable, resolveCampaignVariables } from '../src/campaigns/variable-fields';
 
 test('campaign HTTP routes validate, authorize, persist and preview without reservations', async () => {
   const storage = new MemoryCampaignStorage();
@@ -57,7 +57,9 @@ test('campaign HTTP routes validate, authorize, persist and preview without rese
     assert.equal((await fetch(fieldsUrl)).status, 401);
     const fieldsResponse = await fetch(fieldsUrl, { headers });
     assert.equal(fieldsResponse.status, 200);
-    assert.deepEqual((await fieldsResponse.json()).fields, discoverVariableFields());
+    const catalog = await fieldsResponse.json();
+    assert.deepEqual(catalog.fields, discoverVariableFields());
+    assert.deepEqual(catalog.customNamePolicy, discoverCustomVariablePolicy());
     assert.equal((await post({ ...definition, templates: { en: { text: '{{contact.remoteJid}}' } } })).status, 400);
     assert.equal((await post({ ...definition, variableDefaults: { 'chat.unreadCount': '1' } })).status, 400);
     const settingsUrl = base + '/opt-out-sentences';
@@ -978,6 +980,14 @@ test('variable catalog exposes only intentional fields and localized metadata', 
   assert.ok(fields.every(field => ['en', 'he', 'el'].every(locale => field.label[locale] && field.example[locale])));
   assert.ok(!fields.some(field => /jid|unread|lastInboundAt|timestamp/i.test(field.name)));
   assert.equal(new Set(fields.map(field => field.name)).size, fields.length);
+  assert.deepEqual(fields.filter(field => !field.defaultAllowed).map(field => field.name), ['recipient.phone', 'recipient.lastWroteToUs', 'recipient.language', 'recipient.region', 'sender.name', 'campaign.name']);
+  assert.ok(fields.every(field => field.defaultAllowed === (field.contextOnly !== true)));
+  const policy = discoverCustomVariablePolicy();
+  const fromMetadata = (name: string) => new RegExp(policy.pattern).test(name) && name.split('.').every(part => !!part && !policy.reservedParts.includes(part.toLowerCase()));
+  for (const [name, allowed] of [['greeting_name', true], ['optional.detail', true], ['chat.unreadCount', false], ['recipient.phone', false], ['remoteJid', false], ['custom.__proto__', false], ['two words', false], ['optional..value', false]] as const) {
+    assert.equal(isAllowedCustomVariable(name), allowed);
+    assert.equal(fromMetadata(name), allowed);
+  }
 });
 
 test('draft CRUD and variable source preview are authenticated and non-reserving', async () => {
@@ -1099,7 +1109,7 @@ test('synthetic outcome reconciles webhook event, JSON, CSV and statistics', asy
 test('authoritative context flows through preview, dispatch and reply without import impersonation', async () => {
   const storage = new MemoryCampaignStorage();
   const phone = '+12025550123';
-  const names = ['recipient.language', 'recipient.region', 'sender.name', 'campaign.name'];
+  const names = ['recipient.language', 'recipient.region', 'sender.name', 'campaign.name', 'recipient.phone', 'recipient.lastWroteToUs'];
   const text = names.map(name => '{{' + name + '}}').join(' | ');
   const campaign: CampaignDefinition = { id: 'context-values', name: 'Community', audience: { sources: ['imported'], combine: 'OR' },
     templates: { en: { text } }, variableDefaults: Object.fromEntries(names.map(name => [name, 'FORGED DEFAULT'])),
@@ -1121,17 +1131,18 @@ test('authoritative context flows through preview, dispatch and reply without im
     snapshot: async () => ({ recipients: [], contexts: new Map([[phone, context]]), senders: [sender] }),
     contextFor: async () => context,
     senderNameFor: (id: string) => core.senderNameFor(id),
-    variablesFor: async () => Object.fromEntries(names.map(name => [name, 'FORGED DATABASE'])),
+    variablesFor: async () => ({ ...Object.fromEntries(names.map(name => [name, 'FORGED DATABASE'])), 'recipient.lastWroteToUs': '2026-01-05T00:00:00.000Z' }),
   };
   const app = express(); app.use(express.json()); app.use('/campaigns', createCampaignRouter(storage, source, (_req, _res, next) => next()));
   const server = app.listen(0, '127.0.0.1'); await once(server, 'listening');
   try {
     const address = server.address(); assert.ok(address && typeof address !== 'string');
     const base = `http://127.0.0.1:${address.port}/campaigns/${campaign.id}`;
-    const expected = 'en | +30 | Authorized sender | Community\nTo opt out, reply STOP.';
+    const expected = 'en | +30 | Authorized sender | Community | +12025550123 |\nTo opt out, reply STOP.';
     const preview = await (await fetch(base + '/preview')).json();
     assert.equal(preview.assignments[0].template.text, expected);
-    assert.ok(names.every(name => preview.variableSources[name].database === 1));
+    assert.ok(names.slice(0, -1).every(name => preview.variableSources[name].database === 1));
+    assert.equal(preview.variableSources['recipient.lastWroteToUs'].missing, 1);
     assert.equal(await storage.transitionLifecycle(campaign.id, 'draft', 'start'), true);
     const sent: string[] = [];
     const dispatcher = new CampaignDispatcher(storage, {
@@ -1142,13 +1153,13 @@ test('authoritative context flows through preview, dispatch and reply without im
     assert.deepEqual(sent, [expected]);
     assert.equal((await storage.listSends(campaign.id))[0].state, 'sent');
     const reply = await (await fetch(base + '/recipients/' + encodeURIComponent(phone) + '/reply-variables?sender=forged')).json();
-    assert.deepEqual(names.map(name => reply.values[name]), ['en', '+30', 'Authorized sender', 'Community']);
+    assert.deepEqual(names.map(name => reply.values[name]), ['en', '+30', 'Authorized sender', 'Community', phone, '']);
     assert.ok(names.every(name => !(name in reply.imported)));
-    const unknown = { ...person, explicitLanguage: undefined };
+    const unknown = { ...person, phone: '12025550123@s.whatsapp.net', explicitLanguage: undefined, timezone: undefined };
     const missing = resolveCampaignVariables(campaign, unknown, Object.fromEntries(names.map(name => [name, 'FORGED DATABASE'])), {});
-    assert.deepEqual(names.map(name => missing.values[name]), ['', '', '', 'Community']);
+    assert.deepEqual(names.map(name => missing.values[name]), ['', '', '', 'Community', '', '']);
     const rendered = renderCampaignTemplate(campaign, { ...unknown, variables: missing.values,
-      variableOrigins: { 'campaign.name': 'database' } }, 'en');
-    assert.equal(rendered.text, ' |  |  | Community\nTo opt out, reply STOP.');
+      variableOrigins: { 'campaign.name': 'database', 'recipient.phone': 'database', 'recipient.lastWroteToUs': 'database' } }, 'en');
+    assert.equal(rendered.text, ' |  |  | Community |  |\nTo opt out, reply STOP.');
   } finally { server.close(); }
 });

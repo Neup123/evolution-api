@@ -1,7 +1,7 @@
 import { classifyOutreachRecipient } from '../utils/outreach-classification';
 import { numberCapWithWarmup, OutreachWarmup, warmupCap } from '../utils/outreach-warmup';
 import { CampaignDefinition, CampaignRecipient, CampaignSendRecord, CampaignTemplate } from './model';
-import { appendOptOutLine, optOutLine, validOptOutLine } from './opt-out-lines';
+import { appendOptOutLine, optOutLine, safeRenderedOptOutLine, validStoredOptOutLine } from './opt-out-lines';
 import { isAllowedCampaignVariable, isContextOnlyVariable } from './variable-fields';
 
 export interface SenderSnapshot {
@@ -168,7 +168,7 @@ export function assignRecipient(
     return { excluded: 'cooldown' };
   const language = recipientLanguage(campaign, recipient, context);
   if (!language) return { excluded: 'missing_template' };
-  if (!validOptOutLine(campaign, language)) return { excluded: 'invalid_opt_out_line' };
+  if (!validStoredOptOutLine(campaign, language)) return { excluded: 'invalid_opt_out_line' };
   const cap = (sender: SenderSnapshot) => effectiveColdCap(campaign, sender, now);
   const rules = campaign.routingRules.filter(
     (rule) => rule.recipientValue === (rule.dimension === 'region' ? context.region : language),
@@ -197,19 +197,22 @@ export function renderCampaignTemplate(campaign: CampaignDefinition, recipient: 
   const render = (text: string) =>
     text.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (_, name: string) => {
       if (!isAllowedCampaignVariable(name)) return '';
-      if (isContextOnlyVariable(name) && recipient.variableOrigins?.[name] !== 'database') return '';
-      if (name === 'recipient.lastWroteToUs' && recipient.variableOrigins?.[name] !== 'database') return '';
       const value = Object.prototype.hasOwnProperty.call(recipient.variables, name) ? recipient.variables[name] : '';
+      if (isContextOnlyVariable(name))
+        return recipient.variableOrigins?.[name] === 'database' && value?.trim() ? value : '';
       return value?.trim()
         ? value
         : Object.prototype.hasOwnProperty.call(campaign.variableDefaults, name)
           ? campaign.variableDefaults[name]
           : '';
     });
-  const line = render(optOutLine(campaign, language)).replace(/[\r\n\u2028\u2029]+/g, ' ');
+  const renderedLine = render(optOutLine(campaign, language))
+    .replace(/[\r\n\u2028\u2029]+/g, ' ')
+    .trim();
+  const line = safeRenderedOptOutLine(campaign, language, renderedLine);
   return {
-    text: appendOptOutLine(render(template.text), line),
-    optOutLine: line.trim(),
+    text: appendOptOutLine(render(template.text), line, renderedLine === line ? undefined : renderedLine),
+    optOutLine: line,
     ...(template.linkPreview === undefined ? {} : { linkPreview: template.linkPreview }),
     ...(template.buttons
       ? { buttons: template.buttons.map((button) => ({ ...button, label: render(button.label) })) }

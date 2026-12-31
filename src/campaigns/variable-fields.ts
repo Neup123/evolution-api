@@ -43,6 +43,7 @@ const variableFields: readonly VariableField[] = [
     nullable: false,
     source: 'derived',
     group: 'recipient',
+    contextOnly: true,
     label: { en: 'Phone', he: 'טלפון', el: 'Τηλέφωνο' },
     example: { en: '+306900000000', he: '+306900000000', el: '+306900000000' },
   },
@@ -76,6 +77,7 @@ const variableFields: readonly VariableField[] = [
     nullable: true,
     source: 'derived',
     group: 'advanced',
+    contextOnly: true,
     label: { en: 'Last wrote to us', he: 'כתב לנו לאחרונה', el: 'Τελευταίο μήνυμα προς εμάς' },
     example: { en: '1 Jan 2027', he: '1 בינו׳ 2027', el: '1 Ιαν 2027' },
   },
@@ -129,8 +131,13 @@ const variableFields: readonly VariableField[] = [
   },
 ];
 
-export function discoverVariableFields(): VariableField[] {
-  return variableFields.map((field) => ({ ...field, label: { ...field.label }, example: { ...field.example } }));
+export function discoverVariableFields(): (VariableField & { defaultAllowed: boolean })[] {
+  return variableFields.map((field) => ({
+    ...field,
+    defaultAllowed: field.contextOnly !== true,
+    label: { ...field.label },
+    example: { ...field.example },
+  }));
 }
 
 const builtInNames = new Set(variableFields.map((field) => field.name));
@@ -157,9 +164,17 @@ const reservedCustomParts = new Set([
   'createdat',
   'updatedat',
 ]);
+const customVariablePattern = /^[\w.-]+$/;
+
+/** Additive metadata for editor validation; the server still validates every definition. */
+export function discoverCustomVariablePolicy() {
+  return { pattern: customVariablePattern.source, reservedParts: [...reservedCustomParts] };
+}
+
 export function isAllowedCustomVariable(name: string): boolean {
   return (
-    /^[\w.-]+$/.test(name) && name.split('.').every((part) => part && !reservedCustomParts.has(part.toLowerCase()))
+    customVariablePattern.test(name) &&
+    name.split('.').every((part) => part && !reservedCustomParts.has(part.toLowerCase()))
   );
 }
 export function isContextOnlyVariable(name: string): boolean {
@@ -197,12 +212,14 @@ export function resolveCampaignVariables(
   const pushName = database['contact.pushName']?.trim() ?? '';
   const firstName = pushName.split(/\s+/u).find((token) => token && !/^\p{N}+$/u.test(token)) ?? '';
   const contextual: Record<string, string> = {
+    // The address is a canonical phone, never a provider JID or an imported/default identity.
+    'recipient.phone': /^\+[1-9][0-9]{1,14}$/.test(recipient.phone) ? recipient.phone : '',
     'recipient.language': recipient.explicitLanguage?.trim() ?? '',
     'recipient.region': context.region?.trim() ?? '',
     'sender.name': context.senderName?.trim() ?? '',
     'campaign.name': campaign.name?.trim() ?? '',
   };
-  const derived: Record<string, string> = { 'recipient.firstName': firstName, 'recipient.phone': recipient.phone };
+  const derived: Record<string, string> = { 'recipient.firstName': firstName };
   for (const name of campaignVariableNames(campaign)) {
     if (!isAllowedCampaignVariable(name)) continue;
     if (Object.prototype.hasOwnProperty.call(contextual, name)) {

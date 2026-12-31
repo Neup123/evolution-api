@@ -27,6 +27,7 @@ import { singleZoneCountries } from './single-zone-countries';
 import { CampaignStorage, outcomeLabelClaimId } from './storage';
 import {
   campaignVariableNames,
+  discoverCustomVariablePolicy,
   discoverVariableFields,
   isAllowedCampaignVariable,
   isAllowedCustomVariable,
@@ -543,7 +544,7 @@ export function createCampaignRouter(
     }
   });
   router.get('/variable-fields', (_req, res) => {
-    return res.json({ fields: discoverVariableFields() });
+    return res.json({ fields: discoverVariableFields(), customNamePolicy: discoverCustomVariablePolicy() });
   });
   router.get('/:id', async (req, res, next) => {
     try {

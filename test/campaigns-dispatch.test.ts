@@ -586,6 +586,30 @@ test('opt-out configuration rejects lines with no detectable response and suppor
   const definition: CampaignDefinition = { ...campaign, optOutLines: { en: 'Reply LEAVE, {{name}}.' }, optOutKeywords: { en: ['LEAVE'] }, variableDefaults: { name: 'friend' } };
   assert.equal(validDefinition(definition), true);
   assert.equal(validDefinition({ ...definition, optOutLines: { en: 'No response word' } }), false);
+  // The actual advertised word must remain separate after variable expansion.
+  // Removing a placeholder for validation must not turn AliceLEAVE into LEAVE.
+  for (const line of ['Reply {{name}}LEAVE.', 'Reply LEAVE{{name}}.', 'Reply {{name}}LEAVE{{name}}.']) {
+    assert.equal(validDefinition({ ...definition, optOutLines: { en: line } }), false);
+  }
+  assert.equal(validDefinition({ ...definition, optOutLines: { en: 'Reply {{name}}, LEAVE.' } }), true);
+  // An old draft that passed the former validator is not silently rewritten or
+  // stopped at dispatch: safe expansion is retained, unsafe expansion uses the advertised default.
+  const legacy = { ...definition, optOutLines: { en: 'Reply {{name}}LEAVE.' }, templates: {
+    en: { text: 'Test\nReply {{name}}LEAVE.' },
+  } };
+  const oldAssignment = (await import('../src/campaigns/distribution')).assignRecipient(legacy, recipient(1), { region: '+1' }, [a], new Date(noon));
+  assert.ok('template' in oldAssignment);
+  if ('template' in oldAssignment) assert.deepEqual(oldAssignment.template, {
+    text: 'Test\nTo opt out, reply STOP.', optOutLine: 'To opt out, reply STOP.',
+  });
+  assert.equal(legacy.optOutLines.en, 'Reply {{name}}LEAVE.');
+  const safeLegacy = renderCampaignTemplate({ ...legacy, variableDefaults: {} }, recipient(1), 'en');
+  assert.equal(safeLegacy.text, 'Test\nReply LEAVE.');
+  assert.equal(safeLegacy.optOutLine, 'Reply LEAVE.');
+  assert.equal(validDefinition({ ...definition, optOutKeywords: { en: ['leave now'] },
+    optOutLines: { en: 'Reply LEAVE {{name}} NOW.' } }), false);
+  assert.equal(validDefinition({ ...definition, optOutKeywords: { en: ['leave now'] },
+    optOutLines: { en: 'Reply LEAVE NOW, {{name}}.' } }), true);
   const { optOutLine } = await import('../src/campaigns/opt-out-lines');
   assert.equal(optOutLine({ ...definition, fallbackLanguage: 'he' }, 'fr'), 'להסרה, השיבו הסר.');
   assert.equal(optOutLine(definition, 'fr'), 'Reply LEAVE, {{name}}.');
@@ -597,6 +621,14 @@ test('opt-out configuration rejects lines with no detectable response and suppor
   assert.ok(advertisedOptOutKeywords({ ...definition, inboundTrigger: { delayMinutes: 5, existing: true, newRecipients: false,
     templates: { el: { text: 'Γεια' } } } }).includes('παύση'));
   assert.equal(renderCampaignTemplate(definition, recipient(1), 'en').text, 'Test\nReply LEAVE, friend.');
+  for (const separator of ['\n', '\r\n', '\r', '\u2028', '\u2029']) {
+    const duplicateLineDefinition = { ...definition, templates: { en: {
+      text: ['Test', 'Reply LEAVE, {{name}}.', 'Reply LEAVE, {{name}}.'].join(separator),
+    } } };
+    const rendered = renderCampaignTemplate(duplicateLineDefinition, recipient(1), 'en');
+    assert.equal(rendered.text, 'Test\nReply LEAVE, friend.');
+    assert.equal(rendered.optOutLine, 'Reply LEAVE, friend.');
+  }
   const multiline = { ...recipient(1), variables: { name: 'first\nsecond' } };
   assert.equal(renderCampaignTemplate(definition, multiline, 'en').text, 'Test\nReply LEAVE, first second.');
 });
