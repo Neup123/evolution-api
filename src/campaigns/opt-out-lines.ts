@@ -172,7 +172,14 @@ export function stripKnownOptOutCopies(text: string, sentences: readonly string[
     else merged.push({ ...range });
   }
   let result = body;
-  for (const { start, end } of merged.reverse()) result = result.slice(0, start) + result.slice(end);
+  for (const { start, end } of merged.reverse()) {
+    // Merging two adjacent copies can move the start back to the first
+    // sentence. If the combined deletion reaches the line ending, remove
+    // the horizontal padding before that first sentence as well.
+    const lineEnding = end === body.length || lineBreak.test(body[end]);
+    const padding = lineEnding ? (/[ \t]*$/.exec(body.slice(0, start))?.[0].length ?? 0) : 0;
+    result = result.slice(0, start - padding) + result.slice(end);
+  }
   return result.trimEnd();
 }
 

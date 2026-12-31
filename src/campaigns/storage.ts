@@ -212,7 +212,7 @@ export function mergeImportRows(rows: CampaignRecipient[]): CampaignRecipient[] 
 }
 
 const key = (...parts: string[]) => JSON.stringify(parts);
-const copy = <T,>(value: T): T => structuredClone(value);
+const copy = <T>(value: T): T => structuredClone(value);
 
 /** Defaults apply only when no global opt-out settings have been saved. */
 export const defaultOptOutSentences = (): Record<string, string[]> => ({
