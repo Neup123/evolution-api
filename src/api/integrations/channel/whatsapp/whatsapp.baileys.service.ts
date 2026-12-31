@@ -4089,7 +4089,7 @@ export class BaileysStartupService extends ChannelStartupService {
         beforeTransport,
         (data as SendTextDto & { campaignOptOutLine?: string }).campaignOptOutLine,
         campaignHourlyCap,
-        manualCampaignReply,
+        manualCampaignReply === CHECKED_MANUAL_CAMPAIGN_REPLY ? CHECKED_MANUAL_CAMPAIGN_REPLY : undefined,
       );
     } catch (error) {
       const safetyError = this.parseOutboundSafetyError(error);
