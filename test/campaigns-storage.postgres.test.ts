@@ -156,6 +156,22 @@ test('sender receipt inbox survives early arrival and requires a unique sender a
     await store.saveCampaign({ id: campaignId, name: 'Protection', audience: { sources: ['imported'], combine: 'OR' },
       templates: { en: { text: 'Test' } }, variableDefaults: {}, fallbackLanguage: 'en', participatingInstances: 'all',
       defaultDailyCap: 10, optOutPausePercent: 50, routingRules: [], cooldownDays: 0, optOutKeywords: {} });
+    // Admit the queued send before the opt-out evidence crosses the threshold.
+    await db.$executeRawUnsafe('DELETE FROM campaigns.opt_out_evidence WHERE instance_id=$1', instance.id);
+    await store.upsertRecipient({ campaignId, phone: '+12025550993', sources: ['imported'], variables: {},
+      timezone: 'Europe/Athens', location: { latitude: 37.9838, longitude: 23.7275 } });
+    await store.transitionLifecycle(campaignId, 'draft', 'start', [instance.id]);
+    const sendId = randomUUID(), queueId = randomUUID(), now = '2026-01-05T12:00:00.000Z';
+    assert.equal(await store.senderProtection(instance.id, campaignId), 'allowed');
+    assert.equal(await store.reserve({ id: sendId, campaignId, phone: '+12025550993', instanceId: instance.id,
+      language: 'en', state: 'reserved', createdAt: now, updatedAt: now }), true);
+    assert.equal(await store.transition(sendId, 'reserved', 'dispatching', now), true);
+    assert.equal(await store.recordQueueAdmission(sendId, queueId, now), true);
+    await db.$executeRawUnsafe(
+      `INSERT INTO campaigns.opt_out_evidence(instance_id,message_id,phone,opted_out_at)
+       VALUES ($1,'synthetic-opt-out',$2,$3::timestamptz)`,
+      instance.id, '+12025550992', new Date(Date.parse(receipt.occurredAt) + 1000).toISOString(),
+    );
     const earlier = new Date(Date.parse(receipt.occurredAt) - 2000);
     const secondAudit = await db.outboundMessageAudit.create({ data: { instanceId: instance.id,
       recipient: '12025550993@s.whatsapp.net', messageType: 'text', status: 'SENT', providerMessageId: 'earlier',
@@ -183,15 +199,7 @@ test('sender receipt inbox survives early arrival and requires a unique sender a
       'SELECT threshold_percent::float8 AS threshold, numerator, denominator FROM campaigns.sender_pauses WHERE instance_id=$1', instance.id,
     );
     assert.deepEqual(pause, { threshold: 50, numerator: 1, denominator: 2 });
-    await store.upsertRecipient({ campaignId, phone: '+12025550993', sources: ['imported'], variables: {},
-      timezone: 'Europe/Athens', location: { latitude: 37.9838, longitude: 23.7275 } });
-    await store.transitionLifecycle(campaignId, 'draft', 'start', [instance.id]);
-    const sendId = randomUUID(), queueId = randomUUID(), now = '2026-01-05T12:00:00.000Z';
-    await store.reserve({ id: sendId, campaignId, phone: '+12025550993', instanceId: instance.id,
-      language: 'en', state: 'reserved', createdAt: now, updatedAt: now });
-    await store.transition(sendId, 'reserved', 'dispatching', now);
     assert.equal(await store.directSendProtection(instance.id, sendId), 'paused');
-    await store.recordQueueAdmission(sendId, queueId, now);
     assert.deepEqual(await queuedCampaignWindowDecision(store, instance.id, queueId, new Date(now), true), { kind: 'hold' });
     const detail = (await store.listSenderProtection()).numbers.find(row => row.instanceId === instance.id)!;
     assert.ok(detail.pause);
