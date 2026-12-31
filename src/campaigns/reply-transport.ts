@@ -3,6 +3,9 @@ import type { CampaignReplyTransport } from './router';
 export type CampaignReplyFailureCode =
   | 'campaign_reply_sender_unavailable'
   | 'campaign_reply_transport_unavailable'
+  | 'campaign_reply_opted_out'
+  | 'campaign_reply_invalid'
+  | 'campaign_reply_recipient_unverified'
   | 'campaign_reply_delivery_unknown'
   | 'campaign_reply_unexpected_queue';
 
@@ -82,7 +85,7 @@ export function createCoreCampaignReplyTransport(
       try {
         result = await service.sendManualCampaignReply(phone, text);
       } catch (error) {
-        if (coreSafetyOrUncertain(error)) throw error;
+        if (error instanceof CampaignReplyTransportError || coreSafetyOrUncertain(error)) throw error;
         // An unrecognized provider/processing error is not proof of no delivery.
         throw new CampaignReplyTransportError(
           409,

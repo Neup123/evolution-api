@@ -46,6 +46,10 @@ Example:
 }
 ```
 
+### Campaign opt-out pause
+
+The instance-bound template's optional `campaigns.optOutPausePercent` is a finite numeric percentage (greater than 0 and at most 100). Omit the field for the safe 5% number default; neither omitted settings nor missing template bindings are rewritten. An explicitly invalid persisted value is held for correction, not silently defaulted. A campaign may only tighten this number policy. See [campaign dispatch protection](./campaign-dispatch.md).
+
 ### Mistakes generator
 
 Templates may include `mistakesGenerator` with `enabled`, `minLetters`, `maxLetters`, and `probability` (0-100). When present, it overrides the instance Mistakes Generator for sends resolved through that template. Protected URL/domain, email, mention, and phone-like tokens are never changed. See [instance settings](./settings.md#mistakes-generator).

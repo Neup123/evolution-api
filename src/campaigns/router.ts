@@ -26,6 +26,7 @@ import {
   outcomeStatusConfigChanged,
 } from './model';
 import { defaultOptOutLines, validOptOutLine } from './opt-out-lines';
+import { validOptOutPausePercent } from './opt-out-rate';
 import { resolveRecipientHints } from './planning-source';
 import { CampaignReplyTransportError } from './reply-transport';
 import { singleZoneCountries } from './single-zone-countries';
@@ -259,14 +260,7 @@ export function validDefinition(value: unknown): value is Omit<CampaignDefinitio
     (!nonnegative(value.hourlyCap) || Number(value.hourlyCap) < 1 || Number(value.hourlyCap) > 1000000)
   )
     return false;
-  if (
-    value.optOutPausePercent !== undefined &&
-    (typeof value.optOutPausePercent !== 'number' ||
-      !Number.isFinite(value.optOutPausePercent) ||
-      value.optOutPausePercent <= 0 ||
-      value.optOutPausePercent > 100)
-  )
-    return false;
+  if (value.optOutPausePercent !== undefined && !validOptOutPausePercent(value.optOutPausePercent)) return false;
   if (
     !Array.isArray(routingRules) ||
     !routingRules.every(
@@ -330,10 +324,19 @@ export function createCampaignRouter(
   const router = Router();
   router.use(auth);
   // These operator endpoints use the existing global campaign API-key guard.
-  router.get('/operator/sender-protection', async (_req, res, next) => {
+  router.get('/operator/sender-protection', async (req, res, next) => {
     try {
       if (!storage.listSenderProtection) return res.sendStatus(503);
-      return res.json(await storage.listSenderProtection());
+      const campaignId = req.query.campaignId;
+      if (
+        campaignId !== undefined &&
+        (typeof campaignId !== 'string' || !campaignId || campaignId.length > 200 || campaignId.trim() !== campaignId)
+      )
+        return res.sendStatus(400);
+      if (campaignId !== undefined && !(await storage.getCampaign(campaignId as string))) return res.sendStatus(404);
+      // Number-only by default; optional exact campaign context can only tighten the threshold.
+      // This is a read-only assessment and cannot create or release a durable sender pause.
+      return res.json(await storage.listSenderProtection(campaignId as string | undefined));
     } catch (error) {
       next(error);
     }

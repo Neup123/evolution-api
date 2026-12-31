@@ -8,6 +8,7 @@ import { CampaignDispatcher } from '../src/campaigns/dispatch';
 import { renderCampaignTemplate } from '../src/campaigns/distribution';
 import { CampaignCommand, CampaignState, nextCampaignState } from '../src/campaigns/lifecycle';
 import { CampaignDefinition, CampaignRecipient } from '../src/campaigns/model';
+import { resolveSenderOptOutThreshold } from '../src/campaigns/opt-out-rate';
 import { phoneFromJid, resolveRecipientHints } from '../src/campaigns/planning-source';
 import { CampaignReplyTransport, createCampaignRouter } from '../src/campaigns/router';
 import { MemoryCampaignStorage } from '../src/campaigns/storage';
@@ -93,7 +94,18 @@ test('campaign HTTP different inbound message mode validates and persists', asyn
 });
 
 test('campaign HTTP routes validate, authorize, persist and preview without reservations', async () => {
-  const storage = new MemoryCampaignStorage();
+  const baseStorage = new MemoryCampaignStorage();
+  const assessedScopes: Array<string | undefined> = [];
+  const storage = Object.assign(baseStorage, {
+    async listSenderProtection(campaignId?: string) {
+      assessedScopes.push(campaignId);
+      const campaign = campaignId ? await baseStorage.getCampaign(campaignId) : undefined;
+      return { ...(campaignId === undefined ? {} : { campaignId }), numbers: [
+        { instanceId: 'a', name: 'Synthetic number', decision: 'allowed' as const, reason: 'no_opt_outs',
+          ...resolveSenderOptOutThreshold(undefined, campaign?.optOutPausePercent) },
+      ] };
+    },
+  });
   const recipients: CampaignRecipient[] = [];
   const definition: Omit<CampaignDefinition, 'id'> = {
     name: 'Synthetic',
@@ -162,9 +174,29 @@ test('campaign HTTP routes validate, authorize, persist and preview without rese
     assert.deepEqual(await storage.getOptOutSentences(), {});
     assert.equal((await post(definition, false)).status, 401);
     assert.equal((await post({ ...definition, defaultDailyCap: -1 })).status, 400);
-    assert.equal((await post({ ...definition, optOutPausePercent: 0 })).status, 400);
-    assert.equal((await post({ ...definition, optOutPausePercent: 101 })).status, 400);
+    for (const invalid of [null, '5', 0, -1, 101, NaN, Infinity, false, {}])
+      assert.equal((await post({ ...definition, optOutPausePercent: invalid })).status, 400);
     assert.equal((await post({ ...definition, optOutPausePercent: 12.5 })).status, 201);
+    const lower = await post({ ...definition, optOutPausePercent: 2 });
+    assert.equal(lower.status, 201);
+    const lowerId = (await lower.json() as CampaignDefinition).id;
+    const operatorUrl = base + '/operator/sender-protection';
+    assert.equal((await fetch(operatorUrl)).status, 401);
+    for (const query of ['?campaignId=', '?campaignId=a&campaignId=b', '?campaignId=%20a', '?campaignId=' + 'x'.repeat(201)])
+      assert.equal((await fetch(operatorUrl + query, { headers })).status, 400);
+    assert.equal((await fetch(operatorUrl + '?campaignId=missing', { headers })).status, 404);
+    assert.deepEqual(assessedScopes, []);
+    const numberOnly = await fetch(operatorUrl, { headers });
+    assert.equal(numberOnly.status, 200);
+    assert.deepEqual(await numberOnly.json(), { numbers: [{ instanceId: 'a', name: 'Synthetic number',
+      decision: 'allowed', reason: 'no_opt_outs', numberThreshold: 5, numberThresholdSource: 'default', threshold: 5, thresholdSource: 'default' }] });
+    const scoped = await fetch(operatorUrl + '?campaignId=' + encodeURIComponent(lowerId), { headers });
+    assert.equal(scoped.status, 200);
+    assert.deepEqual(await scoped.json(), { campaignId: lowerId, numbers: [{ instanceId: 'a', name: 'Synthetic number',
+      decision: 'allowed', reason: 'no_opt_outs', numberThreshold: 5, numberThresholdSource: 'default', threshold: 2, thresholdSource: 'campaign' }] });
+    assert.deepEqual(assessedScopes, [undefined, lowerId]);
+    assert.equal((await baseStorage.getCampaign(lowerId))?.optOutPausePercent, 2);
+    assert.deepEqual(await baseStorage.listSends(lowerId), []);
     const { cooldownDays: _cooldownDays, ...withoutCooldown } = definition;
     const defaulted = await post(withoutCooldown);
     assert.equal(defaulted.status, 201);

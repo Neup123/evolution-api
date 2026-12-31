@@ -34,6 +34,9 @@ export const DEFAULT_AUTOMATION_SAFETY: Required<AutomationSafetySettings> = {
 
 export type NormalizedAutomationSafety = typeof DEFAULT_AUTOMATION_SAFETY;
 
+/** Internal capability issued only by the checked campaign manual-reply adapter. Never a DTO field. */
+export const CHECKED_MANUAL_CAMPAIGN_REPLY = Symbol('checked-manual-campaign-reply');
+
 export type OutboundSafetyDecision =
   | { allowed: true; auditId: string; delayMs: number; presence: 'composing' | 'recording' }
   | { allowed: false; code: string; retryAfterSeconds?: number };
@@ -333,7 +336,15 @@ export class OutboundSafetyService {
     rawPolicy?: AutomationSafetySettings | null,
     campaignCap?: number,
     campaignHourlyCap?: number,
+    manualCampaignReply?: typeof CHECKED_MANUAL_CAMPAIGN_REPLY,
   ): Promise<OutboundSafetyDecision> {
+    // This exception belongs to a verified direct/manual reply, not to an ordinary
+    // send, a campaign dispatch or any queued delivery. It changes only the
+    // campaign sender-protection gate; all number/recipient policies and audit locks remain.
+    const enforceSenderProtection =
+      manualCampaignReply !== CHECKED_MANUAL_CAMPAIGN_REPLY ||
+      campaignCap !== undefined ||
+      campaignHourlyCap !== undefined;
     const previous = beginLocksByInstance.get(instanceId) ?? Promise.resolve();
     let unlock: () => void;
     const lock = new Promise<void>((resolve) => {
@@ -377,7 +388,7 @@ export class OutboundSafetyService {
         (process.env.DATABASE_PROVIDER ?? 'postgresql') !== 'postgresql' ||
         typeof this.repository.$transaction !== 'function'
       ) {
-        if (this.senderProtection && (await this.senderProtection(instanceId)) !== 'allowed')
+        if (enforceSenderProtection && this.senderProtection && (await this.senderProtection(instanceId)) !== 'allowed')
           return { allowed: false, code: 'sender_protection_hold' };
         return await this.evaluate(instanceId, recipient, message, effectivePolicy, numberSettings?.automationSafety);
       }
@@ -388,6 +399,7 @@ export class OutboundSafetyService {
             // Serialize core and campaign admissions for this instance across processes.
             await tx.$queryRawUnsafe('SELECT pg_advisory_xact_lock(hashtextextended($1, 1689002))::text', instanceId);
             if (
+              enforceSenderProtection &&
               this.senderProtection &&
               (await this.senderProtection(instanceId, tx as unknown as PrismaRepository)) !== 'allowed'
             )

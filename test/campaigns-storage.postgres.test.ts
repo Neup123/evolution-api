@@ -273,6 +273,265 @@ test('sender receipt inbox survives early arrival and requires a unique sender a
   }
 });
 
+
+test('sender opt-out threshold uses default 5 percent, explicit ceiling and cold invalid policy with durable release recheck', async () => {
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL;
+  assert.ok(url);
+  const db = new PrismaClient({ datasourceUrl: url });
+  const store = new PostgresCampaignStorage(db);
+  const suffix = randomUUID();
+  const instanceIds: string[] = [], templateIds: string[] = [], campaignIds: string[] = [], suppressed: string[] = [];
+  const baseAt = new Date('2026-01-05T12:00:00.000Z');
+  const receivedAt = new Date('2026-01-05T12:00:01.000Z');
+  const optOutAt = '2026-01-05T12:00:02.000Z';
+  const baseSettings = { allowed: true, region: '', languages: [], warmup: { startedAt: '2025-01-01T00:00:00Z', dailyCaps: [100000] } };
+  const settings = (value?: unknown, configured = false) => ({
+    campaigns: { ...baseSettings, ...(configured ? { optOutPausePercent: value } : {}) },
+    automationSafety: { outreach: { enabled: true } },
+  });
+  async function instance(name: string, value?: unknown, configured = false, bound = true) {
+    const row = await db.instance.create({ data: { name: name + '-' + suffix } });
+    instanceIds.push(row.id);
+    if (!bound) return { id: row.id, templateId: undefined };
+    const template = await db.settingsTemplate.create({ data: { name: name + '-template-' + suffix, settings: settings(value, configured) as any } });
+    templateIds.push(template.id);
+    await db.settingsTemplateBinding.create({ data: { instanceId: row.id, templateId: template.id, scope: 'instance', target: '' } });
+    return { id: row.id, templateId: template.id };
+  }
+  async function campaign(name: string, threshold: unknown, participatingInstances: 'all' | string[] = 'all') {
+    const definition: CampaignDefinition = { id: name + '-' + suffix, name, audience: { sources: ['imported'], combine: 'OR' },
+      templates: { en: { text: 'Synthetic' } }, variableDefaults: {}, fallbackLanguage: 'en', participatingInstances,
+      defaultDailyCap: 10, optOutPausePercent: threshold as number, routingRules: [], cooldownDays: 0, optOutKeywords: {} };
+    campaignIds.push(definition.id);
+    // Direct storage save also models malformed historical persisted definitions; the HTTP validator
+    // remains stricter and tested separately. No production config is touched.
+    await store.saveCampaign(definition);
+    return definition;
+  }
+  async function seedSeen(instanceId: string, count: number, group: number) {
+    const phones = Array.from({ length: count }, (_, n) => '+1202555' + String(group * 100 + n).padStart(4, '0'));
+    await db.outboundMessageAudit.createMany({ data: phones.map((phone, n) => ({
+      instanceId, recipient: phone.slice(1) + '@s.whatsapp.net', messageType: 'text', status: 'SENT',
+      providerMessageId: suffix + '-' + group + '-' + n, requestedAt: baseAt, sentAt: baseAt,
+    })) });
+    // Equal confirmed delivery/read times preserve the complete cutoff denominator, including the
+    // last opt-out recipient, using real sender-scoped audit and receipt rows.
+    await db.$executeRawUnsafe(
+      'INSERT INTO campaigns.sender_receipts(audit_id,kind,occurred_at) SELECT a.id,k.kind,$2::timestamptz FROM "OutboundMessageAudit" a CROSS JOIN (VALUES (\'delivered\'),(\'read\')) k(kind) WHERE a."instanceId"=$1',
+      instanceId, receivedAt,
+    );
+    suppressed.push(phones[0]);
+    await store.optOut({ phone: phones[0], optedOutAt: optOutAt, instanceId, messageId: suffix + '-optout-' + group, evidenceAt: optOutAt });
+  }
+  const detail = async (id: string, campaignId?: string) => {
+    const list = await store.listSenderProtection(campaignId);
+    assert.equal(list.campaignId, campaignId);
+    const number = list.numbers.find(row => row.instanceId === id);
+    assert.ok(number);
+    return number;
+  };
+  const pauseRows = (id: string) => db.$queryRawUnsafe<Array<{ threshold: number; numerator: number; denominator: number }>>(
+    'SELECT threshold_percent::float8 AS threshold,numerator,denominator FROM campaigns.sender_pauses WHERE instance_id=$1', id);
+  const policy = (row: Awaited<ReturnType<typeof detail>>) =>
+    [row.numberThreshold, row.numberThresholdSource, row.threshold, row.thresholdSource];
+
+  try {
+    const missing = await instance('threshold-missing');
+    const unbound = await instance('threshold-no-binding', undefined, false, false);
+    const explicit = await instance('threshold-explicit', 4, true);
+    const invalid = await instance('threshold-invalid', '5', true);
+    const lower = await campaign('threshold-lower', 2);
+    const higher = await campaign('threshold-higher', 25);
+    for (const id of [missing.id, unbound.id]) {
+      assert.equal(await store.senderProtection(id), 'allowed');
+      const cold = await detail(id);
+      assert.equal(cold.reason, 'no_opt_outs');
+      assert.deepEqual(policy(cold), [5, 'default', 5, 'default']);
+      assert.deepEqual(await pauseRows(id), []);
+    }
+    await seedSeen(missing.id, 21, 71);
+    await seedSeen(unbound.id, 20, 72);
+    await seedSeen(explicit.id, 21, 73);
+
+    assert.equal(await store.senderProtection(missing.id), 'allowed');
+    const below = await detail(missing.id);
+    assert.equal(below.reason, 'below_threshold');
+    assert.deepEqual(policy(below), [5, 'default', 5, 'default']);
+    assert.deepEqual([below.numerator, below.denominator], [1, 21]);
+    assert.equal(await store.senderProtection(missing.id, higher.id), 'allowed');
+    assert.deepEqual(policy(await detail(missing.id, higher.id)), [5, 'default', 5, 'default']);
+    assert.deepEqual(await pauseRows(missing.id), []);
+
+    const predicted = await detail(missing.id, lower.id);
+    assert.equal(predicted.decision, 'paused');
+    assert.deepEqual(policy(predicted), [5, 'default', 2, 'campaign']);
+    assert.deepEqual([predicted.numerator, predicted.denominator], [1, 21]);
+    assert.equal(predicted.pause, undefined);
+    assert.deepEqual(await pauseRows(missing.id), [], 'GET prediction must not create a durable pause');
+    assert.equal(await store.senderProtection(missing.id, lower.id), 'paused');
+    assert.deepEqual(await pauseRows(missing.id), [{ threshold: 2, numerator: 1, denominator: 21 }]);
+    const old = await detail(missing.id);
+    assert.equal(old.decision, 'paused');
+    assert.equal(old.pause?.threshold, 2);
+    assert.deepEqual(policy(old), [5, 'default', 5, 'default']);
+    assert.equal(old.numerator, undefined, 'historical pause counts belong to the separate pause record');
+    const release = { instanceId: missing.id, target: 'pause' as const, generation: old.pause!.generation, action: 'release' as const,
+      operator: 'Synthetic reviewer', evidence: 'Reviewed actual sender-scoped evidence in the fixture' };
+    assert.deepEqual(await store.resolveSenderProtection(release), { outcome: 'blocked', reason: 'threshold_crossed' });
+    // A draft's explicit override is removed using the existing immutable draft CAS. The
+    // still-durable historical crossing does not disappear until the audited recheck passes.
+    const previous = (await store.getCampaign(lower.id))!;
+    const inherited = { ...previous };
+    delete inherited.optOutPausePercent;
+    assert.equal(await store.updateDraft(inherited, previous), true);
+    const stillPaused = await detail(missing.id, lower.id);
+    assert.deepEqual(policy(stillPaused), [5, 'default', 5, 'default']);
+    assert.equal(stillPaused.pause?.threshold, 2);
+    assert.equal((await store.resolveSenderProtection(release)).outcome, 'released');
+    assert.equal(await store.senderProtection(missing.id), 'allowed');
+    assert.deepEqual(await pauseRows(missing.id), []);
+
+    // Exactly twenty seen recipients with one opt-out reaches 5%, even with NO binding.
+    assert.equal(await store.senderProtection(unbound.id), 'paused');
+    assert.deepEqual(await pauseRows(unbound.id), [{ threshold: 5, numerator: 1, denominator: 20 }]);
+    assert.deepEqual(policy(await detail(unbound.id)), [5, 'default', 5, 'default']);
+    assert.equal((await db.settingsTemplateBinding.findMany({ where: { instanceId: unbound.id } })).length, 0);
+    // Explicit 4% remains the number ceiling even if the campaign requested 25%.
+    const explicitPreview = await detail(explicit.id, higher.id);
+    assert.deepEqual(policy(explicitPreview), [4, 'number', 4, 'number']);
+    assert.equal(explicitPreview.decision, 'paused');
+    assert.equal(await store.senderProtection(explicit.id, higher.id), 'paused');
+    assert.deepEqual(await pauseRows(explicit.id), [{ threshold: 4, numerator: 1, denominator: 21 }]);
+    const explicitPause = (await detail(explicit.id)).pause!;
+    // An invalid edit must not erase the existing pause or let operator release skip the
+    // cold-config validation, even though its historical crossing remains separately visible.
+    await db.settingsTemplate.update({ where: { id: explicit.templateId! }, data: { settings: settings(0, true) as any } });
+    const invalidPaused = await detail(explicit.id, higher.id);
+    assert.equal(invalidPaused.reason, 'invalid_threshold');
+    assert.deepEqual(policy(invalidPaused), [null, null, null, null]);
+    assert.deepEqual(invalidPaused.pause, explicitPause);
+    assert.deepEqual(await store.resolveSenderProtection({ ...release, instanceId: explicit.id, generation: explicitPause.generation }),
+      { outcome: 'blocked', reason: 'invalid_threshold' });
+    assert.deepEqual(await pauseRows(explicit.id), [{ threshold: 4, numerator: 1, denominator: 21 }]);
+    await db.settingsTemplate.update({ where: { id: explicit.templateId! }, data: { settings: settings(4, true) as any } });
+
+    for (const value of ['5', null, false, 0, -1, 101, {}, []]) {
+      await db.settingsTemplate.update({ where: { id: invalid.templateId! }, data: { settings: settings(value, true) as any } });
+      assert.equal(await store.senderProtection(invalid.id), 'hold', 'invalid persisted explicit value must hold a cold sender');
+      const row = await detail(invalid.id, higher.id);
+      assert.equal(row.reason, 'invalid_threshold');
+      assert.deepEqual(policy(row), [null, null, null, null]);
+      assert.deepEqual(await pauseRows(invalid.id), []);
+    }
+    await db.settingsTemplate.update({ where: { id: invalid.templateId! }, data: { settings: settings() as any } });
+    const malformedCampaign = await campaign('threshold-bad-legacy', 'invalid', [invalid.id]);
+    assert.equal(await store.senderProtection(invalid.id, malformedCampaign.id), 'hold');
+    const malformed = await detail(invalid.id, malformedCampaign.id);
+    assert.equal(malformed.reason, 'invalid_threshold');
+    assert.deepEqual(policy(malformed), [5, 'default', null, null]);
+
+    const unchangedTemplate = await db.settingsTemplate.findUniqueOrThrow({ where: { id: missing.templateId! } });
+    assert.equal(Object.prototype.hasOwnProperty.call((unchangedTemplate.settings as any).campaigns, 'optOutPausePercent'), false);
+    assert.equal((await store.getCampaign(lower.id))?.optOutPausePercent, undefined);
+  } finally {
+    for (const id of instanceIds) {
+      await db.$executeRawUnsafe('DELETE FROM campaigns.opt_out_evidence WHERE instance_id=$1', id);
+      await db.$executeRawUnsafe('DELETE FROM campaigns.sender_operator_actions WHERE instance_id=$1', id);
+      await db.$executeRawUnsafe('DELETE FROM campaigns.sender_pauses WHERE instance_id=$1', id);
+    }
+    for (const phone of suppressed) await db.$executeRawUnsafe('DELETE FROM campaigns.suppressions WHERE phone=$1', phone);
+    for (const id of campaignIds) await db.$executeRawUnsafe('DELETE FROM campaigns.definitions WHERE id=$1', id);
+    await db.instance.deleteMany({ where: { id: { in: instanceIds } } });
+    await db.settingsTemplate.deleteMany({ where: { id: { in: templateIds } } });
+    await db.$disconnect();
+  }
+});
+
+test('unmatched suppression requires exact canonical phone JID on the same sender and never uses unrelated LID audits', async () => {
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL;
+  assert.ok(url);
+  const db = new PrismaClient({ datasourceUrl: url });
+  const store = new PostgresCampaignStorage(db);
+  const suffix = randomUUID(), instanceIds: string[] = [], campaignId = 'exact-unmatched-' + suffix;
+  const phone = '+12025557991', digits = phone.slice(1), exactJid = digits + '@s.whatsapp.net';
+  const malformedPhone = 'x12025557992', malformedJid = '12025557992@s.whatsapp.net';
+  const at = '2026-01-05T12:00:00.000Z';
+  async function instance(name: string) {
+    const row = await db.instance.create({ data: { name: name + '-' + suffix } });instanceIds.push(row.id);return row.id;
+  }
+  async function audit(instanceId: string, recipient: string) {
+    return db.outboundMessageAudit.create({ data: { instanceId, recipient, messageType: 'text', status: 'SENT',
+      providerMessageId: randomUUID(), requestedAt: new Date(at), sentAt: new Date(at) } });
+  }
+  const detail = async (id: string) => {
+    const row = (await store.listSenderProtection()).numbers.find(value => value.instanceId === id);
+    assert.ok(row);return row;
+  };
+  try {
+    const unrelated = await instance('unmatched-unrelated'), matched = await instance('unmatched-exact'), never = await instance('unmatched-never');
+    await store.saveCampaign({ id: campaignId, name: 'Exact synthetic suppression', audience: { sources: ['imported'], combine: 'OR' },
+      templates: { en: { text: 'Synthetic only' } }, variableDefaults: {}, fallbackLanguage: 'en',
+      participatingInstances: 'all', defaultDailyCap: 1, routingRules: [], cooldownDays: 0, optOutKeywords: {} });
+    await store.optOut({ phone, optedOutAt: at });
+    await store.optOut({ phone: malformedPhone, optedOutAt: at }); // historical malformed key, no canonical identity proof
+    for (const recipient of [
+      digits + '@lid', '987654321@lid', '1' + exactJid, digits + '0@s.whatsapp.net',
+      digits + ':1@s.whatsapp.net', malformedJid,
+    ]) await audit(unrelated, recipient);
+    assert.deepEqual(await store.listOptOutEvidence(unrelated), []);
+    assert.equal(await store.senderProtection(unrelated), 'allowed');
+    assert.equal((await detail(unrelated)).reason, 'no_opt_outs');
+    assert.equal(await store.senderProtection(never), 'allowed');
+    assert.equal((await store.getOptOut(phone))?.phone, phone);
+    // Other recipients may be eligible, but the suppressed recipient itself never admits a new reservation.
+    assert.equal(await store.reserve({ id: randomUUID(), campaignId, phone, instanceId: unrelated, language: 'en',
+      state: 'reserved', createdAt: at, updatedAt: at }), false);
+
+    await audit(matched, exactJid);
+    await audit(matched, exactJid);
+    assert.equal(await store.senderProtection(matched), 'hold');
+    const assessment = await detail(matched);
+    assert.equal(assessment.reason, 'unmatched_suppression');
+    assert.equal(assessment.unmatchedSuppressions, 1, 'count suppression rows, not repeated SENT audits');
+    assert.equal(assessment.pause, undefined);
+    assert.equal((await detail(unrelated)).decision, 'allowed');
+    assert.equal((await detail(never)).decision, 'allowed');
+    const review = { instanceId: matched, target: 'assessment' as const, generation: 'unmatched_suppression',
+      operator: 'Synthetic reviewer', evidence: 'Reviewed the exact match without changing recipient suppression' };
+    assert.equal((await store.resolveSenderProtection({ ...review, action: 'keep' })).outcome, 'kept');
+    assert.deepEqual(await store.resolveSenderProtection({ ...review, action: 'release', verifiedFalsePositive: true }),
+      { outcome: 'blocked', reason: 'evidence_must_be_resolved' });
+    assert.equal(await store.senderProtection(matched), 'hold');
+    assert.equal((await store.getOptOut(phone))?.phone, phone);
+    assert.ok((await store.listSenderProtectionActions(matched)).some(action => action.action === 'keep' && action.outcome === 'kept'));
+    // A newly established exact match on a previously unrelated sender now holds that
+    // sender, rather than inheriting the earlier non-match or affecting the third number.
+    await audit(unrelated, exactJid);
+    assert.equal(await store.senderProtection(unrelated), 'hold');
+    assert.equal((await detail(unrelated)).unmatchedSuppressions, 1);
+    assert.equal(await store.senderProtection(never), 'allowed');
+
+    // A genuine captured unattributed sender observation remains its independent hard hold.
+    await store.markUnattributedOptOut(never, { messageId: suffix + '-unattributed', jid: '55512345@lid',
+      messageText: 'STOP', occurredAt: at, observedAt: at });
+    assert.equal(await store.senderProtection(never), 'hold');
+    assert.equal((await detail(never)).reason, 'unattributed_opt_out');
+    assert.equal((await store.getOptOut(phone))?.phone, phone);
+  } finally {
+    for (const id of instanceIds) {
+      await db.$executeRawUnsafe('DELETE FROM campaigns.sender_operator_actions WHERE instance_id=$1', id);
+      await db.$executeRawUnsafe('DELETE FROM campaigns.sender_pauses WHERE instance_id=$1', id);
+      await db.$executeRawUnsafe('DELETE FROM campaigns.unattributed_optout_observations WHERE hold_instance_id=$1', id);
+      await db.$executeRawUnsafe('DELETE FROM campaigns.unattributed_optout_holds WHERE instance_id=$1', id);
+    }
+    for (const p of [phone, malformedPhone]) await db.$executeRawUnsafe('DELETE FROM campaigns.suppressions WHERE phone=$1', p);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.sends WHERE campaign_id=$1', campaignId);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.definitions WHERE id=$1', campaignId);
+    await db.instance.deleteMany({ where: { id: { in: instanceIds } } });
+    await db.$disconnect();
+  }
+});
+
 test('follow-up eligibility stops after a sender-scoped reply and retains it across history replay', async () => {
   const url = process.env.CAMPAIGNS_TEST_DATABASE_URL; assert.ok(url);
   const db = new PrismaClient({ datasourceUrl: url }); const store = new PostgresCampaignStorage(db);

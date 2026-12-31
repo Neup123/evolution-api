@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { resolveSenderOptOutThreshold } from '../src/campaigns/opt-out-rate';
+import { type CampaignDatabase, PostgresCampaignStorage } from '../src/campaigns/postgres-storage';
 import { MemoryCampaignStorage } from '../src/campaigns/storage';
 import type { CampaignSendRecord } from '../src/campaigns/model';
 
@@ -77,4 +79,38 @@ test('outcome changes emit one replacement event per change', async () => {
   const events = await store.listWebhookEvents('events');
   assert.deepEqual(events.map(event => event.event), ['recipient.outcome_changed', 'recipient.outcome_changed']);
   assert.deepEqual(events.map(event => event.data.previousStatusId), [null, 'won']);
+});
+
+
+test('sender opt-out threshold resolver validates missing, strictly lower campaign and nonfinite cold policy', async () => {
+  const values = (numberSetting: unknown, campaignSetting?: unknown) => {
+    const row = resolveSenderOptOutThreshold(numberSetting, campaignSetting);
+    return [row.numberThreshold, row.numberThresholdSource, row.threshold, row.thresholdSource];
+  };
+  assert.deepEqual(values(undefined), [5, 'default', 5, 'default']);
+  assert.deepEqual(values(undefined, 2), [5, 'default', 2, 'campaign']);
+  assert.deepEqual(values(undefined, 5), [5, 'default', 5, 'default']);
+  assert.deepEqual(values(undefined, 25), [5, 'default', 5, 'default']);
+  assert.deepEqual(values(7.5, 25), [7.5, 'number', 7.5, 'number']);
+  assert.deepEqual(values(7.5, 7.5), [7.5, 'number', 7.5, 'number']);
+  assert.deepEqual(values(7.5, 0.1), [7.5, 'number', 0.1, 'campaign']);
+  assert.deepEqual(values(100, 100), [100, 'number', 100, 'number']);
+  for (const invalid of [NaN, Infinity, -Infinity, 0, -0.1, 100.1, '5', null, [], {}, false]) {
+    assert.deepEqual(values(invalid), [null, null, null, null]);
+    assert.deepEqual(values(undefined, invalid), [5, 'default', null, null]);
+    // Nonfinite JSON is normally refused or cannot persist, but the actual decision entry must
+    // fail closed even if an old/broken settings adapter supplies it. No receipt/history read
+    // or durable write happens before this cold invalid-policy refusal.
+    let reads = 0;
+    const db: CampaignDatabase = {
+      async $queryRawUnsafe<T>(sql: string): Promise<T> {
+        reads++;
+        assert.match(sql, /SettingsTemplateBinding/);
+        return [{ settings: { campaigns: { optOutPausePercent: invalid } } }] as unknown as T;
+      },
+      async $executeRawUnsafe() { throw new Error('invalid cold policy must not write'); },
+    };
+    assert.equal(await new PostgresCampaignStorage(db).senderProtection('synthetic-cold-number'), 'hold');
+    assert.equal(reads, 1);
+  }
 });

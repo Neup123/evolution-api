@@ -1,3 +1,40 @@
+/** Shared number-template fallback, applied at read/evaluation time without rewriting stored settings. */
+export const DEFAULT_OPT_OUT_PAUSE_PERCENT = 5;
+
+export function validOptOutPausePercent(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= 100;
+}
+
+export type SenderOptOutThresholdSource = 'number' | 'default' | 'campaign';
+export interface EffectiveSenderOptOutThreshold {
+  /** The current number-only policy, including the safe missing-value fallback. */
+  numberThreshold: number | null;
+  numberThresholdSource: 'number' | 'default' | null;
+  /** The current requested campaign scope may only tighten that policy. */
+  threshold: number | null;
+  thresholdSource: SenderOptOutThresholdSource | null;
+}
+
+/** Missing means undefined only; explicit malformed/zero/out-of-range policy is held, never defaulted. */
+export function resolveSenderOptOutThreshold(
+  numberSetting: unknown,
+  campaignSetting?: unknown,
+): EffectiveSenderOptOutThreshold {
+  const numberThreshold =
+    numberSetting === undefined
+      ? DEFAULT_OPT_OUT_PAUSE_PERCENT
+      : validOptOutPausePercent(numberSetting)
+        ? numberSetting
+        : null;
+  const numberThresholdSource = numberThreshold === null ? null : numberSetting === undefined ? 'default' : 'number';
+  const base = { numberThreshold, numberThresholdSource } as const;
+  if (numberThreshold === null || (campaignSetting !== undefined && !validOptOutPausePercent(campaignSetting)))
+    return { ...base, threshold: null, thresholdSource: null };
+  if (validOptOutPausePercent(campaignSetting) && campaignSetting < numberThreshold)
+    return { ...base, threshold: campaignSetting, thresholdSource: 'campaign' };
+  return { ...base, threshold: numberThreshold, thresholdSource: numberThresholdSource };
+}
+
 /**
  * Pure percentage calculation over already-correlated, sender-scoped evidence.
  * The caller must provide a verified cutoff and one row per distinct recipient;
@@ -19,8 +56,7 @@ export function evaluateOptOutRate(
   recipients: readonly OptOutRateRecipient[],
   thresholdPercent: number,
 ): OptOutRateResult {
-  if (!Number.isFinite(thresholdPercent) || thresholdPercent <= 0 || thresholdPercent > 100)
-    throw new Error('Invalid opt-out percentage threshold');
+  if (!validOptOutPausePercent(thresholdPercent)) throw new Error('Invalid opt-out percentage threshold');
   const cutoff = cutoffReceivedAt === undefined ? NaN : Date.parse(cutoffReceivedAt);
   if (!Number.isFinite(cutoff)) return { kind: 'insufficient_evidence' };
   const phones = new Set<string>();
