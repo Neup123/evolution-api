@@ -641,6 +641,10 @@ test('sender opt-out evidence advisories preserve recipient suppression and real
       newCampaign = await campaign('advisory-new-reservation');
     await store.upsertRecipient(recipient(queueCampaign, missingPhone));
     await store.upsertRecipient(recipient(directCampaign, missingPhone));
+    // Every reservation attempt references an existing campaign recipient; this isolates
+    // suppression from the recipient FK rather than testing an invalid fixture.
+    for (const phone of [missingPhone, safePhone, unmatchedPhone, globalPhone])
+      await store.upsertRecipient(recipient(newCampaign, phone));
     const queueSendId = randomUUID(), queueId = randomUUID(), directSendId = randomUUID();
     assert.equal(await reserve(queueCampaign, missingPhone, missing, queueSendId), true);
     assert.equal(await store.transition(queueSendId, 'reserved', 'dispatching', at), true);
