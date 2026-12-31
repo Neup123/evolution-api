@@ -199,7 +199,11 @@ test('sender receipt inbox survives early arrival and requires a unique sender a
       'SELECT threshold_percent::float8 AS threshold, numerator, denominator FROM campaigns.sender_pauses WHERE instance_id=$1', instance.id,
     );
     assert.deepEqual(pause, { threshold: 50, numerator: 1, denominator: 2 });
-    assert.equal(await store.directSendProtection(instance.id, sendId), 'paused');
+    const directId = randomUUID();
+    assert.equal(await store.reserve({ id: directId, campaignId, phone: '+12025550995', instanceId: instance.id,
+      language: 'en', state: 'reserved', createdAt: now, updatedAt: now }), true);
+    assert.equal(await store.transition(directId, 'reserved', 'dispatching', now), true);
+    assert.equal(await store.directSendProtection(instance.id, directId), 'paused');
     assert.deepEqual(await queuedCampaignWindowDecision(store, instance.id, queueId, new Date(now), true), { kind: 'hold' });
     const detail = (await store.listSenderProtection()).numbers.find(row => row.instanceId === instance.id)!;
     assert.ok(detail.pause);
