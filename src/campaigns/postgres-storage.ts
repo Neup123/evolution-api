@@ -16,6 +16,8 @@ import {
   CampaignWebhookClaim,
   CampaignWebhookDeliveryResult,
   CampaignWebhookEvent,
+  changedUsedOutcomeStatusIds,
+  outcomeStatusConfigChanged,
   SendState,
   sendTransitions,
   sendWebhookEvents,
@@ -64,6 +66,10 @@ export class PostgresCampaignStorage implements CampaignStorage {
           'SELECT pg_advisory_xact_lock(hashtextextended($1, 1689003))::text',
           JSON.stringify([campaignId, phone]),
         );
+        // A draft status edit and an explicit mark must see one current definition.
+        // Lock the same row that stores outcomes/claims before reading its mapping;
+        // the existing updateDraft JSON CAS then protects the inverse ordering.
+        await tx.$queryRawUnsafe('SELECT id FROM campaigns.definitions WHERE id=$1 FOR UPDATE', campaignId);
         return action(new PostgresCampaignStorage(tx));
       },
       { timeout: 30000, maxWait: 10000 },
@@ -767,6 +773,22 @@ export class PostgresCampaignStorage implements CampaignStorage {
     );
   }
 
+  async listUsedOutcomeStatusIds(campaignId: string): Promise<string[]> {
+    const rows = await this.db.$queryRawUnsafe<{ status_id: string }[]>(
+      `SELECT DISTINCT status_id FROM (
+         SELECT h.entry->>'statusId' AS status_id FROM campaigns.definitions d
+         CROSS JOIN LATERAL jsonb_array_elements(COALESCE(d.payload->'outcomeHistory','[]'::jsonb)) AS h(entry)
+         WHERE d.id=$1
+         UNION ALL
+         SELECT c.claim->'change'->>'statusId' AS status_id FROM campaigns.definitions d
+         CROSS JOIN LATERAL jsonb_each(COALESCE(d.payload->'outcomeLabelClaims','{}'::jsonb)) AS c(phone, claim)
+         WHERE d.id=$1
+       ) used WHERE status_id IS NOT NULL ORDER BY status_id`,
+      campaignId,
+    );
+    return rows.map((row) => row.status_id);
+  }
+
   async saveCampaign(value: CampaignDefinition) {
     await this.db.$executeRawUnsafe(
       "INSERT INTO campaigns.definitions(id,payload) VALUES ($1,$2::jsonb) ON CONFLICT(id) DO UPDATE SET payload=EXCLUDED.payload || jsonb_build_object('lifecycle', COALESCE(campaigns.definitions.payload->>'lifecycle', 'draft'), 'startKey', campaigns.definitions.payload->>'startKey', 'startOrder', campaigns.definitions.payload->'startOrder', 'enrolledInstanceIds', campaigns.definitions.payload->'enrolledInstanceIds', 'outcomeHistory', COALESCE(campaigns.definitions.payload->'outcomeHistory', '[]'::jsonb), 'outcomeLabelClaims', COALESCE(campaigns.definitions.payload->'outcomeLabelClaims', '{}'::jsonb), 'outcomeLabelResolutions', COALESCE(campaigns.definitions.payload->'outcomeLabelResolutions', '[]'::jsonb))",
@@ -791,6 +813,11 @@ export class PostgresCampaignStorage implements CampaignStorage {
   }
 
   async updateDraft(value: CampaignDefinition, expected: CampaignDefinition): Promise<boolean> {
+    if (
+      outcomeStatusConfigChanged(expected, value) &&
+      changedUsedOutcomeStatusIds(expected, value, await this.listUsedOutcomeStatusIds(value.id)).length
+    )
+      return false;
     const changed = await this.db.$executeRawUnsafe(
       `UPDATE campaigns.definitions SET payload=$2::jsonb || jsonb_build_object('lifecycle','draft',
        'outcomeHistory',COALESCE(payload->'outcomeHistory','[]'::jsonb), 'outcomeLabelClaims',COALESCE(payload->'outcomeLabelClaims','{}'::jsonb), 'outcomeLabelResolutions',COALESCE(payload->'outcomeLabelResolutions','[]'::jsonb))

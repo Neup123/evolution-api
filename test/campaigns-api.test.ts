@@ -331,7 +331,7 @@ test('GET campaign and status enforce authentication, isolate campaigns and repo
     }
     const campaign = await get('/target');
     assert.equal(campaign.status, 200);
-    assert.deepEqual(await campaign.json(), definition);
+    assert.deepEqual(await campaign.json(), { ...definition, editability: { editable: true, reason: null, lockedOutcomeStatusIds: [] } });
     const status = async () => {
       const response = await get('/target/status');
       assert.equal(response.status, 200);
@@ -469,7 +469,16 @@ test('HTTP lifecycle commands authorize and enforce valid transitions', async ()
 });
 
 test('campaign reply HTTP endpoints enforce scope, original sender and transport acknowledgement', async () => {
-  const storage = new MemoryCampaignStorage();
+  class LegacyEvidenceStorage extends MemoryCampaignStorage {
+    override async listSends(campaignId: string) {
+      return (await super.listSends(campaignId)).map(row => {
+        if (row.id === 'invalid-legacy') return { ...row, sentAt: undefined, createdAt: 'invalid' };
+        if (row.id === 'valid-legacy') return { ...row, sentAt: undefined };
+        return row;
+      });
+    }
+  }
+  const storage = new LegacyEvidenceStorage();
   const definition: CampaignDefinition = {
     id: 'target',
     name: 'Synthetic reply fixture',
@@ -491,11 +500,14 @@ test('campaign reply HTTP endpoints enforce scope, original sender and transport
   const suppressed = '+12025550124';
   const unrelated = '+12025550125';
   const pending = '+12025550126';
+  const invalidLegacy = '+12025550127', validLegacy = '+12025550128';
   for (const [id, campaignId, recipient, instanceId] of [
     ['first', 'target', phone, 'original'],
     ['second', 'target', suppressed, 'original'],
     ['third', 'other', unrelated, 'alternative'],
     ['fourth', 'target', pending, 'original'],
+    ['invalid-legacy', 'target', invalidLegacy, 'original'],
+    ['valid-legacy', 'target', validLegacy, 'original'],
   ]) {
     assert.equal(await storage.reserve({
       id, campaignId, phone: recipient, instanceId, language: 'en', state: 'reserved', createdAt: at, updatedAt: at,
@@ -513,6 +525,8 @@ test('campaign reply HTTP endpoints enforce scope, original sender and transport
     direction: 'inbound' as const, text: 'Hello', createdAt: at,
   };
   await storage.saveReply(inbound);
+  await storage.saveReply({ ...inbound, id: 'invalid-legacy-inbound', phone: invalidLegacy, messageId: 'legacy-invalid-reply' });
+  await storage.saveReply({ ...inbound, id: 'valid-legacy-inbound', phone: validLegacy, messageId: 'legacy-valid-reply' });
   await storage.saveReply({ ...inbound, id: 'wrong-sender', instanceId: 'alternative', messageId: 'wrong-sender' });
   await storage.saveReply({ ...inbound, id: 'wrong-campaign', campaignId: 'other', messageId: 'wrong-campaign' });
   const calls: string[][] = [];
@@ -563,16 +577,32 @@ test('campaign reply HTTP endpoints enforce scope, original sender and transport
     const list = await fetch(base + route, { headers });
     assert.equal(list.status, 200);
     const { conversations } = await list.json();
-    assert.equal(conversations.length, 2);
-    assert.equal((await storage.listOutcomes('target', phone)).length, 1);
+    assert.equal(conversations.length, 4);
+    const legacyRow = (phone: string) => conversations.find((row: { phone: string }) => row.phone === phone);
+    assert.equal(legacyRow(invalidLegacy).replied, false);
+    assert.equal(legacyRow(invalidLegacy).replyEvidence, null);
+    assert.equal(legacyRow(validLegacy).replied, true);
+    assert.equal(legacyRow(validLegacy).replyEvidence, 'attributed');
+    assert.equal((await storage.listOutcomes('target', phone)).length, 0);
     await Promise.all([post({}, route + '/initialize-outcomes'), post({}, route + '/initialize-outcomes')]);
-    assert.equal((await storage.listOutcomes('target', phone)).length, 1);
-    assert.deepEqual(labels.sort(), [`original:${phone}:follow-up:add`, `original:${suppressed}:follow-up:add`].sort());
-    assert.equal(conversations.find((row: { phone: string }) => row.phone === suppressed).replied, true);
+    assert.equal((await storage.listOutcomes('target', phone)).length, 0);
+    assert.equal((await storage.listOutcomes('target', suppressed)).length, 0);
+    assert.deepEqual(labels, []);
+    // A bare historic send state and global opt-out flag are not inbound reply evidence.
+    const suppressionOnly = conversations.find((row: { phone: string }) => row.phone === suppressed);
+    assert.equal(suppressionOnly.replied, false);
+    assert.equal(suppressionOnly.replyEvidence, null);
+    assert.equal(suppressionOnly.optedOut, true);
     assert.deepEqual(conversations.find((row: { phone: string }) => row.phone === phone), {
-      campaignId: 'target', phone, instanceId: 'original', historyUrl: `/campaigns/target/replies/${encodeURIComponent(phone)}/history`, language: 'en', name: 'Miriam', searchNames: ['Miriam', 'Miriam Cohen', 'miri', 'Miriam Example'], outcomeStatusId: 'needs-follow-up', outcomeStatusName: 'Needs follow-up', optedOut: false, replied: true, replyEvidence: 'attributed', replies: [inbound],
+      campaignId: 'target', phone, instanceId: 'original', historyUrl: `/campaigns/target/replies/${encodeURIComponent(phone)}/history`, language: 'en', name: 'Miriam', searchNames: ['Miriam', 'Miriam Cohen', 'miri', 'Miriam Example'], outcomeStatusId: null, outcomeStatusName: null, outcomeStatusSource: null, outcomeLabelPending: false, optedOut: false, replied: true, replyEvidence: 'attributed', replies: [inbound],
     });
-    assert.equal(conversations.find((row: { phone: string }) => row.phone === suppressed).optedOut, true);
+    // The opt-out conversation enters With replies only when an actual STOP arrives.
+    await storage.saveReply({ ...inbound, id: 'inbound-stop', phone: suppressed, messageId: 'incoming-stop', text: 'STOP' });
+    const withStop = (await (await fetch(base + route, { headers })).json()).conversations.find((row: { phone: string }) => row.phone === suppressed);
+    assert.equal(withStop.replied, true);
+    assert.equal(withStop.replyEvidence, 'attributed');
+    assert.equal(withStop.optedOut, true);
+    assert.equal(withStop.outcomeStatusId, null);
     assert.equal((await post({ phone: unrelated, text: 'Reply' })).status, 404);
     assert.equal((await post({ phone: pending, text: 'Reply' })).status, 404);
     assert.equal((await post({ phone: suppressed, text: 'Reply' })).status, 409);
@@ -592,7 +622,283 @@ test('campaign reply HTTP endpoints enforce scope, original sender and transport
     assert.equal(reply.direction, 'outbound');
     assert.deepEqual(calls, [['original', phone, 'Disconnected'], ['original', phone, 'Reply']]);
     assert.deepEqual((await storage.listReplies('target')).filter((row) => row.direction === 'outbound'), [reply]);
+    const answered = (await (await fetch(base + route, { headers })).json()).conversations.find((row: { phone: string }) => row.phone === phone);
+    assert.equal(answered.replied, true);
+    assert.equal(answered.replyEvidence, 'attributed');
+    assert.equal(answered.outcomeStatusId, null);
+    assert.deepEqual(labels, []);
   } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
+test('neutral reply projection preserves legacy history, label claims and explicit operator marks without automatic effects', async () => {
+  const storage = new MemoryCampaignStorage();
+  const definition: CampaignDefinition = {
+    id: 'neutral', name: 'Neutral replies', audience: { sources: ['imported'], combine: 'OR' },
+    templates: { en: { text: 'Synthetic' } }, variableDefaults: {}, fallbackLanguage: 'en',
+    participatingInstances: 'all', defaultDailyCap: 10, routingRules: [], cooldownDays: 2, optOutKeywords: {},
+    outcomeStatuses: [{ id: 'needs-follow-up', name: 'Needs follow-up', color: '#b45309', countsAsSuccess: false, labelId: 'legacy-label' }],
+    webhook: { targetUrl: 'https://example.invalid/hooks', signingSecret: 'synthetic-only' },
+  };
+  await storage.saveCampaign(definition);
+  const at = '2026-01-05T12:00:00Z';
+  const [legacyReply, legacyNoReply, manual, keyedSystem, pending, freshReply] =
+    ['+12025550141', '+12025550142', '+12025550143', '+12025550144', '+12025550145', '+12025550146'];
+  const phones = [legacyReply, legacyNoReply, manual, keyedSystem, pending, freshReply];
+  for (const [index, phone] of phones.entries()) {
+    await storage.upsertRecipient({ campaignId: definition.id, phone, sources: ['imported'], variables: {} });
+    const id = 'neutral-send-' + index;
+    assert.equal(await storage.reserve({ id, campaignId: definition.id, phone, instanceId: 'sender',
+      language: 'en', state: 'reserved', createdAt: at, updatedAt: at }), true);
+    assert.equal(await storage.transition(id, 'reserved', 'dispatching', at), true);
+    assert.equal(await storage.transition(id, 'dispatching', 'sent', at, 'message-' + index), true);
+  }
+  for (const phone of [legacyReply, manual, pending, freshReply]) {
+    await storage.saveReply({ id: 'reply-' + phone, campaignId: definition.id, phone, instanceId: 'sender',
+      messageId: 'inbound-' + phone, direction: 'inbound', text: 'Synthetic inbound', createdAt: at });
+  }
+  const automatic = (phone: string, id: string) => ({
+    id, campaignId: definition.id, phone, statusId: 'needs-follow-up', markedBy: 'system', markedAt: at,
+  });
+  const firstLegacy = await storage.appendOutcome(automatic(legacyReply, '11111111-1111-4111-8111-111111111111'));
+  const otherLegacy = await storage.appendOutcome(automatic(legacyNoReply, '22222222-2222-4222-8222-222222222222'));
+  const explicit = await storage.appendOutcome({ ...automatic(manual, '33333333-3333-4333-8333-333333333333'), markedBy: 'Operator' });
+  const keyed = await storage.appendOutcome(automatic(keyedSystem, 'key:explicit-historical-system'));
+  const claim = {
+    claimId: 'pending-claim', change: automatic(pending, '44444444-4444-4444-8444-444444444444'),
+    instanceId: 'sender', addLabelId: 'legacy-label',
+  };
+  assert.equal(await storage.claimOutcomeLabel(claim), true);
+  const initialEvents = await storage.listWebhookEvents(definition.id);
+  const labels: unknown[][] = [];
+  const app = express(); app.use(express.json());
+  app.use('/campaigns', createCampaignRouter(storage, {
+    snapshot: async () => ({ recipients: [], contexts: new Map(), senders: [] }),
+  }, (_req, _res, next) => next(), undefined, async (...args) => { labels.push(args); }));
+  const server = app.listen(0, '127.0.0.1'); await once(server, 'listening');
+  try {
+    const address = server.address(); assert.ok(address && typeof address !== 'string');
+    const base = `http://127.0.0.1:${address.port}/campaigns/${definition.id}`;
+    const outcomePath = (phone: string) => base + '/recipients/' + encodeURIComponent(phone) + '/outcome';
+    const get = async (path: string) => {
+      const response = await fetch(path); assert.equal(response.status, 200); return response.json();
+    };
+    const mark = (phone: string, key: string) => fetch(outcomePath(phone), {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
+      body: JSON.stringify({ statusId: 'needs-follow-up', markedBy: 'system' }),
+    });
+    const initialize = () => fetch(base + '/replies/initialize-outcomes', { method: 'POST' });
+    assert.deepEqual((await Promise.all([initialize(), initialize()])).map(r => r.status), [204, 204]);
+    const threads = (await get(base + '/replies')).conversations as any[];
+    const thread = (phone: string) => threads.find(r => r.phone === phone);
+    for (const phone of [legacyReply, legacyNoReply]) {
+      assert.equal(thread(phone).outcomeStatusId, null);
+      assert.equal(thread(phone).outcomeStatusName, null);
+      assert.equal(thread(phone).outcomeStatusSource, 'legacy-automatic');
+      const detail = await get(outcomePath(phone));
+      assert.equal(detail.current, null); assert.equal(detail.effectiveCurrent, null);
+      assert.equal(detail.outcomeStatusSource, 'legacy-automatic');
+      assert.deepEqual(detail.history, [phone === legacyReply ? firstLegacy : otherLegacy]);
+    }
+    assert.equal(thread(legacyReply).replied, true);
+    assert.equal(thread(legacyNoReply).replied, false);
+    assert.equal(thread(freshReply).replied, true);
+    assert.equal(thread(freshReply).outcomeStatusId, null);
+    assert.equal(thread(freshReply).outcomeStatusSource, null);
+    for (const phone of [manual, keyedSystem]) {
+      assert.equal(thread(phone).outcomeStatusId, 'needs-follow-up');
+      assert.equal(thread(phone).outcomeStatusSource, 'operator');
+    }
+    assert.deepEqual((await get(outcomePath(manual))).current, explicit);
+    assert.deepEqual((await get(outcomePath(keyedSystem))).current, keyed);
+    assert.equal(thread(pending).replied, true);
+    assert.equal(thread(pending).outcomeStatusId, null);
+    assert.equal(thread(pending).outcomeLabelPending, true);
+    assert.equal((await get(outcomePath(pending))).outcomeLabelPending, true);
+    assert.deepEqual(await storage.getOutcomeLabelClaim(definition.id, pending), claim);
+    assert.equal((await mark(pending, 'pending-blocked')).status, 409);
+    const results = (await get(base + '/results')).rows as any[];
+    const output = (phone: string) => results.find(r => r.phone === phone);
+    assert.equal(output(legacyReply).outcomeStatusId, null);
+    assert.equal(output(legacyReply).markedBy, null);
+    assert.equal(output(legacyReply).replied, true);
+    assert.equal(output(legacyNoReply).replied, false);
+    assert.equal(output(manual).outcomeStatusId, 'needs-follow-up');
+    assert.equal(output(legacyReply).countsAsSuccess, false);
+    const csv = await (await fetch(base + '/results?format=csv')).text();
+    const lines = csv.split('\r\n');
+    const legacyLine = lines.find(line => line.includes(legacyReply));
+    assert.ok(legacyLine); assert.ok(!legacyLine.includes('Needs follow-up'));
+    const stats = await get(base + '/stats');
+    assert.equal(stats.totals.replied, 4);
+    assert.equal(stats.totals.successes, 0);
+    assert.equal(stats.outcomes.find((row: any) => row.statusId === 'needs-follow-up').count, 2);
+    assert.equal(stats.outcomes.find((row: any) => row.statusId === null).count, 4);
+    assert.deepEqual(await storage.listWebhookEvents(definition.id), initialEvents);
+    assert.deepEqual(labels, []);
+    // Explicitly choosing follow-up is still possible even if the historical
+    // automatic row happened to have the same provider label/status.
+    const saved = await mark(legacyReply, 'explicit-follow-up');
+    assert.equal(saved.status, 201); const savedChange = await saved.json();
+    assert.equal(savedChange.source, 'operator');
+    assert.equal(savedChange.previousStatusId, 'needs-follow-up');
+    const replay = await mark(legacyReply, 'explicit-follow-up');
+    assert.equal(replay.status, 201); assert.deepEqual(await replay.json(), savedChange);
+    const detail = await get(outcomePath(legacyReply));
+    assert.deepEqual(detail.current, savedChange);
+    assert.equal(detail.outcomeStatusSource, 'operator');
+    assert.deepEqual(detail.history, [firstLegacy, savedChange]);
+    assert.deepEqual(await storage.listOutcomes(definition.id, legacyNoReply), [otherLegacy]);
+    assert.deepEqual(await storage.getOutcomeLabelClaim(definition.id, pending), claim);
+    assert.equal((await storage.listWebhookEvents(definition.id)).length, initialEvents.length + 1);
+    assert.deepEqual(labels, []);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
+test('draft editability covers creation fields and preserves recorded outcome status semantics', async () => {
+  class PausedOutcomeStorage extends MemoryCampaignStorage {
+    beforeOutcomeLock?: () => Promise<void>;
+    override async withOutcomeLock<T>(campaignId: string, phone: string, action: (storage: import('../src/campaigns/storage').CampaignStorage) => Promise<T>): Promise<T> {
+      await this.beforeOutcomeLock?.();
+      return super.withOutcomeLock(campaignId, phone, action);
+    }
+  }
+  const storage = new PausedOutcomeStorage();
+  const definition: Omit<CampaignDefinition, 'id'> = {
+    name: 'Editable fixture', audience: { sources: ['imported'], combine: 'OR' },
+    templates: { en: { text: 'Initial' } }, variableDefaults: {}, fallbackLanguage: 'en',
+    participatingInstances: 'all', defaultDailyCap: 10, routingRules: [], cooldownDays: 2, optOutKeywords: {},
+  };
+  const app = express(); app.use(express.json());
+  app.use('/campaigns', createCampaignRouter(storage, {
+    snapshot: async () => ({ recipients: [], contexts: new Map(), senders: [] }),
+  }, (_req, _res, next) => next()));
+  const server = app.listen(0, '127.0.0.1'); await once(server, 'listening');
+  let releaseRace: (() => void) | undefined;
+  try {
+    const address = server.address(); assert.ok(address && typeof address !== 'string');
+    const base = `http://127.0.0.1:${address.port}/campaigns`;
+    const headers = { 'Content-Type': 'application/json' };
+    const write = (path: string, method: 'POST' | 'PATCH', body: unknown) =>
+      fetch(base + path, { method, headers, body: JSON.stringify(body) });
+    const create = async (body: unknown) => {
+      const response = await write('/create', 'POST', body); assert.equal(response.status, 201);
+      return (await response.json()).id as string;
+    };
+    const detail = async (id: string) => {
+      const response = await fetch(base + '/' + id); assert.equal(response.status, 200); return response.json();
+    };
+    const parent = await create({ ...definition, name: 'Parent' });
+    const id = await create(definition);
+    const allFields = {
+      name: 'Edited definition',
+      audience: { sources: ['imported', 'contacts'], combine: 'AND' },
+      templates: { en: { text: 'List {{name}}', linkPreview: false, buttons: [{ id: 'b', label: 'Yes' }] }, el: { text: 'Synthetic' } },
+      variableDefaults: { name: 'friend' },
+      fallbackLanguage: 'el',
+      participatingInstances: ['sender-a', 'sender-b'],
+      defaultDailyCap: 14,
+      warmup: { startedAt: '2026-01-05T00:00:00.000Z', dailyCaps: [5, 10] },
+      hourlyCap: 8,
+      followUpOfCampaignId: parent,
+      optOutPausePercent: 12.5,
+      startDate: '2026-01-05',
+      endDate: '2026-01-10',
+      sendingWindow: { startHour: 9, endHour: 17 },
+      routingRules: [{ dimension: 'language', recipientValue: 'el', senderValue: 'el', enforcement: 'mandatory' }],
+      cooldownDays: 0,
+      optOutKeywords: { en: ['STOP'], el: ['παύση'] },
+      optOutLines: { en: 'Reply STOP to opt out.', el: 'Απάντηση παύση για εξαίρεση.' },
+      outcomeStatuses: [{ id: 'manual', name: 'Manual', color: '#123456', countsAsSuccess: true, labelId: 'old-label' },
+        { id: 'claim', name: 'Pending label', color: '#456789', countsAsSuccess: false, labelId: 'pending-label' }],
+      webhook: { targetUrl: 'https://example.invalid/hooks', signingSecret: 'synthetic-only-edit-secret' },
+      inboundTrigger: { existing: true, newRecipients: false, delayMinutes: 60, messageMode: 'different',
+        templates: { el: { text: 'Different inbound' } } },
+    };
+    assert.deepEqual((await detail(id)).editability, { editable: true, reason: null, lockedOutcomeStatusIds: [] });
+    assert.equal((await write('/' + id, 'PATCH', allFields)).status, 200);
+    const edited = await detail(id);
+    for (const [field, expected] of Object.entries(allFields)) {
+      if (field === 'webhook') assert.deepEqual(edited.webhook, { targetUrl: allFields.webhook.targetUrl, configured: true });
+      else assert.deepEqual(edited[field], expected, field);
+    }
+    assert.equal((await storage.getCampaign(id))?.webhook?.signingSecret, allFields.webhook.signingSecret);
+    assert.deepEqual(edited.editability, { editable: true, reason: null, lockedOutcomeStatusIds: [] });
+    assert.equal((await write('/' + id, 'PATCH', { defaultDailyCap: -1 })).status, 400);
+    assert.equal((await detail(id)).defaultDailyCap, 14);
+    const phone = '+12025550171', claimPhone = '+12025550172';
+    for (const recipient of [phone, claimPhone]) await storage.upsertRecipient({ campaignId: id, phone: recipient, sources: ['imported'], variables: {} });
+    assert.equal((await write('/' + id + '/recipients/' + encodeURIComponent(phone) + '/outcome', 'POST', {
+      statusId: 'manual', markedBy: 'Operator',
+    })).status, 201);
+    assert.equal(await storage.claimOutcomeLabel({
+      claimId: 'existing-claim', change: { id: 'claim-change', campaignId: id, phone: claimPhone,
+        statusId: 'claim', markedBy: 'Operator', markedAt: '2026-01-05T00:00:00Z' },
+      instanceId: 'sender-a', addLabelId: 'pending-label',
+    }), true);
+    assert.deepEqual((await detail(id)).editability, { editable: true, reason: null, lockedOutcomeStatusIds: ['claim', 'manual'] });
+    const cosmetic = allFields.outcomeStatuses.map(status => ({ ...status, name: status.name + ' edited', color: '#abcdef' }));
+    assert.equal((await write('/' + id, 'PATCH', { outcomeStatuses: cosmetic })).status, 200);
+    for (const invalid of [
+      { outcomeStatuses: cosmetic.filter(status => status.id !== 'manual') },
+      { outcomeStatuses: cosmetic.filter(status => status.id !== 'claim') },
+      { outcomeStatuses: cosmetic.map(status => status.id === 'manual' ? { ...status, countsAsSuccess: false } : status) },
+      { outcomeStatuses: cosmetic.map(status => status.id === 'claim' ? { ...status, labelId: 'changed-label' } : status) },
+      { outcomeStatuses: null },
+    ]) {
+      const response = await write('/' + id, 'PATCH', invalid);
+      assert.equal(response.status, 409);
+      const rejected = await response.json(); assert.equal(rejected.reason, 'used-outcome-status');
+    }
+    assert.deepEqual((await detail(id)).outcomeStatuses, cosmetic);
+    assert.equal((await storage.listOutcomes(id, phone)).length, 1);
+    assert.equal((await storage.getOutcomeLabelClaim(id, claimPhone))?.claimId, 'existing-claim');
+    assert.equal((await write('/' + id, 'PATCH', { name: 'Unrelated edit' })).status, 200);
+    assert.equal((await storage.getCampaign(id))?.webhook?.signingSecret, allFields.webhook.signingSecret);
+    assert.equal((await write('/' + id, 'PATCH', { webhook: null, inboundTrigger: null, sendingWindow: null,
+      startDate: null, endDate: null, warmup: null, hourlyCap: null, followUpOfCampaignId: null, optOutPausePercent: null,
+      optOutLines: {} })).status, 200);
+    const cleared = await detail(id);
+    for (const field of ['webhook', 'inboundTrigger', 'sendingWindow', 'startDate', 'endDate', 'warmup',
+      'hourlyCap', 'followUpOfCampaignId', 'optOutPausePercent']) assert.equal(cleared[field], undefined, field);
+    assert.deepEqual(cleared.optOutLines, {});
+    assert.equal(await storage.transitionLifecycle(id, 'draft', 'start'), true);
+    assert.equal((await detail(id)).editability.reason, 'sealed-after-start');
+    assert.equal((await write('/' + id, 'PATCH', { name: 'Must not rename after start' })).status, 409);
+    assert.equal((await detail(id)).name, 'Unrelated edit');
+
+    const sealed = await create(definition);
+    const at = '2026-01-05T00:00:00Z';
+    assert.equal(await storage.reserve({ id: 'sealed-send', campaignId: sealed, phone, instanceId: 'sender-a',
+      language: 'en', state: 'reserved', createdAt: at, updatedAt: at }), true);
+    assert.equal(await storage.transition('sealed-send', 'reserved', 'released', at), true);
+    assert.deepEqual((await detail(sealed)).editability, { editable: false, reason: 'has-send-records', lockedOutcomeStatusIds: [] });
+    const sealedPatch = await write('/' + sealed, 'PATCH', { defaultDailyCap: 12 });
+    assert.equal(sealedPatch.status, 409); assert.equal((await sealedPatch.json()).reason, 'has-send-records');
+    assert.equal((await detail(sealed)).defaultDailyCap, 10);
+
+    // Inverse race: an operator prevalidates a status, then a draft edit wins
+    // before the per-recipient lock. Re-read inside the existing lock refuses
+    // the stale mark, rather than writing a now-removed status/label.
+    const race = await create({ ...definition, outcomeStatuses: [{ id: 'race', name: 'Race', color: '#000000', countsAsSuccess: false }] });
+    await storage.upsertRecipient({ campaignId: race, phone, sources: ['imported'], variables: {} });
+    let entered!: () => void;
+    const beforeLock = new Promise<void>(resolve => { entered = resolve; });
+    const wait = new Promise<void>(resolve => { releaseRace = resolve; });
+    storage.beforeOutcomeLock = async () => { entered(); await wait; };
+    const mark = write('/' + race + '/recipients/' + encodeURIComponent(phone) + '/outcome', 'POST', { statusId: 'race', markedBy: 'Operator' });
+    await Promise.race([beforeLock, new Promise<never>((_, reject) => {
+      const timer = setTimeout(() => reject(new Error('outcome pre-read not entered')), 5000); timer.unref();
+    })]);
+    assert.equal((await write('/' + race, 'PATCH', { outcomeStatuses: [{ id: 'new', name: 'New', color: '#123456', countsAsSuccess: false }] })).status, 200);
+    releaseRace!(); assert.equal((await mark).status, 400);
+    assert.deepEqual(await storage.listOutcomes(race, phone), []);
+    assert.deepEqual((await detail(race)).editability.lockedOutcomeStatusIds, []);
+  } finally {
+    releaseRace?.();
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
 });
@@ -790,7 +1096,7 @@ test('optional webhook configuration persists privately and never returns its si
     assert.deepEqual((await storage.getCampaign(created.id))?.webhook, webhook);
     const retrieved = await fetch(base + '/' + created.id, { headers });
     assert.equal(retrieved.status, 200);
-    assert.deepEqual(await retrieved.json(), created);
+    assert.deepEqual(await retrieved.json(), { ...created, editability: { editable: true, reason: null, lockedOutcomeStatusIds: [] } });
     const without = await create(definition);
     assert.equal(without.status, 201);
     assert.equal((await without.json()).webhook, undefined);
@@ -965,6 +1271,14 @@ test('funnel and exports retain recorded delivery and read receipts after a repl
       assert.equal(await storage.transition(id, previous, stage, at, stage === 'sent' ? 'msg-' + index : undefined), true);
       previous = stage;
     }
+  }
+  // Lifecycle receipts alone do not prove inbound messages. Preserve them on the
+  // two actual replied threads, so the funnel tests both facts independently.
+  for (const index of [2, 3]) {
+    const item = cases[index];
+    await storage.saveReply({ id: 'inbound-funnel-' + index, campaignId: definition.id, phone: item.phone,
+      instanceId: item.instanceId, messageId: 'reply-funnel-' + index, direction: 'inbound',
+      text: 'Synthetic inbound', createdAt: at });
   }
   await storage.optOut({ phone: cases[4].phone, optedOutAt: at });
   await storage.appendOutcome({ id: 'm1', campaignId: definition.id, phone: cases[0].phone, statusId: 'successful', markedBy: 'test', markedAt: at });

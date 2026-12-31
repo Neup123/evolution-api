@@ -1847,14 +1847,14 @@ test('sender enrollment survives start replays and only explicit approval adds a
   }
 });
 
-test('concurrent outcome initialization preserves operator outcomes and creates one mapped automatic outcome', async () => {
+test('concurrent neutral reads preserve raw history and one explicit operator label claim', async () => {
   const { default: express } = await import('express');
   const { createCampaignRouter } = await import('../src/campaigns/router');
   const url = process.env.CAMPAIGNS_TEST_DATABASE_URL; assert.ok(url);
   const db = new PrismaClient({ datasourceUrl: url });
   const other = new PrismaClient({ datasourceUrl: url });
   const store = new PostgresCampaignStorage(db), second = new PostgresCampaignStorage(other);
-  const id = randomUUID(), phone = '+12025550981', markedPhone = '+12025550982', sender = 'synthetic-' + id;
+  const id = randomUUID(), phone = '+12025550981', markedPhone = '+12025550982', legacyPhone = '+12025550983', sender = 'synthetic-' + id;
   const at = new Date().toISOString();
   let entered!: () => void, release!: () => void;
   const started = new Promise<void>(resolve => { entered = resolve; });
@@ -1877,7 +1877,7 @@ test('concurrent outcome initialization preserves operator outcomes and creates 
       webhook: { targetUrl: 'https://example.invalid/hooks', signingSecret: 'synthetic-only' },
       outcomeStatuses: [{ id: 'needs-follow-up', name: 'Needs follow-up', color: '#000000', countsAsSuccess: false, labelId: 'follow-up' },
         { id: 'done', name: 'Done', color: '#111111', countsAsSuccess: true }] });
-    for (const recipient of [phone, markedPhone]) {
+    for (const recipient of [phone, markedPhone, legacyPhone]) {
       await store.upsertRecipient({ campaignId: id, phone: recipient, sources: ['imported'], variables: {} });
       const send = randomUUID();
       assert.equal(await store.reserve({ id: send, campaignId: id, phone: recipient, instanceId: sender, language: 'en', state: 'reserved', createdAt: at, updatedAt: at }), true);
@@ -1885,18 +1885,50 @@ test('concurrent outcome initialization preserves operator outcomes and creates 
       assert.equal(await store.transition(send, 'dispatching', 'sent', at, randomUUID()), true);
     }
     await store.appendOutcome({ id: randomUUID(), campaignId: id, phone: markedPhone, statusId: 'done', markedBy: 'operator', markedAt: at });
+    const legacy = await store.appendOutcome({ id: randomUUID(), campaignId: id, phone: legacyPhone,
+      statusId: 'needs-follow-up', markedBy: 'system', markedAt: at });
+    const eventCount = (await second.listWebhookEvents(id)).length;
     const address = server.address(); assert.ok(address && typeof address !== 'string');
     const base = `http://127.0.0.1:${address.port}`;
-    const first = fetch(`${base}/a/${id}/replies/initialize-outcomes`, { method: 'POST' });
+    const initialize = (prefix: string) => fetch(`${base}/${prefix}/${id}/replies/initialize-outcomes`, { method: 'POST' });
+    const read = async (recipient: string) => {
+      const response = await fetch(`${base}/b/${id}/recipients/${recipient}/outcome`);
+      assert.equal(response.status, 200); return response.json();
+    };
+    assert.deepEqual((await Promise.all([initialize('a'), initialize('b')])).map(response => response.status), [204, 204]);
+    assert.equal(labels, 0);
+    assert.deepEqual((await read(phone)).history, []);
+    const old = await read(legacyPhone);
+    assert.equal(old.current, null); assert.equal(old.outcomeStatusSource, 'legacy-automatic');
+    assert.equal(old.history[0].id, legacy.id);
+    assert.equal((await read(markedPhone)).current.statusId, 'done');
+    assert.equal((await second.listWebhookEvents(id)).length, eventCount);
+
+    const mark = (prefix: string) => fetch(`${base}/${prefix}/${id}/recipients/${phone}/outcome`, {
+      method: 'POST', headers: { 'content-type': 'application/json', 'Idempotency-Key': 'explicit-operator-mark' },
+      body: JSON.stringify({ statusId: 'needs-follow-up', markedBy: 'operator' }),
+    });
+    const first = mark('a');
     await Promise.race([started, new Promise<never>((_, reject) => { const timer = setTimeout(() => reject(new Error('label not entered')), 10000); timer.unref(); })]);
-    const concurrent = await fetch(`${base}/b/${id}/replies/initialize-outcomes`, { method: 'POST' }); assert.equal(concurrent.status, 204);
+    const concurrent = await mark('b'); assert.equal(concurrent.status, 409);
     assert.equal(labels, 1); assert.ok(await second.getOutcomeLabelClaim(id, phone));
-    release(); assert.equal((await first).status, 204);
+    assert.equal((await read(phone)).current, null);
+    assert.equal((await read(phone)).outcomeLabelPending, true);
+    assert.equal((await initialize('b')).status, 204);
+    release();
+    const response = await first; assert.equal(response.status, 201);
+    const saved = await response.json();
+    assert.equal(saved.source, 'operator'); assert.equal(saved.statusId, 'needs-follow-up');
+    const replay = await mark('b'); assert.equal(replay.status, 201); assert.deepEqual(await replay.json(), saved);
     const outcomes = await second.listOutcomes(id, phone);
     assert.equal(outcomes.length, 1); assert.equal(outcomes[0].statusId, 'needs-follow-up');
+    assert.equal((await read(phone)).current.id, saved.id);
+    assert.equal((await read(phone)).outcomeStatusSource, 'operator');
     assert.equal((await second.listOutcomes(id, markedPhone))[0].statusId, 'done');
     assert.equal((await second.listOutcomes(id, markedPhone)).length, 1);
+    assert.equal((await second.listOutcomes(id, legacyPhone))[0].id, legacy.id);
     assert.equal(await second.getOutcomeLabelClaim(id, phone), undefined);
+    assert.equal(labels, 1);
     assert.equal((await second.listWebhookEvents(id)).filter(event => event.event === 'recipient.outcome_changed' && event.data.phone === phone).length, 1);
   } finally {
     release(); await new Promise<void>(resolve => server.close(() => resolve()));
@@ -1909,7 +1941,7 @@ test('concurrent outcome initialization preserves operator outcomes and creates 
 });
 
 
-test('real inbound activity and quoted reply attribution drive campaign-scoped replies and canonical outcomes without duplicate events', async () => {
+test('real inbound activity and quoted reply attribution drive campaign-scoped replies independently of operator outcomes without duplicate events', async () => {
   const { default: express } = await import('express');
   const { createCampaignRouter } = await import('../src/campaigns/router');
   const { createCampaignInboundHandler } = await import('../src/campaigns/inbound-events');
@@ -2055,13 +2087,18 @@ test('real inbound activity and quoted reply attribution drive campaign-scoped r
     const initialized = await list(id);
     assert.equal(get(initialized, single).outcomeStatusId, 'custom-resolved');
     assert.equal(get(initialized, single).outcomeStatusName, 'Resolved with operator');
-    assert.equal(get(initialized, shared).outcomeStatusId, 'needs-follow-up');
-    assert.equal(get(initialized, wrong).outcomeStatusId, 'needs-follow-up'); // Workflow default is independent of evidence.
-    assert.equal(get(initialized, shared).outcomeStatusName, 'Needs follow-up');
+    assert.equal(get(initialized, shared).outcomeStatusId, null);
+    assert.equal(get(initialized, shared).replied, true);
+    assert.equal(get(initialized, historic).replied, true);
+    assert.equal(get(initialized, wrong).replied, false);
+    assert.equal(get(initialized, wrong).outcomeStatusId, null);
+    assert.equal(get(initialized, shared).outcomeStatusName, null);
+    assert.equal(get(initialized, single).outcomeStatusSource, 'operator');
     assert.equal((await reopened.listOutcomes(id, single)).length, 1);
-    assert.equal((await reopened.listOutcomes(id, shared)).length, 1);
+    assert.equal((await reopened.listOutcomes(id, shared)).length, 0);
+    assert.equal((await reopened.listOutcomes(id, wrong)).length, 0);
     assert.equal((await reopened.listWebhookEvents(id)).filter(event =>
-      event.event === 'recipient.outcome_changed' && event.data.phone === shared).length, 1);
+      event.event === 'recipient.outcome_changed' && event.data.phone === shared).length, 0);
     const media = event(single, 'real-inbound-media', new Date(inboundAt.getTime() + 1000));
     await ingest('messages.upsert', { ...media, message: { imageMessage: { caption: 'Synthetic caption', mediaKey: 'not copied' } } }, '', sender.name);
     const recordedMedia = (await reopened.listReplies(id)).find(row => row.messageId === 'real-inbound-media');

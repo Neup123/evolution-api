@@ -13,6 +13,8 @@ import {
   CampaignSendRecord,
   CampaignWebhookAttempt,
   CampaignWebhookEvent,
+  changedUsedOutcomeStatusIds,
+  outcomeStatusConfigChanged,
   SendState,
   sendTransitions,
   sendWebhookEvents,
@@ -99,6 +101,8 @@ export interface CampaignStorage {
   listWebhookEvents?(campaignId: string): Promise<CampaignWebhookEvent[]>;
   appendOutcome?(value: Omit<CampaignOutcomeChange, 'previousStatusId'>): Promise<CampaignOutcomeChange>;
   listOutcomes?(campaignId: string, phone: string): Promise<CampaignOutcomeChange[]>;
+  /** Includes raw history and pending provider-label claims, not only current visible statuses. */
+  listUsedOutcomeStatusIds?(campaignId: string): Promise<string[]>;
   getOutcomeLabelClaim?(campaignId: string, phone: string): Promise<CampaignOutcomeLabelClaim | undefined>;
   claimOutcomeLabel?(claim: CampaignOutcomeLabelClaim): Promise<boolean>;
   releaseOutcomeLabel?(campaignId: string, phone: string, outcomeId: string, claimId: string): Promise<boolean>;
@@ -332,6 +336,19 @@ export class MemoryCampaignStorage implements CampaignStorage {
     return copy(this.outcomes.get(key(campaignId, phone)) ?? []);
   }
 
+  private usedOutcomeStatusIds(campaignId: string): string[] {
+    const ids = new Set<string>();
+    for (const history of this.outcomes.values())
+      for (const change of history) if (change.campaignId === campaignId) ids.add(change.statusId);
+    for (const claim of this.outcomeLabelClaims.values())
+      if (claim.change.campaignId === campaignId) ids.add(claim.change.statusId);
+    return [...ids].sort();
+  }
+
+  async listUsedOutcomeStatusIds(campaignId: string) {
+    return this.usedOutcomeStatusIds(campaignId);
+  }
+
   async listCampaigns() {
     return copy(
       [...this.campaigns.values()].sort(
@@ -363,7 +380,10 @@ export class MemoryCampaignStorage implements CampaignStorage {
     if (
       this.lifecycle.get(value.id) !== 'draft' ||
       JSON.stringify(this.campaigns.get(value.id)) !== JSON.stringify(expected) ||
-      [...this.sends.values()].some((row) => row.campaignId === value.id)
+      [...this.sends.values()].some((row) => row.campaignId === value.id) ||
+      (outcomeStatusConfigChanged(expected, value) &&
+        ([...this.outcomeLocks.keys()].some((id) => JSON.parse(id)[0] === value.id) ||
+          changedUsedOutcomeStatusIds(expected, value, this.usedOutcomeStatusIds(value.id)).length > 0))
     )
       return false;
     this.campaigns.set(value.id, copy(value));
