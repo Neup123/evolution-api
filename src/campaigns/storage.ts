@@ -20,6 +20,7 @@ import {
   sendTransitions,
   sendWebhookEvents,
 } from './model';
+import type { EffectiveSenderOptOutThreshold } from './opt-out-rate';
 
 export interface CampaignOutcomeLabelClaim {
   claimId?: string;
@@ -56,11 +57,16 @@ export interface FollowUpResolution {
   evidence: string;
 }
 
-export interface SenderProtectionDetail {
+export interface SenderProtectionDetail extends EffectiveSenderOptOutThreshold {
   instanceId: string;
   name: string;
   decision: 'allowed' | 'hold' | 'paused';
   reason: string;
+  /** Present only for a freshly evaluated rate; the durable pause below is historical. */
+  numerator?: number;
+  denominator?: number;
+  /** Exact matched suppression rows only; read-only assessment, never an override. */
+  unmatchedSuppressions?: number;
   pause?: { generation: string; pausedAt: string; threshold: number; numerator: number; denominator: number };
   hold?: { generation: string; observedAt: string; legacyUntracked?: boolean };
   globalHold?: { generation: string; observedAt: string; legacyUntracked?: boolean };
@@ -173,7 +179,8 @@ export interface CampaignStorage {
     verifiedFalsePositive?: boolean;
   }): Promise<{ outcome: 'reconciled' | 'stale' | 'blocked'; reason?: string }>;
   senderProtection?(instanceId: string, campaignId: string): Promise<'allowed' | 'hold' | 'paused'>;
-  listSenderProtection?(): Promise<{
+  listSenderProtection?(campaignId?: string): Promise<{
+    campaignId?: string;
     globalHold?: { generation: string; observedAt: string; legacyUntracked?: boolean };
     numbers: SenderProtectionDetail[];
   }>;

@@ -92,7 +92,7 @@ import {
   OutboundQueueWaitTooLongError,
   QUEUEABLE_OUTBOUND_SAFETY_CODES,
 } from '@api/services/outbound-message-queue.service';
-import { OutboundSafetyService } from '@api/services/outbound-safety.service';
+import { CHECKED_MANUAL_CAMPAIGN_REPLY, OutboundSafetyService } from '@api/services/outbound-safety.service';
 import { SettingsTemplateService } from '@api/services/settings-template.service';
 import { Events, MessageSubtype, TypeMediaMessage, wa } from '@api/types/wa.types';
 import { CacheEngine } from '@cache/cacheengine';
@@ -288,6 +288,7 @@ import {
   queuedCampaignLimit,
   queuedCampaignWindowDecision,
 } from '../../../../campaigns/queue-window';
+import { CampaignReplyTransportError } from '../../../../campaigns/reply-transport';
 import { boundedTypingDuration } from '../../../../utils/typing-duration';
 import { BAILEYS_VERSION, BaileysApiMethod, isBaileysApiMethod } from './baileys.methods';
 import { BaileysMessageProcessor } from './baileysMessage.processor';
@@ -353,6 +354,20 @@ async function getVideoDuration(input: Buffer | string | Readable): Promise<numb
   const duration = generalTrack.Duration;
 
   return Math.round(parseFloat(duration));
+}
+
+/** A checked recipient opted out before the manual reply reached the native socket. */
+class ManualCampaignReplyOptOutError extends CampaignQueueWindowError {
+  constructor() {
+    super({ kind: 'hold' });
+  }
+}
+
+/** A checked recipient or its socket could not be proven before native transport. */
+class ManualCampaignReplyIdentityError extends CampaignQueueWindowError {
+  constructor() {
+    super({ kind: 'hold' });
+  }
 }
 
 export class BaileysStartupService extends ChannelStartupService {
@@ -3088,6 +3103,7 @@ export class BaileysStartupService extends ChannelStartupService {
     beforeTransport?: (signal: AbortSignal) => Promise<void>,
     protectedSuffix?: string,
     campaignHourlyCap?: number,
+    manualCampaignReply?: typeof CHECKED_MANUAL_CAMPAIGN_REPLY,
   ) {
     const identifierValidation = validateOutboundIdentifier(number);
     if (identifierValidation.valid === false) {
@@ -3097,7 +3113,11 @@ export class BaileysStartupService extends ChannelStartupService {
         identifier: number,
       });
     }
-    const requestedRecipient = createJid(number).toLowerCase();
+    const checkedManual = manualCampaignReply === CHECKED_MANUAL_CAMPAIGN_REPLY;
+    if (checkedManual && !/^[1-9][0-9]{1,14}$/.test(number)) throw new ManualCampaignReplyIdentityError();
+    // The checked original phone is already canonical; createJid can rewrite
+    // country-specific digits. Never resolve a different contact's policy.
+    const requestedRecipient = checkedManual ? number + '@s.whatsapp.net' : createJid(number).toLowerCase();
     const templateSettings = await this.settingsTemplates.resolve(
       this.instanceId,
       requestedRecipient,
@@ -3114,6 +3134,7 @@ export class BaileysStartupService extends ChannelStartupService {
         effectiveSafety,
         campaignDailyCap,
         campaignHourlyCap,
+        manualCampaignReply,
       );
       if (preflight.allowed === false) {
         if (
@@ -3129,13 +3150,37 @@ export class BaileysStartupService extends ChannelStartupService {
       }
     }
 
-    const isWA = (await this.whatsappNumber({ numbers: [number] }))?.shift();
+    const resolutionSocket = checkedManual ? this.client : undefined;
+    let isWA: OnWhatsAppDto | undefined;
+    try {
+      const verified = await this.whatsappNumber({ numbers: [checkedManual ? requestedRecipient : number] });
+      if (checkedManual && (!Array.isArray(verified) || verified.length !== 1))
+        throw new ManualCampaignReplyIdentityError();
+      isWA = verified?.shift();
+    } catch (error) {
+      if (checkedManual) throw new ManualCampaignReplyIdentityError();
+      throw error;
+    }
 
-    if (!isWA.exists && !isJidGroup(isWA.jid) && !isWA.jid.includes('@broadcast')) {
+    if (!checkedManual && !isWA.exists && !isJidGroup(isWA.jid) && !isWA.jid.includes('@broadcast')) {
       throw new BadRequestException(isWA);
     }
 
-    const sender = isWA.jid.toLowerCase();
+    const sender = checkedManual
+      ? await this.verifiedManualCampaignRecipient(number, isWA, resolutionSocket)
+      : isWA.jid.toLowerCase();
+    if (checkedManual) {
+      const suppressionGuard = beforeTransport;
+      if (!suppressionGuard) throw new ManualCampaignReplyIdentityError();
+      beforeTransport = async (signal) => {
+        // Recheck the original socket and any LID -> PN proof first. The
+        // recipient suppression read must be the final asynchronous check.
+        await this.verifiedManualCampaignRecipient(number, isWA, resolutionSocket);
+        await suppressionGuard(signal);
+        if (resolutionSocket !== this.client || this.endSession || this.nativeStopping)
+          throw new ManualCampaignReplyIdentityError();
+      };
+    }
 
     const safety = await this.outboundSafety.begin(
       this.instanceId,
@@ -3144,6 +3189,7 @@ export class BaileysStartupService extends ChannelStartupService {
       effectiveSafety,
       campaignDailyCap,
       campaignHourlyCap,
+      manualCampaignReply,
     );
     if (safety.allowed === false) {
       if (
@@ -3893,11 +3939,93 @@ export class BaileysStartupService extends ChannelStartupService {
     return { messageId };
   }
 
+  /** Bind a checked manual reply to its exact, confirmed phone identity. */
+  private async verifiedManualCampaignRecipient(
+    number: string,
+    verification: OnWhatsAppDto | undefined,
+    socket: WASocket | undefined,
+  ): Promise<string> {
+    if (
+      !/^[1-9][0-9]{1,14}$/.test(number) ||
+      verification?.exists !== true ||
+      typeof verification.jid !== 'string' ||
+      !socket ||
+      socket !== this.client ||
+      this.endSession ||
+      this.nativeStopping
+    )
+      throw new ManualCampaignReplyIdentityError();
+    const expected = number + '@s.whatsapp.net';
+    const resolved = verification.jid.toLowerCase();
+    if (resolved === expected) return expected;
+    // A cached LID or country-rewritten PN alone is not evidence of this
+    // phone. Use Baileys' existing authoritative, socket-scoped reverse mapping.
+    if (!resolved.endsWith('@lid') || !validateMessageKeyRemoteJid(resolved).valid)
+      throw new ManualCampaignReplyIdentityError();
+    try {
+      const mapped = await socket.signalRepository.lidMapping.getPNForLID(resolved);
+      if (mapped !== expected || socket !== this.client || this.endSession || this.nativeStopping)
+        throw new ManualCampaignReplyIdentityError();
+    } catch {
+      throw new ManualCampaignReplyIdentityError();
+    }
+    // A verified LID is the same recipient, not a second accounting identity.
+    // Send and apply hard per-recipient safety against the confirmed PN.
+    return expected;
+  }
+
   /** Explicit checked direct transport for manual campaign replies; no implicit ordinary queue. */
   public async sendManualCampaignReply(phone: string, text: string) {
-    // The existing third argument suppresses auto-enqueue only; all ordinary number
-    // safety checks, pacing, native transport and audit still run in textMessage.
-    return this.textMessage({ number: phone.slice(1), text }, false, true);
+    if (
+      typeof phone !== 'string' ||
+      !/^\+[1-9][0-9]{1,14}$/.test(phone) ||
+      typeof text !== 'string' ||
+      !text.trim()
+    )
+      throw new CampaignReplyTransportError(400, 'campaign_reply_invalid', 'Invalid reply', false);
+    // The campaign router has verified the unique confirmed original sender and
+    // recipient. Recheck global suppression after typing/native cooldown, just
+    // before transport; a manual reply may not bypass a recipient's own opt-out.
+    const beforeTransport = async (signal: AbortSignal) => {
+      let optedOut: boolean;
+      try {
+        optedOut = await withCampaignEligibilityDeadline(
+          this.prismaRepository,
+          this.sendDeadlineMs(),
+          signal,
+          async (db) => Boolean(await new PostgresCampaignStorage(db).getOptOut(phone)),
+        );
+      } catch {
+        throw new CampaignQueueWindowError({ kind: 'hold' });
+      }
+      if (optedOut) throw new ManualCampaignReplyOptOutError();
+    };
+    try {
+      return await this.sendCheckedText(
+        { number: phone.slice(1), text },
+        { fromQueue: true, beforeTransport, manualCampaignReply: CHECKED_MANUAL_CAMPAIGN_REPLY },
+      );
+    } catch (error) {
+      // The existing pre-transport guard is classified as known-not-sent and
+      // releases only the normal admission/audit lease, never a campaign state.
+      if (error instanceof ManualCampaignReplyOptOutError)
+        throw new CampaignReplyTransportError(409, 'campaign_reply_opted_out', 'Recipient opted out', false);
+      if (error instanceof ManualCampaignReplyIdentityError)
+        throw new CampaignReplyTransportError(
+          409,
+          'campaign_reply_recipient_unverified',
+          'Original campaign recipient identity could not be verified before sending',
+          false,
+        );
+      if (error instanceof CampaignQueueWindowError)
+        throw new CampaignReplyTransportError(
+          503,
+          'campaign_reply_transport_unavailable',
+          'Recipient suppression could not be verified before sending',
+          true,
+        );
+      throw error;
+    }
   }
 
   // Send Message Controller
@@ -3909,6 +4037,37 @@ export class BaileysStartupService extends ChannelStartupService {
     campaignDailyCap?: number,
     beforeTransport?: (signal: AbortSignal) => Promise<void>,
     campaignHourlyCap?: number,
+  ) {
+    // Public text data never carries the internal manual-reply capability.
+    return this.sendCheckedText(data, {
+      isIntegration,
+      fromQueue,
+      campaignSendId,
+      campaignDailyCap,
+      beforeTransport,
+      campaignHourlyCap,
+    });
+  }
+
+  private async sendCheckedText(
+    data: SendTextDto,
+    {
+      isIntegration = false,
+      fromQueue = false,
+      campaignSendId,
+      campaignDailyCap,
+      beforeTransport,
+      campaignHourlyCap,
+      manualCampaignReply,
+    }: {
+      isIntegration?: boolean;
+      fromQueue?: boolean;
+      campaignSendId?: string;
+      campaignDailyCap?: number;
+      beforeTransport?: (signal: AbortSignal) => Promise<void>;
+      campaignHourlyCap?: number;
+      manualCampaignReply?: typeof CHECKED_MANUAL_CAMPAIGN_REPLY;
+    },
   ) {
     const text = data.text;
 
@@ -3935,10 +4094,17 @@ export class BaileysStartupService extends ChannelStartupService {
         beforeTransport,
         (data as SendTextDto & { campaignOptOutLine?: string }).campaignOptOutLine,
         campaignHourlyCap,
+        manualCampaignReply,
       );
     } catch (error) {
       const safetyError = this.parseOutboundSafetyError(error);
-      if (fromQueue || !safetyError || !QUEUEABLE_OUTBOUND_SAFETY_CODES.has(safetyError.code)) throw error;
+      if (
+        manualCampaignReply === CHECKED_MANUAL_CAMPAIGN_REPLY ||
+        fromQueue ||
+        !safetyError ||
+        !QUEUEABLE_OUTBOUND_SAFETY_CODES.has(safetyError.code)
+      )
+        throw error;
 
       const recipient = createJid(data.number).toLowerCase();
       const templateSettings = await this.settingsTemplates.resolve(

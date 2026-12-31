@@ -23,9 +23,14 @@ import {
   sendTransitions,
   sendWebhookEvents,
 } from './model';
-import { reconstructSenderOptOutRate } from './opt-out-rate';
+import {
+  type EffectiveSenderOptOutThreshold,
+  reconstructSenderOptOutRate,
+  resolveSenderOptOutThreshold,
+} from './opt-out-rate';
 import type { CampaignReceipt, PendingCampaignReceipt } from './receipt-correlation';
 import {
+  countUnattributedSuppressions,
   hasUnattributedSuppression,
   readCampaignNumberReady,
   readNumberOptOutThreshold,
@@ -245,13 +250,23 @@ export class PostgresCampaignStorage implements CampaignStorage {
     instanceId: string,
     campaignId?: string,
     ignorePause = false,
-  ): Promise<{
-    decision: 'allowed' | 'hold' | 'paused';
-    reason: string;
-    threshold?: number;
-    numerator?: number;
-    denominator?: number;
-  }> {
+    includeUnmatchedCount = false,
+  ): Promise<
+    EffectiveSenderOptOutThreshold & {
+      decision: 'allowed' | 'hold' | 'paused';
+      reason: string;
+      numerator?: number;
+      denominator?: number;
+      unmatchedSuppressions?: number;
+    }
+  > {
+    // Resolve the current number policy even on a cold number, without rewriting its settings.
+    // Missing is the safe default; explicit invalid config is a hold before any no-history path.
+    const setting = await readNumberOptOutThreshold(this.db, instanceId);
+    const campaign = campaignId ? await this.getCampaign(campaignId) : undefined;
+    const limits = resolveSenderOptOutThreshold(setting, campaign?.optOutPausePercent);
+    if (limits.threshold === null) return { ...limits, decision: 'hold', reason: 'invalid_threshold' };
+    const effective = campaignId && !campaign ? { ...limits, threshold: null, thresholdSource: null } : limits;
     if (
       !ignorePause &&
       (
@@ -261,7 +276,8 @@ export class PostgresCampaignStorage implements CampaignStorage {
         )
       ).length
     )
-      return { decision: 'paused', reason: 'threshold_crossed' };
+      return { ...effective, decision: 'paused', reason: 'threshold_crossed' };
+    if (campaignId && !campaign) return { ...effective, decision: 'hold', reason: 'campaign_unavailable' };
     if (
       (
         await this.db.$queryRawUnsafe<{ instance_id: string }[]>(
@@ -270,14 +286,28 @@ export class PostgresCampaignStorage implements CampaignStorage {
         )
       ).length
     )
-      return { decision: 'hold', reason: 'unattributed_opt_out' };
-    if (await hasUnattributedSuppression(this.db, instanceId))
-      return { decision: 'hold', reason: 'unmatched_suppression' };
+      return { ...limits, decision: 'hold', reason: 'unattributed_opt_out' };
+    // Only the operator's read-only detail needs a count. Keep the ordinary admission path
+    // on the existing EXISTS query; use the same exact matching predicate for both.
+    const unmatchedSuppressions = includeUnmatchedCount
+      ? await countUnattributedSuppressions(this.db, instanceId)
+      : undefined;
+    if (
+      unmatchedSuppressions === undefined
+        ? await hasUnattributedSuppression(this.db, instanceId)
+        : unmatchedSuppressions > 0
+    )
+      return {
+        ...limits,
+        decision: 'hold',
+        reason: 'unmatched_suppression',
+        ...(unmatchedSuppressions === undefined ? {} : { unmatchedSuppressions }),
+      };
     const optOuts = await this.listOptOutEvidence(instanceId);
     if (!optOuts.length)
       return ignorePause
-        ? { decision: 'hold', reason: 'missing_opt_out_history' }
-        : { decision: 'allowed', reason: 'no_opt_outs' };
+        ? { ...limits, decision: 'hold', reason: 'missing_opt_out_history' }
+        : { ...limits, decision: 'allowed', reason: 'no_opt_outs' };
     const uncertain = await this.db.$queryRawUnsafe<Array<{ id: string }>>(
       `SELECT id FROM "OutboundMessageAudit" WHERE "instanceId"=$1
        AND (recipient LIKE '%@s.whatsapp.net' OR recipient LIKE '%@lid') AND "requestedAt" <= $2::timestamptz
@@ -285,29 +315,19 @@ export class PostgresCampaignStorage implements CampaignStorage {
       instanceId,
       optOuts[0].optedOutAt,
     );
-    if (uncertain.length) return { decision: 'hold', reason: 'uncertain_delivery' };
-    const setting = await readNumberOptOutThreshold(this.db, instanceId);
-    const campaign = campaignId ? await this.getCampaign(campaignId) : undefined;
-    if (campaignId && !campaign) return { decision: 'hold', reason: 'campaign_unavailable' };
-    const campaignLimit = campaign?.optOutPausePercent;
-    const valid = (value: unknown): value is number =>
-      typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= 100;
-    if ((setting !== undefined && !valid(setting)) || (campaignLimit !== undefined && !valid(campaignLimit)))
-      return { decision: 'hold', reason: 'invalid_threshold' };
-    if (!valid(setting)) return { decision: 'hold', reason: 'number_threshold_missing' };
-    const threshold = Math.min(...[setting, campaignLimit].filter(valid));
+    if (uncertain.length) return { ...limits, decision: 'hold', reason: 'uncertain_delivery' };
     const result = reconstructSenderOptOutRate(
       instanceId,
       await this.listSenderAuditReceipts(instanceId),
       optOuts,
-      threshold,
+      limits.threshold,
     );
     if (result.kind === 'insufficient_evidence')
-      return { decision: 'hold', reason: 'insufficient_evidence', threshold };
+      return { ...limits, decision: 'hold', reason: 'insufficient_evidence' };
     return {
+      ...limits,
       decision: result.pause ? 'paused' : 'allowed',
       reason: result.pause ? 'threshold_crossed' : 'below_threshold',
-      threshold,
       numerator: result.numerator,
       denominator: result.denominator,
     };
@@ -316,7 +336,14 @@ export class PostgresCampaignStorage implements CampaignStorage {
   /** Existing pauses are durable; missing or ambiguous evidence holds without guessing. */
   async senderProtection(instanceId: string, campaignId?: string): Promise<'allowed' | 'hold' | 'paused'> {
     const result = await this.senderProtectionDecision(instanceId, campaignId);
-    if (result.decision === 'paused' && result.threshold !== undefined)
+    // A durable pause readback has current policy metadata but is not a new measurement.
+    // Persist only a freshly evaluated crossing; never overwrite the existing pause snapshot.
+    if (
+      result.decision === 'paused' &&
+      result.threshold !== null &&
+      result.numerator !== undefined &&
+      result.denominator !== undefined
+    )
       await this.db.$executeRawUnsafe(
         `INSERT INTO campaigns.sender_pauses(instance_id,threshold_percent,numerator,denominator) VALUES ($1,$2,$3,$4) ON CONFLICT(instance_id) DO NOTHING`,
         instanceId,
@@ -327,8 +354,9 @@ export class PostgresCampaignStorage implements CampaignStorage {
     return result.decision;
   }
 
-  async listSenderProtection(): Promise<{
-    globalHold?: { generation: string; observedAt: string };
+  async listSenderProtection(campaignId?: string): Promise<{
+    campaignId?: string;
+    globalHold?: { generation: string; observedAt: string; legacyUntracked?: boolean };
     numbers: SenderProtectionDetail[];
   }> {
     const holds = await this.db.$queryRawUnsafe<
@@ -363,12 +391,11 @@ export class PostgresCampaignStorage implements CampaignStorage {
       instances.map(async (instance) => {
         const p = pauses.find((row) => row.instanceId === instance.id),
           h = holds.find((row) => row.instanceId === instance.id);
-        const result = await this.senderProtectionDecision(instance.id);
+        const result = await this.senderProtectionDecision(instance.id, campaignId, false, true);
         return {
           instanceId: instance.id,
           name: instance.name,
-          decision: result.decision,
-          reason: result.reason,
+          ...result,
           ...(p
             ? {
                 pause: {
@@ -393,7 +420,7 @@ export class PostgresCampaignStorage implements CampaignStorage {
         };
       }),
     );
-    return { ...(globalHold ? { globalHold } : {}), numbers };
+    return { ...(campaignId ? { campaignId } : {}), ...(globalHold ? { globalHold } : {}), numbers };
   }
 
   async listSenderProtectionActions(instanceId: string) {

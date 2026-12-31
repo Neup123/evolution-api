@@ -8,6 +8,7 @@ import { boundedTypingDuration } from '../src/utils/typing-duration';
 import {
   applyNumberOutreachLimit,
   calculateTypingDelay,
+  CHECKED_MANUAL_CAMPAIGN_REPLY,
   createSimilarityFingerprint,
   extractOutboundText,
   fingerprintSimilarityPercent,
@@ -97,6 +98,12 @@ async function main() {
         return row;
       },
       deleteMany: async () => ({ count: 0 }),
+      update: async ({ where, data }: any) => {
+        const row = rows.find(candidate => candidate.id === where.id);
+        assert.ok(row);
+        Object.assign(row, data);
+        return row;
+      },
     },
   } as any;
   const service = new OutboundSafetyService(repository);
@@ -145,6 +152,65 @@ async function main() {
   assert.deepEqual(await checked.begin('locked-instance', '15550000000@s.whatsapp.net', message, { enabled: true }),
     { allowed: false, code: 'sender_protection_hold' });
   assert.deepEqual(order, ['lock', 'protection']);
+
+  // Only the checked internal manual-reply capability exempts the campaign
+  // sender state. Both hold and pause leave ordinary messages blocked, while
+  // a manual reply still uses the normal audit, recipient policy and pacing.
+  for (const protection of ['hold', 'paused'] as const) {
+    let protectionChecks = 0;
+    const manual = new OutboundSafetyService(repository, async () => { protectionChecks++; return protection; });
+    const instanceId = 'manual-' + protection;
+    const target = '15550000000@s.whatsapp.net';
+    const typingPolicy = { typing: { minMs: 1500, maxMs: 1500 } };
+    assert.deepEqual(await manual.begin(instanceId, target, message, typingPolicy),
+      { allowed: false, code: 'sender_protection_hold' });
+    const admitted = await manual.begin(instanceId, target, message, typingPolicy,
+      undefined, undefined, CHECKED_MANUAL_CAMPAIGN_REPLY);
+    assert.equal(admitted.allowed, true);
+    assert.equal(admitted.allowed && admitted.delayMs, 1500);
+    assert.equal(rows.at(-1).status, 'PENDING');
+    assert.equal(rows.at(-1).instanceId, instanceId);
+    if (admitted.allowed) await manual.sent(instanceId, admitted.auditId, 'manual-ack-' + protection);
+    assert.equal(rows.at(-1).status, 'SENT');
+    assert.equal(rows.at(-1).providerMessageId, 'manual-ack-' + protection);
+    assert.equal(protectionChecks, 1, 'only ordinary admission reads the campaign sender protection');
+    const suppressed = await manual.begin(instanceId, target, message, { suppression: { recipients: ['15550000000'] } },
+      undefined, undefined, CHECKED_MANUAL_CAMPAIGN_REPLY);
+    assert.deepEqual(suppressed, { allowed: false, code: 'recipient_suppressed', retryAfterSeconds: undefined });
+    assert.equal(rows.at(-1).status, 'BLOCKED');
+    assert.equal(protectionChecks, 1);
+  }
+
+  // The actual PostgreSQL admission branch keeps the same advisory lock and
+  // still evaluates all ordinary safety/audit rules when the manual exception applies.
+  const manualOrder: string[] = [];
+  const manualTx = {
+    ...repository,
+    recipientEngagement: { ...repository.recipientEngagement, findUnique: async () => ({ lastInboundAt: new Date() }) },
+    $queryRawUnsafe: async (sql: string) => {
+      assert.ok(sql.includes('pg_advisory_xact_lock'));
+      manualOrder.push('lock');
+      return [];
+    },
+  };
+  const manualPg = new OutboundSafetyService({
+    ...manualTx,
+    $transaction: async (action: any) => action(manualTx),
+  } as any, async (_id, tx) => {
+    assert.equal(tx, manualTx);
+    manualOrder.push('protection');
+    return 'paused';
+  });
+  assert.deepEqual(await manualPg.begin('manual-pg', '15550000001@s.whatsapp.net', message),
+    { allowed: false, code: 'sender_protection_hold' });
+  assert.deepEqual(manualOrder, ['lock', 'protection']);
+  const pgAdmission = await manualPg.begin('manual-pg', '15550000001@s.whatsapp.net', message,
+    undefined, undefined, undefined, CHECKED_MANUAL_CAMPAIGN_REPLY);
+  assert.equal(pgAdmission.allowed, true);
+  assert.deepEqual(manualOrder, ['lock', 'protection', 'lock']);
+  assert.equal(rows.at(-1).status, 'PENDING');
+  if (pgAdmission.allowed) await manualPg.sent('manual-pg', pgAdmission.auditId, 'manual-pg-ack');
+  assert.equal(rows.at(-1).status, 'SENT');
 
   const numberPolicy = { enabled: true, rateLimit: { instancePerHour: 2 }, outreach: { enabled: true } };
   const scopedPolicy = { enabled: true, rateLimit: { instancePerHour: 8 }, outreach: { enabled: true } };
@@ -195,6 +261,14 @@ async function main() {
   const limited = await new OutboundSafetyService(hourlyRepository).begin('hour-fixture', '15550000001@s.whatsapp.net', message, scopedPolicy, 50);
   assert.equal(limited.allowed, false);
   if (!limited.allowed) { assert.equal(limited.code, 'instance_hourly_limit'); assert.ok(limited.retryAfterSeconds! > 0 && limited.retryAfterSeconds! <= 3600); }
+  const manualNumberLimits = new OutboundSafetyService(hourlyRepository, async () => 'paused');
+  const limitedManual = await manualNumberLimits.begin('hour-fixture', '15550000001@s.whatsapp.net', message, scopedPolicy,
+    undefined, undefined, CHECKED_MANUAL_CAMPAIGN_REPLY);
+  assert.equal(limitedManual.allowed, false);
+  if (!limitedManual.allowed) assert.equal(limitedManual.code, 'instance_hourly_limit');
+  // Even an internal misuse of the capability cannot exempt a campaign with its cap arguments.
+  assert.deepEqual(await manualNumberLimits.begin('hour-fixture', '15550000001@s.whatsapp.net', message, scopedPolicy,
+    50, 1, CHECKED_MANUAL_CAMPAIGN_REPLY), { allowed: false, code: 'sender_protection_hold' });
   auditRows[1].status = 'FAILED';
   auditRows[1].reason = 'delivery_unknown';
   const uncertain = await new OutboundSafetyService(hourlyRepository).begin('hour-fixture', '15550000002@s.whatsapp.net', message, scopedPolicy, 50);
