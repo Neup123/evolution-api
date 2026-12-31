@@ -536,3 +536,92 @@ test('campaign preview explicitly resolves metadata and respects disabled contro
   assert.equal(await resolveCampaignLinkPreview('Visit ' + url, true, async () => { throw new Error('offline'); }), false);
   assert.equal(calls, 1);
 });
+
+
+test('campaign opt-out canonical footer removes only complete known copies', async () => {
+  const { appendOptOutLine, canonicalQueuedOptOutText, defaultOptOutLines, optOutLine } =
+    await import('../src/campaigns/opt-out-lines');
+  const { applyCampaignContentEdit, campaignFooterAtRevision } = await import('../src/campaigns/content-edit');
+  const { renderCampaignTemplate } = await import('../src/campaigns/distribution');
+  const variants = {
+    en: 'TO OPT OUT; REPLY STOP!',
+    he: 'להסרה השיבו הסר!',
+    el: 'ΓΙΑ ΕΞΑΙΡΕΣΗ ΑΠΑΝΤΗΣΤΕ ΠΑΥΣΗ!',
+  };
+  for (const language of ['en', 'he', 'el'] as const) {
+    const standard = defaultOptOutLines[language].text;
+    const wrapped = standard.replace(' ', '\n');
+    const template: CampaignDefinition = {
+      ...campaign,
+      templates: { [language]: { text: 'Before. ' + variants[language] + ' After.\n' + wrapped + '\n' + standard } },
+      fallbackLanguage: language,
+      optOutKeywords: {},
+    };
+    const rendered = renderCampaignTemplate(template, recipient, language);
+    assert.equal(rendered.text, 'Before. After.\n' + standard, language);
+    assert.equal(rendered.optOutLine, standard, language);
+    assert.equal(rendered.text.split(standard).length - 1, 1, language);
+    assert.deepEqual(canonicalQueuedOptOutText('Before. ' + standard + '\n' + standard, standard), {
+      text: 'Before.\n' + standard, line: standard,
+    });
+    assert.equal(appendOptOutLine('Before. ' + standard + ' ' + standard + '\nNext paragraph.', standard),
+      'Before.\nNext paragraph.\n' + standard);
+  }
+  const ordinary = 'Please reply STOP if you cannot attend the meeting.';
+  assert.equal(appendOptOutLine(ordinary, 'Reply STOP'), ordinary + '\nReply STOP');
+  const quoted = 'Do not say To opt out, reply STOP.';
+  assert.equal(appendOptOutLine(quoted, defaultOptOutLines.en.text), quoted + '\n' + defaultOptOutLines.en.text);
+  assert.equal(appendOptOutLine('STOP is a bus sign.\nSTOP!', 'STOP'), 'STOP is a bus sign.\nSTOP');
+  assert.equal(canonicalQueuedOptOutText('missing protected footer', 'Reply STOP'), undefined);
+  assert.equal(canonicalQueuedOptOutText('message', ''), undefined);
+  assert.equal(canonicalQueuedOptOutText('prefixTo opt out, reply STOP.', 'To opt out, reply STOP.'), undefined);
+  assert.equal(canonicalQueuedOptOutText('Before. To opt out, reply STOP.', 'To opt out, reply STOP.'), undefined);
+  for (const separator of ['\n', '\r\n', '\r', '\u2028', '\u2029']) {
+    const multiline = 'Reply STOP' + separator + 'Another line.';
+    assert.equal(canonicalQueuedOptOutText('Before.\n' + multiline, multiline), undefined);
+    assert.deepEqual(canonicalQueuedOptOutText('Before.' + separator + 'Reply STOP.', 'Reply STOP.'),
+      { text: 'Before.\nReply STOP.', line: 'Reply STOP.' });
+  }
+  assert.deepEqual(canonicalQueuedOptOutText('Reply STOP.', 'Reply STOP.'),
+    { text: 'Reply STOP.', line: 'Reply STOP.' });
+
+  // The generic renderer does NOT infer paraphrases. Moving the agreed
+  // authored full sentence into the footer is an explicit content edit.
+  const authored = 'Not relevant? Reply STOP and we will not message again.';
+  const original: CampaignDefinition = {
+    ...campaign,
+    templates: { en: { text: 'Original body\n' + authored, linkPreview: false } },
+    fallbackLanguage: 'en',
+  };
+  assert.equal(renderCampaignTemplate(original, recipient, 'en').text,
+    'Original body\n' + authored + '\n' + defaultOptOutLines.en.text);
+  const updated = applyCampaignContentEdit(original, {
+    expectedRevision: null,
+    templates: { en: 'Original body\n' + authored + '\n' + defaultOptOutLines.en.text },
+    optOutLines: { en: authored },
+  }, 'revision-test', '2026-01-05T12:00:00.000Z');
+  assert.ok(updated);
+  assert.equal(renderCampaignTemplate(updated, recipient, 'en').text, 'Original body\n' + authored);
+  // A legacy queue without suffix metadata can recover the OLD admitted line,
+  // never accidentally substitute the new authored line into an old payload.
+  const historical = campaignFooterAtRevision(updated, null, 'en');
+  assert.ok(historical);
+  assert.equal(historical.line, defaultOptOutLines.en.text);
+  assert.equal(historical.proven, false); // revision-zero packaged default still needs the old payload suffix
+  const current = campaignFooterAtRevision(updated, 'revision-test', 'en');
+  assert.ok(current);
+  assert.equal(current.line, authored);
+  assert.equal(current.proven, true); // immutable selected raw copy for the new admitted revision
+  assert.equal(optOutLine(updated, 'en'), authored);
+  assert.equal(campaignFooterAtRevision(updated, 'unproved-version', 'en'), undefined);
+  const oldExplicitCopy = { ...original, optOutLines: { en: authored } };
+  const replacedExplicit = applyCampaignContentEdit(oldExplicitCopy, {
+    expectedRevision: null, templates: { en: 'Later body' },
+    optOutLines: { en: 'Please reply STOP.' },
+  }, 'other-revision', '2026-01-05T12:00:00.000Z');
+  assert.ok(replacedExplicit);
+  assert.deepEqual(campaignFooterAtRevision(replacedExplicit, null, 'en'), {
+    line: authored, definition: { ...replacedExplicit, optOutLines: { en: authored } }, proven: true,
+  });
+  assert.equal(updated.templates.en.linkPreview, false);
+});

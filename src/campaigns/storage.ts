@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
+import { applyCampaignContentEdit, type CampaignContentEdit } from './content-edit';
 import type { InboundTrigger } from './inbound-trigger';
 import { CampaignCommand, CampaignState, lifecycleWebhookEvents, nextCampaignState } from './lifecycle';
 import {
@@ -114,6 +115,8 @@ export interface CampaignStorage {
   saveCampaign(value: CampaignDefinition): Promise<void>;
   getCampaign(id: string): Promise<CampaignDefinition | undefined>;
   updateDraft(value: CampaignDefinition, expected: CampaignDefinition): Promise<boolean>;
+  /** Atomic active-campaign body-only compare-and-set, independent of send history. */
+  updateContent?(id: string, edit: CampaignContentEdit): Promise<CampaignDefinition | undefined>;
   deleteDraft(id: string): Promise<boolean>;
   getLifecycle(id: string): Promise<CampaignState | undefined>;
   transitionLifecycle(
@@ -129,7 +132,8 @@ export interface CampaignStorage {
   importRecipients?(request: CampaignIdempotencyRecord, rows: CampaignRecipient[]): Promise<'imported' | 'conflict'>;
   listRecipients(campaignId: string): Promise<CampaignRecipient[]>;
   recordRetroMatch?(value: CampaignSendRecord): Promise<boolean>;
-  reserve(value: CampaignSendRecord): Promise<boolean>;
+  /** New dispatcher reservations provide the observed body revision (null for legacy). */
+  reserve(value: CampaignSendRecord, expectedContentRevision?: string | null): Promise<boolean>;
   transition(id: string, expected: SendState, next: SendState, at: string, messageId?: string): Promise<boolean>;
   reconcileQueueFailure(id: string, queueId: string, at: string): Promise<boolean>;
   findQueuedSend(instanceId: string, queueId: string): Promise<CampaignSendRecord | undefined>;
@@ -390,6 +394,16 @@ export class MemoryCampaignStorage implements CampaignStorage {
     return true;
   }
 
+  async updateContent(id: string, edit: CampaignContentEdit): Promise<CampaignDefinition | undefined> {
+    const current = this.campaigns.get(id);
+    const state = this.lifecycle.get(id);
+    if (!current || (state !== 'running' && state !== 'paused')) return undefined;
+    const updated = applyCampaignContentEdit(current, edit, randomUUID(), new Date().toISOString());
+    if (!updated) return undefined;
+    if (updated !== current) this.campaigns.set(id, copy(updated));
+    return copy(updated);
+  }
+
   async deleteDraft(id: string): Promise<boolean> {
     if (this.lifecycle.get(id) !== 'draft' || [...this.sends.values()].some((row) => row.campaignId === id))
       return false;
@@ -563,8 +577,18 @@ export class MemoryCampaignStorage implements CampaignStorage {
     return true;
   }
 
-  async reserve(value: CampaignSendRecord) {
+  async reserve(value: CampaignSendRecord, expectedContentRevision?: string | null) {
     if (value.state !== 'reserved' || this.sends.has(value.id)) return false;
+    if (expectedContentRevision !== undefined) {
+      const current = this.campaigns.get(value.campaignId);
+      if (
+        !current ||
+        this.lifecycle.get(value.campaignId) !== 'running' ||
+        (current.contentRevision ?? null) !== expectedContentRevision ||
+        (value.contentRevision ?? null) !== expectedContentRevision
+      )
+        return false;
+    }
     if (this.suppressions.has(value.phone)) return false;
     if (
       [...this.sends.values()].some(

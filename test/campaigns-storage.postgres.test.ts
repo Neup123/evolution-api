@@ -2127,3 +2127,105 @@ test('real inbound activity and quoted reply attribution drive campaign-scoped r
     await Promise.all([db.$disconnect(), reader.$disconnect()]);
   }
 });
+
+
+test('PostgreSQL active campaign content edit and admission serialize across connections', async () => {
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL;
+  assert.ok(url, 'CAMPAIGNS_TEST_DATABASE_URL is required');
+  const db = new PrismaClient({ datasourceUrl: url });
+  const second = new PrismaClient({ datasourceUrl: url });
+  const store = new PostgresCampaignStorage(db);
+  const concurrent = new PostgresCampaignStorage(second);
+  const suffix = randomUUID();
+  const id = 'content-revision-' + suffix;
+  const instance = 'content-sender-' + suffix;
+  const at = '2026-01-05T12:00:00.000Z';
+  const definition: CampaignDefinition = {
+    id, name: 'Synthetic revision fence', audience: { sources: ['imported'], combine: 'OR' },
+    templates: { en: { text: 'Original body', linkPreview: false } },
+    variableDefaults: {}, fallbackLanguage: 'en', participatingInstances: 'all',
+    defaultDailyCap: 7, hourlyCap: 2, routingRules: [], cooldownDays: 0,
+    optOutKeywords: { en: ['STOP'] },
+  };
+  const makeSend = (phone: string, revision?: string): CampaignSendRecord => ({
+    id: 'send-' + randomUUID(), campaignId: id, phone, instanceId: instance, language: 'en',
+    ...(revision ? { contentRevision: revision } : {}), state: 'reserved', createdAt: at, updatedAt: at,
+  });
+  const phones = ['+12025550951', '+12025550952', '+12025550953', '+12025550954', '+12025550955'];
+  try {
+    await store.saveCampaign(definition);
+    await store.startIdempotent(id, 'synthetic-start', [instance]);
+    for (const phone of phones) await store.upsertRecipient({ campaignId: id, phone, sources: ['imported'], variables: {} });
+    const admitted = makeSend(phones[0]);
+    assert.equal(await store.reserve(admitted, null), true);
+    assert.equal(await store.transition(admitted.id, 'reserved', 'dispatching', at), true);
+    assert.equal(await store.recordQueueAdmission(admitted.id, 'queue-' + suffix, at), true);
+    const [old] = await store.listSends(id);
+
+    const replacement = await concurrent.updateContent(id, {
+      expectedRevision: null, templates: { en: 'Replacement future body' },
+      optOutLines: { en: 'For removal reply STOP.' },
+    });
+    assert.ok(replacement?.contentRevision);
+    const firstRevision = replacement.contentRevision;
+    assert.equal((await store.getCampaign(id))?.contentRevision, firstRevision);
+    // A worker which planned on the obsolete original snapshot cannot insert.
+    assert.equal(await store.reserve(makeSend(phones[1]), null), false);
+    assert.deepEqual(await store.listSends(id), [old]);
+    const newSend = makeSend(phones[1], firstRevision);
+    assert.equal(await store.reserve(newSend, firstRevision), true);
+    assert.equal(await store.transition(newSend.id, 'reserved', 'dispatching', at), true);
+    assert.equal(await store.transition(newSend.id, 'dispatching', 'sent', at, 'new-message'), true);
+    assert.equal((await store.listSends(id)).find((send) => send.id === newSend.id)?.contentRevision, firstRevision);
+
+    // Independent edit and reserve race on the same row. Either the send was
+    // admitted before the edit (old revision frozen) or it must be rejected.
+    const racingSend = makeSend(phones[2], firstRevision);
+    const [racedEdit, admittedBefore] = await Promise.all([
+      store.updateContent(id, {
+        expectedRevision: firstRevision, templates: { en: 'Third future body' },
+      }),
+      concurrent.reserve(racingSend, firstRevision),
+    ]);
+    assert.ok(racedEdit?.contentRevision && racedEdit.contentRevision !== firstRevision);
+    const nextRevision = racedEdit.contentRevision;
+    const records = await concurrent.listSends(id);
+    assert.deepEqual(records.find((send) => send.id === admitted.id), old);
+    assert.equal(records.find((send) => send.id === newSend.id)?.messageId, 'new-message');
+    if (admittedBefore) assert.deepEqual(records.find((send) => send.id === racingSend.id), racingSend);
+    else assert.equal(records.some((send) => send.id === racingSend.id), false);
+    assert.equal(await concurrent.reserve(makeSend(phones[3], firstRevision), firstRevision), false);
+    assert.equal(await concurrent.reserve(makeSend(phones[3], nextRevision), nextRevision), true);
+    const persisted = await store.getCampaign(id);
+    assert.equal(persisted?.defaultDailyCap, definition.defaultDailyCap);
+    assert.equal(persisted?.hourlyCap, definition.hourlyCap);
+    assert.deepEqual(persisted?.enrolledInstanceIds, [instance]);
+    assert.deepEqual(persisted?.contentHistory?.map(({ replacedAt: _at, ...record }) => record), [
+      { revision: null, templates: { en: 'Original body' },
+        selectedOptOutLines: { en: 'To opt out, reply STOP.' } },
+      { revision: firstRevision, templates: { en: 'Replacement future body' }, optOutLines: { en: 'For removal reply STOP.' },
+        selectedOptOutLines: { en: 'For removal reply STOP.' } },
+    ]);
+    assert.deepEqual(persisted?.contentSelectedOptOutLines, { en: 'For removal reply STOP.' });
+    // The old correlated queue and its cap/safety record still point to the
+    // old revision, and historical actual message identifiers never change.
+    assert.deepEqual(await concurrent.findQueuedSend(instance, 'queue-' + suffix), old);
+    assert.equal(await store.transitionLifecycle(id, 'running', 'pause'), true);
+    assert.equal(await concurrent.reserve(makeSend(phones[4], nextRevision), nextRevision), false);
+    const paused = await concurrent.updateContent(id, {
+      expectedRevision: nextRevision, templates: { en: 'Paused future body' },
+    });
+    assert.ok(paused?.contentRevision);
+    assert.equal(await store.transitionLifecycle(id, 'paused', 'cancel'), true);
+    assert.equal(await concurrent.updateContent(id, {
+      expectedRevision: paused.contentRevision, templates: { en: 'Too late' },
+    }), undefined);
+  } finally {
+    await db.$executeRawUnsafe('DELETE FROM campaigns.webhook_events WHERE campaign_id=$1', id);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.sends WHERE campaign_id=$1', id);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.recipients WHERE campaign_id=$1', id);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.requests WHERE campaign_id=$1', id);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.definitions WHERE id=$1', id);
+    await Promise.all([db.$disconnect(), second.$disconnect()]);
+  }
+});

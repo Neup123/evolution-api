@@ -137,6 +137,20 @@ export interface CampaignDefinition {
   };
   audience: AudienceSelection;
   templates: Readonly<Record<string, CampaignTemplate>>;
+  /** Changed only by an authorized active-campaign body edit, never by a send worker. */
+  contentRevision?: string;
+  /** Effective raw chosen copy for this revision, private and immutable. */
+  contentSelectedOptOutLines?: Readonly<Record<string, string>>;
+  /** Replaced raw bodies are retained for audit. Historical rendered messages remain authoritative. */
+  contentHistory?: readonly {
+    revision: string | null;
+    replacedAt: string;
+    templates: Readonly<Record<string, string>>;
+    inboundTemplates?: Readonly<Record<string, string>>;
+    optOutLines?: Readonly<Record<string, string>>;
+    /** Effective raw selected copy at replacement time, including inherited/default locales. */
+    selectedOptOutLines: Readonly<Record<string, string>>;
+  }[];
   variableDefaults: Readonly<Record<string, string>>;
   fallbackLanguage: string;
   participatingInstances: 'all' | readonly InstanceId[];
@@ -203,6 +217,8 @@ export interface CampaignSendRecord {
   phone: NormalizedPhone;
   instanceId: InstanceId;
   language: string;
+  /** Body revision at durable admission; omitted for the original/legacy revision. */
+  contentRevision?: string;
   state: SendState;
   messageId?: string;
   queueId?: string;

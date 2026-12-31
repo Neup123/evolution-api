@@ -275,9 +275,10 @@ import sharp from 'sharp';
 import { PassThrough, Readable } from 'stream';
 import { v4 } from 'uuid';
 
+import { campaignFooterAtRevision } from '../../../../campaigns/content-edit';
 import { resolveCampaignLinkPreview } from '../../../../campaigns/link-preview';
 import { queuedCampaignOptOut } from '../../../../campaigns/opt-out';
-import { appendOptOutLine, optOutLine, validOptOutLine } from '../../../../campaigns/opt-out-lines';
+import { appendOptOutLine, canonicalQueuedOptOutText, validOptOutCopy } from '../../../../campaigns/opt-out-lines';
 import { PostgresCampaignStorage } from '../../../../campaigns/postgres-storage';
 import { campaignQueueAdmission } from '../../../../campaigns/queue-admission';
 import { withCampaignEligibilityDeadline } from '../../../../campaigns/queue-eligibility-postgres';
@@ -3892,6 +3893,13 @@ export class BaileysStartupService extends ChannelStartupService {
     return { messageId };
   }
 
+  /** Explicit checked direct transport for manual campaign replies; no implicit ordinary queue. */
+  public async sendManualCampaignReply(phone: string, text: string) {
+    // The existing third argument suppresses auto-enqueue only; all ordinary number
+    // safety checks, pacing, native transport and audit still run in textMessage.
+    return this.textMessage({ number: phone.slice(1), text }, false, true);
+  }
+
   // Send Message Controller
   public async textMessage(
     data: SendTextDto,
@@ -4091,21 +4099,31 @@ export class BaileysStartupService extends ChannelStartupService {
         let messageId: string | undefined;
         if (cap.kind === 'campaign' && payload?.kind === 'linked-publication')
           throw new Error('Campaign queue payload is not a text message');
+        let textPayload: SendTextDto = payload.data ?? payload;
         if (cap.kind === 'campaign') {
-          const data = (payload.data ?? payload) as SendTextDto & { campaignOptOutLine?: string };
+          // Work on a delivery copy. Never rewrite an admitted/uncertain queue row.
+          const data = { ...textPayload } as SendTextDto & { campaignOptOutLine?: string };
           if (!data.campaignOptOutLine) {
             // Old queue entries predate opt-out metadata. Only a static configured line can be recovered safely.
             const storage = new PostgresCampaignStorage(this.prismaRepository);
             const send = await storage.findQueuedSend(this.instanceId, queued.id);
-            const definition = send && (await storage.getCampaign(send.campaignId));
-            const line = definition && send ? optOutLine(definition, send.language).trim() : '';
+            const currentDefinition = send && (await storage.getCampaign(send.campaignId));
+            const historical =
+              currentDefinition && send
+                ? campaignFooterAtRevision(currentDefinition, send.contentRevision ?? null, send.language)
+                : undefined;
+            const line = historical?.line.trim() ?? '';
             if (
               !line ||
-              !definition ||
+              !historical ||
               !send ||
-              !validOptOutLine(definition, send.language) ||
+              !validOptOutCopy(historical.definition, send.language, line) ||
               /\{\{/.test(line) ||
-              typeof data.text !== 'string'
+              typeof data.text !== 'string' ||
+              // A pre-revision packaged default is unproven unless the exact
+              // static suffix is present in the admitted payload. A frozen
+              // selected line or old explicit line can be restored safely.
+              (!historical.proven && !data.text.endsWith(line))
             ) {
               await this.outboundMessageQueue.defer(queued.id, queued, 60000);
               return;
@@ -4113,10 +4131,14 @@ export class BaileysStartupService extends ChannelStartupService {
             data.text = appendOptOutLine(data.text, line);
             data.campaignOptOutLine = line;
           }
-          if (typeof data.text !== 'string' || !data.text.endsWith(data.campaignOptOutLine)) {
+          const canonical = canonicalQueuedOptOutText(data.text, data.campaignOptOutLine);
+          if (!canonical) {
             await this.outboundMessageQueue.defer(queued.id, queued, 60000);
             return;
           }
+          // The admitted footer (not the currently edited definition) is the
+          // only allowed dedup source; keep its mandatory protected suffix.
+          textPayload = { ...data, text: canonical.text, campaignOptOutLine: canonical.line } as SendTextDto;
         }
         const beforeQueuedTransport =
           (process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql'
@@ -4180,7 +4202,7 @@ export class BaileysStartupService extends ChannelStartupService {
           );
         } else {
           const result = await this.textMessage(
-            payload.data ?? payload,
+            textPayload,
             payload.isIntegration ?? false,
             true,
             undefined,

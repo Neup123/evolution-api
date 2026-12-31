@@ -4,6 +4,7 @@ import { RequestHandler, Router } from 'express';
 import { parsePhoneNumberFromString } from 'libphonenumber-js';
 
 import { validateOutreachWarmup } from '../utils/outreach-warmup';
+import { applyCampaignContentEdit, validCampaignContentEdit } from './content-edit';
 import {
   latestPriorCampaignTimes,
   planCampaignWithQuota,
@@ -26,6 +27,7 @@ import {
 } from './model';
 import { defaultOptOutLines, validOptOutLine } from './opt-out-lines';
 import { resolveRecipientHints } from './planning-source';
+import { CampaignReplyTransportError } from './reply-transport';
 import { singleZoneCountries } from './single-zone-countries';
 import { CampaignStorage, outcomeLabelClaimId } from './storage';
 import {
@@ -129,6 +131,9 @@ function publicCampaign(campaign: CampaignDefinition) {
   delete (definition as Record<string, unknown>).outcomeLabelResolutions;
   delete (definition as Record<string, unknown>).startKey;
   delete (definition as Record<string, unknown>).startOrder;
+  delete (definition as Record<string, unknown>).contentHistory;
+  delete (definition as Record<string, unknown>).contentRevision;
+  delete (definition as Record<string, unknown>).contentSelectedOptOutLines;
   return webhook ? { ...definition, webhook: { targetUrl: webhook.targetUrl, configured: true } } : definition;
 }
 
@@ -543,6 +548,9 @@ export function createCampaignRouter(
       delete (definition as unknown as Record<string, unknown>).startKey;
       delete (definition as unknown as Record<string, unknown>).startOrder;
       delete (definition as unknown as Record<string, unknown>).enrolledInstanceIds;
+      delete (definition as unknown as Record<string, unknown>).contentRevision;
+      delete (definition as unknown as Record<string, unknown>).contentSelectedOptOutLines;
+      delete (definition as unknown as Record<string, unknown>).contentHistory;
       await storage.saveCampaign(definition);
       return res.status(201).json(publicCampaign(definition));
     } catch (error) {
@@ -601,14 +609,23 @@ export function createCampaignRouter(
           : sends.length
             ? 'has-send-records'
             : null;
-    return { editable: reason === null, reason, lockedOutcomeStatusIds };
+    return {
+      editable: reason === null,
+      contentEditable: !!storage.updateContent && (state === 'running' || state === 'paused'),
+      reason,
+      lockedOutcomeStatusIds,
+    };
   }
 
   router.get('/:id', async (req, res, next) => {
     try {
       const campaign = await storage.getCampaign(req.params.id);
       if (!campaign) return res.status(404).json({ message: 'Campaign not found' });
-      return res.json({ ...publicCampaign(campaign), editability: await definitionEditability(campaign.id) });
+      return res.json({
+        ...publicCampaign(campaign),
+        contentRevision: campaign.contentRevision ?? null,
+        editability: await definitionEditability(campaign.id),
+      });
     } catch (error) {
       next(error);
     }
@@ -674,7 +691,37 @@ export function createCampaignRouter(
       }
       if (!(await storage.updateDraft(updated, current)))
         return res.status(409).json({ message: 'Draft changed, started, or has send records' });
-      return res.json({ ...publicCampaign(updated), editability });
+      return res.json({ ...publicCampaign(updated), contentRevision: updated.contentRevision ?? null, editability });
+    } catch (error) {
+      next(error);
+    }
+  });
+  // Active definitions remain sealed. This one narrow action changes only the
+  // raw message bodies, with a client revision and a row-locked admission fence.
+  router.patch('/:id/content', async (req, res, next) => {
+    try {
+      const current = await storage.getCampaign(req.params.id);
+      if (!current) return res.sendStatus(404);
+      if (!validCampaignContentEdit(req.body))
+        return res
+          .status(400)
+          .json({ message: 'Only existing campaign message bodies and opt-out copy can be edited' });
+      if (!storage.updateContent) return res.sendStatus(503);
+      const state = await storage.getLifecycle(current.id);
+      if (state !== 'running' && state !== 'paused')
+        return res.status(409).json({ message: 'Active campaign content is not editable in this state' });
+      if ((current.contentRevision ?? null) !== req.body.expectedRevision)
+        return res.status(409).json({ message: 'Campaign content revision changed; reload the campaign' });
+      if (!applyCampaignContentEdit(current, req.body, randomUUID(), new Date().toISOString()))
+        return res.status(400).json({ message: 'Invalid message bodies, opt-out copy, or changed template languages' });
+      const updated = await storage.updateContent(current.id, req.body);
+      if (!updated)
+        return res.status(409).json({ message: 'Campaign content or lifecycle changed; reload the campaign' });
+      return res.json({
+        ...publicCampaign(updated),
+        contentRevision: updated.contentRevision ?? null,
+        editability: await definitionEditability(updated.id),
+      });
     } catch (error) {
       next(error);
     }
@@ -1575,20 +1622,32 @@ export function createCampaignRouter(
   router.post('/:id/replies', async (req, res, next) => {
     try {
       const id = req.params.id;
-      if (!(await storage.getCampaign(id))) return res.status(404).json({ message: 'Campaign not found' });
+      if (!(await storage.getCampaign(id)))
+        return res.status(404).json({ code: 'campaign_reply_campaign_not_found', message: 'Campaign not found' });
       const body: unknown = req.body;
       if (!object(body) || !string(body.phone) || !string(body.text) || !/^\+[1-9][0-9]{1,14}$/.test(body.phone)) {
-        return res.status(400).json({ message: 'Invalid reply' });
+        return res.status(400).json({ code: 'campaign_reply_invalid', message: 'Invalid reply' });
       }
       const { phone, text } = body;
       const sends = (await storage.listSends(id)).filter((row) => row.phone === phone && confirmedSend(row));
-      if (sends.length !== 1) return res.status(404).json({ message: 'Campaign conversation not found' });
+      if (sends.length !== 1)
+        return res
+          .status(404)
+          .json({ code: 'campaign_reply_conversation_not_found', message: 'Campaign conversation not found' });
       const original = sends[0];
       if (body.instanceId !== undefined && body.instanceId !== original.instanceId) {
-        return res.status(403).json({ message: 'Reply must use the original sending number' });
+        return res
+          .status(403)
+          .json({ code: 'campaign_reply_wrong_sender', message: 'Reply must use the original sending number' });
       }
-      if (await storage.getOptOut(phone)) return res.status(409).json({ message: 'Recipient opted out' });
-      if (!replyTransport) return res.status(503).json({ message: 'Campaign reply transport unavailable' });
+      if (await storage.getOptOut(phone))
+        return res.status(409).json({ code: 'campaign_reply_opted_out', message: 'Recipient opted out' });
+      if (!replyTransport)
+        return res.status(503).json({
+          code: 'campaign_reply_transport_unavailable',
+          message: 'Campaign reply transport unavailable',
+          retryable: true,
+        });
       const { messageId } = await replyTransport.send(original.instanceId, phone, text);
       const reply: CampaignReply = {
         id: randomUUID(),
@@ -1600,11 +1659,64 @@ export function createCampaignRouter(
         text,
         createdAt: new Date().toISOString(),
       };
-      if (!(await storage.saveReply(reply))) {
-        return res.status(409).json({ message: 'Reply already recorded' });
+      // The provider already acknowledged this transport. A failed or duplicate
+      // local history write is not evidence that the reply was not sent.
+      let recorded = false;
+      try {
+        recorded = await storage.saveReply(reply);
+      } catch {
+        // Keep the accepted provider ID available for reconciliation; never retry the send here.
+      }
+      if (!recorded) {
+        // A provider acknowledgement can be repeated, or a committed insert can
+        // lose its local receipt. Reuse only the one exact stored outbound row.
+        // This reconciles the ledger; it never invokes transport or writes again.
+        try {
+          const matching = (await storage.listReplies(id)).filter(
+            (row) => row.campaignId === id && row.instanceId === original.instanceId && row.messageId === messageId,
+          );
+          const existing = matching.length === 1 ? matching[0] : undefined;
+          if (
+            existing &&
+            existing.direction === 'outbound' &&
+            existing.phone === phone &&
+            existing.text === text &&
+            string(existing.id) &&
+            validInstant(existing.createdAt) !== undefined
+          )
+            return res.status(201).json({
+              id: existing.id,
+              campaignId: existing.campaignId,
+              phone: existing.phone,
+              instanceId: existing.instanceId,
+              messageId: existing.messageId,
+              direction: existing.direction,
+              text: existing.text,
+              createdAt: existing.createdAt,
+            });
+        } catch {
+          // A failed readback is not proof of no delivery; retain the explicit uncertainty.
+        }
+        return res.status(409).json({
+          code: 'campaign_reply_history_unconfirmed',
+          message:
+            'Reply accepted by the provider, but local history could not be confirmed. Reconcile before any retry.',
+          providerAccepted: true,
+          messageId,
+          retryable: false,
+        });
       }
       return res.status(201).json(reply);
     } catch (error) {
+      if (error instanceof CampaignReplyTransportError)
+        return res.status(error.status).json({
+          code: error.code,
+          message: error.message,
+          retryable: error.retryable,
+          ...(error.code === 'campaign_reply_unexpected_queue'
+            ? { queued: true, ...(error.queueId ? { queueId: error.queueId } : {}) }
+            : {}),
+        });
       next(error);
     }
   });
