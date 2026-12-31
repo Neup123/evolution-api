@@ -500,7 +500,8 @@ export async function testCampaignEditorBrowser({base,apiKey,prisma,evidenceDir,
     let body={};try{body=req.postDataJSON()??{};}catch{}
     const lookupInstance=instances.some(instance=>['Contacts','Chats','Messages'].some(kind=>path===`/chat/find${kind}/${encodeURIComponent(instance.name)}`||path===`/chat/find${kind}/${encodeURIComponent(instance.id)}`));
     const initialize=/^\/campaigns\/([^/]+)\/replies\/initialize-outcomes$/.exec(path);
-    const lookup=method==='POST'&&(lookupInstance||(initialize&&knownCampaigns.has(decodeURIComponent(initialize[1]))));
+    const auth=method==='POST'&&path==='/verify-creds'&&req.postData()?.trim()==='{}'&&await req.headerValue('apikey')===apiKey;
+    const lookup=auth||(method==='POST'&&(lookupInstance||(initialize&&knownCampaigns.has(decodeURIComponent(initialize[1])))));
     const create=method==='POST'&&path==='/campaigns/create'&&body.name===draftName;
     const edit=method==='PATCH'&&ownId&&path===`/campaigns/${ownId}`&&body.name===updatedName;
     const del=method==='DELETE'&&ownId&&path===`/campaigns/${ownId}`;
@@ -563,7 +564,7 @@ export async function testCampaignEditorBrowser({base,apiKey,prisma,evidenceDir,
 
     for(const lang of languages){await switchLocale(lang);await click(nav(0),'Manage campaigns');const manage=region('Manage campaigns');await select(lab('Campaign',manage),ownId,'Select saved draft');
       for(const size of widths){width=size;await page.setViewportSize({width,height:900});await shot('manage-saved-draft',button('Edit draft',manage));await click(button('Delete draft',manage),'Open delete confirmation');await shot('manage-delete-confirmation',button('Cancel',manage));await click(button('Cancel',manage),'Cancel deletion');await click(button('Edit draft',manage),'Open draft editor');
-        await shot('edit-schedule',lab('Start date',manage));await shot('edit-name',lab('Campaign name',manage));await shot('edit-variables',lab('New variable name',manage));await shot('edit-inbound',lab('Enable inbound trigger',manage));await click(manage.getByText(t('Advanced campaign settings'),{exact:true}),'Expand advanced JSON');await shot('edit-routing',manage.locator('textarea[dir=ltr]').first());await shot('edit-webhook',lab('Action',manage));await shot('edit-cancel-save',button('Cancel edit',manage));await click(button('Cancel edit',manage),'Cancel edit');
+        await shot('edit-schedule',lab('Start date',manage));await shot('edit-name',lab('Campaign name',manage));await shot('edit-variables',lab('New variable name',manage));await shot('edit-inbound',lab('Enable inbound trigger',manage));await click(manage.getByText(t('Advanced campaign settings'),{exact:true}),'Expand advanced JSON');const technical=manage.locator('textarea[dir=ltr]');const routingIndex=await technical.evaluateAll(nodes=>nodes.findIndex(n=>n.value.includes('dimension')&&n.value.includes('recipientValue')));assert(routingIndex>=0,'Persisted routing rule textarea unavailable');await shot('edit-routing',technical.nth(routingIndex));await shot('edit-webhook',lab('Action',manage));await shot('edit-cancel-save',button('Cancel edit',manage));await click(button('Cancel edit',manage),'Cancel edit');
       }
     }
     assert.equal((await get('/campaigns/'+ownId)).name,draftName);assert.equal((await list()).length,baseline+1);record('readback','cancel edit/delete at nine cells preserved saved draft');

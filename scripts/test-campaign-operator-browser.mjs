@@ -216,7 +216,7 @@ export async function testCampaignOperatorBrowser({base,apiKey,prisma,evidenceDi
     const initializable=new Set([campaignId,followId]);
     const all=await api('/campaigns/');
     for(const campaign of all.campaigns){if(initializable.has(campaign.id))continue;const n=Number((await prisma.$queryRawUnsafe('SELECT count(*)::int AS n FROM campaigns.sends WHERE campaign_id=$1',campaign.id))[0].n);assert.equal(n,0,'Unexpected other fixture campaign has sends');initializable.add(campaign.id);}
-    for(const [li,lang] of locales.entries()) for(const width of widths){
+    matrix: for(const [li,lang] of locales.entries()) for(const width of widths){
       const ctx=await browser.newContext({viewport:{width,height:960},acceptDownloads:true});
       const page=await ctx.newPage(); page.setDefaultTimeout(15000);
       const L=key=>words[key][li];
@@ -233,13 +233,15 @@ export async function testCampaignOperatorBrowser({base,apiKey,prisma,evidenceDi
         if(!['GET','HEAD','OPTIONS'].includes(method)){
           // Explicit browser mutation allowlist. Chat lookup and retro preview are read-only POSTs.
           const path=url.pathname;
+          const authenticate=method==='POST'&&path==='/verify-creds'&&url.search===''&&route.request().headers().apikey===apiKey&&
+            (()=>{try{const body=route.request().postDataJSON();return body!==null&&typeof body==='object'&&!Array.isArray(body)&&Object.keys(body).length===0;}catch{return false;}})();
           const initializer=method==='POST'&&[...initializable].some(campaign=>path==='/campaigns/'+encodeURIComponent(campaign)+'/replies/initialize-outcomes');
           const preview=method==='POST'&&path===routePrefix+'/retro-match/preview';
           const chatRead=method==='POST'&&[a,b].some(instance=>path==='/chat/findChats/'+encodeURIComponent(instance.name));
           const stateReview=method==='POST'&&path==='/campaigns/operator/sender-protection/resolve'&&
             (()=>{try{const body=route.request().postDataJSON();return body.action==='keep'&&body.target==='pause'&&body.instanceId===a.id;}catch{return false;}})();
           const outcome=method==='POST'&&path===routePrefix+'/recipients/'+encodeURIComponent(phones.ada)+'/outcome'&&lang==='el'&&width===1280;
-          if(!initializer&&!preview&&!chatRead&&!stateReview&&!outcome){
+          if(!authenticate&&!initializer&&!preview&&!chatRead&&!stateReview&&!outcome){
             unsafe.push({lang,width,method,path});return route.abort();
           }
         }
@@ -467,14 +469,14 @@ export async function testCampaignOperatorBrowser({base,apiKey,prisma,evidenceDi
           await selected.getByRole('button',{name:L('back'),exact:true}).click();await visible(row(phones.ada));assert((await row(phones.ada).innerText()).includes(customStatus.name));
           return {before:prior.history.length,after:next.history.length,statusId:customStatus.id,persisted:true};
         });
-      } catch(error){failures.push({lang,width,name:'matrix-setup',message:scrub(error?.message??error).slice(0,700)});}
+      } catch(error){failures.push({lang,width,name:'matrix-setup',message:scrub(error?.message??error).slice(0,700)});break matrix;}
       finally{await ctx.close();}
     }
     assert.equal(await countSends(),5,'Read-only operator journey must not create campaign sends');
     assert.deepEqual(unsafe,[],'Unsafe operations attempted by browser');
     assert.deepEqual(errors,[],'Unexpected browser errors');
   } finally {
-    writeFileSync(join(evidenceDir,'operator-interactive-ledger.json'),JSON.stringify({base:'loopback only',fixture:'closed account-free synthetic DB',checks,http,unsafe,errors,failures,notRun:['live provider sends','reply Send','campaign Start/Pause/Resume/Cancel','sender enrollment','release/false-positive confirmation','retro approval','follow-up skip confirmation'],screenshotsExcludeLogin:true},null,2));
+    writeFileSync(join(evidenceDir,'operator-interactive-ledger.json'),JSON.stringify({base:'loopback only',fixture:'closed account-free synthetic DB',checks,http,unsafe,errors,failures,unrunMatrix:locales.flatMap(lang=>widths.map(width=>({lang,width}))).filter(cell=>!checks.some(row=>row.lang===cell.lang&&row.width===cell.width)&&!failures.some(row=>row.lang===cell.lang&&row.width===cell.width)),notRun:['live provider sends','reply Send','campaign Start/Pause/Resume/Cancel','sender enrollment','release/false-positive confirmation','retro approval','follow-up skip confirmation'],screenshotsExcludeLogin:true},null,2));
     await browser.close();
     if(fixture)await fixture.cleanup();
   }
