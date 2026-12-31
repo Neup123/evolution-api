@@ -3117,7 +3117,7 @@ export class BaileysStartupService extends ChannelStartupService {
       if (preflight.allowed === false) {
         if (
           campaignDailyCap !== undefined &&
-          ['campaign_number_not_ready', 'campaign_safety_disabled'].includes(preflight.code)
+          ['campaign_number_not_ready', 'campaign_safety_disabled', 'sender_protection_hold'].includes(preflight.code)
         )
           throw new CampaignQueueWindowError({ kind: 'hold' });
         throw new TooManyRequestsException({
@@ -3147,7 +3147,7 @@ export class BaileysStartupService extends ChannelStartupService {
     if (safety.allowed === false) {
       if (
         campaignDailyCap !== undefined &&
-        ['campaign_number_not_ready', 'campaign_safety_disabled'].includes(safety.code)
+        ['campaign_number_not_ready', 'campaign_safety_disabled', 'sender_protection_hold'].includes(safety.code)
       )
         throw new CampaignQueueWindowError({ kind: 'hold' });
       throw new TooManyRequestsException({
@@ -4215,6 +4215,11 @@ export class BaileysStartupService extends ChannelStartupService {
           return;
         }
         const safetyError = this.parseOutboundSafetyError(error);
+        if (safetyError?.code === 'sender_protection_hold') {
+          // A pause may arrive between the queue window check and safety admission.
+          await this.outboundMessageQueue.defer(queued.id, queued, 60000);
+          return;
+        }
         if (safetyError && QUEUEABLE_OUTBOUND_SAFETY_CODES.has(safetyError.code)) {
           const retry = await this.outboundMessageQueue.rescheduleOrReject(
             queued.id,
