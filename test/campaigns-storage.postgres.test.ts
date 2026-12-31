@@ -175,11 +175,12 @@ test('sender receipt inbox survives early arrival and requires a unique sender a
       breakerPauseMs: 1000, isShabbat: () => false }, () => new Date(now));
     assert.equal(await dispatcher.dispatch(activeCampaign, queuedRecipient, { region: '+30' }, [sender]), 'queued');
     assert.equal(queueCalls, 1);
-    await db.$executeRawUnsafe(
-      `INSERT INTO campaigns.opt_out_evidence(instance_id,message_id,phone,opted_out_at)
-       VALUES ($1,'synthetic-opt-out',$2,$3::timestamptz)`,
-      instance.id, '+12025550992', new Date(Date.parse(receipt.occurredAt) + 1000).toISOString(),
-    );
+    const inboundAt = new Date(Date.parse(receipt.occurredAt) + 3000).toISOString();
+    assert.equal(await suppressInboundOptOut(store, 'messages.upsert', {
+      key: { id: 'synthetic-inbound-stop', fromMe: false, remoteJid: recipient },
+      messageTimestamp: Math.floor((Date.parse(receipt.occurredAt) + 2000) / 1000),
+      message: { conversation: 'STOP' },
+    }, inboundAt, instance.id), true);
     const earlier = new Date(Date.parse(receipt.occurredAt) - 2000);
     const secondAudit = await db.outboundMessageAudit.create({ data: { instanceId: instance.id,
       recipient: '12025550993@s.whatsapp.net', messageType: 'text', status: 'SENT', providerMessageId: 'earlier',
