@@ -55,13 +55,15 @@ export class SettingsTemplateService {
     if (settings) settings = migrateSettings(settings);
     this.validate(settings);
     await this.get(templateId);
-    return this.prisma.settingsTemplate.update({
+    const item = await this.prisma.settingsTemplate.update({
       where: { id: templateId },
       data: {
         ...(name ? { name: name.trim() } : {}),
         ...(settings !== undefined ? { settings: settings as any } : {}),
       },
     });
+    // A rename-only edit must not expose legacy settings or overwrite a concurrent settings edit.
+    return { ...item, settings: migrateSettings(item.settings as TemplateSettings) };
   }
   async duplicate(templateId: string, name: string) {
     const source = await this.get(templateId);

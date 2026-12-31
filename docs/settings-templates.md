@@ -4,14 +4,14 @@ Settings templates are live shared settings for local-data-cache behavior and Au
 
 ## Precedence
 
-The highest applicable level wins:
+The highest applicable level supplies settings, subject to the instance-number safety floors:
 
 1. per-request `settingsTemplateId`
 2. group or contact assignment matching the request recipient
 3. instance default assignment
 4. existing instance settings and server defaults
 
-Editing a template changes subsequent requests for every binding that references it. Assignments never copy template data. Instances with no template binding preserve their existing behavior.
+Editing a template changes subsequent requests for every binding that references it. Assignments never copy template data. Instances with no template binding retain their explicit instance values and use safe defaults for missing values. Request or contact/group settings cannot relax number-level rate limits, suppression, quiet hours, or minimum wait bounds. Campaigns inherit the number policy and may tighten its limits. There is no automation-safety master switch; a legacy stored switch is ignored, while explicit settings are preserved.
 
 ## API
 
@@ -39,9 +39,8 @@ Example:
   "settings": {
     "localReadTtlSeconds": 120,
     "automationSafety": {
-      "enabled": true,
       "rateLimit": { "recipientPerMinute": 2 },
-      "typing": { "enabled": true, "minMs": 400, "maxMs": 1200 }
+      "typing": { "minMs": 400, "maxMs": 1200 }
     }
   }
 }

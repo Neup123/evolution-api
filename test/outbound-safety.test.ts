@@ -42,6 +42,10 @@ async function main() {
   assert.equal(emptyMigration.outreach.enabled, true);
   const ajv = new Ajv({ strict: false });
   const settings = ajv.compile(settingsSchema.properties!.automationSafety as any);
+  assert.equal(settings({ enabled: false }), false, 'New payloads cannot contain the retired master switch');
+  assert.equal(settings({ typing: { enabled: false, minMs: 1200, maxMs: 1800 } }), true, 'Legacy typing flag is accepted but not authoritative');
+  assert.equal(calculateTypingDelay(40, migrateLegacyAutomationSafety({ typing: { enabled: false, minMs: 1200, maxMs: 1200 } }), () => 0.5), 1200);
+  assert.equal(calculateTypingDelay(40, migrateLegacyAutomationSafety({}), () => 0.5), 0);
   const messageSchema = ajv.compile(textMessageSchema);
   const presence = ajv.compile(presenceSchema);
   for (const ms of [40000, 40001]) {
@@ -165,6 +169,13 @@ async function main() {
   assert.equal(legacyScopedWait.typing.minMs, 1200);
   assert.equal(legacyScopedWait.typing.maxMs, 9000);
   assert.equal(legacyScopedWait.rateLimit.instancePerHour, 2);
+  const inheritedWait = normalizeAutomationSafety(applyNumberOutreachLimit(
+    { enabled: false, typing: { enabled: false, minMs: 0, maxMs: 0 }, rateLimit: { minimumIntervalMs: 0 } },
+    { enabled: false, typing: { enabled: false, minMs: 1500, maxMs: 1500 }, rateLimit: { minimumIntervalMs: 900 } },
+    undefined, 50,
+  ));
+  assert.equal(calculateTypingDelay(40, inheritedWait, () => 0.5), 1500);
+  assert.equal(inheritedWait.rateLimit.minimumIntervalMs, 900);
   const requestedAt = new Date(Date.now() - 5 * 60_000);
   const auditRows: any[] = [
     { instanceId: 'hour-fixture', recipient: 'a', status: 'SENT', requestedAt, sentAt: requestedAt },

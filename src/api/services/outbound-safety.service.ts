@@ -5,9 +5,9 @@ import { createHash } from 'crypto';
 
 import { campaignNumberReady, numberCapWithWarmup } from '../../utils/outreach-warmup';
 
-export const DEFAULT_AUTOMATION_SAFETY: Omit<Required<AutomationSafetySettings>, 'enabled'> = {
+export const DEFAULT_AUTOMATION_SAFETY: Required<AutomationSafetySettings> = {
   typing: {
-    enabled: true,
+    enabled: false,
     minMs: 0,
     maxMs: 0,
     charactersPerSecond: 18,

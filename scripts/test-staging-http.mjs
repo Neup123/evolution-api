@@ -85,7 +85,21 @@ async function stop() {
   child = undefined;
 }
 const call = (path, status, method, body, headers = authHeader) => json(path, status, { method, body, headers });
-const settings = { localReadTtlSeconds: 123, automationSafety: { enabled: true, typing: { enabled: false }, rateLimit: { maxConcurrentSends: 1, minimumIntervalMs: 750 } } };
+const settings = { localReadTtlSeconds: 123, automationSafety: { typing: { minMs: 1200, maxMs: 1800 }, rateLimit: { maxConcurrentSends: 1, minimumIntervalMs: 750 } } };
+// The API now returns and persists the complete safe policy, not the sparse request.
+const expectedSettings = {
+  localReadTtlSeconds: 123,
+  automationSafety: {
+    typing: { enabled: true, minMs: 1200, maxMs: 1800, charactersPerSecond: 18, jitterPercent: 10, presence: 'composing', applyToMediaCaptions: true },
+    rateLimit: { instancePerMinute: 60, instancePerDay: 5000, recipientPerMinute: 10, recipientPerDay: 250, minimumIntervalMs: 750, maxConcurrentSends: 1 },
+    outreach: { enabled: true, newOrDormantRecipientsPerDay: 50, dormantAfterDays: 180 },
+    quietHours: { enabled: false, start: '22:00', end: '08:00', timeZone: 'UTC' },
+    duplicate: { enabled: true, windowSeconds: 30, similarityThresholdPercent: 100 },
+    suppression: { recipients: [], allowlistEnabled: false, allowedRecipients: [] },
+    failurePause: { enabled: true, threshold: 5, pauseSeconds: 300 },
+    audit: { retentionDays: 90 },
+  },
+};
 try {
   await start('192.0.2.1');
   record('production-entrypoint-and-migrations');
@@ -168,7 +182,7 @@ try {
   record('metrics-forwarded-header-cannot-bypass-peer-allowlist');
   const created = await call('/settings-template/create', 201, 'POST', { name: 'synthetic-staging-template', settings });
   assert.equal(typeof created.id, 'string');
-  assert.deepEqual(created.settings, settings);
+  assert.deepEqual(created.settings, expectedSettings);
   const templateId = created.id;
   record('actual-api-settings-create');
   await stop();
@@ -187,12 +201,13 @@ try {
   const listed = await json('/settings-template/list', 200, { headers: authHeader });
   assert.equal(listed.length, 1);
   assert.equal(listed[0].id, templateId);
-  assert.deepEqual(listed[0].settings, settings);
+  assert.deepEqual(listed[0].settings, expectedSettings);
   const editedSettings = { ...settings, localReadTtlSeconds: 456 };
+  const expectedEditedSettings = { ...expectedSettings, localReadTtlSeconds: 456 };
   const edited = await call('/settings-template/edit', 200, 'POST', { templateId, settings: editedSettings });
-  assert.deepEqual(edited.settings, editedSettings);
+  assert.deepEqual(edited.settings, expectedEditedSettings);
   const duplicate = await call('/settings-template/duplicate', 201, 'POST', { templateId, name: 'synthetic-staging-copy' });
-  assert.deepEqual(duplicate.settings, editedSettings);
+  assert.deepEqual(duplicate.settings, expectedEditedSettings);
   assert.notEqual(duplicate.id, templateId);
   await call('/settings-template/delete', 200, 'DELETE', { templateId: duplicate.id });
   await call('/settings-template/delete', 200, 'DELETE', { templateId });
