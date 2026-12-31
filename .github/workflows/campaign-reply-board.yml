@@ -1,0 +1,37 @@
+name: Campaign reply board
+on:
+  pull_request:
+    paths:
+      - 'frontend/campaign-replies/**'
+      - '.github/workflows/campaign-reply-board.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install isolated frontend tools
+        run: |
+          cd frontend/campaign-replies
+          npm install --no-save --ignore-scripts --package-lock=false --prefix . @playwright/test@1.51.1 vite@6.3.6 typescript@5.8.3
+      - name: Type check frontend
+        working-directory: frontend/campaign-replies
+        run: ./node_modules/.bin/tsc --noEmit --strict --target ES2022 --module ESNext --moduleResolution bundler --lib ES2022,DOM api.ts board.ts mock-entry.ts
+      - name: Install Chromium
+        working-directory: frontend/campaign-replies
+        run: ./node_modules/.bin/playwright install --with-deps chromium
+      - name: Run mock browser tests
+        working-directory: frontend/campaign-replies
+        run: PATH="$PWD/node_modules/.bin:$PATH" ./node_modules/.bin/playwright test --config playwright.config.ts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: campaign-board-owner-screenshots
+          path: frontend/campaign-replies/screenshots/
+          if-no-files-found: warn
