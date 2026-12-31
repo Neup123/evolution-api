@@ -27,6 +27,7 @@ import {
 } from './model';
 import { defaultOptOutLines, validOptOutLine } from './opt-out-lines';
 import { validOptOutPausePercent } from './opt-out-rate';
+import { projectCampaignOptOutTag } from './opt-out-tag';
 import { resolveRecipientHints } from './planning-source';
 import { CampaignReplyTransportError } from './reply-transport';
 import { singleZoneCountries } from './single-zone-countries';
@@ -1524,6 +1525,17 @@ export function createCampaignRouter(
       const people = new Map((await storage.listRecipients(id)).map((person) => [person.phone, person]));
       const names = new Map<string, string[]>();
       const activity = new Map<string, string>();
+      // A tag belongs only to the independently attributed sending instance.
+      // Global suppression remains a separate recipient-wide fact.
+      const optOutTags = new Map<string, ReadonlySet<string>>();
+      await Promise.all(
+        [...new Set(sends.map((send) => send.instanceId))].map(async (instanceId) => {
+          optOutTags.set(
+            instanceId,
+            projectCampaignOptOutTag(instanceId, await storage.listOptOutEvidence(instanceId)),
+          );
+        }),
+      );
       for (let offset = 0; offset < sends.length; offset += 10) {
         await Promise.all(
           sends.slice(offset, offset + 10).map(async (send) => {
@@ -1576,6 +1588,7 @@ export function createCampaignRouter(
             outcomeStatusSource: effective.source,
             outcomeLabelPending: Boolean(await storage.getOutcomeLabelClaim?.(id, send.phone)),
             optedOut: Boolean(await storage.getOptOut(send.phone)),
+            optOutTagApplied: optOutTags.get(send.instanceId)?.has(send.phone) === true,
             replied: replyEvidence !== null,
             replyEvidence,
             replies: conversationReplies,

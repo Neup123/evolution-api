@@ -28,10 +28,12 @@ import {
   reconstructSenderOptOutRate,
   resolveSenderOptOutThreshold,
 } from './opt-out-rate';
+import { campaignOptOutTagSummary } from './opt-out-tag';
 import type { CampaignReceipt, PendingCampaignReceipt } from './receipt-correlation';
 import {
   countUnattributedSuppressions,
   hasUnattributedSuppression,
+  inspectUnattributedOptOutHolds,
   readCampaignNumberReady,
   readNumberOptOutThreshold,
 } from './sender-protection-adapter';
@@ -43,6 +45,7 @@ import {
   FollowUpResolution,
   FollowUpReview,
   mergeImportRows,
+  SenderProtectionAdvisoryReason,
   SenderProtectionDetail,
   SenderProtectionResolution,
 } from './storage';
@@ -245,12 +248,15 @@ export class PostgresCampaignStorage implements CampaignStorage {
     return reconstructSenderOptOutRate(instanceId, audits, optOuts, thresholdPercent);
   }
 
-  /** The same read-only decision is used by admission, inspection and recovery. */
+  /** The same read-only measurement is used by admission, inspection and audited recovery. */
   private async senderProtectionDecision(
     instanceId: string,
     campaignId?: string,
     ignorePause = false,
-    includeUnmatchedCount = false,
+    inspection?: {
+      optOuts: readonly CampaignOptOutEvidence[];
+      unattributed: Awaited<ReturnType<typeof inspectUnattributedOptOutHolds>>;
+    },
   ): Promise<
     EffectiveSenderOptOutThreshold & {
       decision: 'allowed' | 'hold' | 'paused';
@@ -258,10 +264,10 @@ export class PostgresCampaignStorage implements CampaignStorage {
       numerator?: number;
       denominator?: number;
       unmatchedSuppressions?: number;
+      advisoryReasons?: SenderProtectionAdvisoryReason[];
     }
   > {
-    // Resolve the current number policy even on a cold number, without rewriting its settings.
-    // Missing is the safe default; explicit invalid config is a hold before any no-history path.
+    // Invalid configuration and missing campaign context remain independent hard safeguards.
     const setting = await readNumberOptOutThreshold(this.db, instanceId);
     const campaign = campaignId ? await this.getCampaign(campaignId) : undefined;
     const limits = resolveSenderOptOutThreshold(setting, campaign?.optOutPausePercent);
@@ -278,36 +284,43 @@ export class PostgresCampaignStorage implements CampaignStorage {
     )
       return { ...effective, decision: 'paused', reason: 'threshold_crossed' };
     if (campaignId && !campaign) return { ...effective, decision: 'hold', reason: 'campaign_unavailable' };
-    if (
-      (
-        await this.db.$queryRawUnsafe<{ instance_id: string }[]>(
-          "SELECT instance_id FROM campaigns.unattributed_optout_holds WHERE instance_id IN ($1,'') LIMIT 1",
-          instanceId,
-        )
-      ).length
-    )
-      return { ...limits, decision: 'hold', reason: 'unattributed_opt_out' };
-    // Only the operator's read-only detail needs a count. Keep the ordinary admission path
-    // on the existing EXISTS query; use the same exact matching predicate for both.
-    const unmatchedSuppressions = includeUnmatchedCount
-      ? await countUnattributedSuppressions(this.db, instanceId)
-      : undefined;
+
+    const unattributed = inspection?.unattributed ?? (await inspectUnattributedOptOutHolds(this.db, instanceId));
+    const advisoryReasons: SenderProtectionAdvisoryReason[] = [];
+    // Missing attribution is advisory only when the exact captured recipient is already
+    // suppressed. An unresolved/conflicting identity or untracked hold still cannot prove
+    // that the recipient is protected and remains an independent fail-closed condition.
+    if (unattributed.present && !unattributed.blocked) advisoryReasons.push('unattributed_opt_out');
+    const unmatchedSuppressions = inspection ? await countUnattributedSuppressions(this.db, instanceId) : undefined;
     if (
       unmatchedSuppressions === undefined
         ? await hasUnattributedSuppression(this.db, instanceId)
         : unmatchedSuppressions > 0
     )
-      return {
-        ...limits,
-        decision: 'hold',
-        reason: 'unmatched_suppression',
-        ...(unmatchedSuppressions === undefined ? {} : { unmatchedSuppressions }),
-      };
-    const optOuts = await this.listOptOutEvidence(instanceId);
-    if (!optOuts.length)
-      return ignorePause
-        ? { ...limits, decision: 'hold', reason: 'missing_opt_out_history' }
-        : { ...limits, decision: 'allowed', reason: 'no_opt_outs' };
+      advisoryReasons.push('unmatched_suppression');
+
+    const optOuts = inspection?.optOuts ?? (await this.listOptOutEvidence(instanceId));
+    const assessment = () => ({
+      ...limits,
+      ...(advisoryReasons.length ? { advisoryReasons: [...advisoryReasons] } : {}),
+      ...(unmatchedSuppressions === undefined || unmatchedSuppressions === 0 ? {} : { unmatchedSuppressions }),
+    });
+    const unavailableMeasurement = (reason: SenderProtectionAdvisoryReason) => {
+      advisoryReasons.push(reason);
+      if (unattributed.blocked)
+        return { ...assessment(), decision: 'hold' as const, reason: 'unattributed_identity_unresolved' };
+      // An advisory allows ordinary sender admission but is never sufficient evidence to
+      // remove an already verified durable pause through the existing recovery endpoint.
+      if (ignorePause) return { ...assessment(), decision: 'hold' as const, reason: advisoryReasons[0] };
+      return { ...assessment(), decision: 'allowed' as const, reason };
+    };
+    if (!optOuts.length) {
+      if (unattributed.blocked)
+        return { ...assessment(), decision: 'hold', reason: 'unattributed_identity_unresolved' };
+      if (ignorePause)
+        return { ...assessment(), decision: 'hold', reason: advisoryReasons[0] ?? 'missing_opt_out_history' };
+      return { ...assessment(), decision: 'allowed', reason: advisoryReasons[0] ?? 'no_opt_outs' };
+    }
     const uncertain = await this.db.$queryRawUnsafe<Array<{ id: string }>>(
       `SELECT id FROM "OutboundMessageAudit" WHERE "instanceId"=$1
        AND (recipient LIKE '%@s.whatsapp.net' OR recipient LIKE '%@lid') AND "requestedAt" <= $2::timestamptz
@@ -315,25 +328,28 @@ export class PostgresCampaignStorage implements CampaignStorage {
       instanceId,
       optOuts[0].optedOutAt,
     );
-    if (uncertain.length) return { ...limits, decision: 'hold', reason: 'uncertain_delivery' };
+    // This query is solely a completeness check on the rate's historical denominator.
+    // The core outbound service still reserves pending/unknown audit claims in its hard
+    // hourly/outreach limits; campaign uncertain sends still cannot be redispatched.
+    if (uncertain.length) return unavailableMeasurement('uncertain_delivery');
     const result = reconstructSenderOptOutRate(
       instanceId,
       await this.listSenderAuditReceipts(instanceId),
       optOuts,
       limits.threshold,
     );
-    if (result.kind === 'insufficient_evidence')
-      return { ...limits, decision: 'hold', reason: 'insufficient_evidence' };
-    return {
-      ...limits,
-      decision: result.pause ? 'paused' : 'allowed',
-      reason: result.pause ? 'threshold_crossed' : 'below_threshold',
-      numerator: result.numerator,
-      denominator: result.denominator,
-    };
+    if (result.kind === 'insufficient_evidence') return unavailableMeasurement('insufficient_evidence');
+
+    const measured = { ...assessment(), numerator: result.numerator, denominator: result.denominator };
+    // Never short-circuit a separately sufficient measured threshold crossing merely
+    // because some unrelated suppression or captured attribution also needs review.
+    if (result.pause) return { ...measured, decision: 'paused', reason: 'threshold_crossed' };
+    if (unattributed.blocked) return { ...measured, decision: 'hold', reason: 'unattributed_identity_unresolved' };
+    if (ignorePause && advisoryReasons.length) return { ...measured, decision: 'hold', reason: advisoryReasons[0] };
+    return { ...measured, decision: 'allowed', reason: 'below_threshold' };
   }
 
-  /** Existing pauses are durable; missing or ambiguous evidence holds without guessing. */
+  /** Only a sufficient measured threshold crossing creates a durable sender pause. */
   async senderProtection(instanceId: string, campaignId?: string): Promise<'allowed' | 'hold' | 'paused'> {
     const result = await this.senderProtectionDecision(instanceId, campaignId);
     // A durable pause readback has current policy metadata but is not a new measurement.
@@ -356,7 +372,7 @@ export class PostgresCampaignStorage implements CampaignStorage {
 
   async listSenderProtection(campaignId?: string): Promise<{
     campaignId?: string;
-    globalHold?: { generation: string; observedAt: string; legacyUntracked?: boolean };
+    globalHold?: { generation: string; observedAt: string; legacyUntracked?: boolean; active?: boolean };
     numbers: SenderProtectionDetail[];
   }> {
     const holds = await this.db.$queryRawUnsafe<
@@ -385,17 +401,30 @@ export class PostgresCampaignStorage implements CampaignStorage {
           generation: global.generation,
           observedAt: global.observedAt.toISOString(),
           legacyUntracked: global.legacyUntracked,
+          active: (await inspectUnattributedOptOutHolds(this.db, '')).globalHoldActive,
         }
       : undefined;
     const numbers = await Promise.all(
       instances.map(async (instance) => {
         const p = pauses.find((row) => row.instanceId === instance.id),
           h = holds.find((row) => row.instanceId === instance.id);
-        const result = await this.senderProtectionDecision(instance.id, campaignId, false, true);
+        const [optOuts, unattributed] = await Promise.all([
+          this.listOptOutEvidence(instance.id),
+          inspectUnattributedOptOutHolds(this.db, instance.id),
+        ]);
+        const result = await this.senderProtectionDecision(instance.id, campaignId, false, { optOuts, unattributed });
         return {
           instanceId: instance.id,
           name: instance.name,
           ...result,
+          optOutEvidenceCount: optOuts.length,
+          optOutTag: campaignOptOutTagSummary(instance.id, optOuts),
+          ...(unattributed.present
+            ? {
+                unattributedObservations: unattributed.observations,
+                unresolvedIdentityObservations: unattributed.unresolvedIdentityObservations,
+              }
+            : {}),
           ...(p
             ? {
                 pause: {
@@ -413,6 +442,7 @@ export class PostgresCampaignStorage implements CampaignStorage {
                   generation: h.generation,
                   observedAt: h.observedAt.toISOString(),
                   legacyUntracked: h.legacyUntracked,
+                  active: unattributed.holdActive,
                 },
               }
             : {}),
@@ -454,7 +484,8 @@ export class PostgresCampaignStorage implements CampaignStorage {
         await tx.$queryRawUnsafe('SELECT pg_advisory_xact_lock(hashtextextended($1, 1689002))::text', value.instanceId);
         if (value.target === 'assessment') {
           const detail = await new PostgresCampaignStorage(tx).senderProtectionDecision(value.instanceId);
-          const outcome = value.action === 'keep' && detail.decision !== 'allowed' ? 'kept' : 'blocked';
+          const hasAssessment = detail.decision !== 'allowed' || Boolean(detail.advisoryReasons?.length);
+          const outcome = value.action === 'keep' && hasAssessment ? 'kept' : 'blocked';
           await tx.$executeRawUnsafe(
             'INSERT INTO campaigns.sender_operator_actions(id,instance_id,target,generation,action,outcome,operator,evidence) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
             randomUUID(),
@@ -532,10 +563,24 @@ export class PostgresCampaignStorage implements CampaignStorage {
             const checks = [await storage.senderProtectionDecision(value.instanceId, undefined, true)];
             for (const campaign of campaigns)
               checks.push(await storage.senderProtectionDecision(value.instanceId, campaign.id, true));
-            const blocker = checks.find((result) => result.decision !== 'allowed');
+            // An advisory-only allowed admission is not proof of a recovered measured pause.
+            // Every applicable policy must have an independently evaluated below-threshold rate.
+            const blocker = checks.find(
+              (result) =>
+                result.decision !== 'allowed' ||
+                result.reason !== 'below_threshold' ||
+                result.threshold === null ||
+                result.numerator === undefined ||
+                result.denominator === undefined ||
+                !Number.isSafeInteger(result.numerator) ||
+                !Number.isSafeInteger(result.denominator) ||
+                result.numerator < 0 ||
+                result.denominator <= 0 ||
+                result.numerator > result.denominator,
+            );
             if (blocker) {
               outcome = 'blocked';
-              reason = blocker.reason;
+              reason = blocker.reason === 'below_threshold' ? 'insufficient_evidence' : blocker.reason;
             } else outcome = 'released';
           }
           if (outcome === 'released')

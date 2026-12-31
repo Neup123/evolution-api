@@ -42,13 +42,20 @@ const exactUnattributedSuppressionPredicate = `
        AND EXISTS (SELECT 1 FROM "OutboundMessageAudit" a WHERE a."instanceId"=$1 AND a.status='SENT'
          AND a.recipient=(replace(s.phone, '+', '') || '@s.whatsapp.net'))`;
 
-/** An evidence-less suppression with an exact sender audit cannot be counted safely. */
+/** Evidence-less suppression with an exact sender audit is an assessment, not an attributed rate. */
 export async function hasUnattributedSuppression(db: CampaignDatabase, instanceId: string): Promise<boolean> {
   const rows = await db.$queryRawUnsafe<{ found: boolean }[]>(
     `SELECT EXISTS (SELECT 1 FROM campaigns.suppressions s ${exactUnattributedSuppressionPredicate}) AS found`,
     instanceId,
   );
-  return rows[0]?.found !== false;
+  if (typeof rows[0]?.found !== 'boolean') throw new Error('Unattributed suppression assessment unavailable');
+  return rows[0].found;
+}
+
+function safeCount(value: unknown): number | undefined {
+  if (typeof value !== 'bigint' && typeof value !== 'number') return undefined;
+  const count = Number(value);
+  return Number.isSafeInteger(count) && count >= 0 ? count : undefined;
 }
 
 /** Operator readback only: count matched suppression rows, not duplicate audit events or hidden LID guesses. */
@@ -60,6 +67,84 @@ export async function countUnattributedSuppressions(
     `SELECT count(*) AS count FROM campaigns.suppressions s ${exactUnattributedSuppressionPredicate}`,
     instanceId,
   );
-  const count = Number(rows[0]?.count);
-  return Number.isSafeInteger(count) && count >= 0 ? count : undefined;
+  return safeCount(rows[0]?.count);
+}
+
+/**
+ * A captured opt-out's lack of attribution is not a sender-wide risk when its exact
+ * canonical recipient is already globally suppressed. Unknown/conflicting identity,
+ * an uncommitted suppression, or an untracked historical hold cannot prove that the
+ * actual recipient is protected. Keep those residual identity safeguards fail-closed.
+ * This only reads existing evidence and never clears a hold or suppression.
+ */
+export async function inspectUnattributedOptOutHolds(
+  db: CampaignDatabase,
+  instanceId: string,
+): Promise<{
+  present: boolean;
+  blocked: boolean;
+  holdActive: boolean;
+  globalHoldActive: boolean;
+  observations: number;
+  unresolvedIdentityObservations: number;
+}> {
+  const rows = await db.$queryRawUnsafe<
+    Array<{ instanceId: string; legacyUntracked: boolean; observations: bigint; protectedObservations: bigint }>
+  >(
+    `WITH active_holds AS (
+       SELECT instance_id,legacy_untracked FROM campaigns.unattributed_optout_holds
+       WHERE instance_id IN ($1,'')
+     ), pending AS (
+       SELECT o.id,o.hold_instance_id,
+         CASE WHEN o.jid ~ '^[1-9][0-9]{1,14}@s[.]whatsapp[.]net$' THEN '+' || split_part(o.jid,'@',1) END AS phone,
+         CASE WHEN o.jid_alt ~ '^[1-9][0-9]{1,14}@s[.]whatsapp[.]net$' THEN '+' || split_part(o.jid_alt,'@',1) END AS alt_phone
+       FROM campaigns.unattributed_optout_observations o JOIN active_holds h ON h.instance_id=o.hold_instance_id
+       WHERE o.resolved_at IS NULL
+     )
+     SELECT h.instance_id AS "instanceId",h.legacy_untracked AS "legacyUntracked",count(p.id) AS observations,
+       count(p.id) FILTER (
+         WHERE (p.phone IS NULL OR p.alt_phone IS NULL OR p.phone=p.alt_phone)
+           AND EXISTS(SELECT 1 FROM campaigns.suppressions s WHERE s.phone=COALESCE(p.phone,p.alt_phone))
+       ) AS "protectedObservations"
+     FROM active_holds h LEFT JOIN pending p ON p.hold_instance_id=h.instance_id
+     GROUP BY h.instance_id,h.legacy_untracked`,
+    instanceId,
+  );
+  let observations = 0;
+  let unresolvedIdentityObservations = 0;
+  let holdActive = false;
+  let globalHoldActive = false;
+  const instances = new Set<string>();
+  for (const row of rows) {
+    const count = safeCount(row.observations);
+    const protectedCount = safeCount(row.protectedObservations);
+    if (
+      (row.instanceId !== instanceId && row.instanceId !== '') ||
+      instances.has(row.instanceId) ||
+      typeof row.legacyUntracked !== 'boolean' ||
+      count === undefined ||
+      protectedCount === undefined ||
+      protectedCount > count
+    )
+      throw new Error('Invalid unattributed opt-out observation counts');
+    instances.add(row.instanceId);
+    observations += count;
+    unresolvedIdentityObservations += count - protectedCount;
+    // A legacy aggregate (or orphan hold without its expected pending observations)
+    // has no independently identified suppressed recipient. Do not invent one.
+    if (row.legacyUntracked || count === 0 || count !== protectedCount) {
+      if (row.instanceId === '') globalHoldActive = true;
+      else holdActive = true;
+    }
+  }
+  if (!Number.isSafeInteger(observations) || !Number.isSafeInteger(unresolvedIdentityObservations))
+    throw new Error('Invalid unattributed opt-out observation totals');
+  return {
+    present: rows.length > 0,
+    blocked: holdActive || globalHoldActive,
+    holdActive,
+    globalHoldActive,
+    observations,
+    unresolvedIdentityObservations,
+  };
 }

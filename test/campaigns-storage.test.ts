@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { resolveSenderOptOutThreshold } from '../src/campaigns/opt-out-rate';
 import { type CampaignDatabase, PostgresCampaignStorage } from '../src/campaigns/postgres-storage';
+import { countUnattributedSuppressions, hasUnattributedSuppression, inspectUnattributedOptOutHolds } from '../src/campaigns/sender-protection-adapter';
 import { MemoryCampaignStorage } from '../src/campaigns/storage';
 import type { CampaignSendRecord } from '../src/campaigns/model';
 
@@ -113,4 +114,29 @@ test('sender opt-out threshold resolver validates missing, strictly lower campai
     assert.equal(await new PostgresCampaignStorage(db).senderProtection('synthetic-cold-number'), 'hold');
     assert.equal(reads, 1);
   }
+});
+
+test('sender opt-out evidence assessment rejects malformed database counts', async () => {
+  const mockRows = (rows: unknown): CampaignDatabase => ({
+    async $queryRawUnsafe<T>(): Promise<T> { return rows as T; },
+    async $executeRawUnsafe() { throw new Error('assessment must be read only'); },
+  });
+  const protectedRow = { instanceId: 'a', legacyUntracked: false, observations: 1n, protectedObservations: 1n };
+  assert.deepEqual(await inspectUnattributedOptOutHolds(mockRows([protectedRow]), 'a'), {
+    present: true, blocked: false, holdActive: false, globalHoldActive: false,
+    observations: 1, unresolvedIdentityObservations: 0,
+  });
+  assert.equal(await countUnattributedSuppressions(mockRows([{ count: 2n }]), 'a'), 2);
+  assert.equal(await hasUnattributedSuppression(mockRows([{ found: true }]), 'a'), true);
+  for (const invalid of [null, true, '1', NaN, -1, 0.1, BigInt(Number.MAX_SAFE_INTEGER) + 1n]) {
+    assert.equal(await countUnattributedSuppressions(mockRows([{ count: invalid }]), 'a'), undefined);
+    await assert.rejects(inspectUnattributedOptOutHolds(mockRows([{ ...protectedRow, observations: invalid }]), 'a'), /Invalid unattributed/);
+    await assert.rejects(inspectUnattributedOptOutHolds(mockRows([{ ...protectedRow, protectedObservations: invalid }]), 'a'), /Invalid unattributed/);
+  }
+  for (const malformed of [[protectedRow, protectedRow], [{ ...protectedRow, instanceId: 'other' }],
+    [{ ...protectedRow, legacyUntracked: 'false' }], [{ ...protectedRow, protectedObservations: 2n }]]) {
+    await assert.rejects(inspectUnattributedOptOutHolds(mockRows(malformed), 'a'), /Invalid unattributed/);
+  }
+  for (const malformed of [[], [{ found: null }], [{ found: 0 }], [{ found: 'false' }]])
+    await assert.rejects(hasUnattributedSuppression(mockRows(malformed), 'a'), /assessment unavailable/);
 });
