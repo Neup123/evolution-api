@@ -200,6 +200,7 @@ test('sender receipt inbox survives early arrival and requires a unique sender a
     );
     assert.deepEqual(pause, { threshold: 50, numerator: 1, denominator: 2 });
     const directId = randomUUID();
+    await store.upsertRecipient({ campaignId, phone: "+12025550995", sources: ["imported"], variables: {} });
     assert.equal(await store.reserve({ id: directId, campaignId, phone: '+12025550995', instanceId: instance.id,
       language: 'en', state: 'reserved', createdAt: now, updatedAt: now }), true);
     assert.equal(await store.transition(directId, 'reserved', 'dispatching', now), true);
