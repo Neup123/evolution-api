@@ -5,7 +5,10 @@ import { isJidNewsletter, jidNormalizedUser } from 'baileys';
 import { canonicalGroupStatusTarget, validateStatusOptions } from '../src/utils/baileys-status';
 import { canonicalMediaParent, hasLegacyImagePoll, hasLegacyLinkedMedia, isLinkedMedia, legacyImagePollContent, legacyLinkedMediaContent, normalizeLinkedMedia, validateLinkedMedia } from '../src/utils/linked-media';
 import { canonicalNewsletterKey, newsletterMutationKey, validateNewsletterPublication } from '../src/utils/newsletter-send';
-import { DELIVERY_UNKNOWN, DeliveryUnknownError } from '../src/utils/native-send-gate';
+import { DELIVERY_UNKNOWN, DeliveryUnknownError, NativeSendGate, PreTransportTimeoutError } from '../src/utils/native-send-gate';
+import { queuedCampaignOptOut } from '../src/campaigns/opt-out';
+import { withCampaignEligibilityDeadline } from '../src/campaigns/queue-eligibility-postgres';
+import { CampaignQueueWindowError, queuedCampaignLimit, queuedCampaignWindowDecision } from '../src/campaigns/queue-window';
 import { buildLinkedQueuePayload, readLinkedQueuePayload } from '../src/utils/linked-publication-queue';
 import { OutboundQueueCapacityError, OutboundQueueDuplicateError, OutboundQueueWaitTooLongError, QUEUEABLE_OUTBOUND_SAFETY_CODES } from '../src/api/services/outbound-message-queue.service';
 import { claimLinkedMediaPart, linkedMediaParentPart, linkedMediaPart } from '../src/utils/linked-media-ledger';
@@ -22,15 +25,18 @@ class QueueRefusal extends Error {
 }
 
 function fixture() {
-  const env = { EVOLUTION_NATIVE_STATUS: 'true', EVOLUTION_NATIVE_LINKED_MEDIA: 'true', EVOLUTION_NATIVE_NEWSLETTER: 'true' };
-  const Fixture = fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts', 'BaileysStartupService', ['sendRawBaileysMessageWithSafety','sendLegacyLinkedPublication','mediaMessage','pollMessage','processOutboundQueue','parseOutboundSafetyError','serializeBaileysApiValue','deserializeBaileysApiValue'], {
+  const env = { EVOLUTION_NATIVE_STATUS: 'true', EVOLUTION_NATIVE_LINKED_MEDIA: 'true', EVOLUTION_NATIVE_NEWSLETTER: 'true', EVOLUTION_INSTANCE_MINIMUM_INTERVAL_MS: '0', DATABASE_PROVIDER: 'postgresql' };
+  let eligibilityRechecks = 0;
+  const Fixture = fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts', 'BaileysStartupService', ['nativeSendGate','sendDeadlineMs','instanceMinimumGapMs','runNativeTransport','sendBaileysMessageAfterCheck','sendRawBaileysMessageWithSafety','sendLegacyLinkedPublication','mediaMessage','pollMessage','processOutboundQueue','parseOutboundSafetyError','serializeBaileysApiValue','deserializeBaileysApiValue'], {
     process: { env }, BAILEYS_VERSION: '7.3.1', TARGET_NATIVE_BAILEYS_VERSION: '7.3.1', BadRequestException: Error, TooManyRequestsException: QueueRefusal,
-    PostgresCampaignStorage: class {}, queuedCampaignOptOut: async () => false, queuedCampaignWindowBlocked: async () => false,
-    queuedCampaignLimit: async () => ({ kind: 'ordinary' }),
+    PostgresCampaignStorage: class {
+      async findQueuedSend() { return null; } // ordinary, non-campaign linked publication
+      async senderProtection(instanceId: string) { assert.equal(instanceId, 'fixture'); eligibilityRechecks++; return 'allowed'; }
+    }, queuedCampaignOptOut, queuedCampaignWindowDecision, queuedCampaignLimit, withCampaignEligibilityDeadline, CampaignQueueWindowError,
     canonicalGroupStatusTarget, validateStatusOptions, canonicalMediaParent, hasLegacyImagePoll, hasLegacyLinkedMedia, isLinkedMedia, legacyImagePollContent, legacyLinkedMediaContent, normalizeLinkedMedia, validateLinkedMedia, canonicalNewsletterKey,
     newsletterMutationKey, validateNewsletterPublication, isJidNewsletter, jidNormalizedUser,
     claimLinkedMediaPart, linkedMediaParentPart, linkedMediaPart, linkedMediaLedger,
-    DELIVERY_UNKNOWN, DeliveryUnknownError, buildLinkedQueuePayload, readLinkedQueuePayload,
+    DELIVERY_UNKNOWN, DeliveryUnknownError, NativeSendGate, PreTransportTimeoutError, buildLinkedQueuePayload, readLinkedQueuePayload,
     OutboundQueueCapacityError, OutboundQueueDuplicateError, OutboundQueueWaitTooLongError, QUEUEABLE_OUTBOUND_SAFETY_CODES, delay: async () => {}, Events: { SEND_MESSAGE: 'SEND_MESSAGE' },
   });
   const calls: string[] = [];
@@ -47,9 +53,12 @@ function fixture() {
     instanceId: 'fixture', localSettings: {}, settingsTemplates: { resolve: async () => undefined },
     pendingLinkedParentAcks: new PendingLinkedParentAcks(), findSettings: async () => ({}),
     messageHandle: { 'messages.update': async () => { calls.push('ack'); } },
-    client: { user: { id: '123@s.whatsapp.net' }, newsletterMetadata: async (_kind: string, id: string) => ({ id, viewer_metadata: { role: state.role } }) },
+    client: {
+      user: { id: '123@s.whatsapp.net' }, newsletterMetadata: async (_kind: string, id: string) => ({ id, viewer_metadata: { role: state.role } }),
+      sendMessage: async (jid: string, msg: unknown, opts?: any) => { calls.push('send'); sent.push({ jid, msg }); if (state.sendError) throw state.sendError; return opts?.messageId ? { ...result, key: { ...result.key, id: opts.messageId, remoteJid: jid } } : result; },
+    },
     configService: { get: () => ({ SAVE_DATA: { NEW_MESSAGE: state.archive } }) },
-    prismaRepository: { message: { findUnique: async ({ where }: any) => {
+    prismaRepository: { $transaction: async (action: (tx: object) => Promise<unknown>) => action({}), message: { findUnique: async ({ where }: any) => {
       assert.equal(where.instanceId_waMessageId.instanceId, 'fixture');
       return state.row;
     } }, linkedMediaDispatch: {
@@ -73,13 +82,12 @@ function fixture() {
       sent: async () => { calls.push('sent'); }, uncertain: async () => { calls.push('uncertain'); }, failed: async () => { calls.push('failed'); },
     },
     applyOutboundPresence: async () => {},
-    sendBaileysMessage: async (jid: string, msg: unknown, opts?: any) => { calls.push('send'); sent.push({ jid, msg }); if (state.sendError) throw state.sendError; return opts?.messageId ? { ...result, key: { ...result.key, id: opts.messageId, remoteJid: jid } } : result; },
     prepareMessage: (value: unknown) => { if (state.projectionFailure) throw Error('fixture projection failure'); return value; },
     persistArchivedMessage: async () => { calls.push('archive'); },
     sendDataWebhook: async () => { calls.push('webhook'); if (state.webhookFailure) throw Error('fixture webhook failure'); },
     logger: { warn: () => {}, info: () => {}, error: () => {} },
   });
-  return { service, env, state, calls, sent, result, claims };
+  return { service, env, state, calls, sent, result, claims, get eligibilityRechecks() { return eligibilityRechecks; } };
 }
 
 test('experimental native publication flags fail before the send path', async () => {
@@ -151,8 +159,8 @@ test('native channel supported modes and subscriber option pass through safety w
     f.service.applyOutboundPresence = async () => { throw Error('ordinary chat presence is forbidden for channel'); };
     const options = { newsletterSubscriberOnly: true };
     let forwarded: unknown;
-    const send = f.service.sendBaileysMessage;
-    f.service.sendBaileysMessage = async (jid: string, value: unknown, opts: unknown) => {
+    const send = f.service.client.sendMessage;
+    f.service.client.sendMessage = async (jid: string, value: unknown, opts: unknown) => {
       forwarded = opts;
       return send(jid, value);
     };
@@ -265,8 +273,8 @@ test('legacy image poll and album use the same durable native gate and request p
 test('native parent ACK arriving before archive is replayed only after archive write', async () => {
   const f = fixture();
   const key = { id: 'early-parent', remoteJid: '1@lid', fromMe: true };
-  const send = f.service.sendBaileysMessage;
-  f.service.sendBaileysMessage = async (jid: string, msg: unknown, opts: any) => {
+  const send = f.service.client.sendMessage;
+  f.service.client.sendMessage = async (jid: string, msg: unknown, opts: any) => {
     assert.equal(f.service.pendingLinkedParentAcks.defer(f.service.client, key, {status:2}), true);
     assert.equal(f.service.pendingLinkedParentAcks.defer({}, key, {status:2}), false);
     return send(jid, msg, opts);
@@ -354,6 +362,7 @@ test('legacy linked queue stores only pre-dispatch refusals and replays through 
   // Recreate the pending fixture to exercise a matching owner.
   await f.service.processOutboundQueue();
   assert.equal(completed, 1);
+  assert.equal(f.eligibilityRechecks, 1);
   assert.equal(f.sent.length, 1);
   assert.deepEqual((f.sent[0] as any).msg.image, bytes);
   assert.equal(f.claims[0].state, 'DISPATCHED');
@@ -374,6 +383,7 @@ test('queued linked send with unknown outcome is terminal and never requeued', a
   };
   await f.service.processOutboundQueue();
   assert.equal(failure[2], DELIVERY_UNKNOWN);
+  assert.equal(f.eligibilityRechecks, 1);
   assert.equal(retries, 0);
   assert.equal(f.claims[0].state, 'UNCERTAIN');
   assert.equal(f.sent.length, 1);

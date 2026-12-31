@@ -20,12 +20,14 @@ import { NextFunction, Request, Response, Router } from 'express';
 import fs from 'fs';
 import mimeTypes from 'mime-types';
 import path from 'path';
+import { Pool } from 'pg';
 import swaggerUi from 'swagger-ui-express';
 import YAML from 'yaml';
 
 import { createCoreCampaignPlanningSource } from '../../campaigns/core-planning-source';
 import { PostgresCampaignStorage } from '../../campaigns/postgres-storage';
 import {
+  bindCampaignService,
   CampaignDispatchWorker,
   createCoreCampaignTransport,
   productionCampaignPolicy,
@@ -299,15 +301,18 @@ if ((process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql') {
       });
       const service = instance && waMonitor.waInstances[instance.name];
       if (!service || typeof service.sendCampaignMessage !== 'function') return undefined;
-      return {
-        connected: service.connectionStatus?.state === 'open',
-        sendCampaignMessage: (phone, template, sendId, campaignDailyCap) =>
-          service.sendCampaignMessage(phone, template, sendId, campaignDailyCap),
-      };
+      return bindCampaignService(service);
     });
     const worker = new CampaignDispatchWorker(campaignStorage, campaignSource, transport, productionCampaignPolicy());
+    // One transaction pins the advisory lock; a second connection commits recovery.
+    const fencePool = new Pool({
+      connectionString: configService.get<Database>('DATABASE').CONNECTION.URI,
+      max: 2,
+      connectionTimeoutMillis: 10000,
+    });
+    fencePool.on('error', () => console.error('Campaign dispatch fence pool connection failed'));
     startCampaignDispatchWorker(worker, Number(process.env.CAMPAIGN_DISPATCH_POLL_MS ?? 1000), async () => {
-      await runCampaignTickWithLock(prismaRepository, worker);
+      await runCampaignTickWithLock(fencePool, worker);
     });
   }
   router.use(

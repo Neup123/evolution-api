@@ -6,9 +6,9 @@ permissions:
   contents: read
 jobs:
   disposable-startup:
-    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'campaigns-168'
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'campaigns-168' || github.head_ref == 'campaigns-post-landing-ux')
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -21,6 +21,19 @@ jobs:
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
           cat Dockerfile scripts/staging-alpine-overlay.Dockerfile > /tmp/campaign-staging.Dockerfile
           docker build --build-arg SOURCE_REVISION="$EXPECTED_SHA" -f /tmp/campaign-staging.Dockerfile -t campaign-disposable-staging .
-          docker run --rm --network none -e SOURCE_REVISION="$EXPECTED_SHA" -e STAGING_KEEPALIVE=0 campaign-disposable-staging | tee /tmp/campaign-staging.log
+          mkdir -p "$RUNNER_TEMP/campaign-staging-evidence"
+          docker run --rm --network none -e SOURCE_REVISION="$EXPECTED_SHA" -e STAGING_KEEPALIVE=0 \
+            -e STAGING_EVIDENCE_DIR=/evidence --mount "type=bind,src=$RUNNER_TEMP/campaign-staging-evidence,dst=/evidence" \
+            campaign-disposable-staging | tee /tmp/campaign-staging.log
           grep -q '^STAGING_HTTP_GATE_OK ' /tmp/campaign-staging.log
           grep -qx 'STAGING_EXIT=0' /tmp/campaign-staging.log
+      - name: Retain packaged browser journey evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: campaign-packaged-browser-${{ github.event.pull_request.head.sha }}
+          path: |
+            ${{ runner.temp }}/campaign-staging-evidence/**/*.png
+            ${{ runner.temp }}/campaign-staging-evidence/**/*.json
+          if-no-files-found: warn
+          retention-days: 14

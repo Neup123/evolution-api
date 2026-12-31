@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 
+import { numberCapWithWarmup } from '../utils/outreach-warmup';
 import { assignRecipient, RecipientContext, selectAudience, SenderSnapshot } from './distribution';
 import { CampaignState } from './lifecycle';
 import { CampaignDefinition, CampaignRecipient, CampaignTemplate } from './model';
+import { CampaignQueueWindowError } from './pre-transport-error';
 import { CampaignStorage } from './storage';
-import { campaignVariableNames, resolveCampaignVariables } from './variable-fields';
+import { campaignVariableNames, isBuiltInCampaignVariable, resolveCampaignVariables } from './variable-fields';
 
 export interface DispatchPolicy {
   startHour: number;
@@ -25,6 +27,7 @@ export interface DispatchTransport {
     template: CampaignTemplate,
     sendId: string,
     campaignDailyCap: number,
+    campaignHourlyCap?: number,
   ): Promise<DispatchReceipt>;
 }
 
@@ -49,6 +52,36 @@ export function withinSendingWindow(
   }
 }
 
+export function campaignWindowAllowed(
+  campaign: CampaignDefinition,
+  recipient: CampaignRecipient,
+  now: Date,
+  policy: DispatchPolicy,
+): boolean {
+  if (!recipient.timezone) return false;
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: recipient.timezone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(now);
+    const get = (type: string) => parts.find((part) => part.type === type)?.value;
+    const localDate = `${get('year')}-${get('month')}-${get('day')}`;
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(localDate) ||
+      (campaign.startDate && localDate < campaign.startDate) ||
+      (campaign.endDate && localDate > campaign.endDate)
+    )
+      return false;
+  } catch {
+    return false;
+  }
+  const window = campaign.sendingWindow ?? { startHour: 9, endHour: 22 };
+  if (!withinSendingWindow(now, recipient.timezone, { ...policy, ...window }, recipient)) return false;
+  return true;
+}
+
 /** Process-local pacing/breaker state. One dispatcher must own a sender at a time. */
 export class CampaignDispatcher {
   private readonly nextAt = new Map<string, number>();
@@ -62,7 +95,12 @@ export class CampaignDispatcher {
     private readonly policy: DispatchPolicy,
     private readonly clock = () => new Date(),
     private readonly random = Math.random,
-    private readonly variablesFor?: (phone: string, instanceId: string) => Promise<Record<string, string>>,
+    private readonly variablesFor?: (
+      phone: string,
+      instanceId: string,
+      language: string,
+      timezone?: string,
+    ) => Promise<Record<string, string>>,
   ) {
     if (
       !Number.isFinite(policy.minimumIntervalMs) ||
@@ -90,6 +128,7 @@ export class CampaignDispatcher {
         .filter((row) => ['sent', 'delivered', 'read', 'replied', 'failed'].includes(row.state))
         .map((row) => row.phone),
     );
+    for (const phone of (await this.storage.listFollowUpDispositions?.(campaign.id)) ?? []) finished.add(phone);
     if (!recipients.every((recipient) => finished.has(recipient.phone))) return false;
     return this.storage.transitionLifecycle(campaign.id, 'running', 'complete');
   }
@@ -108,16 +147,31 @@ export class CampaignDispatcher {
         return 'campaign_inactive';
       }
       const now = this.clock();
-      if (!withinSendingWindow(now, recipient.timezone, this.policy, recipient)) return 'outside_window';
+      if (!campaignWindowAllowed(campaign, recipient, now, this.policy)) return 'outside_window';
       if (await this.storage.getOptOut(recipient.phone)) return 'opted_out';
-      const available = senders.filter((sender) => (this.pausedUntil.get(sender.id) ?? 0) <= now.getTime());
+      const candidates = senders.filter(
+        (sender) =>
+          (this.pausedUntil.get(sender.id) ?? 0) <= now.getTime() &&
+          sender.connected &&
+          sender.campaignsAllowed &&
+          !sender.safetyDisabled &&
+          (campaign.participatingInstances === 'all' || campaign.participatingInstances.includes(sender.id)),
+      );
+      const protection = this.storage.senderProtection;
+      const decisions = protection
+        ? await Promise.all(candidates.map((sender) => protection.call(this.storage, sender.id, campaign.id)))
+        : candidates.map(() => 'allowed');
+      const available = candidates.filter((_, index) => decisions[index] === 'allowed');
       const planned = assignRecipient(campaign, recipient, context, available, now);
       if ('excluded' in planned) return planned.excluded;
       const database =
         this.variablesFor && campaignVariableNames(campaign).length
-          ? await this.variablesFor(recipient.phone, planned.instanceId)
+          ? await this.variablesFor(recipient.phone, planned.instanceId, planned.language, recipient.timezone)
           : {};
-      const resolved = resolveCampaignVariables(campaign, recipient, database);
+      const resolved = resolveCampaignVariables(campaign, recipient, database, {
+        region: context.region,
+        senderName: available.find((sender) => sender.id === planned.instanceId)?.name,
+      });
       const persisted = await this.storage.resolveRecipientDefaults({
         ...recipient,
         variables: { ...recipient.variables, ...resolved.values },
@@ -125,9 +179,41 @@ export class CampaignDispatcher {
           Object.entries(resolved.sources).filter(([, origin]) => origin !== 'missing'),
         ) as CampaignRecipient['variableOrigins'],
       });
-      const assignment = assignRecipient(campaign, persisted, context, available, now);
+      // Resolve built-ins again from the persisted recipient; imports cannot impersonate them.
+      const effectiveResolved = resolveCampaignVariables(campaign, persisted, database, {
+        region: context.region,
+        senderName: available.find((sender) => sender.id === planned.instanceId)?.name,
+      });
+      const currentOrigins = { ...persisted.variableOrigins };
+      const builtInValues: Record<string, string> = {};
+      for (const [name, value] of Object.entries(effectiveResolved.values)) {
+        if (!isBuiltInCampaignVariable(name)) continue;
+        builtInValues[name] = value;
+        delete currentOrigins[name];
+        if (effectiveResolved.sources[name] !== 'missing') currentOrigins[name] = effectiveResolved.sources[name];
+      }
+      const assignment = assignRecipient(
+        campaign,
+        {
+          ...persisted,
+          variables: { ...persisted.variables, ...builtInValues },
+          variableOrigins: currentOrigins,
+        },
+        context,
+        available,
+        now,
+      );
       if ('excluded' in assignment) return assignment.excluded;
+      if (assignment.instanceId !== planned.instanceId || assignment.language !== planned.language)
+        return 'assignment_changed';
+      if (campaign.followUpOfCampaignId) {
+        const followUp = await this.storage.followUpDecision?.(campaign.followUpOfCampaignId, recipient.phone);
+        if (followUp !== 'eligible')
+          return followUp === 'replied' ? 'follow_up_replied' : 'follow_up_evidence_unavailable';
+      }
       const sender = assignment.instanceId;
+      if (this.storage.senderProtection && (await this.storage.senderProtection(sender, campaign.id)) !== 'allowed')
+        return 'sender_protection_hold';
       if ((this.nextAt.get(sender) ?? 0) > now.getTime()) return 'paced';
       const id = randomUUID();
       const at = now.toISOString();
@@ -166,11 +252,37 @@ export class CampaignDispatcher {
           throw new Error('Opted-out campaign dispatch could not be released');
         return 'opted_out';
       }
-      this.nextAt.set(sender, now.getTime() + this.policy.minimumIntervalMs + this.random() * this.policy.jitterMs);
+      if (this.storage.senderProtection && (await this.storage.senderProtection(sender, campaign.id)) !== 'allowed') {
+        if (!(await this.storage.transition(id, 'dispatching', 'released', this.clock().toISOString())))
+          throw new Error('Protected sender reservation could not be released');
+        return 'sender_protection_hold';
+      }
+      if (campaign.followUpOfCampaignId) {
+        const followUp = await this.storage.followUpDecision?.(campaign.followUpOfCampaignId, recipient.phone);
+        if (followUp !== 'eligible') {
+          if (!(await this.storage.transition(id, 'dispatching', 'released', this.clock().toISOString())))
+            throw new Error('Follow-up reservation could not be released');
+          return followUp === 'replied' ? 'follow_up_replied' : 'follow_up_evidence_unavailable';
+        }
+      }
+      const interval = this.policy.minimumIntervalMs + this.random() * this.policy.jitterMs;
+      this.nextAt.set(sender, now.getTime() + interval);
       let result: DispatchReceipt;
       try {
-        result = await this.transport.send(sender, recipient.phone, assignment.template, id, campaign.defaultDailyCap);
-      } catch {
+        result = await this.transport.send(
+          sender,
+          recipient.phone,
+          assignment.template,
+          id,
+          numberCapWithWarmup(campaign.defaultDailyCap, campaign.warmup, this.clock())!,
+          campaign.hourlyCap,
+        );
+      } catch (error) {
+        if (error instanceof CampaignQueueWindowError) {
+          if (!(await this.storage.transition(id, 'dispatching', 'released', this.clock().toISOString())))
+            throw new Error('Pre-transport hold could not release reservation');
+          return 'sender_protection_hold';
+        }
         const failures = (this.failures.get(sender) ?? 0) + 1;
         this.failures.set(sender, failures);
         if (failures >= this.policy.failureThreshold) {
@@ -183,6 +295,9 @@ export class CampaignDispatcher {
           if (!current?.queueId) throw new Error('Campaign delivery state could not be recorded');
         }
         return 'uncertain';
+      } finally {
+        // Start pacing after the transport finishes, including typing and acknowledgement time.
+        this.nextAt.set(sender, this.clock().getTime() + interval);
       }
       this.failures.set(sender, 0);
       if ('queued' in result) {

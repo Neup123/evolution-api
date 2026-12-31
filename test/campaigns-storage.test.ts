@@ -29,6 +29,7 @@ test('concurrent reservations and uncertain sends cannot cause a second send', a
   assert.equal(await store.transition('1', 'uncertain', 'released', at), false);
   assert.equal(await store.reserve(reservation('3', 'b')), false);
   assert.equal(await store.transition('1', 'uncertain', 'sent', at, 'message-1'), true);
+  assert.equal((await store.listSends('c'))[0].sentAt, at);
   assert.equal(await store.transition('1', 'sent', 'delivered', at, 'different-message'), false);
   assert.equal((await store.listSends('c'))[0].instanceId, 'a');
 });

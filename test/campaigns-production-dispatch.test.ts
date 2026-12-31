@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import { CampaignDefinition, CampaignRecipient } from '../src/campaigns/model';
 import { CoreCampaignPlanningSource } from '../src/campaigns/planning-source';
-import { CampaignDispatchWorker, createCoreCampaignTransport } from '../src/campaigns/production-dispatch';
+import { bindCampaignService, CampaignDispatchWorker, createCoreCampaignTransport } from '../src/campaigns/production-dispatch';
 import { isShabbatBlocked } from '../src/campaigns/shabbat-calendar';
 import { MemoryCampaignStorage } from '../src/campaigns/storage';
 import { captureCampaignReceipts, extractCampaignReceipts, reconcileCampaignReceipts } from '../src/campaigns/receipt-correlation';
@@ -29,13 +29,21 @@ test('receipt adapter accepts only scoped outbound direct evidence and retries u
   assert.equal(extracted[1].occurredAt, '2026-01-05T12:00:10.000Z');
   const stored: any[] = [];
   const applied: any[] = [];
+  const senderStored: any[] = [];
+  const senderApplied: any[] = [];
+  const senderEvaluations: string[] = [];
   const store = {
+    senderProtection: async (id: string) => { senderEvaluations.push(id); return 'allowed' as const; },
+    recordSenderReceipt: async (value: any) => { senderStored.push(value); },
+    listPendingSenderReceipts: async () => senderStored.map((value, index) => ({ ...value, id: String(index) })),
+    applySenderReceipt: async (id: string, phone?: string) => { senderApplied.push([id, phone]); return Boolean(phone); },
     recordCampaignReceipt: async (value: any) => { stored.push(value); },
     listPendingCampaignReceipts: async () => stored.map((value, index) => ({ ...value, id: String(index) })),
     applyCampaignReceipt: async (id: string, phone?: string) => { applied.push([id, phone]); return Boolean(phone); },
   };
   await captureCampaignReceipts(store, 'one', 'message-receipt.update', [direct], at);
   assert.equal(stored.length, 2);
+  assert.deepEqual(senderStored, stored);
   await reconcileCampaignReceipts(store, async () => undefined);
   assert.deepEqual(applied, [['0', undefined], ['1', undefined]]);
   await reconcileCampaignReceipts(store, async (instanceId, jid, messageId) => {
@@ -43,6 +51,8 @@ test('receipt adapter accepts only scoped outbound direct evidence and retries u
     return '+12025550123';
   });
   assert.deepEqual(applied.slice(-2), [['0', '+12025550123'], ['1', '+12025550123']]);
+  assert.deepEqual(senderApplied, applied);
+  assert.deepEqual(senderEvaluations, ['one', 'one']);
 });
 
 test('existing event manager supplies the instance name to receipt capture', async () => {
@@ -129,9 +139,9 @@ test('Shabbat calendar blocks missing inputs and conservative Jerusalem boundari
 
 test('production worker looks up imported-recipient stickiness and binds campaign transport', async () => {
   const store = new MemoryCampaignStorage();
-  await store.saveCampaign(campaign);
+  await store.saveCampaign({ ...campaign, hourlyCap: 3 });
   await store.upsertRecipient(recipient);
-  await store.startIdempotent(campaign.id, 'start');
+  await store.startIdempotent(campaign.id, 'start', ['original']);
   const calls: string[] = [];
   const source = new CoreCampaignPlanningSource(
     { instance: { findMany: async () => [{ id: 'original', name: 'one' }, { id: 'other', name: 'two' }] } } as any,
@@ -139,10 +149,10 @@ test('production worker looks up imported-recipient stickiness and binds campaig
     async id => ({ campaignsAllowed: true, region: id === 'other' ? '+1' : '+2', languages: ['en'], usedToday: 0 }),
     async phone => { calls.push('context:' + phone); return { region: '+1', previousInstanceId: 'original' }; },
   );
-  const transport = createCoreCampaignTransport(async id => ({
-    connected: true,
-    sendCampaignMessage: async (phone, template, sendId, campaignCap) => {
-      calls.push([id, phone, template.text, Boolean(sendId), campaignCap].join(':'));
+  const transport = createCoreCampaignTransport(async id => bindCampaignService({
+    connectionStatus: { state: 'open' },
+    sendCampaignMessage: async (phone, template, sendId, campaignCap, hourlyCap) => {
+      calls.push([id, phone, template.text, Boolean(sendId), campaignCap, hourlyCap].join(':'));
       return { messageId: 'synthetic-ack' };
     },
   }));
@@ -152,7 +162,7 @@ test('production worker looks up imported-recipient stickiness and binds campaig
   }, () => new Date('2026-01-05T12:00:00Z'));
   await worker.tick();
   await worker.tick();
-  assert.deepEqual(calls, ['context:' + recipient.phone, 'original:' + recipient.phone + ':Hello:true:10']);
+  assert.deepEqual(calls, ['context:' + recipient.phone, 'original:' + recipient.phone + ':Hello\nTo opt out, reply STOP.:true:10:3']);
   const [send] = await store.listSends(campaign.id);
   assert.equal(send.instanceId, 'original');
   assert.equal(send.state, 'sent');
@@ -165,7 +175,7 @@ test('preview then add number and duplicate recipient, start and send once', asy
   const store = new MemoryCampaignStorage();
   const definition: CampaignDefinition = { ...campaign, audience: { sources: ['imported', 'contacts'], combine: 'AND' } };
   await store.saveCampaign(definition);
-  const sender = { id: 'original', connected: true, campaignsAllowed: true, region: '+1', languages: ['en'], usedToday: 0 };
+  const sender = { id: 'original', connected: true, campaignsAllowed: true, region: '+1', languages: ['en'], usedToday: 0, warmup: { startedAt: '2026-01-05T00:00:00Z', dailyCaps: [50] } };
   const contact: CampaignRecipient = { ...recipient, sources: ['contacts'] };
   const contacts: CampaignRecipient[] = [];
   const senders: typeof sender[] = [];
@@ -210,12 +220,49 @@ test('preview then add number and duplicate recipient, start and send once', asy
   } finally { await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
 });
 
+test('a later number requires an explicit enrollment and a ready template', async () => {
+  const express = (await import('express')).default;
+  const { once } = await import('node:events');
+  const { createCampaignRouter } = await import('../src/campaigns/router');
+  const store = new MemoryCampaignStorage();
+  await store.saveCampaign(campaign);
+  await store.upsertRecipient(recipient);
+  const ramp = { startedAt: '2026-01-05T00:00:00Z', dailyCaps: [17,25,35,50] };
+  const first = { id: 'first', connected: true, campaignsAllowed: true, region: '+1', languages: ['en'], usedToday: 0, warmup: ramp };
+  const later = { id: 'later', connected: true, campaignsAllowed: true, region: '+1', languages: ['en'], usedToday: 0, warmup: ramp };
+  const senders = [first];
+  const source = { snapshot: async () => ({ recipients: [], contexts: new Map(), senders: [...senders] }), contextFor: async () => ({ region: '+1' }) };
+  const app = express(); app.use('/campaigns', createCampaignRouter(store, source, (_req, _res, next) => next()));
+  const server = app.listen(0, '127.0.0.1'); await once(server, 'listening');
+  try {
+    const address = server.address(); assert.ok(address && typeof address !== 'string');
+    const base = `http://127.0.0.1:${address.port}/campaigns/${campaign.id}`;
+    assert.equal((await fetch(base + '/start', { method: 'POST' })).status, 200);
+    assert.deepEqual((await store.getCampaign(campaign.id))?.enrolledInstanceIds, ['first']);
+    first.connected = false; senders.push(later);
+    const attempts: string[] = [];
+    const worker = new CampaignDispatchWorker(store, source, { send: async id => { attempts.push(id); return { messageId: 'ack' }; } },
+      { startHour: 0, endHour: 24, minimumIntervalMs: 0, jitterMs: 0, failureThreshold: 1, breakerPauseMs: 1000, isShabbat: () => false }, () => new Date('2026-01-05T12:00:00Z'));
+    await worker.tick(); assert.deepEqual(attempts, []);
+    const preview = await (await fetch(base + '/preview')).json() as any;
+    assert.ok(preview.assignments[0].blockers.some((b: any) => b.reason === 'sender_enrollment_required'));
+    later.campaignsAllowed = false;
+    assert.equal((await fetch(base + '/senders/later/enroll', { method: 'POST' })).status, 409);
+    later.campaignsAllowed = true;
+    later.warmup = undefined as any;
+    assert.equal((await fetch(base + '/senders/later/enroll', { method: 'POST' })).status, 409);
+    later.warmup = ramp;
+    assert.equal((await fetch(base + '/senders/later/enroll', { method: 'POST' })).status, 200);
+    await worker.tick(); assert.deepEqual(attempts, ['later']);
+  } finally { await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
+});
+
 test('queued campaign delivery rechecks Shabbat, lifecycle and missing location', async () => {
   const { queuedCampaignWindowBlocked, queuedCampaignLimit } = await import('../src/campaigns/queue-window');
   const store = new MemoryCampaignStorage();
   await store.saveCampaign(campaign);
   await store.upsertRecipient(recipient);
-  await store.startIdempotent(campaign.id, 'start');
+  await store.startIdempotent(campaign.id, 'start', ['original']);
   const at = '2026-01-05T12:00:00Z';
   assert.equal(await store.reserve({
     id: 'send', campaignId: campaign.id, phone: recipient.phone, instanceId: 'original',
@@ -226,6 +273,7 @@ test('queued campaign delivery rechecks Shabbat, lifecycle and missing location'
   assert.deepEqual(await queuedCampaignLimit(store, 'original', 'other', 3), { kind: 'ordinary' });
   assert.deepEqual(await queuedCampaignLimit(store, 'original', 'queue', 3), { kind: 'campaign', cap: 3 });
   assert.deepEqual(await queuedCampaignLimit(store, 'original', 'queue', 20), { kind: 'campaign', cap: 10 });
+  assert.deepEqual(await queuedCampaignLimit(store, 'original', 'queue'), { kind: 'campaign', cap: 10 });
   assert.deepEqual(await queuedCampaignLimit(store, 'original', 'queue', -1), { kind: 'hold' });
   assert.equal(await queuedCampaignWindowBlocked(store, 'original', 'other', new Date(at), true), false);
   assert.equal(await queuedCampaignWindowBlocked(store, 'original', 'queue', new Date(at), false), true);
@@ -248,6 +296,16 @@ test('instance template schema accepts a campaign policy and rejects invalid cap
   const { SettingsTemplateService } = await import('../src/api/services/settings-template.service');
   const templates = new SettingsTemplateService({ settingsTemplate: { create: async ({ data }: any) => data } } as any);
   await assert.rejects(templates.create('Synthetic', { campaigns: { ...settings.campaigns, warmup: { ...warmup, dailyCaps: [2, 1] } } }), (error: any) => error.status === 400 && error.message?.[0]?.includes('nondecreasing'));
+  await assert.rejects(templates.create('Synthetic', { campaigns: settings.campaigns }), (error: any) => error.status === 400);
+  await templates.create('Ready', { campaigns: { ...settings.campaigns, warmup }, automationSafety: { enabled: true, outreach: { enabled: true } } });
+  let bound = false;
+  const binder = new SettingsTemplateService({
+    settingsTemplate: { findUnique: async () => ({ settings }) },
+    instance: { findUnique: async () => ({ id: 'number' }) },
+    settingsTemplateBinding: { upsert: async () => { bound = true; } },
+  } as any);
+  await assert.rejects(binder.assignByName('number', 'unready', 'instance'), (error: any) => error.status === 400);
+  assert.equal(bound, false);
   assert.equal(validate({ name: 'Synthetic', settings: { campaigns: { ...settings.campaigns, dailyCap: -1 } } }), false);
 });
 
@@ -263,7 +321,8 @@ test('inbound trigger schedules once, waits five minutes, rechecks safety, and d
   };
   store.pendingInboundTriggers = async () => triggers.filter(row => !row.done);
   store.finishInboundTrigger = async (_id: string, phone: string) => { triggers.find(row => row.phone === phone).done = true; };
-  const configured = { ...campaign, cooldownDays: 1, inboundTrigger: { delayMinutes: 5, existing: true, newRecipients: false } };
+  const configured = { ...campaign, cooldownDays: 1, inboundTrigger: { delayMinutes: 5, existing: true, newRecipients: false,
+    templates: { en: { text: 'Thank you for contacting us' } } } };
   await store.saveCampaign(configured);
   await store.saveCampaign({ ...campaign, id: 'earlier' });
   await store.upsertRecipient({ ...recipient, campaignId: 'earlier' });
@@ -272,7 +331,7 @@ test('inbound trigger schedules once, waits five minutes, rechecks safety, and d
   await store.transition('earlier-send', 'reserved', 'dispatching', new Date(start).toISOString());
   await store.transition('earlier-send', 'dispatching', 'sent', new Date(start).toISOString(), 'earlier-message');
   await store.upsertRecipient(recipient);
-  await store.startIdempotent(campaign.id, 'start');
+  await store.startIdempotent(campaign.id, 'start', ['original']);
   const msg = { key: { id: 'm1', fromMe: false, remoteJid: recipient.phone.slice(1) + '@s.whatsapp.net' },
     messageTimestamp: start / 1000, message: { conversation: 'Hello' } };
   await captureInboundTriggers(store, 'original', 'messages.upsert', msg, new Date(now));
@@ -288,8 +347,8 @@ test('inbound trigger schedules once, waits five minutes, rechecks safety, and d
   const source = { snapshot: async () => ({ recipients: [], contexts: new Map(), senders: [sender] }),
     contextFor: async () => ({ region: '+1', optedOut: !eligible,
       engagementByInstance: { original: { lastInboundAt: new Date(start).toISOString() } } }) };
-  const worker = new CampaignDispatchWorker(store, source, { send: async (id) => {
-    assert.equal(id, 'original'); count++; return { messageId: 'ack' };
+  const worker = new CampaignDispatchWorker(store, source, { send: async (id, _phone, template) => {
+    assert.equal(id, 'original'); assert.equal(template.text, 'Thank you for contacting us\nTo opt out, reply STOP.'); count++; return { messageId: 'ack' };
   } }, { startHour: 0, endHour: 24, minimumIntervalMs: 0, jitterMs: 0,
     failureThreshold: 1, breakerPauseMs: 1000, isShabbat: () => false }, () => new Date(now));
   now += 299999; await worker.tick(); assert.equal(count, 0);
@@ -307,6 +366,23 @@ test('inbound trigger schedules once, waits five minutes, rechecks safety, and d
   assert.equal(send.state, 'sent');
 });
 
+test('none mode retires an already pending trigger without dispatching', async () => {
+  const store = new MemoryCampaignStorage() as MemoryCampaignStorage & any;
+  const configured = { ...campaign, inboundTrigger: { delayMinutes: 5, existing: true, newRecipients: false, messageMode: 'none' as const } };
+  await store.saveCampaign(configured);
+  await store.startIdempotent(campaign.id, 'none');
+  let finished = false;
+  store.pendingInboundTriggers = async () => finished ? [] : [{ campaignId: campaign.id, phone: recipient.phone,
+    instanceId: 'original', messageId: 'm', receivedAt: '2026-01-05T12:00:00Z', dueAt: '2026-01-05T12:05:00Z' }];
+  store.finishInboundTrigger = async () => { finished = true; };
+  const source = { snapshot: async () => ({ recipients: [], contexts: new Map(), senders: [] }), contextFor: async () => ({}) };
+  const worker = new CampaignDispatchWorker(store, source, { send: async () => { throw new Error('unexpected send'); } },
+    { startHour: 0, endHour: 24, minimumIntervalMs: 0, jitterMs: 0, failureThreshold: 1, breakerPauseMs: 1000, isShabbat: () => false });
+  await worker.tick();
+  assert.equal(finished, true);
+  assert.equal((await store.listSends(campaign.id)).length, 0);
+});
+
 test('new inbound person stays outside the audience until location is supplied and uses the original sender', async () => {
   const express = (await import('express')).default;
   const { once } = await import('node:events');
@@ -319,8 +395,8 @@ test('new inbound person stays outside the audience until location is supplied a
   store.pendingInboundTriggers = async () => done ? [] : [trigger];
   store.finishInboundTrigger = async () => { done = true; };
   await store.saveCampaign({ ...campaign, inboundTrigger: { delayMinutes: 5, existing: false, newRecipients: true } });
-  await store.startIdempotent(campaign.id, 'start');
-  const sender = { id: 'original', connected: true, campaignsAllowed: true, region: '+1', languages: ['en'], usedToday: 0 };
+  await store.startIdempotent(campaign.id, 'start', ['original']);
+  const sender = { id: 'original', connected: true, campaignsAllowed: true, region: '+1', languages: ['en'], usedToday: 0, warmup: { startedAt: '2026-01-05T00:00:00Z', dailyCaps: [50] } };
   const source = { snapshot: async () => ({ recipients: [], contexts: new Map(), senders: [sender] }),
     contextFor: async () => ({ region: '+1', engagementByInstance: { original: { lastInboundAt: trigger.receivedAt } } }) };
   let sends = 0;

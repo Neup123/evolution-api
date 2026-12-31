@@ -33,3 +33,8 @@ const transformed = applyMistakesToMessage(message, { ...settings, minLetters: 1
 assert.deepEqual(transformed.contextInfo, message.contextInfo);
 assert.deepEqual(message, { conversation: 'Hello world', contextInfo: { mentionedJid: ['1@s.whatsapp.net'] } });
 console.log('mistakes generator tests passed');
+const campaignSuffix = 'To opt out, reply STOP.';
+const campaignText = 'Hello friend\n' + campaignSuffix;
+const changedBody = generateNaturalMistakes(campaignText, { ...settings, minLetters: 20, maxLetters: 20 }, () => 0, campaignSuffix);
+assert.ok(changedBody.endsWith(campaignSuffix));
+assert.notEqual(changedBody.slice(0, -campaignSuffix.length), campaignText.slice(0, -campaignSuffix.length));

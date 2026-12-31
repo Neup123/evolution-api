@@ -6,6 +6,7 @@ import {
   CampaignDefinition,
   CampaignIdempotencyRecord,
   CampaignOptOut,
+  CampaignOptOutEvidence,
   CampaignOutcomeChange,
   CampaignRecipient,
   CampaignReply,
@@ -37,6 +38,59 @@ export interface CampaignOutcomeLabelResolution {
 
 export const outcomeLabelClaimId = (claim: CampaignOutcomeLabelClaim) => claim.claimId ?? 'legacy:' + claim.change.id;
 
+export interface FollowUpReview {
+  campaignId: string;
+  campaignName: string;
+  parentCampaignId: string;
+  phone: string;
+  reason: 'replied' | 'unavailable';
+}
+export interface FollowUpResolution {
+  campaignId: string;
+  phone: string;
+  action: 'keep' | 'skip';
+  operator: string;
+  evidence: string;
+}
+
+export interface SenderProtectionDetail {
+  instanceId: string;
+  name: string;
+  decision: 'allowed' | 'hold' | 'paused';
+  reason: string;
+  pause?: { generation: string; pausedAt: string; threshold: number; numerator: number; denominator: number };
+  hold?: { generation: string; observedAt: string; legacyUntracked?: boolean };
+  globalHold?: { generation: string; observedAt: string; legacyUntracked?: boolean };
+}
+export interface UnattributedObservation {
+  id: string;
+  holdInstanceId: string;
+  messageId?: string;
+  jid?: string;
+  jidAlt?: string;
+  occurredAt?: string;
+  observedAt: string;
+  messageText: string;
+  candidates: Array<{ id: string; instanceName: string }>;
+}
+export interface UnattributedCapture {
+  messageId?: string;
+  jid?: string;
+  jidAlt?: string;
+  occurredAt?: string;
+  observedAt: string;
+  messageText: string;
+}
+export interface SenderProtectionResolution {
+  instanceId: string;
+  target: 'pause' | 'unattributed' | 'assessment';
+  action: 'keep' | 'release';
+  generation: string;
+  operator: string;
+  evidence: string;
+  verifiedFalsePositive?: boolean;
+}
+
 /** Implementations must make reservation, transition and idempotency writes atomic. */
 export interface CampaignStorage {
   recordWebhookAttempt?(attempt: CampaignWebhookAttempt): Promise<boolean>;
@@ -58,8 +112,14 @@ export interface CampaignStorage {
   updateDraft(value: CampaignDefinition, expected: CampaignDefinition): Promise<boolean>;
   deleteDraft(id: string): Promise<boolean>;
   getLifecycle(id: string): Promise<CampaignState | undefined>;
-  transitionLifecycle(id: string, expected: CampaignState, command: CampaignCommand): Promise<boolean>;
-  startIdempotent(id: string, key: string): Promise<'started' | 'missing' | 'conflict'>;
+  transitionLifecycle(
+    id: string,
+    expected: CampaignState,
+    command: CampaignCommand,
+    enrolled?: readonly string[],
+  ): Promise<boolean>;
+  startIdempotent(id: string, key: string, enrolled?: readonly string[]): Promise<'started' | 'missing' | 'conflict'>;
+  enrollSender?(id: string, instanceId: string): Promise<boolean>;
   upsertRecipient(value: CampaignRecipient): Promise<void>;
   resolveRecipientDefaults(value: CampaignRecipient): Promise<CampaignRecipient>;
   importRecipients?(request: CampaignIdempotencyRecord, rows: CampaignRecipient[]): Promise<'imported' | 'conflict'>;
@@ -70,13 +130,57 @@ export interface CampaignStorage {
   reconcileQueueFailure(id: string, queueId: string, at: string): Promise<boolean>;
   findQueuedSend(instanceId: string, queueId: string): Promise<CampaignSendRecord | undefined>;
   recordQueueAdmission(id: string, queueId: string, at: string): Promise<boolean>;
+  senderReady?(instanceId: string): Promise<boolean>;
   listSends(campaignId: string): Promise<CampaignSendRecord[]>;
+  followUpDecision?(parentCampaignId: string, phone: string): Promise<'eligible' | 'replied' | 'unavailable'>;
+  listFollowUpReviews?(): Promise<FollowUpReview[]>;
+  listFollowUpDispositions?(campaignId: string): Promise<string[]>;
+  resolveFollowUp?(value: FollowUpResolution): Promise<'kept' | 'skipped' | 'in_flight' | 'not_found'>;
   saveReply(value: CampaignReply): Promise<boolean>;
   listReplies(campaignId: string): Promise<CampaignReply[]>;
   getOptOutSentences?(): Promise<Record<string, string[]>>;
   saveOptOutSentences?(value: Record<string, string[]>): Promise<void>;
   optOut(value: CampaignOptOut): Promise<void>;
   getOptOut(phone: string): Promise<CampaignOptOut | undefined>;
+  listOptOutEvidence(instanceId: string): Promise<CampaignOptOutEvidence[]>;
+  markUnattributedOptOut?(instanceId: string, capture?: UnattributedCapture): Promise<void>;
+  listUnattributedObservations?(instanceId: string): Promise<UnattributedObservation[]>;
+  attachUnattributedEvidence?(value: {
+    instanceId: string;
+    generation: string;
+    observationId?: string;
+    reference: string;
+    operator: string;
+    evidence: string;
+    action?: 'attach' | 'keep';
+  }): Promise<{ outcome: 'attached' | 'kept' | 'stale' | 'blocked'; reason?: string }>;
+  reconcileUnattributedOptOut?(value: {
+    instanceId: string;
+    generation: string;
+    observationId: string;
+    archiveRecordId: string;
+    operator: string;
+    evidence: string;
+    resolution?: 'opt_out' | 'false_positive';
+    verifiedFalsePositive?: boolean;
+  }): Promise<{ outcome: 'reconciled' | 'stale' | 'blocked'; reason?: string }>;
+  senderProtection?(instanceId: string, campaignId: string): Promise<'allowed' | 'hold' | 'paused'>;
+  listSenderProtection?(): Promise<{
+    globalHold?: { generation: string; observedAt: string; legacyUntracked?: boolean };
+    numbers: SenderProtectionDetail[];
+  }>;
+  listSenderProtectionActions?(
+    instanceId: string,
+  ): Promise<
+    Array<{ target: string; action: string; outcome: string; operator: string; evidence: string; recordedAt: string }>
+  >;
+  listFollowUpActions?(
+    campaignId: string,
+    phone: string,
+  ): Promise<Array<{ action: string; operator: string; evidence: string; recordedAt: string }>>;
+  resolveSenderProtection?(
+    value: SenderProtectionResolution,
+  ): Promise<{ outcome: 'kept' | 'released' | 'blocked' | 'stale'; reason?: string }>;
   recordIdempotency(value: CampaignIdempotencyRecord): Promise<CampaignIdempotencyRecord>;
 }
 
@@ -87,6 +191,11 @@ export function mergeImportRows(rows: CampaignRecipient[]): CampaignRecipient[] 
     unique.set(row.phone, {
       ...previous,
       ...row,
+      ...(row.location === null && previous?.location ? { location: previous.location } : {}),
+      ...(previous?.timezoneSource === 'provided' &&
+      (row.timezoneSource === 'phone-prefix' || row.timezoneSource === 'unknown')
+        ? { timezone: previous.timezone, timezoneSource: previous.timezoneSource }
+        : {}),
       variables: { ...previous?.variables, ...row.variables },
       variableOrigins: { ...previous?.variableOrigins, ...row.variableOrigins },
     });
@@ -195,6 +304,7 @@ export class MemoryCampaignStorage implements CampaignStorage {
   private replies = new Map<string, CampaignReply>();
   private optOutSentences: Record<string, string[]> | undefined;
   private suppressions = new Map<string, CampaignOptOut>();
+  private optOutEvidence = new Map<string, CampaignOptOutEvidence>();
   private requests = new Map<string, CampaignIdempotencyRecord>();
 
   async appendOutcome(value: Omit<CampaignOutcomeChange, 'previousStatusId'>) {
@@ -233,7 +343,15 @@ export class MemoryCampaignStorage implements CampaignStorage {
   }
 
   async saveCampaign(value: CampaignDefinition) {
-    this.campaigns.set(value.id, copy(value));
+    const previous = this.campaigns.get(value.id);
+    this.campaigns.set(
+      value.id,
+      copy(
+        previous && this.lifecycle.get(value.id) !== 'draft'
+          ? { ...value, enrolledInstanceIds: previous.enrolledInstanceIds }
+          : value,
+      ),
+    );
     if (!this.lifecycle.has(value.id)) this.lifecycle.set(value.id, 'draft');
   }
 
@@ -264,25 +382,48 @@ export class MemoryCampaignStorage implements CampaignStorage {
     return this.lifecycle.get(id);
   }
 
-  async transitionLifecycle(id: string, expected: CampaignState, command: CampaignCommand): Promise<boolean> {
+  async transitionLifecycle(
+    id: string,
+    expected: CampaignState,
+    command: CampaignCommand,
+    enrolled: readonly string[] = [],
+  ): Promise<boolean> {
     if (this.lifecycle.get(id) !== expected) return false;
     const next = nextCampaignState(expected, command);
     if (!next) return false;
     this.lifecycle.set(id, next);
+    if (command === 'start') this.campaigns.set(id, { ...this.campaigns.get(id)!, enrolledInstanceIds: [...enrolled] });
     if (command === 'start') this.startOrder.set(id, ++this.nextStartOrder);
     this.recordLifecycleWebhook(id, expected, next, command);
     return true;
   }
 
-  async startIdempotent(id: string, key: string): Promise<'started' | 'missing' | 'conflict'> {
+  async startIdempotent(
+    id: string,
+    key: string,
+    enrolled: readonly string[] = [],
+  ): Promise<'started' | 'missing' | 'conflict'> {
     if (!this.lifecycle.has(id)) return 'missing';
     if (this.startKeys.get(id) === key) return 'started';
     if (this.lifecycle.get(id) !== 'draft') return 'conflict';
     this.lifecycle.set(id, 'running');
+    this.campaigns.set(id, { ...this.campaigns.get(id)!, enrolledInstanceIds: [...enrolled] });
     this.startOrder.set(id, ++this.nextStartOrder);
     this.startKeys.set(id, key);
     this.recordLifecycleWebhook(id, 'draft', 'running', 'start');
     return 'started';
+  }
+
+  async enrollSender(id: string, instanceId: string): Promise<boolean> {
+    const campaign = this.campaigns.get(id);
+    if (!campaign || !['running', 'paused'].includes(this.lifecycle.get(id) ?? '')) return false;
+    if (campaign.participatingInstances !== 'all' && !campaign.participatingInstances.includes(instanceId))
+      return false;
+    this.campaigns.set(id, {
+      ...campaign,
+      enrolledInstanceIds: [...new Set([...(campaign.enrolledInstanceIds ?? []), instanceId])],
+    });
+    return true;
   }
 
   private recordLifecycleWebhook(
@@ -317,6 +458,11 @@ export class MemoryCampaignStorage implements CampaignStorage {
         copy({
           ...old,
           ...row,
+          ...(row.location === null && old?.location ? { location: old.location } : {}),
+          ...(old?.timezoneSource === 'provided' &&
+          (row.timezoneSource === 'phone-prefix' || row.timezoneSource === 'unknown')
+            ? { timezone: old.timezone, timezoneSource: old.timezoneSource }
+            : {}),
           sources: [...new Set([...(old?.sources ?? []), ...row.sources])],
           variables: { ...old?.variables, ...row.variables },
           variableOrigins: { ...old?.variableOrigins, ...row.variableOrigins },
@@ -359,6 +505,11 @@ export class MemoryCampaignStorage implements CampaignStorage {
       copy({
         ...previous,
         ...value,
+        ...(value.location === null && previous?.location ? { location: previous.location } : {}),
+        ...(previous?.timezoneSource === 'provided' &&
+        (value.timezoneSource === 'phone-prefix' || value.timezoneSource === 'unknown')
+          ? { timezone: previous.timezone, timezoneSource: previous.timezoneSource }
+          : {}),
         sources: [...new Set([...(previous?.sources ?? []), ...value.sources])],
         variables: { ...previous?.variables, ...value.variables },
         variableOrigins: { ...previous?.variableOrigins, ...value.variableOrigins },
@@ -415,6 +566,7 @@ export class MemoryCampaignStorage implements CampaignStorage {
       state: next,
       updatedAt: at,
       messageId: row.messageId ?? messageId,
+      ...(next === 'sent' ? { sentAt: row.sentAt ?? at } : {}),
       ...(next === 'delivered' ? { deliveredAt: row.deliveredAt ?? at } : {}),
       ...(next === 'read' ? { readAt: row.readAt ?? at } : {}),
     };
@@ -500,6 +652,16 @@ export class MemoryCampaignStorage implements CampaignStorage {
   }
 
   async optOut(value: CampaignOptOut) {
+    if (value.instanceId && value.messageId && value.evidenceAt) {
+      const evidenceId = key(value.instanceId, value.messageId);
+      if (!this.optOutEvidence.has(evidenceId))
+        this.optOutEvidence.set(evidenceId, {
+          instanceId: value.instanceId,
+          messageId: value.messageId,
+          phone: value.phone,
+          optedOutAt: value.evidenceAt,
+        });
+    }
     if (this.suppressions.has(value.phone)) return;
     this.suppressions.set(value.phone, copy(value));
     for (const campaign of this.campaigns.values()) {
@@ -518,6 +680,10 @@ export class MemoryCampaignStorage implements CampaignStorage {
       };
       this.webhookEvents.set(key(campaign.id, event.id), copy(event));
     }
+  }
+
+  async listOptOutEvidence(instanceId: string) {
+    return copy([...this.optOutEvidence.values()].filter((row) => row.instanceId === instanceId));
   }
 
   async getOptOut(phone: string) {

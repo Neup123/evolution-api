@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { assignRecipient, planCampaign, planCampaignWithQuota, selectAudience, SenderSnapshot } from '../src/campaigns/distribution';
+import { assignRecipient, effectiveColdCap, planCampaign, planCampaignWithQuota, selectAudience, SenderSnapshot } from '../src/campaigns/distribution';
 import { CampaignDefinition, CampaignRecipient } from '../src/campaigns/model';
 import { forecastCampaignDuration } from '../src/campaigns/duration';
 import { readOutreachSnapshot } from '../src/campaigns/outreach-adapter';
@@ -29,7 +29,7 @@ test('AND/OR deduplicate imported and contact rows', () => {
 
 test('stickiness wins over region preference and never falls back when unavailable', () => {
   const context = { region: '+1', previousInstanceId: 'a' };
-  assert.deepEqual(route(campaign, context), { instanceId: 'a', language: 'en', template: { text: 'Hello friend' } });
+  assert.deepEqual(route(campaign, context), { instanceId: 'a', language: 'en', template: { text: 'Hello friend\nTo opt out, reply STOP.', optOutLine: 'To opt out, reply STOP.' } });
   assert.deepEqual(route(campaign, context, [{ ...a, connected: false }, b]), { excluded: 'sticky_sender_unavailable' });
 });
 
@@ -48,9 +48,21 @@ test('campaign and private caps both constrain allowance and private veto wins',
 
 test('language fallback, default variables and author-selected buttons', () => {
   assert.deepEqual(route(campaign, { region: '+1' }, [b], { ...recipient, variables: { name: ' ' } }),
-    { instanceId: 'b', language: 'en', template: { text: 'Hello friend' } });
+    { instanceId: 'b', language: 'en', template: { text: 'Hello friend\nTo opt out, reply STOP.', optOutLine: 'To opt out, reply STOP.' } });
   assert.deepEqual(route(campaign, { region: '+1', previousLanguage: 'el', countryLanguage: 'en' }),
-    { instanceId: 'b', language: 'el', template: campaign.templates.el });
+    { instanceId: 'b', language: 'el', template: { text: 'Hi\nΓια εξαίρεση, απαντήστε παύση.', optOutLine: 'Για εξαίρεση, απαντήστε παύση.', buttons: [{ id: 'yes', label: 'Yes' }] } });
+});
+
+test('rendering retains an explicit link-preview choice in plain-text templates', () => {
+  for (const linkPreview of [true, false]) {
+    const definition = { ...campaign, templates: { en: { text: 'See https://example.com', linkPreview } } };
+    const result = route(definition, { region: '+1' }, [b]);
+    assert.ok('template' in result);
+    if ('template' in result) {
+      assert.equal(result.template.linkPreview, linkPreview);
+      assert.ok(result.template.text.includes('https://example.com'));
+    }
+  }
 });
 
 test('preview never mutates counters and includes additions on recomputation', () => {
@@ -87,6 +99,8 @@ test('preview explains every exclusion tier using the same rules as sender selec
     [{ tier: 'availability', reason: 'sticky_sender_unavailable', instanceId: 'missing' }]);
   assert.deepEqual(explain(campaign, { region: '+1' }, []).blockers,
     [{ tier: 'availability', reason: 'no_senders' }]);
+  assert.deepEqual(explain(campaign, { region: '+1' }, [{ ...b, senderPaused: true }]).blockers,
+    [{ tier: 'number', reason: 'sender_opt_out_paused', instanceId: 'b' }]);
   const blocked = { ...b, connected: false, campaignsAllowed: false, privateDailyCap: 1, usedToday: 1, region: '+30' };
   const definition: CampaignDefinition = { ...campaign, participatingInstances: ['other'], routingRules: [
     { dimension: 'region', recipientValue: '+1', senderValue: '+1', enforcement: 'mandatory' },
@@ -146,7 +160,7 @@ test('quota preview explains hard and campaign caps and projects cold openings w
   const sender = { ...b, privateDailyCap: 2, usedToday: 1 };
   const definition = { ...campaign, defaultDailyCap: 3 };
   const result = planCampaignWithQuota(definition, [active, cold, blocked], contexts, [sender], now);
-  assert.deepEqual(result.numbers, [{ instanceId: 'b', privateDailyCap: 2, campaignDailyCap: 3,
+  assert.deepEqual(result.numbers, [{ instanceId: 'b', privateDailyCap: 2, campaignDailyCap: 3, campaignWarmupDailyCap: null, numberHourlyCap: null, campaignHourlyCap: null, effectiveHourlyCap: null, hourlyUsed: null,
     effectiveCap: 2, coldOpeningsUsed: 1, remaining: 1, projectedColdOpenings: 1, projectedRemaining: 0,
     plannedRecipients: 2, breakdown: [{ language: 'en', region: '+1', recipients: 2 }] }]);
   assert.equal('instanceId' in result.assignments[0], true);
@@ -214,7 +228,8 @@ test('outreach snapshot counts unique cold private and queued recipients, not ac
   assert.deepEqual(await readOutreachSnapshot(prisma, 'synthetic', {
     enabled: true, outreach: { enabled: true, newOrDormantRecipientsPerDay: 4, dormantAfterDays: 180 },
   }, 2, adapterNow), { usedToday: 2, privateDailyCap: 2, dormantAfterDays: 180 });
-  assert.equal(await readOutreachSnapshot(prisma, 'synthetic', { enabled: false }, 4, adapterNow), undefined);
+  assert.deepEqual(await readOutreachSnapshot(prisma, 'synthetic', { enabled: false }, 4, adapterNow), { usedToday: 2, privateDailyCap: 4, dormantAfterDays: 180 });
+  assert.equal(await readOutreachSnapshot(prisma, 'synthetic', { outreach: { enabled: false } }, 4, adapterNow), undefined);
 });
 
 
@@ -222,7 +237,7 @@ test('scoped and campaign settings cannot disable or raise a number cold-opening
   const hard = { enabled: true, rateLimit: { instancePerDay: 5, minimumIntervalMs: 2000 },
     outreach: { enabled: true, newOrDormantRecipientsPerDay: 4, dormantAfterDays: 180 } };
   const disabled = normalizeAutomationSafety(applyNumberOutreachLimit({ enabled: false }, hard, 3));
-  assert.equal(disabled.enabled, true);
+  assert.equal(disabled.rateLimit.instancePerDay, 5);
   assert.equal(disabled.outreach.enabled, true);
   assert.equal(disabled.outreach.newOrDormantRecipientsPerDay, 3);
   const tighter = normalizeAutomationSafety(applyNumberOutreachLimit({ enabled: true,
@@ -318,7 +333,7 @@ test('warm-up shares number caps, respects active replies and projects increasin
   assert.equal('instanceId' in assignRecipient(definition, recipient, active, [sender], now), true);
 
   // Exercise the real shared admission path with a synthetic engagement repository.
-  const binding: any = { Template: { settings: { campaigns: { dailyCap: 3,
+  const binding: any = { Template: { settings: { campaigns: { allowed: true, dailyCap: 3,
     warmup: { startedAt: new Date(Date.now() - 1000).toISOString(), dailyCaps: [1, 2, 4] } },
     automationSafety: { enabled: true, typing: { enabled: false }, duplicate: { enabled: false },
       failurePause: { enabled: false }, rateLimit: { minimumIntervalMs: 0 },
@@ -343,6 +358,16 @@ test('warm-up shares number caps, respects active replies and projects increasin
     },
   };
   const service = new OutboundSafetyService(repository);
+  binding.Template.settings.automationSafety.enabled = false;
+  binding.Template.settings.automationSafety.suppression = { recipients: ['15550000009'] };
+  assert.deepEqual(await service.begin('number', '15550000009@s.whatsapp.net', {}, { enabled: true }, 45), { allowed: false, code: 'recipient_suppressed', retryAfterSeconds: undefined });
+  binding.Template.settings.automationSafety.enabled = true;
+  binding.Template.settings.automationSafety.outreach.enabled = false;
+  assert.deepEqual(await service.begin('number', '15550000009@s.whatsapp.net', {}, { enabled: true }, 45), { allowed: false, code: 'campaign_safety_disabled' });
+  binding.Template.settings.automationSafety.outreach.enabled = true;
+  assert.deepEqual(await service.begin('number', '15550000009@s.whatsapp.net', {}, { enabled: false }, 45), { allowed: false, code: 'recipient_suppressed', retryAfterSeconds: undefined });
+  delete binding.Template.settings.automationSafety.suppression;
+  assert.deepEqual(await service.begin('number', '15550000009@s.whatsapp.net', {}, { enabled: true, outreach: { enabled: false } }, 45), { allowed: false, code: 'campaign_safety_disabled' });
   const first = await service.begin('number', '15550000001@s.whatsapp.net', {});
   assert.equal(first.allowed, true);
   if (first.allowed) await service.sent('number', first.auditId);
@@ -359,4 +384,155 @@ test('warm-up shares number caps, respects active replies and projects increasin
   if (retry.allowed) await service.sent('number', retry.auditId);
   binding.Template.settings.campaigns.warmup.dailyCaps = [3, 1];
   await assert.rejects(service.begin('number', '15550000004@s.whatsapp.net', {}), /Invalid outreach warm-up/);
+});
+
+
+test('derived recipient values omit digit-only names and retain normalized phone', async () => {
+  const { resolveCampaignVariables } = await import('../src/campaigns/variable-fields');
+  const definition = { ...campaign, templates: { en: { text: '{{recipient.firstName}} {{recipient.phone}}' } } };
+  const named = resolveCampaignVariables(definition, recipient, { 'contact.pushName': 'David Cohen' });
+  assert.equal(named.values['recipient.firstName'], 'David'); assert.equal(named.values['recipient.phone'], recipient.phone);
+  for (const name of ['12345', '١٢٣٤']) {
+    const result = resolveCampaignVariables(definition, recipient, { 'contact.pushName': name });
+    assert.equal(result.values['recipient.firstName'], ''); assert.equal(result.sources['recipient.firstName'], 'missing');
+  }
+});
+
+test('opt-out rate uses only distinct seen recipients through the verified cutoff', async () => {
+  const { evaluateOptOutRate } = await import('../src/campaigns/opt-out-rate');
+  const recipients = [
+    { phone: '+10001', lastReceivedAt: '2026-12-29T10:00:00Z', seen: true, optedOut: true },
+    { phone: '+10002', lastReceivedAt: '2026-12-29T10:01:00Z', seen: true, optedOut: false },
+    { phone: '+10003', lastReceivedAt: '2026-12-29T10:02:00Z', seen: false, optedOut: false },
+    { phone: '+10004', lastReceivedAt: '2026-12-29T10:04:00Z', seen: true, optedOut: false },
+  ];
+  const cutoff = '2026-12-29T10:02:00Z';
+  assert.deepEqual(evaluateOptOutRate(cutoff, recipients, 50),
+    { kind: 'evaluated', numerator: 1, denominator: 2, percentage: 50, pause: true });
+  assert.equal(evaluateOptOutRate(cutoff, recipients, 51).kind, 'evaluated');
+  const under = evaluateOptOutRate(cutoff, recipients, 51);
+  assert.equal(under.kind === 'evaluated' && under.pause, false);
+  assert.deepEqual(evaluateOptOutRate(undefined, recipients, 50), { kind: 'insufficient_evidence' });
+  assert.deepEqual(evaluateOptOutRate(cutoff, [...recipients, recipients[0]], 50), { kind: 'insufficient_evidence' });
+  assert.throws(() => evaluateOptOutRate(cutoff, recipients, 0), /Invalid opt-out percentage/);
+});
+
+test('campaign-only opt-out cutoff requires the latest opt-out sender receipt and excludes later or unseen recipients', async () => {
+  const { reconstructCampaignOptOutRate } = await import('../src/campaigns/opt-out-rate');
+  const row = (phone: string, sent: string, delivered: string, read?: string) => ({
+    id: phone, campaignId: 'c', phone, instanceId: 'a', language: 'en', state: 'sent' as const,
+    messageId: phone, sentAt: sent, deliveredAt: delivered, readAt: read, createdAt: sent, updatedAt: sent,
+  });
+  const start = '2026-12-29T10:00:00Z';
+  const rows = [
+    row('+10001', start, '2026-12-29T10:01:00Z'),
+    row('+10002', start, '2026-12-29T10:00:30Z', '2026-12-29T10:02:00Z'),
+    row('+10003', start, '2026-12-29T10:00:30Z'),
+    row('+10004', start, '2026-12-29T10:03:00Z', '2026-12-29T10:03:30Z'),
+  ];
+  const optOuts = [{ instanceId: 'a', messageId: 'o1', phone: '+10001', optedOutAt: '2026-12-29T10:04:00Z' }];
+  assert.deepEqual(reconstructCampaignOptOutRate('a', rows, optOuts, 50),
+    { kind: 'evaluated', numerator: 1, denominator: 2, percentage: 50, pause: true });
+  assert.deepEqual(reconstructCampaignOptOutRate('b', rows, optOuts, 50), { kind: 'insufficient_evidence' });
+  assert.deepEqual(reconstructCampaignOptOutRate('a', rows.slice(1), optOuts, 50), { kind: 'insufficient_evidence' });
+  // The latest opt-out belongs to the earlier recipient; use that person’s last receipt.
+  const reversedEvents = [
+    { instanceId: 'a', messageId: 'o2', phone: '+10004', optedOutAt: '2026-12-29T10:04:00Z' },
+    { instanceId: 'a', messageId: 'o1', phone: '+10001', optedOutAt: '2026-12-29T10:05:00Z' },
+  ];
+  assert.deepEqual(reconstructCampaignOptOutRate('a', rows, reversedEvents, 60),
+    { kind: 'evaluated', numerator: 1, denominator: 2, percentage: 50, pause: false });
+  assert.deepEqual(reconstructCampaignOptOutRate('a', rows.slice(0, 3), reversedEvents, 60),
+    { kind: 'insufficient_evidence' });
+  assert.deepEqual(reconstructCampaignOptOutRate('a', rows, reversedEvents.map(entry => ({ ...entry, optedOutAt: '2026-12-29T10:05:00Z' })), 60),
+    { kind: 'insufficient_evidence' });
+});
+
+
+test('number-wide opt-out calculation accepts only unambiguous canonical audit evidence', async () => {
+  const { reconstructSenderOptOutRate } = await import('../src/campaigns/opt-out-rate');
+  const at = '2026-12-29T10:00:00Z';
+  const audit = (recipient: string, providerMessageId: string) => ({
+    instanceId: 'sender-a', recipient, providerMessageId, status: 'SENT', sentAt: at,
+    deliveredAt: '2026-12-29T10:01:00Z', readAt: '2026-12-29T10:02:00Z',
+  });
+  const audits = [audit('12025550101@s.whatsapp.net', 'one'), audit('12025550102@s.whatsapp.net', 'two')];
+  const optOuts = [{ instanceId: 'sender-a', messageId: 'inbound', phone: '+12025550101',
+    optedOutAt: '2026-12-29T10:03:00Z' }];
+  assert.deepEqual(reconstructSenderOptOutRate('sender-a', audits, optOuts, 50),
+    { kind: 'evaluated', numerator: 1, denominator: 2, percentage: 50, pause: true });
+  assert.deepEqual(reconstructSenderOptOutRate('sender-b', audits, optOuts, 50), { kind: 'insufficient_evidence' });
+  assert.deepEqual(reconstructSenderOptOutRate('sender-a', [...audits, audits[0]], optOuts, 50),
+    { kind: 'insufficient_evidence' });
+  assert.deepEqual(reconstructSenderOptOutRate('sender-a', [...audits, audit('123456@lid', 'three')], optOuts, 50),
+    { kind: 'insufficient_evidence' });
+  assert.deepEqual(reconstructSenderOptOutRate('sender-a', [...audits, { ...audits[0], providerMessageId: null }], optOuts, 50),
+    { kind: 'insufficient_evidence' });
+});
+
+test('number readiness requires a bound ramp and enabled outreach tracking', async () => {
+  const { campaignNumberReady } = await import('../src/utils/outreach-warmup');
+  const settings = { campaigns: { allowed: true, warmup: { startedAt: '2026-01-05T00:00:00Z', dailyCaps: [17,25,35,50] } },
+    automationSafety: { enabled: true, outreach: { enabled: true } } };
+  assert.equal(campaignNumberReady(settings), true);
+  assert.equal(campaignNumberReady({ ...settings, campaigns: { allowed: true } }), false);
+  assert.equal(campaignNumberReady({ ...settings, automationSafety: { enabled: false } }), true);
+  assert.equal(campaignNumberReady({ ...settings, automationSafety: { enabled: true, outreach: null } }), false);
+});
+
+
+test('campaign ramps tighten number limits and leave unconfigured limits intact', () => {
+  const number = { ...b, privateDailyCap: 20, warmup: { startedAt: '2026-01-03T00:00:00Z', dailyCaps: [12, 16] } };
+  const configured = { ...campaign, defaultDailyCap: 30, hourlyCap: 4, warmup: { startedAt: '2026-01-03T00:00:00Z', dailyCaps: [5, 15] } };
+  assert.equal(effectiveColdCap(configured, number, now), 5);
+  assert.equal(effectiveColdCap(configured, number, new Date(now.getTime() + 86400000)), 15);
+  assert.equal(effectiveColdCap({ ...configured, warmup: undefined }, number, now), 12);
+  const preview = planCampaignWithQuota(configured, [recipient], new Map(), [{ ...number, numberHourlyCap: 3, hourlyUsed: 2 }], now);
+  assert.equal(preview.numbers[0].campaignWarmupDailyCap, 5);
+  assert.equal(preview.numbers[0].effectiveHourlyCap, 3);
+  assert.equal(preview.numbers[0].hourlyUsed, 2);
+});
+
+test('campaign text transport receives the explicit preview setting', async () => {
+  const { fixtureClass } = await import('./helpers/production-method-fixture');
+  const Sender = fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts', 'BaileysStartupService', ['sendCampaignMessage'], { CampaignQueueWindowError: Error });
+  const sender = new Sender();
+  const sent: any[] = [];
+  sender.textMessage = async (data: any) => { sent.push(data); return { key: { id: 'synthetic-id' } }; };
+  for (const linkPreview of [true, false, undefined]) {
+    await sender.sendCampaignMessage('+12025550123', { text: 'https://example.com\nSTOP', optOutLine: 'STOP', linkPreview }, 'synthetic', 1);
+  }
+  assert.deepEqual(sent.map(row => row.linkPreview), [true, false, true]);
+  assert.ok(sent.every(row => row.text.includes('https://example.com')));
+});
+
+test('synthetic Baileys URL preview encodes a card and retains the URL text', async () => {
+  const { generateWAMessageContent } = await import('baileys');
+  const url = 'https://example.com/synthetic';
+  const text = `Visit ${url}\nSTOP`;
+  let lookups = 0;
+  const options = { getUrlInfo: async () => { lookups++; return { 'matched-text': url, title: 'Synthetic title', description: 'Synthetic description' }; } } as any;
+  const preview = await generateWAMessageContent({ text }, options);
+  assert.equal(preview.extendedTextMessage?.text, text);
+  assert.equal(preview.extendedTextMessage?.matchedText, url);
+  assert.equal(preview.extendedTextMessage?.title, 'Synthetic title');
+  assert.equal(lookups, 1);
+  const disabled = await generateWAMessageContent({ text, linkPreview: false } as any, options);
+  assert.equal(disabled.extendedTextMessage?.text, text);
+  assert.equal(disabled.extendedTextMessage?.matchedText, undefined);
+  assert.equal(lookups, 1);
+});
+
+
+test('campaign preview explicitly resolves metadata and respects disabled control', async () => {
+  const { resolveCampaignLinkPreview } = await import('../src/campaigns/link-preview');
+  const url = 'https://example.com/synthetic';
+  const metadata = { 'matched-text': url, 'canonical-url': url, title: 'Synthetic' };
+  let calls = 0;
+  const lookup = async () => { calls++; return metadata as any; };
+  assert.deepEqual(await resolveCampaignLinkPreview('Visit ' + url, true, lookup), metadata);
+  assert.equal(await resolveCampaignLinkPreview('Visit ' + url, false, lookup), false);
+  assert.equal(await resolveCampaignLinkPreview('No URL', true, lookup), false);
+  assert.equal(await resolveCampaignLinkPreview('Visit ' + url, true, async () => { throw new Error('offline'); }), false);
+  assert.equal(calls, 1);
 });

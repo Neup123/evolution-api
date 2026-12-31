@@ -18,8 +18,8 @@ export class SettingsDto {
 }
 
 export type AutomationSafetySettings = {
-  enabled?: boolean;
   typing?: {
+    /** Compatibility field: derived from the configured duration bounds, not a control. */
     enabled?: boolean;
     minMs?: number;
     maxMs?: number;
@@ -30,6 +30,7 @@ export type AutomationSafetySettings = {
   };
   rateLimit?: {
     instancePerMinute?: number;
+    instancePerHour?: number;
     instancePerDay?: number;
     recipientPerMinute?: number;
     recipientPerDay?: number;

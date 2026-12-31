@@ -1,7 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 
 import { RequestHandler, Router } from 'express';
+import { parsePhoneNumberFromString } from 'libphonenumber-js';
 
+import { validateOutreachWarmup } from '../utils/outreach-warmup';
 import {
   latestPriorCampaignTimes,
   planCampaignWithQuota,
@@ -17,11 +19,20 @@ import {
   CampaignRecipient,
   CampaignReply,
   CampaignSendRecord,
-  defaultOutcomeStatuses,
+  effectiveOutcomeStatuses,
 } from './model';
+import { defaultOptOutLines, validOptOutLine } from './opt-out-lines';
 import { resolveRecipientHints } from './planning-source';
+import { singleZoneCountries } from './single-zone-countries';
 import { CampaignStorage, outcomeLabelClaimId } from './storage';
-import { campaignVariableNames, discoverVariableFields, resolveCampaignVariables } from './variable-fields';
+import {
+  campaignVariableNames,
+  discoverCustomVariablePolicy,
+  discoverVariableFields,
+  isAllowedCampaignVariable,
+  isAllowedCustomVariable,
+  resolveCampaignVariables,
+} from './variable-fields';
 
 export interface RetroMatchCandidate {
   phone: string;
@@ -46,8 +57,15 @@ const confirmedSend = (row: CampaignSendRecord) =>
   Boolean(row.messageId) && ['sent', 'delivered', 'read', 'replied'].includes(row.state);
 
 export interface CampaignPlanningSource {
+  senderNameFor?(instanceId: string): Promise<string | undefined>;
   contextFor?(phone: string): Promise<RecipientContext>;
-  variablesFor?(phone: string, instanceId: string): Promise<Record<string, string>>;
+  lastInboundAt?(phone: string, instanceId: string): Promise<string | undefined>;
+  variablesFor?(
+    phone: string,
+    instanceId: string,
+    language: string,
+    timezone?: string,
+  ): Promise<Record<string, string>>;
   snapshot(campaign: CampaignDefinition): Promise<{
     recipients: CampaignRecipient[];
     contexts: ReadonlyMap<string, RecipientContext>;
@@ -76,7 +94,35 @@ function publicCampaign(campaign: CampaignDefinition) {
 
 export function validDefinition(value: unknown): value is Omit<CampaignDefinition, 'id'> {
   if (!object(value) || !string(value.name) || !string(value.fallbackLanguage)) return false;
+  if (
+    value.followUpOfCampaignId !== undefined &&
+    (!string(value.followUpOfCampaignId) || value.followUpOfCampaignId === value.id)
+  )
+    return false;
   const { audience, templates, variableDefaults, participatingInstances, routingRules, optOutKeywords } = value;
+  const validDate = (date: unknown) =>
+    typeof date === 'string' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+    !Number.isNaN(Date.parse(date)) &&
+    new Date(date).toISOString().slice(0, 10) === date;
+  if (value.startDate !== undefined && !validDate(value.startDate)) return false;
+  if (value.endDate !== undefined && !validDate(value.endDate)) return false;
+  if (typeof value.startDate === 'string' && typeof value.endDate === 'string' && value.startDate > value.endDate)
+    return false;
+  if (value.sendingWindow !== undefined) {
+    const w = value.sendingWindow;
+    if (
+      !object(w) ||
+      !Number.isInteger(w.startHour) ||
+      !Number.isInteger(w.endHour) ||
+      (w.startHour as number) < 0 ||
+      (w.startHour as number) > 23 ||
+      (w.endHour as number) < 1 ||
+      (w.endHour as number) > 24 ||
+      (w.startHour as number) >= (w.endHour as number)
+    )
+      return false;
+  }
   if (value.outcomeStatuses !== undefined) {
     if (!Array.isArray(value.outcomeStatuses) || !value.outcomeStatuses.length) return false;
     if (
@@ -100,11 +146,19 @@ export function validDefinition(value: unknown): value is Omit<CampaignDefinitio
       typeof trigger.delayMinutes !== 'number' ||
       !nonnegative(trigger.delayMinutes) ||
       trigger.delayMinutes < 5 ||
-      trigger.delayMinutes > 10080 ||
+      trigger.delayMinutes > 525600 ||
       typeof trigger.existing !== 'boolean' ||
       typeof trigger.newRecipients !== 'boolean' ||
       (!trigger.existing && !trigger.newRecipients)
     )
+      return false;
+    if (
+      trigger.messageMode !== undefined &&
+      (typeof trigger.messageMode !== 'string' || !['same', 'different', 'none'].includes(trigger.messageMode))
+    )
+      return false;
+    if (trigger.messageMode === 'different' && trigger.templates === undefined) return false;
+    if ((trigger.messageMode === 'same' || trigger.messageMode === 'none') && trigger.templates !== undefined)
       return false;
   }
   if (value.webhook !== undefined) {
@@ -124,6 +178,8 @@ export function validDefinition(value: unknown): value is Omit<CampaignDefinitio
   if (
     !Object.values(templates).every((template) => {
       if (!object(template) || !string(template.text)) return false;
+      if (template.linkPreview !== undefined && typeof template.linkPreview !== 'boolean') return false;
+      if (template.linkPreview === true && Array.isArray(template.buttons) && template.buttons.length > 0) return false;
       return (
         template.buttons === undefined ||
         (Array.isArray(template.buttons) &&
@@ -132,9 +188,39 @@ export function validDefinition(value: unknown): value is Omit<CampaignDefinitio
     })
   )
     return false;
-  if (!dictionary(variableDefaults)) return false;
+  if (!dictionary(variableDefaults) || !Object.keys(variableDefaults).every(isAllowedCampaignVariable)) return false;
+  const typedTemplates = templates as Record<string, { text: string; buttons?: { label: string }[] }>;
+  if (
+    Object.values(typedTemplates).some((template) =>
+      [template.text, ...(template.buttons ?? []).map((button) => button.label)].some((text) =>
+        [...text.matchAll(/\{\{\s*([\w.-]+)\s*\}\}/g)].some((match) => !isAllowedCampaignVariable(match[1])),
+      ),
+    )
+  )
+    return false;
+  // The optional inbound message follows the same validation and variable
+  // contract as the ordinary list message, including the fallback language.
+  // The trigger metadata was already validated above; do not recursively
+  // revalidate it without its required templates in explicit different mode.
+  if (object(value.inboundTrigger) && value.inboundTrigger.templates !== undefined) {
+    if (!validDefinition({ ...value, templates: value.inboundTrigger.templates, inboundTrigger: undefined })) return false;
+  }
   if (participatingInstances !== 'all' && !strings(participatingInstances)) return false;
   if (!nonnegative(value.defaultDailyCap) || !nonnegative(value.cooldownDays)) return false;
+  if (value.warmup !== undefined && !validateOutreachWarmup(value.warmup)) return false;
+  if (
+    value.hourlyCap !== undefined &&
+    (!nonnegative(value.hourlyCap) || Number(value.hourlyCap) < 1 || Number(value.hourlyCap) > 1000000)
+  )
+    return false;
+  if (
+    value.optOutPausePercent !== undefined &&
+    (typeof value.optOutPausePercent !== 'number' ||
+      !Number.isFinite(value.optOutPausePercent) ||
+      value.optOutPausePercent <= 0 ||
+      value.optOutPausePercent > 100)
+  )
+    return false;
   if (
     !Array.isArray(routingRules) ||
     !routingRules.every(
@@ -147,15 +233,34 @@ export function validDefinition(value: unknown): value is Omit<CampaignDefinitio
     )
   )
     return false;
-  return object(optOutKeywords) && Object.values(optOutKeywords).every(strings);
+  if (!object(optOutKeywords) || !Object.values(optOutKeywords).every(strings)) return false;
+  if (
+    value.optOutLines !== undefined &&
+    (!object(value.optOutLines) ||
+      !Object.values(value.optOutLines).every(string) ||
+      Object.values(value.optOutLines).some((line: string) =>
+        [...line.matchAll(/\{\{\s*([\w.-]+)\s*\}\}/g)].some((match) => !isAllowedCampaignVariable(match[1])),
+      ))
+  )
+    return false;
+  return Object.keys(templates).every((language) => validOptOutLine(value as unknown as CampaignDefinition, language));
 }
 
 /** Mount only behind the Evo global API-key guard, not an instance-scoped credential. */
 export function createCampaignRouter(
   storage: CampaignStorage & {
-    startIdempotent?(id: string, key: string): Promise<'started' | 'missing' | 'conflict'>;
+    startIdempotent?(
+      id: string,
+      key: string,
+      enrolled?: readonly string[],
+    ): Promise<'started' | 'missing' | 'conflict'>;
     getLifecycle?(id: string): Promise<CampaignState | undefined>;
-    transitionLifecycle?(id: string, expected: CampaignState, command: CampaignCommand): Promise<boolean>;
+    transitionLifecycle?(
+      id: string,
+      expected: CampaignState,
+      command: CampaignCommand,
+      enrolled?: readonly string[],
+    ): Promise<boolean>;
   },
   source: CampaignPlanningSource,
   auth: RequestHandler,
@@ -178,6 +283,197 @@ export function createCampaignRouter(
 ) {
   const router = Router();
   router.use(auth);
+  // These operator endpoints use the existing global campaign API-key guard.
+  router.get('/operator/sender-protection', async (_req, res, next) => {
+    try {
+      if (!storage.listSenderProtection) return res.sendStatus(503);
+      return res.json(await storage.listSenderProtection());
+    } catch (error) {
+      next(error);
+    }
+  });
+  router.get('/operator/sender-protection/audit', async (req, res, next) => {
+    try {
+      if (!storage.listSenderProtectionActions) return res.sendStatus(503);
+      if (typeof req.query.instanceId !== 'string' || req.query.instanceId.length > 200) return res.sendStatus(400);
+      return res.json(await storage.listSenderProtectionActions(req.query.instanceId));
+    } catch (error) {
+      next(error);
+    }
+  });
+  router.post('/operator/sender-protection/resolve', async (req, res, next) => {
+    try {
+      if (!storage.resolveSenderProtection) return res.sendStatus(503);
+      const v = req.body;
+      if (
+        !object(v) ||
+        typeof v.instanceId !== 'string' ||
+        v.instanceId.length > 200 ||
+        (v.target !== 'pause' && v.target !== 'unattributed' && v.target !== 'assessment') ||
+        (v.action !== 'keep' && v.action !== 'release') ||
+        ((v.target === 'pause' || v.target === 'assessment') && !v.instanceId) ||
+        !string(v.generation) ||
+        v.generation.length > 200 ||
+        !string(v.operator) ||
+        v.operator.length > 120 ||
+        !string(v.evidence) ||
+        v.evidence.trim().length < 10 ||
+        v.evidence.length > 2000 ||
+        (v.verifiedFalsePositive !== undefined && typeof v.verifiedFalsePositive !== 'boolean')
+      )
+        return res.sendStatus(400);
+      const result = await storage.resolveSenderProtection({
+        instanceId: v.instanceId,
+        target: v.target,
+        action: v.action,
+        generation: v.generation,
+        operator: v.operator.trim(),
+        evidence: v.evidence.trim(),
+        verifiedFalsePositive: v.verifiedFalsePositive as boolean | undefined,
+      });
+      return res.status(result.outcome === 'stale' || result.outcome === 'blocked' ? 409 : 200).json(result);
+    } catch (error) {
+      next(error);
+    }
+  });
+  router.post('/operator/unattributed-observations/evidence', async (req, res, next) => {
+    try {
+      if (!storage.attachUnattributedEvidence) return res.sendStatus(503);
+      const v = req.body;
+      if (
+        !object(v) ||
+        typeof v.instanceId !== 'string' ||
+        v.instanceId.length > 200 ||
+        !string(v.generation) ||
+        v.generation.length > 200 ||
+        (v.observationId !== undefined && (!string(v.observationId) || v.observationId.length > 200)) ||
+        (v.action !== undefined && v.action !== 'attach' && v.action !== 'keep') ||
+        (v.action === 'keep' && !string(v.observationId)) ||
+        (v.action !== 'keep' &&
+          (!string(v.reference) || v.reference.length > 500 || v.independentlyVerified !== true)) ||
+        !string(v.operator) ||
+        v.operator.length > 120 ||
+        !string(v.evidence) ||
+        v.evidence.trim().length < 10 ||
+        v.evidence.length > 2000
+      )
+        return res.sendStatus(400);
+      const result = await storage.attachUnattributedEvidence({
+        instanceId: v.instanceId,
+        generation: v.generation,
+        observationId: v.observationId as string | undefined,
+        reference: typeof v.reference === 'string' ? v.reference.trim() : '',
+        action: v.action as 'attach' | 'keep' | undefined,
+        operator: v.operator.trim(),
+        evidence: v.evidence.trim(),
+      });
+      return res.status(result.outcome === 'attached' || result.outcome === 'kept' ? 200 : 409).json(result);
+    } catch (error) {
+      next(error);
+    }
+  });
+  router.get('/operator/unattributed-observations', async (req, res, next) => {
+    try {
+      if (!storage.listUnattributedObservations) return res.sendStatus(503);
+      if (typeof req.query.instanceId !== 'string' || req.query.instanceId.length > 200) return res.sendStatus(400);
+      return res.json(await storage.listUnattributedObservations(req.query.instanceId));
+    } catch (error) {
+      next(error);
+    }
+  });
+  router.post('/operator/unattributed-observations/reconcile', async (req, res, next) => {
+    try {
+      if (!storage.reconcileUnattributedOptOut) return res.sendStatus(503);
+      const v = req.body;
+      if (
+        !object(v) ||
+        typeof v.instanceId !== 'string' ||
+        v.instanceId.length > 200 ||
+        !string(v.generation) ||
+        v.generation.length > 200 ||
+        !string(v.observationId) ||
+        v.observationId.length > 200 ||
+        !string(v.archiveRecordId) ||
+        v.archiveRecordId.length > 200 ||
+        !string(v.operator) ||
+        v.operator.length > 120 ||
+        !string(v.evidence) ||
+        v.evidence.trim().length < 10 ||
+        v.evidence.length > 2000 ||
+        (v.resolution !== undefined && v.resolution !== 'opt_out' && v.resolution !== 'false_positive') ||
+        (v.verifiedFalsePositive !== undefined && typeof v.verifiedFalsePositive !== 'boolean') ||
+        (v.resolution === 'false_positive' && v.verifiedFalsePositive !== true)
+      )
+        return res.sendStatus(400);
+      const result = await storage.reconcileUnattributedOptOut({
+        instanceId: v.instanceId,
+        generation: v.generation,
+        observationId: v.observationId,
+        archiveRecordId: v.archiveRecordId,
+        operator: v.operator.trim(),
+        evidence: v.evidence.trim(),
+        resolution: v.resolution as 'opt_out' | 'false_positive' | undefined,
+        verifiedFalsePositive: v.verifiedFalsePositive as boolean | undefined,
+      });
+      return res.status(result.outcome === 'reconciled' ? 200 : 409).json(result);
+    } catch (error) {
+      next(error);
+    }
+  });
+  router.get('/operator/follow-ups', async (_req, res, next) => {
+    try {
+      if (!storage.listFollowUpReviews) return res.sendStatus(503);
+      return res.json(await storage.listFollowUpReviews());
+    } catch (error) {
+      next(error);
+    }
+  });
+  router.get('/operator/follow-ups/audit', async (req, res, next) => {
+    try {
+      if (!storage.listFollowUpActions) return res.sendStatus(503);
+      if (
+        typeof req.query.campaignId !== 'string' ||
+        !req.query.campaignId ||
+        req.query.campaignId.length > 200 ||
+        typeof req.query.phone !== 'string' ||
+        !/^\+[1-9][0-9]{1,14}$/.test(req.query.phone)
+      )
+        return res.sendStatus(400);
+      return res.json(await storage.listFollowUpActions(req.query.campaignId, req.query.phone));
+    } catch (error) {
+      next(error);
+    }
+  });
+  router.post('/operator/follow-ups/resolve', async (req, res, next) => {
+    try {
+      if (!storage.resolveFollowUp) return res.sendStatus(503);
+      const v = req.body;
+      if (
+        !object(v) ||
+        !string(v.campaignId) ||
+        v.campaignId.length > 200 ||
+        typeof v.phone !== 'string' ||
+        !/^\+[1-9][0-9]{1,14}$/.test(v.phone) ||
+        (v.action !== 'keep' && v.action !== 'skip') ||
+        !string(v.operator) ||
+        v.operator.length > 120 ||
+        !string(v.evidence) ||
+        v.evidence.trim().length < 10 ||
+        v.evidence.length > 2000
+      )
+        return res.sendStatus(400);
+      const outcome = await storage.resolveFollowUp({
+        campaignId: v.campaignId,
+        phone: v.phone,
+        action: v.action,
+        operator: v.operator.trim(),
+        evidence: v.evidence.trim(),
+      });
+      return res.status(outcome === 'in_flight' || outcome === 'not_found' ? 409 : 200).json({ outcome });
+    } catch (error) {
+      next(error);
+    }
+  });
   router.post('/create', async (req, res, next) => {
     try {
       const input = object(req.body)
@@ -196,6 +492,8 @@ export function createCampaignRouter(
           }
         : req.body;
       if (!validDefinition(input)) return res.status(400).json({ message: 'Invalid campaign definition' });
+      if (input.followUpOfCampaignId && !(await storage.getCampaign(input.followUpOfCampaignId)))
+        return res.status(400).json({ message: 'Follow-up campaign not found' });
       const definition: CampaignDefinition = { ...input, id: randomUUID() };
       delete (definition as unknown as Record<string, unknown>).outcomeHistory;
       delete (definition as unknown as Record<string, unknown>).outcomeLabelClaims;
@@ -203,6 +501,7 @@ export function createCampaignRouter(
       delete (definition as unknown as Record<string, unknown>).lifecycle;
       delete (definition as unknown as Record<string, unknown>).startKey;
       delete (definition as unknown as Record<string, unknown>).startOrder;
+      delete (definition as unknown as Record<string, unknown>).enrolledInstanceIds;
       await storage.saveCampaign(definition);
       return res.status(201).json(publicCampaign(definition));
     } catch (error) {
@@ -225,6 +524,7 @@ export function createCampaignRouter(
       next(error);
     }
   });
+  router.get('/opt-out-line-defaults', (_req, res) => res.json(defaultOptOutLines));
   router.get('/opt-out-sentences', async (_req, res, next) => {
     try {
       if (!storage.getOptOutSentences) return res.sendStatus(503);
@@ -244,7 +544,7 @@ export function createCampaignRouter(
     }
   });
   router.get('/variable-fields', (_req, res) => {
-    return res.json({ fields: discoverVariableFields() });
+    return res.json({ fields: discoverVariableFields(), customNamePolicy: discoverCustomVariablePolicy() });
   });
   router.get('/:id', async (req, res, next) => {
     try {
@@ -267,18 +567,39 @@ export function createCampaignRouter(
         'fallbackLanguage',
         'participatingInstances',
         'defaultDailyCap',
+        'warmup',
+        'hourlyCap',
+        'followUpOfCampaignId',
+        'optOutPausePercent',
+        'startDate',
+        'endDate',
+        'sendingWindow',
         'routingRules',
         'cooldownDays',
         'optOutKeywords',
+        'optOutLines',
         'outcomeStatuses',
         'webhook',
         'inboundTrigger',
       ];
       if (!object(req.body) || Object.keys(req.body).some((key) => !allowed.includes(key))) return res.sendStatus(400);
       const updated = { ...current, ...req.body, id: current.id };
-      for (const key of ['webhook', 'inboundTrigger', 'outcomeStatuses'] as const)
+      for (const key of [
+        'followUpOfCampaignId',
+        'warmup',
+        'hourlyCap',
+        'webhook',
+        'inboundTrigger',
+        'optOutPausePercent',
+        'outcomeStatuses',
+        'startDate',
+        'endDate',
+        'sendingWindow',
+      ] as const)
         if (req.body[key] === null) delete updated[key];
       if (!validDefinition(updated)) return res.status(400).json({ message: 'Invalid campaign definition' });
+      if (updated.followUpOfCampaignId && !(await storage.getCampaign(updated.followUpOfCampaignId)))
+        return res.status(400).json({ message: 'Follow-up campaign not found' });
       if (!(await storage.updateDraft(updated, current)))
         return res.status(409).json({ message: 'Draft changed, started, or has send records' });
       return res.json(publicCampaign(updated));
@@ -375,22 +696,38 @@ export function createCampaignRouter(
           (item.variables !== undefined && !dictionary(item.variables))
         )
           return res.sendStatus(400);
+        if (typeof item.timezone === 'string') {
+          try {
+            new Intl.DateTimeFormat('en', { timeZone: item.timezone });
+          } catch {
+            return res.sendStatus(400);
+          }
+        }
         const variables: Record<string, string> = Object.create(null);
         for (const [name, value] of Object.entries(item.variables ?? {})) {
           if (typeof value !== 'string') return res.sendStatus(400);
           variables[name] = value;
         }
+        const parsed = parsePhoneNumberFromString(item.phone);
+        const country = parsed?.isValid() ? parsed.country : undefined;
+        const derivedTimezone = country ? singleZoneCountries[country] : undefined;
         rows.push({
           campaignId: campaign.id,
           phone: item.phone,
+          country: country ?? null,
+          timezoneSource: typeof item.timezone === 'string' ? 'provided' : derivedTimezone ? 'phone-prefix' : 'unknown',
           sources: ['imported'],
           variables,
           variableOrigins: Object.fromEntries(Object.keys(variables).map((name) => [name, 'custom' as const])),
           ...(typeof item.explicitLanguage === 'string' ? { explicitLanguage: item.explicitLanguage } : {}),
-          ...(typeof item.timezone === 'string' ? { timezone: item.timezone } : {}),
-          ...(object(item.location)
-            ? { location: { latitude: item.location.latitude as number, longitude: item.location.longitude as number } }
-            : {}),
+          ...(typeof item.timezone === 'string'
+            ? { timezone: item.timezone }
+            : derivedTimezone
+              ? { timezone: derivedTimezone }
+              : {}),
+          location: object(item.location)
+            ? { latitude: item.location.latitude as number, longitude: item.location.longitude as number }
+            : null,
         });
       }
       if (!storage.importRecipients) return res.sendStatus(503);
@@ -403,6 +740,10 @@ export function createCampaignRouter(
             rows.map((row) => {
               const normalized = { ...row };
               delete normalized.variableOrigins;
+              delete normalized.country;
+              if (normalized.timezoneSource !== 'provided') delete normalized.timezone;
+              delete normalized.timezoneSource;
+              if (normalized.location === null) delete normalized.location;
               return {
                 ...normalized,
                 variables: Object.fromEntries(Object.entries(row.variables).sort(([a], [b]) => a.localeCompare(b))),
@@ -438,6 +779,53 @@ export function createCampaignRouter(
       next(error);
     }
   });
+  router.get('/:id/senders', async (req, res, next) => {
+    try {
+      const campaign = await storage.getCampaign(req.params.id);
+      if (!campaign) return res.sendStatus(404);
+      const snapshot = await source.snapshot(campaign);
+      return res.json({
+        senders: snapshot.senders.map((sender) => ({
+          id: sender.id,
+          name: sender.name ?? sender.id,
+          enrolled: !!campaign.enrolledInstanceIds?.includes(sender.id),
+          selected: campaign.participatingInstances === 'all' || campaign.participatingInstances.includes(sender.id),
+          ready:
+            sender.connected &&
+            sender.campaignsAllowed &&
+            !sender.safetyDisabled &&
+            !sender.senderPaused &&
+            !!sender.warmup,
+        })),
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+  router.post('/:id/senders/:instanceId/enroll', async (req, res, next) => {
+    try {
+      const campaign = await storage.getCampaign(req.params.id);
+      if (!campaign) return res.sendStatus(404);
+      if (!storage.enrollSender) return res.sendStatus(503);
+      const snapshot = await source.snapshot(campaign);
+      const sender = snapshot.senders.find((item) => item.id === req.params.instanceId);
+      if (
+        !sender ||
+        !sender.connected ||
+        !sender.campaignsAllowed ||
+        sender.safetyDisabled ||
+        sender.senderPaused ||
+        !sender.warmup
+      )
+        return res
+          .status(409)
+          .json({ message: 'Number must be connected and have an active safety and warm-up template.' });
+      if (!(await storage.enrollSender(campaign.id, sender.id))) return res.sendStatus(409);
+      return res.json({ campaignId: campaign.id, instanceId: sender.id, enrolled: true });
+    } catch (error) {
+      next(error);
+    }
+  });
   for (const command of ['start', 'pause', 'resume', 'cancel'] as const) {
     router.post(`/:id/${command}`, async (req, res, next) => {
       try {
@@ -446,10 +834,28 @@ export function createCampaignRouter(
         }
         const id = req.params.id;
         const key = req.get('Idempotency-Key');
+        const stateBeforeStart = command === 'start' ? await storage.getLifecycle(id) : undefined;
+        let enrolled: string[] = [];
+        if (command === 'start' && stateBeforeStart === 'draft') {
+          const campaign = await storage.getCampaign(id);
+          if (!campaign) return res.sendStatus(404);
+          const snapshot = await source.snapshot(campaign);
+          enrolled = snapshot.senders
+            .filter(
+              (sender) =>
+                sender.connected &&
+                sender.campaignsAllowed &&
+                !sender.safetyDisabled &&
+                !sender.senderPaused &&
+                !!sender.warmup &&
+                (campaign.participatingInstances === 'all' || campaign.participatingInstances.includes(sender.id)),
+            )
+            .map((sender) => sender.id);
+        }
         if (command === 'start' && key !== undefined) {
           if (!key.trim() || key.length > 255) return res.status(400).json({ message: 'Invalid idempotency key' });
           if (!storage.startIdempotent) return res.status(503).json({ message: 'Idempotent start unavailable' });
-          const result = await storage.startIdempotent(id, key);
+          const result = await storage.startIdempotent(id, key, enrolled);
           if (result === 'missing') return res.status(404).json({ message: 'Campaign not found' });
           if (result === 'conflict') return res.status(409).json({ message: 'Invalid lifecycle transition' });
           return res.json({ campaignId: id, state: 'running' });
@@ -458,7 +864,7 @@ export function createCampaignRouter(
         if (!state) return res.status(404).json({ message: 'Campaign not found' });
         const target = nextCampaignState(state, command);
         if (!target) return res.status(409).json({ message: 'Invalid lifecycle transition', state });
-        if (!(await storage.transitionLifecycle(id, state, command))) {
+        if (!(await storage.transitionLifecycle(id, state, command, enrolled))) {
           return res.status(409).json({ message: 'Campaign state changed concurrently' });
         }
         return res.json({ campaignId: id, state: target });
@@ -477,7 +883,7 @@ export function createCampaignRouter(
     ]);
     const sends = await storage.listSends(campaign.id);
     const replies = await storage.listReplies(campaign.id);
-    const statuses = campaign.outcomeStatuses ?? defaultOutcomeStatuses;
+    const statuses = effectiveOutcomeStatuses(campaign);
     const phones = [...new Set([...recipients.map((row) => row.phone), ...sends.map((row) => row.phone)])].sort();
     return Promise.all(
       phones.map(async (phone) => {
@@ -607,7 +1013,7 @@ export function createCampaignRouter(
           [field]: value,
           ...summarize(rows.filter((row) => row[field] === value)),
         }));
-      const statuses = campaign.outcomeStatuses ?? defaultOutcomeStatuses;
+      const statuses = effectiveOutcomeStatuses(campaign);
       const outcomes = [
         ...statuses.map((status) => ({ statusId: status.id, name: status.name, color: status.color })),
         { statusId: null, name: 'Unmarked', color: null },
@@ -692,6 +1098,7 @@ export function createCampaignRouter(
               language: row.language,
               state: 'sent',
               source: 'retro-matched',
+              sentAt: row.sentAt,
               messageId: row.messageId,
               createdAt: row.sentAt,
               updatedAt: row.sentAt,
@@ -728,7 +1135,53 @@ export function createCampaignRouter(
     try {
       const campaign = await storage.getCampaign(req.params.id);
       if (!campaign) return res.sendStatus(404);
-      return res.json(campaign.outcomeStatuses ?? defaultOutcomeStatuses);
+      return res.json(effectiveOutcomeStatuses(campaign));
+    } catch (error) {
+      next(error);
+    }
+  });
+  // Resolve reply variables only from the campaign's persisted recipient and confirmed send.
+  router.get('/:id/recipients/:phone/reply-variables', async (req, res, next) => {
+    try {
+      const campaign = await storage.getCampaign(req.params.id);
+      if (!campaign) return res.sendStatus(404);
+      const recipient = (await storage.listRecipients(campaign.id)).find((row) => row.phone === req.params.phone);
+      const sends = (await storage.listSends(campaign.id)).filter(
+        (row) => row.phone === req.params.phone && confirmedSend(row),
+      );
+      if (!recipient || sends.length !== 1) return res.sendStatus(404);
+      if (!source.variablesFor) return res.sendStatus(503);
+      const send = sends[0];
+      const fields = await source.variablesFor(recipient.phone, send.instanceId, send.language, recipient.timezone);
+      const [recipientContext, senderName] = await Promise.all([
+        source.contextFor ? source.contextFor(recipient.phone).catch(() => undefined) : undefined,
+        source.senderNameFor ? source.senderNameFor(send.instanceId).catch(() => undefined) : undefined,
+      ]);
+      const catalog = discoverVariableFields();
+      const names = catalog.map((field) => '{{' + field.name + '}}').join(' ');
+      const resolved = resolveCampaignVariables(
+        { ...campaign, templates: { catalog: { text: names } }, variableDefaults: {} },
+        recipient,
+        fields,
+        { region: recipientContext?.region, senderName },
+      );
+      const values = Object.fromEntries(catalog.map((field) => [field.name, resolved.values[field.name] ?? '']));
+      let timezoneKnown = false;
+      try {
+        if (recipient.timezone) {
+          new Intl.DateTimeFormat('en', { timeZone: recipient.timezone });
+          timezoneKnown = true;
+        }
+      } catch {
+        // Invalid stored timezones remain unavailable.
+      }
+      if (!timezoneKnown) values['recipient.lastWroteToUs'] = '';
+      const imported = Object.fromEntries(
+        Object.entries(recipient.variables).filter(
+          ([key]) => isAllowedCustomVariable(key) && recipient.variableOrigins?.[key] === 'custom',
+        ),
+      );
+      return res.json({ values, imported, timezoneKnown });
     } catch (error) {
       next(error);
     }
@@ -758,7 +1211,7 @@ export function createCampaignRouter(
       )
         return res.sendStatus(400);
       const markedBy = body.markedBy;
-      const statuses = campaign.outcomeStatuses ?? defaultOutcomeStatuses;
+      const statuses = effectiveOutcomeStatuses(campaign);
       const status = statuses.find((item) => item.id === body.statusId);
       if (!status) return res.sendStatus(400);
       const sends = (await storage.listSends(campaign.id)).filter((row) => row.phone === phone && confirmedSend(row));
@@ -903,24 +1356,154 @@ export function createCampaignRouter(
       next(error);
     }
   });
+  router.post('/:id/replies/initialize-outcomes', async (req, res, next) => {
+    try {
+      const id = req.params.id;
+      const campaign = await storage.getCampaign(id);
+      if (!campaign) return res.status(404).json({ message: 'Campaign not found' });
+      const sends = (await storage.listSends(id)).filter(confirmedSend);
+      const defaultStatus = effectiveOutcomeStatuses(campaign).find((status) => status.id === 'needs-follow-up');
+      if (defaultStatus && storage.withOutcomeLock) {
+        const phones = [...new Set(sends.map((send) => send.phone))];
+        for (let offset = 0; offset < phones.length; offset += 10) {
+          await Promise.all(
+            phones.slice(offset, offset + 10).map((phone) =>
+              (async () => {
+                const sender = sends.find((send) => send.phone === phone)?.instanceId;
+                const claim = await storage.withOutcomeLock!(id, phone, async (locked) => {
+                  if (
+                    !locked.listOutcomes ||
+                    !locked.appendOutcome ||
+                    !locked.getOutcomeLabelClaim ||
+                    !locked.claimOutcomeLabel
+                  )
+                    throw new Error('Outcome storage unavailable');
+                  if ((await locked.listOutcomes(id, phone)).length || (await locked.getOutcomeLabelClaim(id, phone)))
+                    return;
+                  const change = {
+                    id: randomUUID(),
+                    campaignId: id,
+                    phone,
+                    statusId: defaultStatus.id,
+                    markedBy: 'system',
+                    markedAt: new Date().toISOString(),
+                  };
+                  if (!defaultStatus.labelId) {
+                    await locked.appendOutcome(change);
+                    return;
+                  }
+                  if (!sender || !outcomeLabel) return;
+                  const pending = {
+                    claimId: randomUUID(),
+                    change,
+                    instanceId: sender,
+                    addLabelId: defaultStatus.labelId,
+                  };
+                  return (await locked.claimOutcomeLabel(pending)) ? pending : undefined;
+                });
+                if (!claim) return;
+                try {
+                  await outcomeLabel!(claim.instanceId, phone, claim.addLabelId, 'add');
+                } catch {
+                  // Keep the claim for operator reconciliation; the provider may have applied the label.
+                  return;
+                }
+                await storage.withOutcomeLock!(id, phone, async (locked) => {
+                  if (!locked.getOutcomeLabelClaim || !locked.releaseOutcomeLabel || !locked.appendOutcome)
+                    throw new Error('Campaign outcome claim storage unavailable');
+                  const pending = await locked.getOutcomeLabelClaim(id, phone);
+                  if (
+                    !pending ||
+                    pending.change.id !== claim.change.id ||
+                    outcomeLabelClaimId(pending) !== claim.claimId
+                  )
+                    throw new Error('Campaign outcome label claim changed');
+                  await locked.appendOutcome(claim.change);
+                  if (!(await locked.releaseOutcomeLabel(id, phone, claim.change.id, claim.claimId)))
+                    throw new Error('Campaign outcome label claim release failed');
+                });
+              })(),
+            ),
+          );
+        }
+      }
+      return res.sendStatus(204);
+    } catch (error) {
+      next(error);
+    }
+  });
   router.get('/:id/replies', async (req, res, next) => {
     try {
       const id = req.params.id;
-      if (!(await storage.getCampaign(id))) return res.status(404).json({ message: 'Campaign not found' });
+      const campaign = await storage.getCampaign(id);
+      if (!campaign) return res.status(404).json({ message: 'Campaign not found' });
+      const statuses = effectiveOutcomeStatuses(campaign);
       const sends = (await storage.listSends(id)).filter(confirmedSend);
       const replies = await storage.listReplies(id);
+      const people = new Map((await storage.listRecipients(id)).map((person) => [person.phone, person]));
+      const names = new Map<string, string[]>();
+      const activity = new Set<string>();
+      for (let offset = 0; offset < sends.length; offset += 10) {
+        await Promise.all(
+          sends.slice(offset, offset + 10).map(async (send) => {
+            const key = `${send.instanceId}:${send.phone}`;
+            const [fields, lastInboundAt] = await Promise.all([
+              source
+                .variablesFor?.(send.phone, send.instanceId, send.language, people.get(send.phone)?.timezone)
+                .catch(() => undefined),
+              // Existing core engagement covers historical, delayed and non-exclusively attributed replies.
+              source.lastInboundAt?.(send.phone, send.instanceId).catch(() => undefined),
+            ]);
+            const aliases = [fields?.['contact.pushName'], fields?.['chat.name'], fields?.['contact.username']]
+              .map((value) => value?.trim())
+              .filter((value): value is string => Boolean(value));
+            if (aliases.length) names.set(key, aliases);
+            if (send.sentAt && lastInboundAt && Date.parse(lastInboundAt) >= Date.parse(send.sentAt)) activity.add(key);
+          }),
+        );
+      }
       const conversations = await Promise.all(
-        sends.map(async (send) => ({
-          campaignId: id,
-          phone: send.phone,
-          instanceId: send.instanceId,
-          historyUrl: `/campaigns/${encodeURIComponent(id)}/replies/${encodeURIComponent(send.phone)}/history`,
-          language: send.language,
-          optedOut: Boolean(await storage.getOptOut(send.phone)),
-          replies: replies
+        sends.map(async (send) => {
+          const key = `${send.instanceId}:${send.phone}`;
+          const outcomeStatusId = (await storage.listOutcomes?.(id, send.phone))?.slice(-1)[0]?.statusId ?? null;
+          const conversationReplies = replies
             .filter((reply) => reply.phone === send.phone && reply.instanceId === send.instanceId)
-            .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
-        })),
+            .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+          const attributed =
+            send.state === 'replied' ||
+            conversationReplies.some(
+              (reply) =>
+                reply.direction === 'inbound' &&
+                (!send.sentAt || Date.parse(reply.createdAt) >= Date.parse(send.sentAt)),
+            );
+          const replyEvidence = attributed ? 'attributed' : activity.has(key) ? 'activity' : null;
+          return {
+            campaignId: id,
+            phone: send.phone,
+            instanceId: send.instanceId,
+            historyUrl: `/campaigns/${encodeURIComponent(id)}/replies/${encodeURIComponent(send.phone)}/history`,
+            language: send.language,
+            name:
+              names.get(`${send.instanceId}:${send.phone}`)?.[0] ??
+              (people.get(send.phone)?.variableOrigins?.['contact.pushName'] === 'database'
+                ? (people.get(send.phone)?.variables?.['contact.pushName'] ?? null)
+                : null),
+            searchNames: [
+              ...new Set([
+                ...(names.get(`${send.instanceId}:${send.phone}`) ?? []),
+                ...['name', 'full_name', 'first_name', 'last_name', 'firstName', 'lastName']
+                  .map((key) => people.get(send.phone)?.variables?.[key]?.trim())
+                  .filter((value): value is string => Boolean(value)),
+              ]),
+            ],
+            outcomeStatusId,
+            outcomeStatusName: statuses.find((status) => status.id === outcomeStatusId)?.name ?? null,
+            optedOut: Boolean(await storage.getOptOut(send.phone)),
+            replied: replyEvidence !== null,
+            replyEvidence,
+            replies: conversationReplies,
+          };
+        }),
       );
       return res.json({ conversations });
     } catch (error) {
@@ -1003,6 +1586,12 @@ export function createCampaignRouter(
       const campaign = await storage.getCampaign(req.params.id);
       if (!campaign) return res.status(404).json({ message: 'Campaign not found' });
       const snapshot = await source.snapshot(campaign);
+      const state = await storage.getLifecycle(campaign.id);
+      if (state !== 'draft')
+        snapshot.senders = snapshot.senders.map((sender) => ({
+          ...sender,
+          enrollmentPending: !campaign.enrolledInstanceIds?.includes(sender.id),
+        }));
       const recipients = [...(await storage.listRecipients(campaign.id)), ...snapshot.recipients];
       if (campaign.cooldownDays > 0 && !storage.listCampaigns) return res.sendStatus(503);
       const otherCampaigns =
@@ -1051,7 +1640,7 @@ export function createCampaignRouter(
           unassigned: number;
         }
       > = Object.create(null);
-      for (const name of campaignVariableNames(campaign))
+      for (const name of campaignVariableNames(campaign).filter(isAllowedCampaignVariable))
         variableSources[name] = { custom: 0, database: 0, default: 0, unknownStored: 0, missing: 0, unassigned: 0 };
       const audience = new Map(selectAudience(campaign, recipients).map((row) => [row.phone, row]));
       // Bound concurrent core reads; preview never reserves recipients or sender capacity.
@@ -1065,12 +1654,21 @@ export function createCampaignRouter(
             }
             const database =
               source.variablesFor && Object.keys(variableSources).length
-                ? await source.variablesFor(person.phone, assignment.instanceId)
+                ? await source.variablesFor(person.phone, assignment.instanceId, assignment.language, person.timezone)
                 : {};
-            const resolved = resolveCampaignVariables(campaign, person, database);
+            const resolved = resolveCampaignVariables(campaign, person, database, {
+              region: contexts.get(person.phone)?.region,
+              senderName: snapshot.senders.find((sender) => sender.id === assignment.instanceId)?.name,
+            });
             assignment.template = renderCampaignTemplate(
               campaign,
-              { ...person, variables: { ...person.variables, ...resolved.values } },
+              {
+                ...person,
+                variables: { ...person.variables, ...resolved.values },
+                variableOrigins: Object.fromEntries(
+                  Object.entries(resolved.sources).filter(([, origin]) => origin !== 'missing'),
+                ) as CampaignRecipient['variableOrigins'],
+              },
               assignment.language,
             );
             for (const [name, origin] of Object.entries(resolved.sources)) variableSources[name][origin]++;

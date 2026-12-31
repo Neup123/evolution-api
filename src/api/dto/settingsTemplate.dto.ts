@@ -2,7 +2,14 @@ import type { OutreachWarmup } from '../../utils/outreach-warmup';
 import { AutomationSafetySettings, MistakesGeneratorSettings } from './settings.dto';
 
 export type TemplateSettings = {
-  campaigns?: { allowed: boolean; region: string; languages: string[]; dailyCap?: number; warmup?: OutreachWarmup };
+  campaigns?: {
+    allowed: boolean;
+    region: string;
+    languages: string[];
+    dailyCap?: number;
+    optOutPausePercent?: number;
+    warmup?: OutreachWarmup;
+  };
   localReadTtlSeconds?: number | null;
   localReadTtlOverrides?: Record<string, number> | null;
   automationSafety?: AutomationSafetySettings | null;

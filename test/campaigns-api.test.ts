@@ -4,12 +4,93 @@ import { test } from 'node:test';
 
 import express from 'express';
 
+import { CampaignDispatcher } from '../src/campaigns/dispatch';
+import { renderCampaignTemplate } from '../src/campaigns/distribution';
 import { CampaignCommand, CampaignState, nextCampaignState } from '../src/campaigns/lifecycle';
 import { CampaignDefinition, CampaignRecipient } from '../src/campaigns/model';
 import { phoneFromJid, resolveRecipientHints } from '../src/campaigns/planning-source';
 import { CampaignReplyTransport, createCampaignRouter } from '../src/campaigns/router';
 import { MemoryCampaignStorage } from '../src/campaigns/storage';
-import { discoverVariableFields } from '../src/campaigns/variable-fields';
+import { discoverCustomVariablePolicy, discoverVariableFields, isAllowedCustomVariable, resolveCampaignVariables } from '../src/campaigns/variable-fields';
+
+test('campaign HTTP different inbound message mode validates and persists', async () => {
+  const storage = new MemoryCampaignStorage();
+  const definition: Omit<CampaignDefinition, 'id'> = {
+    name: 'Synthetic inbound mode',
+    audience: { sources: ['imported'], combine: 'OR' },
+    templates: { en: { text: 'List greeting {{name}}' } },
+    variableDefaults: { name: 'friend' },
+    fallbackLanguage: 'en',
+    participatingInstances: 'all',
+    defaultDailyCap: 10,
+    routingRules: [],
+    cooldownDays: 2,
+    optOutKeywords: { en: ['STOP'] },
+  };
+  const same = { existing: true, newRecipients: false, delayMinutes: 60, messageMode: 'same' };
+  const different = {
+    ...same,
+    messageMode: 'different',
+    templates: { en: { text: 'Inbound greeting {{name}}', linkPreview: false } },
+  };
+  const app = express();
+  app.use(express.json());
+  app.use('/campaigns', createCampaignRouter(storage, {
+    snapshot: async () => ({ recipients: [], contexts: new Map(), senders: [] }),
+  }, (req, res, next) => {
+    if (req.get('apikey') !== 'synthetic-test-key') return void res.sendStatus(401);
+    next();
+  }));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const base = 'http://127.0.0.1:' + address.port + '/campaigns';
+    const headers = { apikey: 'synthetic-test-key', 'Content-Type': 'application/json' };
+    const write = (path: string, method: 'POST' | 'PATCH', body: unknown) =>
+      fetch(base + path, { method, headers, body: JSON.stringify(body) });
+    const createDifferent = await write('/create', 'POST', { ...definition, inboundTrigger: different });
+    assert.equal(createDifferent.status, 201);
+    const createdDifferent = await createDifferent.json() as CampaignDefinition;
+    assert.deepEqual(createdDifferent.inboundTrigger, different);
+    assert.deepEqual((await storage.getCampaign(createdDifferent.id))?.inboundTrigger, different);
+    const createSame = await write('/create', 'POST', { ...definition, inboundTrigger: same });
+    assert.equal(createSame.status, 201);
+    const createdSame = await createSame.json() as CampaignDefinition;
+    const path = '/' + createdSame.id;
+    const update = await write(path, 'PATCH', { inboundTrigger: different });
+    assert.equal(update.status, 200);
+    const updated = await update.json() as CampaignDefinition;
+    assert.deepEqual(updated.inboundTrigger, different);
+    assert.deepEqual(updated.templates, definition.templates);
+    const persisted = await storage.getCampaign(createdSame.id);
+    assert.deepEqual(persisted?.inboundTrigger, different);
+    assert.deepEqual(persisted?.templates, definition.templates);
+    const invalid = [
+      { ...different, templates: undefined },
+      { ...different, templates: { he: { text: 'Missing fallback' } } },
+      { ...different, templates: { en: { text: '{{contact.remoteJid}}' } } },
+      { ...different, templates: { en: { text: 'Invalid preview', linkPreview: true, buttons: [{ id: 'b', label: 'Button' }] } } },
+      { ...different, messageMode: 'same' },
+      { ...different, messageMode: 'none' },
+      { ...different, delayMinutes: 4 },
+    ];
+    for (const inboundTrigger of invalid) {
+      assert.equal((await write('/create', 'POST', { ...definition, inboundTrigger })).status, 400);
+      assert.equal((await write(path, 'PATCH', { inboundTrigger })).status, 400);
+    }
+    assert.equal((await write('/create', 'POST', { ...definition, inboundTrigger: different, defaultDailyCap: -1 })).status, 400);
+    assert.equal((await write(path, 'PATCH', { inboundTrigger: different, defaultDailyCap: -1 })).status, 400);
+    assert.deepEqual(await storage.getCampaign(createdSame.id), persisted);
+    const readback = await fetch(base + path, { headers });
+    assert.equal(readback.status, 200);
+    assert.deepEqual((await readback.json() as CampaignDefinition).inboundTrigger, different);
+    assert.deepEqual((await storage.getCampaign(createdSame.id))?.templates, definition.templates);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
 
 test('campaign HTTP routes validate, authorize, persist and preview without reservations', async () => {
   const storage = new MemoryCampaignStorage();
@@ -55,7 +136,11 @@ test('campaign HTTP routes validate, authorize, persist and preview without rese
     assert.equal((await fetch(fieldsUrl)).status, 401);
     const fieldsResponse = await fetch(fieldsUrl, { headers });
     assert.equal(fieldsResponse.status, 200);
-    assert.deepEqual((await fieldsResponse.json()).fields, discoverVariableFields());
+    const catalog = await fieldsResponse.json();
+    assert.deepEqual(catalog.fields, discoverVariableFields());
+    assert.deepEqual(catalog.customNamePolicy, discoverCustomVariablePolicy());
+    assert.equal((await post({ ...definition, templates: { en: { text: '{{contact.remoteJid}}' } } })).status, 400);
+    assert.equal((await post({ ...definition, variableDefaults: { 'chat.unreadCount': '1' } })).status, 400);
     const settingsUrl = base + '/opt-out-sentences';
     const putSentences = (body: unknown, authorized = true) => fetch(settingsUrl, {
       method: 'PUT', headers: authorized ? headers : { 'Content-Type': 'application/json' },
@@ -77,6 +162,9 @@ test('campaign HTTP routes validate, authorize, persist and preview without rese
     assert.deepEqual(await storage.getOptOutSentences(), {});
     assert.equal((await post(definition, false)).status, 401);
     assert.equal((await post({ ...definition, defaultDailyCap: -1 })).status, 400);
+    assert.equal((await post({ ...definition, optOutPausePercent: 0 })).status, 400);
+    assert.equal((await post({ ...definition, optOutPausePercent: 101 })).status, 400);
+    assert.equal((await post({ ...definition, optOutPausePercent: 12.5 })).status, 201);
     const { cooldownDays: _cooldownDays, ...withoutCooldown } = definition;
     const defaulted = await post(withoutCooldown);
     assert.equal(defaulted.status, 201);
@@ -89,6 +177,16 @@ test('campaign HTTP routes validate, authorize, persist and preview without rese
     const triggered = await post({ ...definition, inboundTrigger: { existing: true, newRecipients: false } });
     assert.equal(triggered.status, 201);
     assert.equal((await triggered.json()).inboundTrigger.delayMinutes, 5);
+    assert.equal((await post({ ...definition, inboundTrigger: { existing: true, newRecipients: false,
+      templates: { en: { text: 'Inbound greeting' } } } })).status, 201);
+    assert.equal((await post({ ...definition, inboundTrigger: { existing: true, newRecipients: false,
+      templates: { en: { text: '{{contact.remoteJid}}' } } } })).status, 400);
+    assert.equal((await post({ ...definition, inboundTrigger: { existing: true, newRecipients: false,
+      delayMinutes: 1440, messageMode: 'none' } })).status, 201);
+    assert.equal((await post({ ...definition, inboundTrigger: { existing: true, newRecipients: false,
+      delayMinutes: 60, messageMode: 'different' } })).status, 400);
+    assert.equal((await post({ ...definition, inboundTrigger: { existing: true, newRecipients: false,
+      delayMinutes: 60, messageMode: 'same', templates: { en: { text: 'unused' } } } })).status, 400);
     assert.equal((await post({ ...definition, inboundTrigger: { existing: true, newRecipients: false, delayMinutes: 4 } })).status, 400);
     assert.equal((await post({ ...definition, cooldownDays: null })).status, 400);
     assert.equal((await post({ ...definition, cooldownDays: -1 })).status, 400);
@@ -117,7 +215,7 @@ test('campaign HTTP routes validate, authorize, persist and preview without rese
     assert.equal((await keyedImport({ recipients: [{ ...row, variables: { name: 'changed' } }] }, 'batch-1')).status, 409);
     assert.deepEqual(await storage.listRecipients(campaign.id), [{
       campaignId: campaign.id, phone: importedPhone, sources: ['imported'],
-      variableOrigins: { name: 'custom' }, variables: { name: 'Custom' }, explicitLanguage: 'en', timezone: 'Asia/Jerusalem', location: { latitude: 31.8, longitude: 35.2 },
+      variableOrigins: { name: 'custom' }, variables: { name: 'Custom' }, explicitLanguage: 'en', country: 'US', timezoneSource: 'provided', timezone: 'Asia/Jerusalem', location: { latitude: 31.8, longitude: 35.2 },
     }]);
     const preview = async () => {
       const response = await fetch(base + '/' + campaign.id + '/preview', { headers });
@@ -152,6 +250,21 @@ test('campaign HTTP routes validate, authorize, persist and preview without rese
     const afterRelease = await (await fetch(base + '/' + campaign.id + '/preview', { headers })).json();
     assert.equal(afterRelease.assignedCount, 2);
     assert.equal(afterRelease.numbers[0].plannedRecipients, 2);
+    const derivedRows = [{ phone: '+306944444444' }, { phone: '+14155552671' }, { phone: '+999123456789' }];
+    assert.equal((await keyedImport({ recipients: derivedRows }, 'timezone-fixture')).status, 200);
+    assert.equal((await keyedImport({ recipients: derivedRows }, 'timezone-fixture')).status, 200);
+    const storedHints = await storage.listRecipients(campaign.id);
+    const greek = storedHints.find((entry) => entry.phone === derivedRows[0].phone);
+    const american = storedHints.find((entry) => entry.phone === derivedRows[1].phone);
+    const unknown = storedHints.find((entry) => entry.phone === derivedRows[2].phone);
+    assert.equal(greek?.country, 'GR'); assert.equal(greek?.timezone, 'Europe/Athens');
+    assert.equal(greek?.timezoneSource, 'phone-prefix'); assert.equal(greek?.location, null);
+    assert.equal(american?.country, 'US'); assert.equal(american?.timezone, undefined); assert.equal(american?.timezoneSource, 'unknown');
+    assert.equal(unknown?.country, null); assert.equal(unknown?.timezoneSource, 'unknown');
+    const hintPreview = await preview();
+    const greekPreview = hintPreview.find((entry: { phone: string }) => entry.phone === derivedRows[0].phone);
+    assert.equal(greekPreview.timezone, 'Europe/Athens'); assert.ok(greekPreview.sendBlockers.includes('coordinates_missing'));
+
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
@@ -274,6 +387,7 @@ test('HTTP lifecycle commands authorize and enforce valid transitions', async ()
   const receipts = new Map<string, string>();
   const storage = Object.assign(new MemoryCampaignStorage(), {
     getLifecycle: async (id: string) => states.get(id),
+    getCampaign: async (id: string) => states.has(id) ? { id, participatingInstances: 'all' as const } as CampaignDefinition : undefined,
     startIdempotent: async (id: string, key: string): Promise<'started' | 'missing' | 'conflict'> => {
       if (!states.has(id)) return 'missing';
       if (receipts.get(id) === key) return 'started';
@@ -292,7 +406,7 @@ test('HTTP lifecycle commands authorize and enforce valid transitions', async ()
   });
   const app = express();
   app.use('/campaigns', createCampaignRouter(storage, {
-    snapshot: async () => { throw new Error('Lifecycle commands must not invoke planning'); },
+    snapshot: async () => ({ recipients: [], contexts: new Map(), senders: [] }),
   }, (req, res, next) => {
     if (req.get('apikey') !== 'synthetic-test-key') {
       res.sendStatus(401);
@@ -368,6 +482,7 @@ test('campaign reply HTTP endpoints enforce scope, original sender and transport
     routingRules: [],
     cooldownDays: 2,
     optOutKeywords: { en: ['STOP'] },
+    outcomeStatuses: [{ id: 'needs-follow-up', name: 'Needs follow-up', color: '#000000', countsAsSuccess: false, labelId: 'follow-up' }],
   };
   await storage.saveCampaign(definition);
   await storage.saveCampaign({ ...definition, id: 'other' });
@@ -390,7 +505,9 @@ test('campaign reply HTTP endpoints enforce scope, original sender and transport
       assert.equal(await storage.transition(id, 'dispatching', 'sent', at, 'initial-' + id), true);
     }
   }
+  assert.equal(await storage.transition('second', 'sent', 'replied', at), true);
   await storage.optOut({ phone: suppressed, sourceCampaignId: 'target', optedOutAt: at });
+  await storage.upsertRecipient({ campaignId: 'target', phone, sources: ['imported'], variables: { full_name: 'Miriam Example' } });
   const inbound = {
     id: 'inbound', campaignId: 'target', phone, instanceId: 'original', messageId: 'incoming',
     direction: 'inbound' as const, text: 'Hello', createdAt: at,
@@ -407,15 +524,20 @@ test('campaign reply HTTP endpoints enforce scope, original sender and transport
       return { messageId: 'reply-ack' };
     },
   };
+  const labels: string[] = [];
   const makeRouter = (sender?: CampaignReplyTransport) => createCampaignRouter(storage, {
     snapshot: async () => { throw new Error('Reply endpoints must not invoke planning'); },
+    variablesFor: async (recipient, instance) => recipient === phone && instance === 'original' ? { 'contact.pushName': 'Miriam', 'chat.name': 'Miriam Cohen', 'contact.username': 'miri' } : {},
   }, (req, res, next) => {
     if (req.get('apikey') !== 'synthetic-test-key') {
       res.sendStatus(401);
       return;
     }
     next();
-  }, sender);
+  }, sender, async (instance, recipient, label, action) => {
+    assert.ok(await storage.getOutcomeLabelClaim('target', recipient));
+    labels.push([instance, recipient, label, action].join(':'));
+  });
   const app = express();
   app.use(express.json());
   app.use('/campaigns', makeRouter(transport));
@@ -434,12 +556,21 @@ test('campaign reply HTTP endpoints enforce scope, original sender and transport
     assert.equal((await fetch(base + route)).status, 401);
     assert.equal((await post({ phone, text: 'Reply' }, route, false)).status, 401);
     assert.equal((await fetch(base + '/campaigns/missing/replies', { headers })).status, 404);
+    assert.equal((await fetch(base + route, { headers })).status, 200);
+    assert.equal((await storage.listOutcomes('target', phone)).length, 0);
+    assert.equal(labels.length, 0);
+    assert.equal((await post({}, route + '/initialize-outcomes')).status, 204);
     const list = await fetch(base + route, { headers });
     assert.equal(list.status, 200);
     const { conversations } = await list.json();
     assert.equal(conversations.length, 2);
+    assert.equal((await storage.listOutcomes('target', phone)).length, 1);
+    await Promise.all([post({}, route + '/initialize-outcomes'), post({}, route + '/initialize-outcomes')]);
+    assert.equal((await storage.listOutcomes('target', phone)).length, 1);
+    assert.deepEqual(labels.sort(), [`original:${phone}:follow-up:add`, `original:${suppressed}:follow-up:add`].sort());
+    assert.equal(conversations.find((row: { phone: string }) => row.phone === suppressed).replied, true);
     assert.deepEqual(conversations.find((row: { phone: string }) => row.phone === phone), {
-      campaignId: 'target', phone, instanceId: 'original', historyUrl: `/campaigns/target/replies/${encodeURIComponent(phone)}/history`, language: 'en', optedOut: false, replies: [inbound],
+      campaignId: 'target', phone, instanceId: 'original', historyUrl: `/campaigns/target/replies/${encodeURIComponent(phone)}/history`, language: 'en', name: 'Miriam', searchNames: ['Miriam', 'Miriam Cohen', 'miri', 'Miriam Example'], outcomeStatusId: 'needs-follow-up', outcomeStatusName: 'Needs follow-up', optedOut: false, replied: true, replyEvidence: 'attributed', replies: [inbound],
     });
     assert.equal(conversations.find((row: { phone: string }) => row.phone === suppressed).optedOut, true);
     assert.equal((await post({ phone: unrelated, text: 'Reply' })).status, 404);
@@ -922,16 +1053,20 @@ test('retro-match preview is read only and approval records historical sends wit
   }
 });
 
-test('variable picker metadata derives from existing Prisma models and respects exposure policy', () => {
+test('variable catalog exposes only intentional fields and localized metadata', () => {
   const fields = discoverVariableFields();
-  assert.ok(fields.some(field => field.name === 'contact.pushName' && field.type === 'String' && field.nullable));
-  assert.ok(fields.some(field => field.name === 'chat.name'));
-  assert.ok(fields.some(field => field.name === 'recipientengagement.lastInboundAt' && field.type === 'DateTime'));
-  assert.ok(!fields.some(field => ['id', 'instanceId', 'profilePicUrl', 'Instance', 'labels'].includes(field.field)));
+  assert.deepEqual(fields.map(field => field.name), ['contact.pushName', 'recipient.firstName', 'recipient.phone', 'chat.name', 'contact.username', 'recipient.lastWroteToUs', 'recipient.language', 'recipient.region', 'sender.name', 'campaign.name']);
+  assert.ok(fields.every(field => ['en', 'he', 'el'].every(locale => field.label[locale] && field.example[locale])));
+  assert.ok(!fields.some(field => /jid|unread|lastInboundAt|timestamp/i.test(field.name)));
   assert.equal(new Set(fields.map(field => field.name)).size, fields.length);
-  const restricted = discoverVariableFields({ models: ['Contact'], types: ['String'], excludedFields: ['pushName'] });
-  assert.ok(restricted.some(field => field.field === 'username'));
-  assert.ok(restricted.every(field => field.model === 'Contact' && field.type === 'String' && field.field !== 'pushName'));
+  assert.deepEqual(fields.filter(field => !field.defaultAllowed).map(field => field.name), ['recipient.phone', 'recipient.lastWroteToUs', 'recipient.language', 'recipient.region', 'sender.name', 'campaign.name']);
+  assert.ok(fields.every(field => field.defaultAllowed === (field.contextOnly !== true)));
+  const policy = discoverCustomVariablePolicy();
+  const fromMetadata = (name: string) => new RegExp(policy.pattern).test(name) && name.split('.').every(part => !!part && !policy.reservedParts.includes(part.toLowerCase()));
+  for (const [name, allowed] of [['greeting_name', true], ['optional.detail', true], ['chat.unreadCount', false], ['recipient.phone', false], ['remoteJid', false], ['custom.__proto__', false], ['two words', false], ['optional..value', false]] as const) {
+    assert.equal(isAllowedCustomVariable(name), allowed);
+    assert.equal(fromMetadata(name), allowed);
+  }
 });
 
 test('draft CRUD and variable source preview are authenticated and non-reserving', async () => {
@@ -955,6 +1090,15 @@ test('draft CRUD and variable source preview are authenticated and non-reserving
     const headers = { apikey: 'test', 'Content-Type': 'application/json' };
     assert.equal((await fetch(base, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status, 401);
     assert.equal((await fetch(base, { method: 'PATCH', headers, body: JSON.stringify({ lifecycle: 'running' }) })).status, 400);
+    const patchSchedule = (body: unknown) => fetch(base, { method: 'PATCH', headers, body: JSON.stringify(body) });
+    assert.equal((await patchSchedule({ startDate: '2027-01-05', endDate: '2027-01-15', sendingWindow: { startHour: 10, endHour: 21 } })).status, 200);
+    assert.equal((await storage.getCampaign(campaign.id))?.startDate, '2027-01-05');
+    assert.equal((await patchSchedule({ endDate: '2027-01-01' })).status, 400);
+    assert.equal((await patchSchedule({ sendingWindow: { startHour: 22, endHour: 9 } })).status, 400);
+    assert.equal((await storage.getCampaign(campaign.id))?.endDate, '2027-01-15');
+    assert.equal((await patchSchedule({ startDate: null, endDate: null, sendingWindow: null })).status, 200);
+    const cleared = await storage.getCampaign(campaign.id);
+    assert.equal(cleared?.startDate, undefined); assert.equal(cleared?.endDate, undefined); assert.equal(cleared?.sendingWindow, undefined);
     assert.equal((await fetch(base, { method: 'PATCH', headers, body: JSON.stringify({ name: 'After' }) })).status, 200);
     assert.equal((await storage.getCampaign(campaign.id))?.name, 'After');
     assert.equal(await storage.updateDraft({ ...campaign, name: 'Stale' }, campaign), false);
@@ -962,7 +1106,7 @@ test('draft CRUD and variable source preview are authenticated and non-reserving
     const preview = await (await fetch(base + '/preview', { headers })).json();
     assert.deepEqual(preview.variableSources['contact.pushName'], { custom: 0, database: 1, default: 0, unknownStored: 0, missing: 0, unassigned: 0 });
     assert.deepEqual(preview.variableSources.custom, { custom: 1, database: 0, default: 0, unknownStored: 0, missing: 0, unassigned: 0 });
-    assert.equal(preview.assignments[0].template.text, 'Hello Database Personal');
+    assert.equal(preview.assignments[0].template.text, 'Hello Database Personal\nTo opt out, reply STOP.');
     assert.deepEqual((await storage.listRecipients(campaign.id))[0].variables, { custom: 'Personal' });
     assert.equal((await fetch(base, { method: 'DELETE', headers })).status, 204);
     assert.equal((await fetch(base, { headers })).status, 404);
@@ -983,10 +1127,20 @@ test('core variable lookup stays on the selected instance and schema-approved fi
     chat: { findUnique: capture({ name: 'Chat name' }) },
     recipientEngagement: { findUnique: capture({ lastInboundAt: new Date('2026-01-01') }) },
   } as any, () => true, async () => undefined, async () => ({ region: '' }));
-  const result = await source.variablesFor('+12025550123', 'only-sender');
+  const result = await source.variablesFor('+12025550123', 'only-sender', 'en', 'UTC');
   assert.equal(result['contact.pushName'], 'Name'); assert.equal(result['chat.name'], 'Chat name');
-  assert.equal(result['recipientengagement.lastInboundAt'], '2026-01-01T00:00:00.000Z');
+  assert.equal(result['recipientengagement.lastInboundAt'], undefined);
   assert.equal(result['contact.profilePicUrl'], undefined);
+  assert.equal(result['recipient.lastWroteToUs'], new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date('2026-01-01')));
+  for (const language of ['he', 'el']) {
+    const localized = await source.variablesFor('+12025550123', 'only-sender', language, 'UTC');
+    assert.equal(localized['recipient.lastWroteToUs'], new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date('2026-01-01')));
+  }
+  const local = await source.variablesFor('+12025550123', 'only-sender', 'en', 'America/Los_Angeles');
+  assert.equal(local['recipient.lastWroteToUs'], new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeZone: 'America/Los_Angeles' }).format(new Date('2026-01-01')));
+  const missingZone = await source.variablesFor('+12025550123', 'only-sender', 'en');
+  assert.equal(missingZone['recipient.lastWroteToUs'], undefined);
+  calls.splice(3);
   assert.deepEqual(calls, [
     { where: { remoteJid_instanceId: { remoteJid: '12025550123@s.whatsapp.net', instanceId: 'only-sender' } } },
     { where: { instanceId_remoteJid: { instanceId: 'only-sender', remoteJid: '12025550123@s.whatsapp.net' } } },
@@ -1001,17 +1155,22 @@ test('synthetic outcome reconciles webhook event, JSON, CSV and statistics', asy
     templates: { en: { text: 'Test' } }, variableDefaults: {}, fallbackLanguage: 'en', participatingInstances: 'all',
     defaultDailyCap: 1, routingRules: [], cooldownDays: 0, optOutKeywords: {},
     webhook: { targetUrl: 'https://example.invalid/hooks', signingSecret: 'synthetic-only' } };
-  const phone = '+12025550123', at = '2026-01-05T12:00:00Z';
+  const phone = '+12025550123', at = '2026-01-05T12:00:00Z'; let reportedDate = 'Jan 5, 2026';
   await store.saveCampaign(campaign);
-  await store.upsertRecipient({ campaignId: campaign.id, phone, sources: ['imported'], variables: {} });
+  await store.upsertRecipient({ campaignId: campaign.id, phone, sources: ['imported'], variables: { custom: 'Imported', remoteJid: 'private', lastInboundAt: '2026-01-05T00:00:00.000Z' }, variableOrigins: { custom: 'custom', remoteJid: 'custom', lastInboundAt: 'custom' }, timezone: 'Europe/Athens' });
   await store.reserve({ id: 'send', campaignId: campaign.id, phone, instanceId: 'original', language: 'en', state: 'reserved', createdAt: at, updatedAt: at });
   await store.transition('send', 'reserved', 'dispatching', at); await store.transition('send', 'dispatching', 'sent', at, 'message');
   const app = express(); app.use(express.json());
-  app.use('/campaigns', createCampaignRouter(store, { snapshot: async () => ({ recipients: [], contexts: new Map(), senders: [] }) }, (_req, _res, next) => next()));
+  app.use('/campaigns', createCampaignRouter(store, { snapshot: async () => ({ recipients: [], contexts: new Map(), senders: [] }), variablesFor: async (target, sender, language, timezone) => { assert.equal(target, phone); assert.equal(sender, 'original'); assert.equal(language, 'en'); assert.equal(timezone, 'Europe/Athens'); return { 'contact.pushName': 'David Cohen', 'recipient.lastWroteToUs': reportedDate }; } }, (_req, _res, next) => next()));
   const server = app.listen(0, '127.0.0.1'); await once(server, 'listening');
   try {
     const address = server.address(); assert.ok(address && typeof address !== 'string');
     const base = `http://127.0.0.1:${address.port}/campaigns/${campaign.id}`;
+    const resolved = await (await fetch(base + '/recipients/' + encodeURIComponent(phone) + '/reply-variables?sender=forged&language=he')).json();
+    assert.deepEqual(resolved.imported, { custom: 'Imported' }); assert.equal(resolved.values['recipient.firstName'], 'David'); assert.equal(resolved.values['recipient.lastWroteToUs'], 'Jan 5, 2026');
+    reportedDate = '2026-01-05T00:00:00.000Z';
+    const raw = await (await fetch(base + '/recipients/' + encodeURIComponent(phone) + '/reply-variables')).json();
+    assert.equal(raw.values['recipient.lastWroteToUs'], '');
     const marked = await fetch(base + '/recipients/' + encodeURIComponent(phone) + '/outcome', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ statusId: 'successful', markedBy: 'operator', note: 'confirmed' }) });
     assert.equal(marked.status, 201);
     const event = (await store.listWebhookEvents(campaign.id)).find(row => row.event === 'recipient.outcome_changed'); assert.ok(event);
@@ -1023,5 +1182,63 @@ test('synthetic outcome reconciles webhook event, JSON, CSV and statistics', asy
     const json = await (await fetch(base + '/results')).json(); const csv = await (await fetch(base + '/results?format=csv')).text(); const stats = await (await fetch(base + '/stats')).json();
     assert.equal(json.rows.length, 1); assert.equal(json.rows[0].outcomeStatusId, 'successful'); assert.equal(json.rows[0].note, 'confirmed');
     assert.ok(csv.includes('"successful"') && csv.includes('"confirmed"')); assert.equal(stats.totals.recipients, 1); assert.equal(stats.totals.successes, 1);
+  } finally { server.close(); }
+});
+
+test('authoritative context flows through preview, dispatch and reply without import impersonation', async () => {
+  const storage = new MemoryCampaignStorage();
+  const phone = '+12025550123';
+  const names = ['recipient.language', 'recipient.region', 'sender.name', 'campaign.name', 'recipient.phone', 'recipient.lastWroteToUs'];
+  const text = names.map(name => '{{' + name + '}}').join(' | ');
+  const campaign: CampaignDefinition = { id: 'context-values', name: 'Community', audience: { sources: ['imported'], combine: 'OR' },
+    templates: { en: { text } }, variableDefaults: Object.fromEntries(names.map(name => [name, 'FORGED DEFAULT'])),
+    fallbackLanguage: 'en', participatingInstances: 'all', defaultDailyCap: 10, routingRules: [], cooldownDays: 0, optOutKeywords: {} };
+  const person: CampaignRecipient = { campaignId: campaign.id, phone, sources: ['imported'], timezone: 'UTC', explicitLanguage: 'en',
+    variables: Object.fromEntries(names.map(name => [name, 'FORGED IMPORT'])),
+    variableOrigins: Object.fromEntries(names.map(name => [name, 'custom'])) as CampaignRecipient['variableOrigins'] };
+  const sender = { id: 'sender-id', name: 'Authorized sender', connected: true, campaignsAllowed: true, region: '', languages: ['en'], usedToday: 0 };
+  const context = { region: '+30' };
+  const { CoreCampaignPlanningSource } = await import('../src/campaigns/planning-source');
+  const core = new CoreCampaignPlanningSource({ instance: { findUnique: async ({ where, select }: any) => {
+    assert.deepEqual(select, { name: true });
+    return where.id === sender.id ? { name: sender.name } : null;
+  } } } as any, () => false, async () => undefined, async () => ({ region: '' }));
+  assert.equal(await core.senderNameFor('missing'), undefined);
+  await storage.saveCampaign(campaign);
+  await storage.upsertRecipient(person);
+  const source = {
+    snapshot: async () => ({ recipients: [], contexts: new Map([[phone, context]]), senders: [sender] }),
+    contextFor: async () => context,
+    senderNameFor: (id: string) => core.senderNameFor(id),
+    variablesFor: async () => ({ ...Object.fromEntries(names.map(name => [name, 'FORGED DATABASE'])), 'recipient.lastWroteToUs': '2026-01-05T00:00:00.000Z' }),
+  };
+  const app = express(); app.use(express.json()); app.use('/campaigns', createCampaignRouter(storage, source, (_req, _res, next) => next()));
+  const server = app.listen(0, '127.0.0.1'); await once(server, 'listening');
+  try {
+    const address = server.address(); assert.ok(address && typeof address !== 'string');
+    const base = `http://127.0.0.1:${address.port}/campaigns/${campaign.id}`;
+    const expected = 'en | +30 | Authorized sender | Community | +12025550123 |\nTo opt out, reply STOP.';
+    const preview = await (await fetch(base + '/preview')).json();
+    assert.equal(preview.assignments[0].template.text, expected);
+    assert.ok(names.slice(0, -1).every(name => preview.variableSources[name].database === 1));
+    assert.equal(preview.variableSources['recipient.lastWroteToUs'].missing, 1);
+    assert.equal(await storage.transitionLifecycle(campaign.id, 'draft', 'start'), true);
+    const sent: string[] = [];
+    const dispatcher = new CampaignDispatcher(storage, {
+      send: async (_, __, template) => { sent.push(template.text); return { messageId: 'fake-ack' }; },
+    }, { startHour: 9, endHour: 22, minimumIntervalMs: 3000, jitterMs: 0,
+      failureThreshold: 2, breakerPauseMs: 60000, isShabbat: () => false }, () => new Date('2026-01-05T12:00:00Z'), () => 0);
+    assert.equal(await dispatcher.dispatch(campaign, person, context, [sender]), 'sent');
+    assert.deepEqual(sent, [expected]);
+    assert.equal((await storage.listSends(campaign.id))[0].state, 'sent');
+    const reply = await (await fetch(base + '/recipients/' + encodeURIComponent(phone) + '/reply-variables?sender=forged')).json();
+    assert.deepEqual(names.map(name => reply.values[name]), ['en', '+30', 'Authorized sender', 'Community', phone, '']);
+    assert.ok(names.every(name => !(name in reply.imported)));
+    const unknown = { ...person, phone: '12025550123@s.whatsapp.net', explicitLanguage: undefined, timezone: undefined };
+    const missing = resolveCampaignVariables(campaign, unknown, Object.fromEntries(names.map(name => [name, 'FORGED DATABASE'])), {});
+    assert.deepEqual(names.map(name => missing.values[name]), ['', '', '', 'Community', '', '']);
+    const rendered = renderCampaignTemplate(campaign, { ...unknown, variables: missing.values,
+      variableOrigins: { 'campaign.name': 'database', 'recipient.phone': 'database', 'recipient.lastWroteToUs': 'database' } }, 'en');
+    assert.equal(rendered.text, ' |  |  | Community |  |\nTo opt out, reply STOP.');
   } finally { server.close(); }
 });

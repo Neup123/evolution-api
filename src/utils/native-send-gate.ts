@@ -11,6 +11,12 @@ export class MediaPreparationTimeoutError extends Error {
     super('Media preparation deadline expired before message dispatch. No message was sent.');
   }
 }
+export class PreTransportTimeoutError extends Error {
+  readonly code = 'pre_transport_timeout';
+  constructor() {
+    super('Campaign eligibility check timed out before transport. No message was sent.');
+  }
+}
 export class SendBusyError extends Error {
   readonly code = 'concurrency_limit';
   constructor() {
@@ -27,6 +33,7 @@ export class NativeSendGate {
     timeoutMs: number,
     minimumGapMs = 0,
     deadlineError: () => Error = () => new DeliveryUnknownError(),
+    beforeOperation?: (signal: AbortSignal) => Promise<void>,
   ): Promise<T> {
     if (this.active) throw new SendBusyError();
     const gap = Math.min(300_000, Math.max(0, Number.isFinite(minimumGapMs) ? minimumGapMs : 0));
@@ -39,7 +46,24 @@ export class NativeSendGate {
     const deadline = new Promise<never>((_, reject) => {
       rejectDeadline = reject;
     });
-    const pending = cooldown.then(() => {
+    const pending = cooldown.then(async () => {
+      if (beforeOperation) {
+        let guardTimer: ReturnType<typeof setTimeout>;
+        const controller = new AbortController();
+        try {
+          await Promise.race([
+            beforeOperation(controller.signal),
+            new Promise<never>((_, reject) => {
+              guardTimer = setTimeout(() => {
+                controller.abort();
+                reject(new PreTransportTimeoutError());
+              }, timeoutMs);
+            }),
+          ]);
+        } finally {
+          clearTimeout(guardTimer!);
+        }
+      }
       timer = setTimeout(() => rejectDeadline(deadlineError()), timeoutMs);
       return operation();
     });

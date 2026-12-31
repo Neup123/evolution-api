@@ -14336,7 +14336,9 @@
           "description": "Invalid format"
         },
         "delay": {
-          "type": "number"
+          "type": "number",
+          "minimum": 0,
+          "maximum": 40000
         },
         "presence": {
           "type": "string",
@@ -14639,7 +14641,9 @@
                   "description": "Invalid format"
                 },
                 "delay": {
-                  "type": "number"
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 40000
                 },
                 "presence": {
                   "type": "string",
@@ -14668,7 +14672,9 @@
                   "description": "Invalid format"
                 },
                 "delay": {
-                  "type": "number"
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 40000
                 },
                 "presence": {
                   "type": "string",
@@ -56137,6 +56143,8 @@
         },
         "delay": {
           "type": "integer",
+          "minimum": 0,
+          "maximum": 40000,
           "description": "Enter a value in milliseconds"
         },
         "quoted": {
@@ -56599,6 +56607,8 @@
                 },
                 "delay": {
                   "type": "integer",
+                  "minimum": 0,
+                  "maximum": 40000,
                   "description": "Enter a value in milliseconds"
                 },
                 "quoted": {
@@ -56787,6 +56797,8 @@
                 },
                 "delay": {
                   "type": "integer",
+                  "minimum": 0,
+                  "maximum": 40000,
                   "description": "Enter a value in milliseconds"
                 },
                 "quoted": {
@@ -57485,6 +57497,8 @@
         },
         "delay": {
           "type": "integer",
+          "minimum": 0,
+          "maximum": 40000,
           "description": "Enter a value in milliseconds"
         },
         "quoted": {
@@ -57954,6 +57968,8 @@
                 },
                 "delay": {
                   "type": "integer",
+                  "minimum": 0,
+                  "maximum": 40000,
                   "description": "Enter a value in milliseconds"
                 },
                 "quoted": {
@@ -58149,6 +58165,8 @@
                 },
                 "delay": {
                   "type": "integer",
+                  "minimum": 0,
+                  "maximum": 40000,
                   "description": "Enter a value in milliseconds"
                 },
                 "quoted": {
@@ -58274,6 +58292,8 @@
         },
         "delay": {
           "type": "integer",
+          "minimum": 0,
+          "maximum": 40000,
           "description": "Enter a value in milliseconds"
         },
         "quoted": {
@@ -58663,6 +58683,8 @@
                 },
                 "delay": {
                   "type": "integer",
+                  "minimum": 0,
+                  "maximum": 40000,
                   "description": "Enter a value in milliseconds"
                 },
                 "quoted": {
@@ -58778,6 +58800,8 @@
                 },
                 "delay": {
                   "type": "integer",
+                  "minimum": 0,
+                  "maximum": 40000,
                   "description": "Enter a value in milliseconds"
                 },
                 "quoted": {
@@ -59043,6 +59067,8 @@
         },
         "delay": {
           "type": "integer",
+          "minimum": 0,
+          "maximum": 40000,
           "description": "Enter a value in milliseconds"
         },
         "quoted": {
@@ -59580,6 +59606,8 @@
                 },
                 "delay": {
                   "type": "integer",
+                  "minimum": 0,
+                  "maximum": 40000,
                   "description": "Enter a value in milliseconds"
                 },
                 "quoted": {
@@ -59745,6 +59773,8 @@
         },
         "delay": {
           "type": "integer",
+          "minimum": 0,
+          "maximum": 40000,
           "description": "Enter a value in milliseconds"
         },
         "quoted": {
@@ -60160,6 +60190,8 @@
                 },
                 "delay": {
                   "type": "integer",
+                  "minimum": 0,
+                  "maximum": 40000,
                   "description": "Enter a value in milliseconds"
                 },
                 "quoted": {
@@ -60301,6 +60333,8 @@
                 },
                 "delay": {
                   "type": "integer",
+                  "minimum": 0,
+                  "maximum": 40000,
                   "description": "Enter a value in milliseconds"
                 },
                 "quoted": {
@@ -60416,6 +60450,8 @@
         },
         "delay": {
           "type": "integer",
+          "minimum": 0,
+          "maximum": 40000,
           "description": "Enter a value in milliseconds"
         },
         "quoted": {
@@ -60791,6 +60827,8 @@
                 },
                 "delay": {
                   "type": "integer",
+                  "minimum": 0,
+                  "maximum": 40000,
                   "description": "Enter a value in milliseconds"
                 },
                 "quoted": {
@@ -61797,6 +61835,8 @@
         },
         "delay": {
           "type": "integer",
+          "minimum": 0,
+          "maximum": 40000,
           "description": "Enter a value in milliseconds"
         },
         "quoted": {
@@ -62172,6 +62212,8 @@
                 },
                 "delay": {
                   "type": "integer",
+                  "minimum": 0,
+                  "maximum": 40000,
                   "description": "Enter a value in milliseconds"
                 },
                 "quoted": {
@@ -62671,6 +62713,8 @@
         },
         "delay": {
           "type": "integer",
+          "minimum": 0,
+          "maximum": 40000,
           "description": "Enter a value in milliseconds"
         },
         "quoted": {
@@ -63113,6 +63157,8 @@
                 },
                 "delay": {
                   "type": "integer",
+                  "minimum": 0,
+                  "maximum": 40000,
                   "description": "Enter a value in milliseconds"
                 },
                 "quoted": {
@@ -63219,6 +63265,8 @@
                 },
                 "delay": {
                   "type": "integer",
+                  "minimum": 0,
+                  "maximum": 40000,
                   "description": "Enter a value in milliseconds"
                 },
                 "quoted": {
@@ -63332,6 +63380,8 @@
         },
         "delay": {
           "type": "integer",
+          "minimum": 0,
+          "maximum": 40000,
           "description": "Enter a value in milliseconds"
         },
         "quoted": {
@@ -63707,6 +63757,8 @@
                 },
                 "delay": {
                   "type": "integer",
+                  "minimum": 0,
+                  "maximum": 40000,
                   "description": "Enter a value in milliseconds"
                 },
                 "quoted": {
@@ -84757,6 +84809,11 @@
                   "type": "integer",
                   "minimum": 0
                 },
+                "optOutPausePercent": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 100
+                },
                 "warmup": {
                   "type": "object",
                   "additionalProperties": false,
@@ -84814,9 +84871,6 @@
               ],
               "additionalProperties": false,
               "properties": {
-                "enabled": {
-                  "type": "boolean"
-                },
                 "typing": {
                   "type": "object",
                   "additionalProperties": false,
@@ -84827,12 +84881,12 @@
                     "minMs": {
                       "type": "integer",
                       "minimum": 0,
-                      "maximum": 20000
+                      "maximum": 40000
                     },
                     "maxMs": {
                       "type": "integer",
                       "minimum": 0,
-                      "maximum": 20000
+                      "maximum": 40000
                     },
                     "charactersPerSecond": {
                       "type": "number",
@@ -84864,6 +84918,11 @@
                       "type": "integer",
                       "minimum": 1,
                       "maximum": 10000
+                    },
+                    "instancePerHour": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 1000000
                     },
                     "instancePerDay": {
                       "type": "integer",
@@ -85382,6 +85441,11 @@
                           "type": "integer",
                           "minimum": 0
                         },
+                        "optOutPausePercent": {
+                          "type": "number",
+                          "exclusiveMinimum": 0,
+                          "maximum": 100
+                        },
                         "warmup": {
                           "type": "object",
                           "additionalProperties": false,
@@ -85439,9 +85503,6 @@
                       ],
                       "additionalProperties": false,
                       "properties": {
-                        "enabled": {
-                          "type": "boolean"
-                        },
                         "typing": {
                           "type": "object",
                           "additionalProperties": false,
@@ -85452,12 +85513,12 @@
                             "minMs": {
                               "type": "integer",
                               "minimum": 0,
-                              "maximum": 20000
+                              "maximum": 40000
                             },
                             "maxMs": {
                               "type": "integer",
                               "minimum": 0,
-                              "maximum": 20000
+                              "maximum": 40000
                             },
                             "charactersPerSecond": {
                               "type": "number",
@@ -85489,6 +85550,11 @@
                               "type": "integer",
                               "minimum": 1,
                               "maximum": 10000
+                            },
+                            "instancePerHour": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 1000000
                             },
                             "instancePerDay": {
                               "type": "integer",
@@ -85743,6 +85809,11 @@
                           "type": "integer",
                           "minimum": 0
                         },
+                        "optOutPausePercent": {
+                          "type": "number",
+                          "exclusiveMinimum": 0,
+                          "maximum": 100
+                        },
                         "warmup": {
                           "type": "object",
                           "additionalProperties": false,
@@ -85800,9 +85871,6 @@
                       ],
                       "additionalProperties": false,
                       "properties": {
-                        "enabled": {
-                          "type": "boolean"
-                        },
                         "typing": {
                           "type": "object",
                           "additionalProperties": false,
@@ -85813,12 +85881,12 @@
                             "minMs": {
                               "type": "integer",
                               "minimum": 0,
-                              "maximum": 20000
+                              "maximum": 40000
                             },
                             "maxMs": {
                               "type": "integer",
                               "minimum": 0,
-                              "maximum": 20000
+                              "maximum": 40000
                             },
                             "charactersPerSecond": {
                               "type": "number",
@@ -85850,6 +85918,11 @@
                               "type": "integer",
                               "minimum": 1,
                               "maximum": 10000
+                            },
+                            "instancePerHour": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 1000000
                             },
                             "instancePerDay": {
                               "type": "integer",
@@ -86773,6 +86846,11 @@
                   "type": "integer",
                   "minimum": 0
                 },
+                "optOutPausePercent": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 100
+                },
                 "warmup": {
                   "type": "object",
                   "additionalProperties": false,
@@ -86830,9 +86908,6 @@
               ],
               "additionalProperties": false,
               "properties": {
-                "enabled": {
-                  "type": "boolean"
-                },
                 "typing": {
                   "type": "object",
                   "additionalProperties": false,
@@ -86843,12 +86918,12 @@
                     "minMs": {
                       "type": "integer",
                       "minimum": 0,
-                      "maximum": 20000
+                      "maximum": 40000
                     },
                     "maxMs": {
                       "type": "integer",
                       "minimum": 0,
-                      "maximum": 20000
+                      "maximum": 40000
                     },
                     "charactersPerSecond": {
                       "type": "number",
@@ -86880,6 +86955,11 @@
                       "type": "integer",
                       "minimum": 1,
                       "maximum": 10000
+                    },
+                    "instancePerHour": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 1000000
                     },
                     "instancePerDay": {
                       "type": "integer",
@@ -87401,6 +87481,11 @@
                           "type": "integer",
                           "minimum": 0
                         },
+                        "optOutPausePercent": {
+                          "type": "number",
+                          "exclusiveMinimum": 0,
+                          "maximum": 100
+                        },
                         "warmup": {
                           "type": "object",
                           "additionalProperties": false,
@@ -87458,9 +87543,6 @@
                       ],
                       "additionalProperties": false,
                       "properties": {
-                        "enabled": {
-                          "type": "boolean"
-                        },
                         "typing": {
                           "type": "object",
                           "additionalProperties": false,
@@ -87471,12 +87553,12 @@
                             "minMs": {
                               "type": "integer",
                               "minimum": 0,
-                              "maximum": 20000
+                              "maximum": 40000
                             },
                             "maxMs": {
                               "type": "integer",
                               "minimum": 0,
-                              "maximum": 20000
+                              "maximum": 40000
                             },
                             "charactersPerSecond": {
                               "type": "number",
@@ -87508,6 +87590,11 @@
                               "type": "integer",
                               "minimum": 1,
                               "maximum": 10000
+                            },
+                            "instancePerHour": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 1000000
                             },
                             "instancePerDay": {
                               "type": "integer",
@@ -87765,6 +87852,11 @@
                           "type": "integer",
                           "minimum": 0
                         },
+                        "optOutPausePercent": {
+                          "type": "number",
+                          "exclusiveMinimum": 0,
+                          "maximum": 100
+                        },
                         "warmup": {
                           "type": "object",
                           "additionalProperties": false,
@@ -87822,9 +87914,6 @@
                       ],
                       "additionalProperties": false,
                       "properties": {
-                        "enabled": {
-                          "type": "boolean"
-                        },
                         "typing": {
                           "type": "object",
                           "additionalProperties": false,
@@ -87835,12 +87924,12 @@
                             "minMs": {
                               "type": "integer",
                               "minimum": 0,
-                              "maximum": 20000
+                              "maximum": 40000
                             },
                             "maxMs": {
                               "type": "integer",
                               "minimum": 0,
-                              "maximum": 20000
+                              "maximum": 40000
                             },
                             "charactersPerSecond": {
                               "type": "number",
@@ -87872,6 +87961,11 @@
                               "type": "integer",
                               "minimum": 1,
                               "maximum": 10000
+                            },
+                            "instancePerHour": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 1000000
                             },
                             "instancePerDay": {
                               "type": "integer",
@@ -89428,9 +89522,6 @@
           ],
           "additionalProperties": false,
           "properties": {
-            "enabled": {
-              "type": "boolean"
-            },
             "typing": {
               "type": "object",
               "additionalProperties": false,
@@ -89441,12 +89532,12 @@
                 "minMs": {
                   "type": "integer",
                   "minimum": 0,
-                  "maximum": 20000
+                  "maximum": 40000
                 },
                 "maxMs": {
                   "type": "integer",
                   "minimum": 0,
-                  "maximum": 20000
+                  "maximum": 40000
                 },
                 "charactersPerSecond": {
                   "type": "number",
@@ -89478,6 +89569,11 @@
                   "type": "integer",
                   "minimum": 1,
                   "maximum": 10000
+                },
+                "instancePerHour": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000000
                 },
                 "instancePerDay": {
                   "type": "integer",
@@ -90068,9 +90164,6 @@
                   ],
                   "additionalProperties": false,
                   "properties": {
-                    "enabled": {
-                      "type": "boolean"
-                    },
                     "typing": {
                       "type": "object",
                       "additionalProperties": false,
@@ -90081,12 +90174,12 @@
                         "minMs": {
                           "type": "integer",
                           "minimum": 0,
-                          "maximum": 20000
+                          "maximum": 40000
                         },
                         "maxMs": {
                           "type": "integer",
                           "minimum": 0,
-                          "maximum": 20000
+                          "maximum": 40000
                         },
                         "charactersPerSecond": {
                           "type": "number",
@@ -90118,6 +90211,11 @@
                           "type": "integer",
                           "minimum": 1,
                           "maximum": 10000
+                        },
+                        "instancePerHour": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 1000000
                         },
                         "instancePerDay": {
                           "type": "integer",
@@ -90434,9 +90532,6 @@
                   ],
                   "additionalProperties": false,
                   "properties": {
-                    "enabled": {
-                      "type": "boolean"
-                    },
                     "typing": {
                       "type": "object",
                       "additionalProperties": false,
@@ -90447,12 +90542,12 @@
                         "minMs": {
                           "type": "integer",
                           "minimum": 0,
-                          "maximum": 20000
+                          "maximum": 40000
                         },
                         "maxMs": {
                           "type": "integer",
                           "minimum": 0,
-                          "maximum": 20000
+                          "maximum": 40000
                         },
                         "charactersPerSecond": {
                           "type": "number",
@@ -90484,6 +90579,11 @@
                           "type": "integer",
                           "minimum": 1,
                           "maximum": 10000
+                        },
+                        "instancePerHour": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 1000000
                         },
                         "instancePerDay": {
                           "type": "integer",

@@ -53,3 +53,11 @@ test('settings validation requires a positive cumulative interval while preservi
   assert.equal(validate(template({ ...legacy, mode: 'cumulative' })), false);
   assert.equal(validate(template({ ...legacy, mode: 'cumulative', charactersPerMistake: 0 })), false);
 });
+test('cumulative mistakes count but never alter the opt-out suffix', () => {
+  const suffix = 'To opt out, reply STOP.';
+  const input = { conversation: 'Hello friend\n' + suffix };
+  const result = applyCumulativeMistakes(input, 1, { characters: 0, deferred: 0 }, () => 0, suffix);
+  assert.ok(result.message.conversation.endsWith(suffix));
+  assert.equal(result.state.characters, [...input.conversation].length);
+  assert.ok(result.state.deferred > 0);
+});

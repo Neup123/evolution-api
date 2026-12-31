@@ -3,14 +3,13 @@ import { PrismaRepository } from '@api/repository/repository.service';
 import { classifyOutreachRecipient } from '@utils/outreach-classification';
 import { createHash } from 'crypto';
 
-import { numberCapWithWarmup } from '../../utils/outreach-warmup';
+import { campaignNumberReady, numberCapWithWarmup } from '../../utils/outreach-warmup';
 
 export const DEFAULT_AUTOMATION_SAFETY: Required<AutomationSafetySettings> = {
-  enabled: false,
   typing: {
-    enabled: true,
-    minMs: 500,
-    maxMs: 5000,
+    enabled: false,
+    minMs: 0,
+    maxMs: 0,
     charactersPerSecond: 18,
     jitterPercent: 10,
     presence: 'composing',
@@ -18,10 +17,11 @@ export const DEFAULT_AUTOMATION_SAFETY: Required<AutomationSafetySettings> = {
   },
   rateLimit: {
     instancePerMinute: 60,
+    instancePerHour: undefined as number | undefined,
     instancePerDay: 5000,
     recipientPerMinute: 10,
     recipientPerDay: 250,
-    minimumIntervalMs: 750,
+    minimumIntervalMs: 0,
     maxConcurrentSends: 1,
   },
   outreach: { enabled: true, newOrDormantRecipientsPerDay: 50, dormantAfterDays: 180 },
@@ -44,9 +44,9 @@ const beginLocksByInstance = new Map<string, Promise<void>>();
 
 export function normalizeAutomationSafety(value?: AutomationSafetySettings | null): NormalizedAutomationSafety {
   const typing = { ...DEFAULT_AUTOMATION_SAFETY.typing, ...(value?.typing ?? {}) };
+  typing.enabled = typing.minMs > 0 || typing.maxMs > 0;
   typing.maxMs = Math.max(typing.minMs, typing.maxMs);
   return {
-    enabled: value?.enabled ?? DEFAULT_AUTOMATION_SAFETY.enabled,
     typing,
     rateLimit: { ...DEFAULT_AUTOMATION_SAFETY.rateLimit, ...(value?.rateLimit ?? {}), maxConcurrentSends: 1 },
     outreach: { ...DEFAULT_AUTOMATION_SAFETY.outreach, ...(value?.outreach ?? {}) },
@@ -64,15 +64,30 @@ export function normalizeAutomationSafety(value?: AutomationSafetySettings | nul
   };
 }
 
+/** Prepare legacy settings for the independent-controls policy without weakening any controls. */
+export function migrateLegacyAutomationSafety(value?: AutomationSafetySettings | null) {
+  const explicitTyping = value?.typing;
+  const minMs = explicitTyping?.minMs ?? 0;
+  const maxMs = explicitTyping?.maxMs ?? minMs;
+  return normalizeAutomationSafety({
+    ...value,
+    typing: { ...explicitTyping, minMs, maxMs, enabled: minMs > 0 || maxMs > 0 },
+  });
+}
+
 /** Number-level outreach limits cannot be weakened by request or campaign settings. */
 export function applyNumberOutreachLimit(
   scoped: AutomationSafetySettings | null | undefined,
   numberSafety: AutomationSafetySettings | null | undefined,
   privateCap: unknown,
   campaignCap?: number,
+  campaignHourlyCap?: number,
 ): AutomationSafetySettings | null | undefined {
-  const hard = normalizeAutomationSafety(numberSafety);
-  const selected = normalizeAutomationSafety(scoped);
+  // The retired master flag must not disable independent number limits.
+  // Migrate both inputs before combining them so scoped values can only tighten
+  // the number policy, including when either legacy flag was false.
+  const hard = migrateLegacyAutomationSafety(numberSafety ?? scoped);
+  const selected = migrateLegacyAutomationSafety(scoped ?? numberSafety);
   if (
     privateCap !== undefined &&
     (typeof privateCap !== 'number' || !Number.isSafeInteger(privateCap) || privateCap < 0)
@@ -80,18 +95,22 @@ export function applyNumberOutreachLimit(
     throw new Error('Invalid number outreach cap');
   if (campaignCap !== undefined && (!Number.isSafeInteger(campaignCap) || campaignCap < 0))
     throw new Error('Invalid campaign outreach cap');
-  const hasHard = hard.enabled && hard.outreach.enabled;
-  if (!hard.enabled && privateCap === undefined && campaignCap === undefined) return scoped;
-  const base = selected.enabled ? selected : hard.enabled ? hard : selected;
+  if (
+    campaignHourlyCap !== undefined &&
+    (!Number.isSafeInteger(campaignHourlyCap) || campaignHourlyCap < 1 || campaignHourlyCap > 1000000)
+  )
+    throw new Error('Invalid campaign hourly cap');
+  const hasHard = hard.outreach.enabled;
+  const base = selected;
   const limits = [
     privateCap as number | undefined,
     campaignCap,
     hasHard ? hard.outreach.newOrDormantRecipientsPerDay : undefined,
-    selected.enabled && selected.outreach.enabled ? selected.outreach.newOrDormantRecipientsPerDay : undefined,
+    selected.outreach.enabled ? selected.outreach.newOrDormantRecipientsPerDay : undefined,
   ].filter((value): value is number => value !== undefined);
   const days = [
     hasHard ? hard.outreach.dormantAfterDays : undefined,
-    selected.enabled && selected.outreach.enabled ? selected.outreach.dormantAfterDays : undefined,
+    selected.outreach.enabled ? selected.outreach.dormantAfterDays : undefined,
   ].filter((value): value is number => value !== undefined);
   if (!days.length) days.push(hard.outreach.dormantAfterDays);
   if (
@@ -99,57 +118,60 @@ export function applyNumberOutreachLimit(
     !days.every((value) => Number.isSafeInteger(value) && value >= 0)
   )
     throw new Error('Invalid outreach policy');
-  const both = hard.enabled && selected.enabled;
   const limit = (
     field: 'instancePerMinute' | 'instancePerDay' | 'recipientPerMinute' | 'recipientPerDay' | 'maxConcurrentSends',
-  ) => (both ? Math.min(hard.rateLimit[field], selected.rateLimit[field]) : base.rateLimit[field]);
+  ) => Math.min(hard.rateLimit[field], selected.rateLimit[field]);
   return {
     ...base,
-    enabled: true,
+    typing: scoped?.typing
+      ? {
+          ...base.typing,
+          enabled: hard.typing.enabled || base.typing.enabled,
+          minMs: Math.max(hard.typing.minMs, base.typing.minMs),
+          maxMs: Math.max(hard.typing.maxMs, base.typing.maxMs),
+        }
+      : hard.typing,
     rateLimit: {
       instancePerMinute: limit('instancePerMinute'),
+      instancePerHour: [hard.rateLimit.instancePerHour, selected.rateLimit.instancePerHour, campaignHourlyCap]
+        .filter((value): value is number => value !== undefined)
+        .reduce<number | undefined>((min, value) => (min === undefined ? value : Math.min(min, value)), undefined),
       instancePerDay: limit('instancePerDay'),
       recipientPerMinute: limit('recipientPerMinute'),
       recipientPerDay: limit('recipientPerDay'),
       maxConcurrentSends: limit('maxConcurrentSends'),
-      minimumIntervalMs: both
-        ? Math.max(hard.rateLimit.minimumIntervalMs, selected.rateLimit.minimumIntervalMs)
-        : base.rateLimit.minimumIntervalMs,
+      minimumIntervalMs: Math.max(hard.rateLimit.minimumIntervalMs, selected.rateLimit.minimumIntervalMs),
     },
-    duplicate: both
-      ? {
-          enabled: hard.duplicate.enabled || selected.duplicate.enabled,
-          windowSeconds:
-            hard.duplicate.enabled && selected.duplicate.enabled
-              ? Math.max(hard.duplicate.windowSeconds, selected.duplicate.windowSeconds)
-              : hard.duplicate.enabled
-                ? hard.duplicate.windowSeconds
-                : selected.duplicate.windowSeconds,
-          similarityThresholdPercent:
-            hard.duplicate.enabled && selected.duplicate.enabled
-              ? Math.min(hard.duplicate.similarityThresholdPercent, selected.duplicate.similarityThresholdPercent)
-              : hard.duplicate.enabled
-                ? hard.duplicate.similarityThresholdPercent
-                : selected.duplicate.similarityThresholdPercent,
-        }
-      : base.duplicate,
-    failurePause: both
-      ? {
-          enabled: hard.failurePause.enabled || selected.failurePause.enabled,
-          threshold:
-            hard.failurePause.enabled && selected.failurePause.enabled
-              ? Math.min(hard.failurePause.threshold, selected.failurePause.threshold)
-              : hard.failurePause.enabled
-                ? hard.failurePause.threshold
-                : selected.failurePause.threshold,
-          pauseSeconds:
-            hard.failurePause.enabled && selected.failurePause.enabled
-              ? Math.max(hard.failurePause.pauseSeconds, selected.failurePause.pauseSeconds)
-              : hard.failurePause.enabled
-                ? hard.failurePause.pauseSeconds
-                : selected.failurePause.pauseSeconds,
-        }
-      : base.failurePause,
+    duplicate: {
+      enabled: hard.duplicate.enabled || selected.duplicate.enabled,
+      windowSeconds:
+        hard.duplicate.enabled && selected.duplicate.enabled
+          ? Math.max(hard.duplicate.windowSeconds, selected.duplicate.windowSeconds)
+          : hard.duplicate.enabled
+            ? hard.duplicate.windowSeconds
+            : selected.duplicate.windowSeconds,
+      similarityThresholdPercent:
+        hard.duplicate.enabled && selected.duplicate.enabled
+          ? Math.min(hard.duplicate.similarityThresholdPercent, selected.duplicate.similarityThresholdPercent)
+          : hard.duplicate.enabled
+            ? hard.duplicate.similarityThresholdPercent
+            : selected.duplicate.similarityThresholdPercent,
+    },
+    failurePause: {
+      enabled: hard.failurePause.enabled || selected.failurePause.enabled,
+      threshold:
+        hard.failurePause.enabled && selected.failurePause.enabled
+          ? Math.min(hard.failurePause.threshold, selected.failurePause.threshold)
+          : hard.failurePause.enabled
+            ? hard.failurePause.threshold
+            : selected.failurePause.threshold,
+      pauseSeconds:
+        hard.failurePause.enabled && selected.failurePause.enabled
+          ? Math.max(hard.failurePause.pauseSeconds, selected.failurePause.pauseSeconds)
+          : hard.failurePause.enabled
+            ? hard.failurePause.pauseSeconds
+            : selected.failurePause.pauseSeconds,
+    },
     outreach: {
       ...base.outreach,
       enabled: limits.length > 0,
@@ -248,14 +270,14 @@ export function calculateTypingDelay(
   policy: NormalizedAutomationSafety,
   random: () => number = Math.random,
 ): number {
-  if (!policy.enabled || !policy.typing.enabled || textLength <= 0) return 0;
+  if (!policy.typing.enabled || textLength <= 0) return 0;
   const base = (textLength / policy.typing.charactersPerSecond) * 1000;
   const jitter = (random() * 2 - 1) * (policy.typing.jitterPercent / 100);
   return Math.round(Math.min(policy.typing.maxMs, Math.max(policy.typing.minMs, base * (1 + jitter))));
 }
 
 export function isQuietHours(policy: NormalizedAutomationSafety, now = new Date()): boolean {
-  if (!policy.enabled || !policy.quietHours.enabled || policy.quietHours.start === policy.quietHours.end) return false;
+  if (!policy.quietHours.enabled || policy.quietHours.start === policy.quietHours.end) return false;
   let hour: number;
   let minute: number;
   try {
@@ -280,14 +302,19 @@ export function isQuietHours(policy: NormalizedAutomationSafety, now = new Date(
 }
 
 export class OutboundSafetyService {
-  constructor(private readonly repository: PrismaRepository) {}
+  constructor(
+    private readonly repository: PrismaRepository,
+    private readonly senderProtection?: (
+      instanceId: string,
+      repository?: PrismaRepository,
+    ) => Promise<'allowed' | 'hold' | 'paused'>,
+  ) {}
 
   public preflightBlockCode(
     recipient: string,
     rawPolicy?: AutomationSafetySettings | null,
   ): 'recipient_suppressed' | 'recipient_not_allowed' | 'quiet_hours' | null {
     const policy = normalizeAutomationSafety(rawPolicy);
-    if (!policy.enabled) return null;
     const normalizedRecipient = normalizeRecipient(recipient);
     const recipientMatches = (candidate: string) =>
       candidate === normalizedRecipient || candidate === normalizedRecipient.split('@')[0];
@@ -305,6 +332,7 @@ export class OutboundSafetyService {
     message: unknown,
     rawPolicy?: AutomationSafetySettings | null,
     campaignCap?: number,
+    campaignHourlyCap?: number,
   ): Promise<OutboundSafetyDecision> {
     const previous = beginLocksByInstance.get(instanceId) ?? Promise.resolve();
     let unlock: () => void;
@@ -329,17 +357,28 @@ export class OutboundSafetyService {
           }
         | null
         | undefined;
+      // Campaign accounting depends on the number-level tracker being active.
+      // Do not let a campaign cap bypass explicitly disabled outreach tracking.
+      if (campaignCap !== undefined) {
+        const numberPolicy = normalizeAutomationSafety(numberSettings?.automationSafety);
+        const scopedPolicy = rawPolicy == null ? numberPolicy : normalizeAutomationSafety(rawPolicy);
+        if (!numberPolicy.outreach.enabled || !scopedPolicy.outreach.enabled)
+          return { allowed: false, code: 'campaign_safety_disabled' };
+        if (!campaignNumberReady(numberSettings)) return { allowed: false, code: 'campaign_number_not_ready' };
+      }
       const effectivePolicy = applyNumberOutreachLimit(
         rawPolicy,
         numberSettings?.automationSafety,
         numberCapWithWarmup(numberSettings?.campaigns?.dailyCap, numberSettings?.campaigns?.warmup, new Date()),
         campaignCap,
+        campaignHourlyCap,
       );
       if (
-        !normalizeAutomationSafety(effectivePolicy).enabled ||
         (process.env.DATABASE_PROVIDER ?? 'postgresql') !== 'postgresql' ||
         typeof this.repository.$transaction !== 'function'
       ) {
+        if (this.senderProtection && (await this.senderProtection(instanceId)) !== 'allowed')
+          return { allowed: false, code: 'sender_protection_hold' };
         return await this.evaluate(instanceId, recipient, message, effectivePolicy, numberSettings?.automationSafety);
       }
       let pendingAudit = false;
@@ -348,6 +387,11 @@ export class OutboundSafetyService {
           async (tx) => {
             // Serialize core and campaign admissions for this instance across processes.
             await tx.$queryRawUnsafe('SELECT pg_advisory_xact_lock(hashtextextended($1, 1689002))::text', instanceId);
+            if (
+              this.senderProtection &&
+              (await this.senderProtection(instanceId, tx as unknown as PrismaRepository)) !== 'allowed'
+            )
+              return { allowed: false as const, code: 'sender_protection_hold' };
             const decision = await new OutboundSafetyService(tx as unknown as PrismaRepository).evaluate(
               instanceId,
               recipient,
@@ -389,9 +433,16 @@ export class OutboundSafetyService {
         [firstField]: occurredAt,
         [lastField]: occurredAt,
       },
-      update: {
-        [lastField]: occurredAt,
+      update: {},
+    });
+    // Older history replay must not erase a newer reply.
+    await this.repository.recipientEngagement.updateMany({
+      where: {
+        instanceId,
+        recipient: normalizedRecipient,
+        OR: [{ [lastField]: null }, { [lastField]: { lt: occurredAt } }],
       },
+      data: { [lastField]: occurredAt },
     });
   }
 
@@ -408,10 +459,6 @@ export class OutboundSafetyService {
     const messageHash = text ? createHash('sha256').update(text).digest('hex') : null;
     const messageFingerprint = text ? createSimilarityFingerprint(text) : null;
     const messageType = messageHasMedia(message) ? 'media' : text ? 'text' : 'other';
-
-    if (!policy.enabled) {
-      return { allowed: true, auditId: '', delayMs: 0, presence: policy.typing.presence };
-    }
 
     await this.cleanup(instanceId, policy);
 
@@ -430,6 +477,12 @@ export class OutboundSafetyService {
     const now = new Date();
     const minuteAgo = new Date(now.getTime() - 60_000);
     const dayAgo = new Date(now.getTime() - 86_400_000);
+    const hourAgo = new Date(now.getTime() - 3_600_000);
+    if (
+      policy.rateLimit.instancePerHour !== undefined &&
+      (!Number.isSafeInteger(policy.rateLimit.instancePerHour) || policy.rateLimit.instancePerHour < 1)
+    )
+      throw new Error('Invalid hourly message limit');
     const countable = { in: ['PENDING', 'SENT'] };
     const engagement = isDirectRecipient(normalizedRecipient)
       ? await this.repository.recipientEngagement.findUnique({
@@ -513,6 +566,36 @@ export class OutboundSafetyService {
         this.retryAfterWindow(oldest?.requestedAt, 60_000, now),
         recipientCategory,
       );
+    }
+    if (policy.rateLimit.instancePerHour !== undefined) {
+      // Pending and delivery-unknown sends might still reach the provider. Keep them
+      // reserved until reconciled rather than risk exceeding the configured limit.
+      const hourly = await this.repository.outboundMessageAudit.count({
+        where: {
+          instanceId,
+          OR: [
+            { status: 'PENDING' },
+            { status: 'SENT', sentAt: { gte: hourAgo } },
+            { status: 'FAILED', reason: 'delivery_unknown' },
+          ],
+        },
+      });
+      if (hourly >= policy.rateLimit.instancePerHour) {
+        const oldest = await this.repository.outboundMessageAudit.findFirst({
+          where: { instanceId, status: 'SENT', sentAt: { gte: hourAgo } },
+          orderBy: { sentAt: 'asc' },
+          select: { sentAt: true },
+        });
+        return this.block(
+          instanceId,
+          normalizedRecipient,
+          messageHash,
+          messageType,
+          'instance_hourly_limit',
+          oldest?.sentAt ? this.retryAfterWindow(oldest.sentAt, 3_600_000, now) : 60,
+          recipientCategory,
+        );
+      }
     }
     if (instanceDay >= policy.rateLimit.instancePerDay) {
       const oldest = await this.repository.outboundMessageAudit.findFirst({
@@ -673,12 +756,18 @@ export class OutboundSafetyService {
     return { allowed: true, auditId: audit.id, delayMs, presence: policy.typing.presence };
   }
 
-  public async sent(instanceId: string, auditId: string): Promise<void> {
+  public async sent(instanceId: string, auditId: string, providerMessageId?: string | null): Promise<void> {
     try {
       if (auditId) {
         await this.repository.outboundMessageAudit.update({
           where: { id: auditId },
-          data: { status: 'SENT', sentAt: new Date() },
+          data: {
+            status: 'SENT',
+            sentAt: new Date(),
+            ...(typeof providerMessageId === 'string' && providerMessageId.length > 0 && providerMessageId.length <= 100
+              ? { providerMessageId }
+              : {}),
+          },
         });
       }
     } finally {

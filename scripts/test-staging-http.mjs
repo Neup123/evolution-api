@@ -1,19 +1,23 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomBytes, createHash } from 'node:crypto';
-import { readFileSync, existsSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { readFileSync, existsSync, mkdirSync, writeFileSync, rmSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 assert(process.argv.includes('--disposable'), 'Disposable local image and databases only');
 assert(!existsSync('.env'), 'Remove example .env in test-only image overlay; never use deployment configuration');
 assert(/^[a-f0-9]{40}$/.test(process.env.SOURCE_REVISION || ''), 'Exact source revision required');
+// This process and its server child are the disposable, account-free fixture only.
+process.env.CAMPAIGN_DISPATCH_ENABLED = 'false';
 const source = process.env.SOURCE_REVISION;
 const managerRevision = readFileSync('manager/source-revision.pin', 'utf8').trim();
 assert(/^[a-f0-9]{40}$/.test(managerRevision), 'Exact Manager revision required');
 assert.equal(readFileSync('manager/dist/source-revision.txt', 'utf8').trim(), managerRevision);
 const apiKey = randomBytes(24).toString('hex');
 const metricsPassword = randomBytes(24).toString('hex');
-const fixtureSecrets = [apiKey, metricsPassword];
+const fixtureSecrets = [apiKey, metricsPassword, Buffer.from('fixture:' + metricsPassword).toString('base64')];
 function fixtureKey() {
   const key = randomBytes(24).toString('hex');
   fixtureSecrets.push(key);
@@ -28,6 +32,7 @@ const env = {
   SERVER_TYPE: 'http', SERVER_PORT: '18080', SERVER_URL: base, SERVER_NAME: 'evolution-fixture',
   DATABASE_PROVIDER: 'postgresql', DATABASE_CONNECTION_URI: 'postgresql://postgres@127.0.0.1:5432/evolution_test?schema=public',
   DATABASE_SAVE_DATA_INSTANCE: 'true', DATABASE_CONNECTION_CLIENT_NAME: 'staging-fixture',
+  CAMPAIGN_DISPATCH_ENABLED: 'false', // Disposable fixture only; never start the campaign dispatcher.
   CACHE_REDIS_ENABLED: 'true', CACHE_REDIS_URI: 'redis://127.0.0.1:56379',
   CACHE_REDIS_PREFIX_KEY: 'synthetic-staging', CACHE_REDIS_SAVE_INSTANCES: 'false',
   CACHE_LOCAL_ENABLED: 'false', AUTHENTICATION_API_KEY: apiKey, AUTHENTICATION_EXPOSE_IN_FETCH_INSTANCES: 'false',
@@ -47,11 +52,31 @@ const results = [];
 let child, childExited, logs = '';
 function record(name) { results.push(name); console.log('STAGING_CHECK ' + name); }
 function redact(value) { return fixtureSecrets.reduce((text, key) => text.replaceAll(key, '[FIXTURE_KEY]'), value).replace(/(?:postgresql|mysql|redis):\/\/[^\s]+/g, '[FIXTURE_URI]'); }
+function redactEvidenceJson(directory) {
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) redactEvidenceJson(path);
+    else if (entry.isFile() && entry.name.endsWith('.json')) {
+      const sanitize = value => typeof value === 'string' ? redact(value) : Array.isArray(value) ? value.map(sanitize) :
+        value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, item]) => [redact(key), sanitize(item)])) : value;
+      try {
+        const safe = sanitize(JSON.parse(readFileSync(path, 'utf8')));
+        writeFileSync(path, JSON.stringify(safe, null, 2), 'utf8');
+      } catch {
+        // Never upload an invalid ledger which might contain unredacted debug material.
+        writeFileSync(path, JSON.stringify({ error: 'Invalid generated evidence omitted' }), 'utf8');
+      }
+    }
+  }
+}
 async function request(path, status, { method = 'GET', headers = {}, body } = {}) {
   const url = new URL(path, base);
   assert.equal(url.origin, base);
   const response = await fetch(url, { method, headers: { ...headers, ...(body ? {'content-type':'application/json'} : {}) }, ...(body ? { body: JSON.stringify(body) } : {}), redirect: 'manual', signal: AbortSignal.timeout(10000) });
-  assert.equal(response.status, status, method + ' ' + path);
+  if (response.status !== status) {
+    const detail = redact(await response.text()).slice(0, 2000);
+    assert.equal(response.status, status, method + ' ' + path + ' response: ' + detail);
+  }
   return response;
 }
 async function json(path, status, options) { return (await request(path, status, options)).json(); }
@@ -85,7 +110,21 @@ async function stop() {
   child = undefined;
 }
 const call = (path, status, method, body, headers = authHeader) => json(path, status, { method, body, headers });
-const settings = { localReadTtlSeconds: 123, automationSafety: { enabled: true, typing: { enabled: false }, rateLimit: { maxConcurrentSends: 1, minimumIntervalMs: 750 } } };
+const settings = { localReadTtlSeconds: 123, automationSafety: { typing: { minMs: 1200, maxMs: 1800 }, rateLimit: { maxConcurrentSends: 1, minimumIntervalMs: 750 } } };
+// The API now returns and persists the complete safe policy, not the sparse request.
+const expectedSettings = {
+  localReadTtlSeconds: 123,
+  automationSafety: {
+    typing: { enabled: true, minMs: 1200, maxMs: 1800, charactersPerSecond: 18, jitterPercent: 10, presence: 'composing', applyToMediaCaptions: true },
+    rateLimit: { instancePerMinute: 60, instancePerDay: 5000, recipientPerMinute: 10, recipientPerDay: 250, minimumIntervalMs: 750, maxConcurrentSends: 1 },
+    outreach: { enabled: true, newOrDormantRecipientsPerDay: 50, dormantAfterDays: 180 },
+    quietHours: { enabled: false, start: '22:00', end: '08:00', timeZone: 'UTC' },
+    duplicate: { enabled: true, windowSeconds: 30, similarityThresholdPercent: 100 },
+    suppression: { recipients: [], allowlistEnabled: false, allowedRecipients: [] },
+    failurePause: { enabled: true, threshold: 5, pauseSeconds: 300 },
+    audit: { retentionDays: 90 },
+  },
+};
 try {
   await start('192.0.2.1');
   record('production-entrypoint-and-migrations');
@@ -142,11 +181,28 @@ try {
   await request('/campaigns/variable-fields', 401);
   const campaignFields = await json('/campaigns/variable-fields', 200, { headers: authHeader });
   assert(Array.isArray(campaignFields.fields));
-  const campaign = await call('/campaigns/create', 201, 'POST', {
+  const definition = {
     name: 'synthetic-staging-campaign', audience: { sources: ['imported'], combine: 'OR' },
-    templates: { en: { text: 'Synthetic' } }, variableDefaults: {}, fallbackLanguage: 'en',
+    templates: { en: { text: 'Synthetic' }, he: { text: 'בדיקה' }, el: { text: 'Δοκιμή' } }, variableDefaults: {}, fallbackLanguage: 'en',
     participatingInstances: 'all', defaultDailyCap: 1, routingRules: [], cooldownDays: 0, optOutKeywords: {},
-  });
+  };
+  // Exercise the packaged modules (both build formats), not source-loader behavior.
+  const builtCjs = createRequire(import.meta.url)('../dist/campaigns/opt-out-lines.js');
+  const builtEsm = await import('../dist/campaigns/opt-out-lines.mjs');
+  for (const built of [builtCjs, builtEsm]) {
+    assert.deepEqual(Object.keys(built.defaultOptOutLines).sort(), ['el', 'en', 'he']);
+    for (const language of Object.keys(definition.templates)) {
+      const entry = built.defaultOptOutLines[language];
+      assert.equal(typeof entry.text, 'string');
+      assert.equal(typeof entry.keyword, 'string');
+      assert.equal(built.optOutLine(definition, language), entry.text);
+      assert(built.optOutKeywords(definition, language).includes(entry.keyword));
+      assert(built.validOptOutLine(definition, language), 'Packaged default must validate: ' + language);
+    }
+  }
+  assert.deepEqual(builtCjs.defaultOptOutLines, builtEsm.defaultOptOutLines);
+  record('packaged-localized-opt-out-defaults');
+  const campaign = await call('/campaigns/create', 201, 'POST', definition);
   assert.equal(typeof campaign.id, 'string');
   const campaignBase = '/campaigns/' + encodeURIComponent(campaign.id);
   const phone = '+12025550987';
@@ -168,7 +224,7 @@ try {
   record('metrics-forwarded-header-cannot-bypass-peer-allowlist');
   const created = await call('/settings-template/create', 201, 'POST', { name: 'synthetic-staging-template', settings });
   assert.equal(typeof created.id, 'string');
-  assert.deepEqual(created.settings, settings);
+  assert.deepEqual(created.settings, expectedSettings);
   const templateId = created.id;
   record('actual-api-settings-create');
   await stop();
@@ -187,12 +243,13 @@ try {
   const listed = await json('/settings-template/list', 200, { headers: authHeader });
   assert.equal(listed.length, 1);
   assert.equal(listed[0].id, templateId);
-  assert.deepEqual(listed[0].settings, settings);
+  assert.deepEqual(listed[0].settings, expectedSettings);
   const editedSettings = { ...settings, localReadTtlSeconds: 456 };
+  const expectedEditedSettings = { ...expectedSettings, localReadTtlSeconds: 456 };
   const edited = await call('/settings-template/edit', 200, 'POST', { templateId, settings: editedSettings });
-  assert.deepEqual(edited.settings, editedSettings);
+  assert.deepEqual(edited.settings, expectedEditedSettings);
   const duplicate = await call('/settings-template/duplicate', 201, 'POST', { templateId, name: 'synthetic-staging-copy' });
-  assert.deepEqual(duplicate.settings, editedSettings);
+  assert.deepEqual(duplicate.settings, expectedEditedSettings);
   assert.notEqual(duplicate.id, templateId);
   await call('/settings-template/delete', 200, 'DELETE', { templateId: duplicate.id });
   await call('/settings-template/delete', 200, 'DELETE', { templateId });
@@ -288,6 +345,75 @@ try {
       await stop();
       await lookupPrisma.instance.deleteMany({ where: { name: { in: names } } });
       await lookupPrisma.$disconnect();
+    }
+  }
+
+  if (process.argv.includes('--manager-browser')) {
+    const evidenceDir = process.env.STAGING_EVIDENCE_DIR || '/tmp/campaign-staging-evidence';
+    assert(['/evidence', '/tmp/campaign-staging-evidence'].includes(evidenceDir), 'Dedicated disposable evidence directory required');
+    mkdirSync(evidenceDir, { recursive: true });
+    const journeyPrisma = new PrismaClient({ datasourceUrl: env.DATABASE_CONNECTION_URI });
+    const names = ['staging-campaign-editor', 'staging-campaign-operator-a', 'staging-campaign-operator-b'];
+    const failures = [];
+    const report = { source, managerRevision, fixtureInstances: names, dispatchEnabled: false, status: 'running' };
+    const saveReport = () => writeFileSync(join(evidenceDir, 'runtime-evidence.json'), JSON.stringify({ ...report, checks: results, failures }, null, 2));
+    saveReport();
+    let primaryFailure;
+    try {
+      // Seed closed synthetic accounts before startup. No account is paired and the
+      // packaged API never receives real credentials or an enabled dispatcher.
+      const seeded = await Promise.all(names.map(name => journeyPrisma.instance.create({
+        data: { name, connectionStatus: 'close', integration: 'WHATSAPP-BAILEYS', clientName: env.DATABASE_CONNECTION_CLIENT_NAME, token: fixtureKey() },
+        select: { id: true, name: true },
+      })));
+      await start('127.0.0.1');
+      const actual = await json('/instance/fetchInstances', 200, { headers: authHeader });
+      assert.deepEqual(actual.map(row => row.name).sort(), [...names].sort());
+      assert(!logs.includes('Auto-connecting instance "staging-campaign-'), 'Closed campaign fixtures must never auto-connect');
+      assert.equal(await journeyPrisma.outboundMessageQueue.count(), 0, 'Disposable queue must start empty');
+      // The independent browser flows have distinct synthetic account IDs. Run both
+      // even if one exposes a UI failure so the artifact retains both test results.
+      for (const [label, run, instances] of [
+        ['actual-packaged-campaign-editor-journey', async context => (await import('./test-manager-campaign-editor-browser.mjs')).testCampaignEditorBrowser(context), [seeded[0]]],
+        ['actual-packaged-campaign-operator-journey', async context => (await import('./test-campaign-operator-browser.mjs')).testCampaignOperatorBrowser(context), seeded.slice(1)],
+      ]) {
+        try {
+          await run({ base, apiKey, prisma: journeyPrisma, evidenceDir, instances });
+          record(label);
+        } catch (err) {
+          const detail = redact(String(err.stack || err));
+          failures.push({ label, detail });
+          console.error(label + ' failed: ' + detail);
+        }
+      }
+      const closed = await journeyPrisma.instance.findMany({ where: { id: { in: seeded.map(row => row.id) } }, select: { name: true, connectionStatus: true } });
+      assert.equal(closed.length, names.length);
+      assert(closed.every(row => row.connectionStatus === 'close'), 'No synthetic account may connect');
+      assert(!logs.includes('Auto-connecting instance "staging-campaign-'), 'Closed campaign fixtures must never auto-connect');
+      assert.equal(await journeyPrisma.outboundMessageQueue.count(), 0, 'No outbound queue rows may be created by browser journeys');
+      record('actual-browser-journeys-no-outbound-queue-or-connected-accounts');
+      report.outboundQueueRows = 0;
+      report.allFixturesClosed = true;
+      assert.equal(failures.length, 0, 'Packaged browser campaign journey failures (see redacted evidence)');
+      report.status = 'passed';
+    } catch (error) {
+      primaryFailure = error;
+      report.status = 'failed';
+      report.error = redact(String(error.stack || error));
+      throw error;
+    } finally {
+      const cleanupErrors = [];
+      try { await stop(); } catch (error) { cleanupErrors.push(redact(String(error))); }
+      try { await journeyPrisma.$disconnect(); } catch (error) { cleanupErrors.push(redact(String(error))); }
+      if (cleanupErrors.length) {
+        report.status = 'failed';
+        report.cleanupErrors = cleanupErrors;
+      }
+      saveReport();
+      // Only generated PNGs and redacted JSON ledgers are collected from this
+      // dedicated directory. Never retain cookies, storage state, keys or DB files.
+      redactEvidenceJson(evidenceDir);
+      if (!primaryFailure && cleanupErrors.length) throw new Error('Disposable browser journey cleanup failed');
     }
   }
 

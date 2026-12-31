@@ -1,8 +1,13 @@
 # Outbound automation safety and pacing
 
-Evolution API can apply a content-preserving policy to every outbound Baileys send performed through the normal message methods, n8n, or a configured chatbot. The feature is disabled by default and configured per instance at **Manager → Instance → Settings → Automation safety & pacing** or through `POST /settings/set/{instanceName}`.
+Evolution API applies independent content-preserving safeguards and pacing to outbound Baileys sends performed through the normal message methods, n8n, or a configured chatbot. Configure shared or number-specific templates under **Manager → Settings Templates**, then assign them under **Instance → Settings**. Unbound instances can also use `POST /settings/set/{instanceName}`. The retired master switch cannot disable safety or a configured wait. Older stored settings retain explicit values, are normalized on read/use, and are saved without the retired switch on settings writes.
 
 This feature is for traffic safety, recipient protection, and predictable user experience. It does not edit message bodies, insert spelling mistakes, modify URLs, or claim that an automated message was written by a person.
+
+
+An optional `automationSafety.rateLimit.instancePerHour` limits admitted messages for the whole instance, including campaign traffic. Omit it for no additional hourly limit. The strictest configured number and scoped limits apply alongside the existing minute and day limits. Sent messages count for one rolling hour from `sentAt`; pending and delivery-unknown audit records also consume capacity until resolved or removed by audit retention, because their delivery is uncertain. An hourly block uses `instance_hourly_limit` and the existing queue retry path. Queue admission does not forecast hourly capacity; delivery is rechecked by outbound safety. The cold-opening daily cap continues to count distinct new or inactive recipients, separately from this message limit.
+
+Typing duration is derived from the configured minimum and maximum, not a switch. Both bounds default to zero (no template typing wait); positive bounds keep the configured wait for eligible visible text. The same-recipient minimum interval defaults to zero independently. A campaign inherits the number's safeguards and may tighten limits; a scoped template cannot reduce the number's typing duration bounds or minimum interval. An explicit message delay and the server's independent physical cooldown may still apply. Typing and recording indicators are limited to 40 seconds per outbound operation. New typing settings and message or presence delays must be between 0 and 40,000 ms. If older stored settings or queued requests require a longer pacing wait, the indicator stops after 40 seconds and the remaining wait is silent; the total safety wait is not shortened. The standalone instance presence command has no duration and is outside this timed-send limit.
 
 ## Processing order
 
@@ -134,9 +139,7 @@ Use `GET /settings/outbound-audit/{instanceName}?limit=100&status=BLOCKED&recipi
 ```json
 {
   "automationSafety": {
-    "enabled": true,
     "typing": {
-      "enabled": true,
       "minMs": 500,
       "maxMs": 5000,
       "charactersPerSecond": 18,
@@ -150,7 +153,7 @@ Use `GET /settings/outbound-audit/{instanceName}?limit=100&status=BLOCKED&recipi
       "recipientPerMinute": 10,
       "recipientPerDay": 250,
       "minimumIntervalMs": 750,
-      "maxConcurrentSends": 4
+      "maxConcurrentSends": 1
     },
     "outreach": {
       "enabled": true,
@@ -179,24 +182,24 @@ Use `GET /settings/outbound-audit/{instanceName}?limit=100&status=BLOCKED&recipi
 }
 ```
 
-All nested objects and fields are optional when using the HTTP API; omitted fields use the defaults shown above.
+All nested objects and fields are optional when using the HTTP API. The example uses explicit typing bounds, minimum interval and suppression entries; their defaults are zero, zero and empty, respectively. Independent safeguards still apply to empty or null policy settings.
 
 | Field | Allowed value | Meaning |
 |---|---|---|
-| `enabled` | boolean | Master switch. `false` bypasses this entire layer and does not create outbound-safety audit rows. |
-| `typing.enabled` | boolean | Show a presence indicator before sends containing visible text. |
-| `typing.minMs`, `typing.maxMs` | 0–20,000 | Lower and upper duration bounds. `minMs` must not exceed `maxMs`. |
+| `typing.enabled` | boolean, compatibility | Derived from the duration bounds. A supplied legacy value cannot override zero or positive bounds. |
+| `typing.minMs`, `typing.maxMs` | 0–40,000 | Lower and upper duration bounds (both default to zero). The effective upper bound cannot be below the lower bound. |
 | `typing.charactersPerSecond` | 1–100 | Converts Unicode text length to an indicator duration. It never changes the text. |
 | `typing.jitterPercent` | 0–25 | Small bounded variation used to spread simultaneous traffic bursts. |
 | `typing.presence` | `composing`, `recording` | Presence value sent during the interval. |
 | `typing.applyToMediaCaptions` | boolean | Include caption length for media sends. |
 | `rateLimit.instancePerMinute` | 1–10,000 | Rolling one-minute accepted-send ceiling for the instance. |
+| `rateLimit.instancePerHour` | 1–1,000,000, optional | Rolling one-hour ceiling, including reserved and delivery-unknown sends. |
 | `rateLimit.instancePerDay` | 1–1,000,000 | Rolling 24-hour accepted-send ceiling for the instance. |
 | `rateLimit.recipientPerMinute` | 1–1,000 | Rolling one-minute ceiling for one canonical recipient. |
 | `rateLimit.recipientPerDay` | 1–100,000 | Rolling 24-hour ceiling for one recipient. |
 | `rateLimit.minimumIntervalMs` | 0–600,000 | Required interval after the last successful send to the recipient. |
-| `rateLimit.maxConcurrentSends` | 1–100 | Per-process in-flight ceiling. Persistent rolling limits still apply across restarts. |
-| `outreach.enabled` | boolean | Limit unique direct recipients that are new or dormant. This sub-policy defaults to enabled whenever the master policy is enabled. |
+| `rateLimit.maxConcurrentSends` | 1 | The effective safety concurrency is always one per instance; stored or supplied larger values cannot raise it. |
+| `outreach.enabled` | boolean | Independently limit unique direct recipients that are new or dormant. Defaults to enabled, and campaigns require active number-level outreach tracking. |
 | `outreach.newOrDormantRecipientsPerDay` | 1–100,000 | Unique new/dormant direct recipients accepted in a rolling 24-hour window. Repeated messages to the same person count once. |
 | `outreach.dormantAfterDays` | 1–3,650 | A contact is engaged when their latest inbound message is newer than this boundary; otherwise they are dormant. |
 | `quietHours.enabled` | boolean | Enforce the configured local-time window. |
@@ -248,3 +251,5 @@ Policy block codes are `recipient_suppressed`, `recipient_not_allowed`, `quiet_h
 - The internal queue retries only messages rejected before WhatsApp delivery by a queueable safety decision. It does not automatically retry an uncertain transport send, because doing so without a confirmed idempotency key can duplicate a message.
 - The settings migration is automatic during normal Evolution API startup. Back up the database before every application upgrade as usual.
 - See [Defensive detection of automation disguise](./defensive-automation-detection.md) for safe teaching examples and detection guidance.
+
+Confirmed ordinary and raw outbound sends retain the provider message ID in the outbound audit when the provider returns a nonempty ID of at most 100 characters. Existing audit rows are not backfilled. A missing ID or an audit-write failure leaves the send unattributed; do not infer receipt or opt-out-rate evidence from it. Group-history sharing does not expose a compatible ID here. This field is evidence only and does not implement a sender pause or follow-up suppression.

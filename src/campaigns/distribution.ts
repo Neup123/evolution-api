@@ -1,14 +1,23 @@
 import { classifyOutreachRecipient } from '../utils/outreach-classification';
 import { numberCapWithWarmup, OutreachWarmup, warmupCap } from '../utils/outreach-warmup';
 import { CampaignDefinition, CampaignRecipient, CampaignSendRecord, CampaignTemplate } from './model';
+import { appendOptOutLine, optOutLine, safeRenderedOptOutLine, validStoredOptOutLine } from './opt-out-lines';
+import { isAllowedCampaignVariable, isContextOnlyVariable } from './variable-fields';
 
 export interface SenderSnapshot {
   id: string;
+  name?: string;
   connected: boolean;
   campaignsAllowed: boolean;
+  safetyDisabled?: boolean;
+  warmupMissing?: boolean;
+  enrollmentPending?: boolean;
+  senderPaused?: boolean;
   region: string;
   languages: readonly string[];
   privateDailyCap?: number;
+  numberHourlyCap?: number;
+  hourlyUsed?: number;
   usedToday: number;
   dormantAfterDays?: number;
   warmup?: OutreachWarmup;
@@ -55,7 +64,8 @@ export function latestPriorCampaignTimes(campaignId: string, sends: readonly Cam
 
 export function effectiveColdCap(campaign: CampaignDefinition, sender: SenderSnapshot, now: Date): number {
   const numberCap = numberCapWithWarmup(sender.privateDailyCap, sender.warmup, now);
-  return Math.min(numberCap ?? campaign.defaultDailyCap, campaign.defaultDailyCap);
+  const campaignCap = numberCapWithWarmup(campaign.defaultDailyCap, campaign.warmup, now)!;
+  return Math.min(numberCap ?? campaignCap, campaignCap);
 }
 
 type PreviewBlocker = {
@@ -86,13 +96,18 @@ function senderBlockers(
   const add = (tier: PreviewBlocker['tier'], reason: string, dimension?: PreviewBlocker['dimension']) =>
     blockers.push({ tier, reason, instanceId: sender.id, ...(dimension ? { dimension } : {}) });
   if (!sender.connected) add('availability', 'disconnected');
-  if (!sender.campaignsAllowed) add('number', 'campaigns_forbidden');
+  if (!sender.campaignsAllowed && !sender.safetyDisabled && !sender.warmupMissing) add('number', 'campaigns_forbidden');
+  if (sender.safetyDisabled) add('number', 'safety_tracking_disabled');
+  if (sender.warmupMissing) add('number', 'campaign_warmup_required');
+  if (sender.enrollmentPending) add('number', 'sender_enrollment_required');
+  if (sender.senderPaused) add('number', 'sender_opt_out_paused');
   if (campaign.participatingInstances !== 'all' && !campaign.participatingInstances.includes(sender.id))
     add('campaign', 'number_not_selected');
   if (consumesColdOpening(sender, context, now)) {
     const numberCap = numberCapWithWarmup(sender.privateDailyCap, sender.warmup, now);
     if (numberCap !== undefined && sender.usedToday >= numberCap) add('number', 'cold_opening_cap');
-    if (sender.usedToday >= campaign.defaultDailyCap) add('campaign', 'cold_opening_cap');
+    if (sender.usedToday >= numberCapWithWarmup(campaign.defaultDailyCap, campaign.warmup, now)!)
+      add('campaign', 'cold_opening_cap');
   }
   for (const rule of campaign.routingRules) {
     const recipientValue = rule.dimension === 'region' ? context.region : language;
@@ -113,6 +128,10 @@ export function selectAudience(campaign: CampaignDefinition, recipients: readonl
     unique.set(recipient.phone, {
       ...previous,
       ...recipient,
+      ...(recipient.location === null && previous?.location ? { location: previous.location } : {}),
+      ...(previous?.timezoneSource === 'provided' && recipient.timezoneSource !== 'provided'
+        ? { timezone: previous.timezone, timezoneSource: previous.timezoneSource }
+        : {}),
       sources: [...new Set([...(previous?.sources ?? []), ...recipient.sources])],
       variables: { ...previous?.variables, ...recipient.variables },
       variableOrigins: { ...previous?.variableOrigins, ...recipient.variableOrigins },
@@ -149,6 +168,7 @@ export function assignRecipient(
     return { excluded: 'cooldown' };
   const language = recipientLanguage(campaign, recipient, context);
   if (!language) return { excluded: 'missing_template' };
+  if (!validStoredOptOutLine(campaign, language)) return { excluded: 'invalid_opt_out_line' };
   const cap = (sender: SenderSnapshot) => effectiveColdCap(campaign, sender, now);
   const rules = campaign.routingRules.filter(
     (rule) => rule.recipientValue === (rule.dimension === 'region' ? context.region : language),
@@ -176,15 +196,24 @@ export function renderCampaignTemplate(campaign: CampaignDefinition, recipient: 
   const template = campaign.templates[language];
   const render = (text: string) =>
     text.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (_, name: string) => {
+      if (!isAllowedCampaignVariable(name)) return '';
       const value = Object.prototype.hasOwnProperty.call(recipient.variables, name) ? recipient.variables[name] : '';
+      if (isContextOnlyVariable(name))
+        return recipient.variableOrigins?.[name] === 'database' && value?.trim() ? value : '';
       return value?.trim()
         ? value
         : Object.prototype.hasOwnProperty.call(campaign.variableDefaults, name)
           ? campaign.variableDefaults[name]
           : '';
     });
+  const renderedLine = render(optOutLine(campaign, language))
+    .replace(/[\r\n\u2028\u2029]+/g, ' ')
+    .trim();
+  const line = safeRenderedOptOutLine(campaign, language, renderedLine);
   return {
-    text: render(template.text),
+    text: appendOptOutLine(render(template.text), line, renderedLine === line ? undefined : renderedLine),
+    optOutLine: line,
+    ...(template.linkPreview === undefined ? {} : { linkPreview: template.linkPreview }),
     ...(template.buttons
       ? { buttons: template.buttons.map((button) => ({ ...button, label: render(button.label) })) }
       : {}),
@@ -257,7 +286,9 @@ export function planCampaignWithQuota(
                 sender.usedToday >= numberCapWithWarmup(sender.privateDailyCap, sender.warmup, now)!
                   ? ['number']
                   : []),
-                ...(sender.usedToday >= campaign.defaultDailyCap ? ['campaign'] : []),
+                ...(sender.usedToday >= numberCapWithWarmup(campaign.defaultDailyCap, campaign.warmup, now)!
+                  ? ['campaign']
+                  : []),
               ],
             }))
         : [];
@@ -287,6 +318,13 @@ export function planCampaignWithQuota(
     }
     return {
       phone: recipient.phone,
+      country: recipient.country ?? null,
+      timezone: recipient.timezone ?? null,
+      timezoneSource: recipient.timezoneSource ?? 'unknown',
+      sendBlockers: [
+        ...(!recipient.timezone ? ['timezone_unknown'] : []),
+        ...(!recipient.location ? ['coordinates_missing'] : []),
+      ],
       ...assignment,
       ...(category ? { outreachCategory: category } : {}),
       capBlocks,
@@ -295,25 +333,38 @@ export function planCampaignWithQuota(
   });
   return {
     assignments,
-    numbers: snapshot.map((sender, index) => {
-      const used = senders[index].usedToday;
-      const effectiveCap = effectiveColdCap(campaign, sender, now);
-      const breakdown = [...(breakdowns.get(sender.id)?.values() ?? [])].sort(
-        (a, b) => a.language.localeCompare(b.language) || (a.region ?? '').localeCompare(b.region ?? ''),
-      );
-      return {
-        instanceId: sender.id,
-        plannedRecipients: breakdown.reduce((count, row) => count + row.recipients, 0),
-        breakdown,
-        privateDailyCap: sender.privateDailyCap ?? null,
-        ...(sender.warmup ? { warmupDailyCap: warmupCap(sender.warmup, now) ?? null } : {}),
-        campaignDailyCap: campaign.defaultDailyCap,
-        effectiveCap,
-        coldOpeningsUsed: used,
-        remaining: Math.max(0, effectiveCap - used),
-        projectedColdOpenings: sender.usedToday - used,
-        projectedRemaining: Math.max(0, effectiveCap - sender.usedToday),
-      };
-    }),
+    numbers: snapshot
+      .filter(
+        (sender) =>
+          !sender.safetyDisabled && !sender.senderPaused && !sender.warmupMissing && !sender.enrollmentPending,
+      )
+      .map((sender) => {
+        const used = senders.find((entry) => entry.id === sender.id)!.usedToday;
+        const effectiveCap = effectiveColdCap(campaign, sender, now);
+        const breakdown = [...(breakdowns.get(sender.id)?.values() ?? [])].sort(
+          (a, b) => a.language.localeCompare(b.language) || (a.region ?? '').localeCompare(b.region ?? ''),
+        );
+        return {
+          instanceId: sender.id,
+          plannedRecipients: breakdown.reduce((count, row) => count + row.recipients, 0),
+          breakdown,
+          privateDailyCap: sender.privateDailyCap ?? null,
+          ...(sender.warmup ? { warmupDailyCap: warmupCap(sender.warmup, now) ?? null } : {}),
+          campaignDailyCap: campaign.defaultDailyCap,
+          campaignWarmupDailyCap: warmupCap(campaign.warmup, now) ?? null,
+          numberHourlyCap: sender.numberHourlyCap ?? null,
+          campaignHourlyCap: campaign.hourlyCap ?? null,
+          effectiveHourlyCap:
+            Math.min(sender.numberHourlyCap ?? Infinity, campaign.hourlyCap ?? Infinity) === Infinity
+              ? null
+              : Math.min(sender.numberHourlyCap ?? Infinity, campaign.hourlyCap ?? Infinity),
+          hourlyUsed: sender.hourlyUsed ?? null,
+          effectiveCap,
+          coldOpeningsUsed: used,
+          remaining: Math.max(0, effectiveCap - used),
+          projectedColdOpenings: sender.usedToday - used,
+          projectedRemaining: Math.max(0, effectiveCap - sender.usedToday),
+        };
+      }),
   };
 }

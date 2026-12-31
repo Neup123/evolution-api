@@ -23,6 +23,9 @@ export interface CampaignButton {
 
 export interface CampaignTemplate {
   text: string;
+  /** Whether a plain-text URL should generate a preview card. */
+  linkPreview?: boolean;
+  optOutLine?: string;
   buttons?: readonly CampaignButton[];
 }
 
@@ -42,6 +45,13 @@ export const defaultOutcomeStatuses: readonly CampaignOutcomeStatus[] = [
   { id: 'pending', name: 'Pending', color: '#64748b', countsAsSuccess: false },
   { id: 'not-relevant', name: 'Not relevant', color: '#475569', countsAsSuccess: false },
 ];
+
+/** The workflow default is always available, even in a legacy custom status list. */
+export function effectiveOutcomeStatuses(campaign: Pick<CampaignDefinition, 'outcomeStatuses'>) {
+  const statuses = campaign.outcomeStatuses ?? defaultOutcomeStatuses;
+  if (statuses.some((status) => status.id === 'needs-follow-up')) return statuses;
+  return [...statuses, defaultOutcomeStatuses.find((status) => status.id === 'needs-follow-up')!];
+}
 
 export interface CampaignOutcomeChange {
   id: string;
@@ -63,18 +73,37 @@ export interface CampaignWebhookConfiguration {
 export interface CampaignDefinition {
   id: CampaignId;
   name: string;
+  startDate?: string;
+  endDate?: string;
+  sendingWindow?: { startHour: number; endHour: number };
   outcomeStatuses?: readonly CampaignOutcomeStatus[];
   webhook?: CampaignWebhookConfiguration;
-  inboundTrigger?: { delayMinutes: number; existing: boolean; newRecipients: boolean };
+  inboundTrigger?: {
+    delayMinutes: number;
+    existing: boolean;
+    newRecipients: boolean;
+    messageMode?: 'same' | 'different' | 'none';
+    templates?: Readonly<Record<string, CampaignTemplate>>;
+  };
   audience: AudienceSelection;
   templates: Readonly<Record<string, CampaignTemplate>>;
   variableDefaults: Readonly<Record<string, string>>;
   fallbackLanguage: string;
   participatingInstances: 'all' | readonly InstanceId[];
+  /** Immutable start snapshot, extended only by an explicit operator action. */
+  enrolledInstanceIds?: readonly InstanceId[];
   defaultDailyCap: number;
+  /** Optional rolling-hour cap per sender; omitted inherits the number policy. */
+  hourlyCap?: number;
+  /** Optional per-sender campaign ramp, further restricted by number limits. */
+  warmup?: import('../utils/outreach-warmup').OutreachWarmup;
+  /** Optional parent: only send a follow-up when its recipient has not replied. */
+  followUpOfCampaignId?: string;
+  optOutPausePercent?: number;
   routingRules: readonly RoutingRule[];
   cooldownDays: number;
   optOutKeywords: Readonly<Record<string, readonly string[]>>;
+  optOutLines?: Readonly<Record<string, string>>;
 }
 
 /** Unique persistence key: (campaignId, phone). Preview never writes this record's assignment. */
@@ -86,7 +115,9 @@ export interface CampaignRecipient {
   variables: Readonly<Record<string, string>>;
   variableOrigins?: Readonly<Record<string, 'custom' | 'database' | 'default' | 'unknownStored'>>;
   timezone?: string;
-  location?: { latitude: number; longitude: number };
+  location?: { latitude: number; longitude: number } | null;
+  country?: string | null;
+  timezoneSource?: 'phone-prefix' | 'provided' | 'unknown';
 }
 
 /**
@@ -126,6 +157,8 @@ export interface CampaignSendRecord {
   messageId?: string;
   queueId?: string;
   source?: 'retro-matched' | 'inbound-trigger';
+  /** Time the transport acknowledgement was confirmed, not the reservation time. */
+  sentAt?: string;
   deliveredAt?: string;
   readAt?: string;
   createdAt: string;
@@ -143,10 +176,21 @@ export interface CampaignReply {
   createdAt: string;
 }
 
+/** Immutable inbound evidence, keyed by receiving instance and provider message ID. */
+export interface CampaignOptOutEvidence {
+  instanceId: InstanceId;
+  messageId: string;
+  phone: NormalizedPhone;
+  optedOutAt: string;
+}
+
 /** Global suppression survives campaign deletion. */
 export interface CampaignOptOut {
   phone: NormalizedPhone;
   optedOutAt: string;
+  instanceId?: InstanceId;
+  messageId?: string;
+  evidenceAt?: string;
   sourceCampaignId?: CampaignId;
 }
 

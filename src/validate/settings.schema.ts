@@ -1,6 +1,8 @@
 import { JSONSchema7 } from 'json-schema';
 import { v4 } from 'uuid';
 
+import { MAX_TYPING_DURATION_MS } from '../utils/typing-duration';
+
 const isNotEmpty = (...propertyNames: string[]): JSONSchema7 => {
   const properties = {};
   propertyNames.forEach(
@@ -60,14 +62,13 @@ export const settingsSchema: JSONSchema7 = {
       type: ['object', 'null'],
       additionalProperties: false,
       properties: {
-        enabled: { type: 'boolean' },
         typing: {
           type: 'object',
           additionalProperties: false,
           properties: {
             enabled: { type: 'boolean' },
-            minMs: { type: 'integer', minimum: 0, maximum: 20000 },
-            maxMs: { type: 'integer', minimum: 0, maximum: 20000 },
+            minMs: { type: 'integer', minimum: 0, maximum: MAX_TYPING_DURATION_MS },
+            maxMs: { type: 'integer', minimum: 0, maximum: MAX_TYPING_DURATION_MS },
             charactersPerSecond: { type: 'number', minimum: 1, maximum: 100 },
             jitterPercent: { type: 'integer', minimum: 0, maximum: 25 },
             presence: { type: 'string', enum: ['composing', 'recording'] },
@@ -79,6 +80,7 @@ export const settingsSchema: JSONSchema7 = {
           additionalProperties: false,
           properties: {
             instancePerMinute: { type: 'integer', minimum: 1, maximum: 10000 },
+            instancePerHour: { type: 'integer', minimum: 1, maximum: 1000000 },
             instancePerDay: { type: 'integer', minimum: 1, maximum: 1000000 },
             recipientPerMinute: { type: 'integer', minimum: 1, maximum: 1000 },
             recipientPerDay: { type: 'integer', minimum: 1, maximum: 100000 },

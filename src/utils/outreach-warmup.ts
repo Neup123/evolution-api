@@ -6,6 +6,24 @@ export interface OutreachWarmup {
   dailyCaps: number[];
 }
 
+/** A number may participate only after an instance template contains its ramp and active tracking. */
+export function campaignNumberReady(settings: unknown): boolean {
+  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return false;
+  const value = settings as {
+    campaigns?: { allowed?: unknown; warmup?: unknown };
+    automationSafety?: { outreach?: unknown };
+  };
+  const outreach = value.automationSafety?.outreach;
+  const outreachEnabled =
+    outreach === undefined ||
+    (outreach !== null &&
+      typeof outreach === 'object' &&
+      !Array.isArray(outreach) &&
+      ((outreach as { enabled?: unknown }).enabled === undefined ||
+        (outreach as { enabled?: unknown }).enabled === true));
+  return value.campaigns?.allowed === true && validateOutreachWarmup(value.campaigns.warmup) && outreachEnabled;
+}
+
 export function validateOutreachWarmup(value: unknown): value is OutreachWarmup {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const row = value as Record<string, unknown>;

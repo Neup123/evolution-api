@@ -2,6 +2,8 @@ import { GIF_ATTRIBUTIONS } from '@utils/media-gif-options';
 import { JSONSchema7, JSONSchema7Definition } from 'json-schema';
 import { v4 } from 'uuid';
 
+import { MAX_TYPING_DURATION_MS } from '../utils/typing-duration';
+
 const isNotEmpty = (...propertyNames: string[]): JSONSchema7 => {
   const properties = {};
   propertyNames.forEach(
@@ -84,6 +86,8 @@ export const textMessageSchema: JSONSchema7 = {
     linkPreview: { type: 'boolean' },
     delay: {
       type: 'integer',
+      minimum: 0,
+      maximum: MAX_TYPING_DURATION_MS,
       description: 'Enter a value in milliseconds',
     },
     quoted: { ...quotedOptionsSchema },
@@ -155,6 +159,8 @@ export const mediaMessageSchema: JSONSchema7 = {
     },
     delay: {
       type: 'integer',
+      minimum: 0,
+      maximum: MAX_TYPING_DURATION_MS,
       description: 'Enter a value in milliseconds',
     },
     quoted: { ...quotedOptionsSchema },
@@ -183,6 +189,8 @@ export const ptvMessageSchema: JSONSchema7 = {
     video: { type: 'string' },
     delay: {
       type: 'integer',
+      minimum: 0,
+      maximum: MAX_TYPING_DURATION_MS,
       description: 'Enter a value in milliseconds',
     },
     quoted: { ...quotedOptionsSchema },
@@ -210,6 +218,8 @@ export const audioMessageSchema: JSONSchema7 = {
     audio: { type: 'string' },
     delay: {
       type: 'integer',
+      minimum: 0,
+      maximum: MAX_TYPING_DURATION_MS,
       description: 'Enter a value in milliseconds',
     },
     quoted: { ...quotedOptionsSchema },
@@ -261,6 +271,8 @@ export const stickerMessageSchema: JSONSchema7 = {
     sticker: { type: 'string' },
     delay: {
       type: 'integer',
+      minimum: 0,
+      maximum: MAX_TYPING_DURATION_MS,
       description: 'Enter a value in milliseconds',
     },
     quoted: { ...quotedOptionsSchema },
@@ -291,6 +303,8 @@ export const locationMessageSchema: JSONSchema7 = {
     address: { type: 'string' },
     delay: {
       type: 'integer',
+      minimum: 0,
+      maximum: MAX_TYPING_DURATION_MS,
       description: 'Enter a value in milliseconds',
     },
     quoted: { ...quotedOptionsSchema },
@@ -392,6 +406,8 @@ export const pollMessageSchema: JSONSchema7 = {
     },
     delay: {
       type: 'integer',
+      minimum: 0,
+      maximum: MAX_TYPING_DURATION_MS,
       description: 'Enter a value in milliseconds',
     },
     quoted: { ...quotedOptionsSchema },
@@ -450,6 +466,8 @@ export const listMessageSchema: JSONSchema7 = {
     },
     delay: {
       type: 'integer',
+      minimum: 0,
+      maximum: MAX_TYPING_DURATION_MS,
       description: 'Enter a value in milliseconds',
     },
     quoted: { ...quotedOptionsSchema },
@@ -502,6 +520,8 @@ export const buttonsMessageSchema: JSONSchema7 = {
     },
     delay: {
       type: 'integer',
+      minimum: 0,
+      maximum: MAX_TYPING_DURATION_MS,
       description: 'Enter a value in milliseconds',
     },
     quoted: { ...quotedOptionsSchema },

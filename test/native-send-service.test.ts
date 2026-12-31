@@ -1,7 +1,9 @@
+import { CampaignQueueWindowError } from '../src/campaigns/pre-transport-error';
+import { resolveCampaignLinkPreview } from '../src/campaigns/link-preview';
 import { hasLegacyLinkedMedia } from '../src/utils/linked-media';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { NativeSendGate, DeliveryUnknownError, MediaPreparationTimeoutError, SendBusyError, DELIVERY_UNKNOWN, isGatedApiTransport, queryFailureCode } from '../src/utils/native-send-gate';
+import { NativeSendGate, DeliveryUnknownError, MediaPreparationTimeoutError, PreTransportTimeoutError, SendBusyError, DELIVERY_UNKNOWN, isGatedApiTransport, queryFailureCode } from '../src/utils/native-send-gate';
 import { normalizeAutomationSafety } from '../src/api/services/outbound-safety.service';
 import { generateWAMessageContent, generateWAMessageFromContent, getBizNodeForMessage, isJidGroup, isPnUser } from 'baileys';
 import Long from 'long';
@@ -35,8 +37,8 @@ function fixture() {
     sendPeerDataOperationMessage: async () => { calls.push('peer'); return 'peer'; },
   };
   const Fixture=fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts','BaileysStartupService',[
-    'nativeSendGate','sendDeadlineMs','instanceMinimumGapMs','runNativeTransport','sendBaileysMessage','relayBaileysMessage','baileysSendNode','baileysInvoke'
-  ],{process:{env},NativeSendGate,DeliveryUnknownError,SendBusyError,DELIVERY_UNKNOWN,isGatedApiTransport,queryFailureCode, hasRemovedButtonsMessage,
+    'nativeSendGate','sendDeadlineMs','instanceMinimumGapMs','runNativeTransport','sendBaileysMessage','sendBaileysMessageAfterCheck','relayBaileysMessage','relayBaileysMessageAfterCheck','baileysSendNode','baileysInvoke'
+  ],{process:{env},NativeSendGate,DeliveryUnknownError,PreTransportTimeoutError,SendBusyError,DELIVERY_UNKNOWN,isGatedApiTransport,queryFailureCode, hasRemovedButtonsMessage,
     BadRequestException:ApiError,TooManyRequestsException:ApiError,isBaileysApiMethod:(m:string)=>Object.hasOwn(socket,m),BAILEYS_METHOD_METADATA:{}});
   const service=Object.assign(new Fixture(),{client:socket,endSession:false,nativeStopping:false,localSettings:{automationSafety:{enabled:false}},
     nativeVoiceRequested:()=>false,deserializeBaileysApiValue:(x:unknown)=>x,serializeBaileysApiValue:(x:unknown)=>x});
@@ -114,12 +116,12 @@ function outgoingFixture() {
   const flags = { archiveFails: false, block: false };
   const env: Record<string, string> = {};
   const Fixture = fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts','BaileysStartupService',[
-    'nativeSendGate','mediaPreparationGate','sendDeadlineMs','instanceMinimumGapMs','runNativeTransport','sendBaileysMessage',
+    'nativeSendGate','mediaPreparationGate','sendDeadlineMs','instanceMinimumGapMs','runNativeTransport','sendBaileysMessage','sendBaileysMessageAfterCheck','relayBaileysMessageAfterCheck',
     'prepareMediaMessage','prepareMediaMessageInternal','mediaMessage','mediaSticker','sendMessageWithTyping','sendMessage','buttonMessage','listMessage',
     'relayBaileysMessage','toJSONString','generateRandomId','mapType','mapKeyType',
   ], { hasLegacyLinkedMedia,
-    process:{env}, BAILEYS_VERSION:'7.2.4', TARGET_NATIVE_BAILEYS_VERSION:'7.2.4', NativeSendGate, MediaPreparationTimeoutError, DeliveryUnknownError, SendBusyError, DELIVERY_UNKNOWN,
-    BadRequestException:ApiError, TooManyRequestsException:ApiError, InternalServerErrorException:ApiError,
+    process:{env}, BAILEYS_VERSION:'7.2.4', TARGET_NATIVE_BAILEYS_VERSION:'7.2.4', NativeSendGate, MediaPreparationTimeoutError, PreTransportTimeoutError, DeliveryUnknownError, SendBusyError, DELIVERY_UNKNOWN,
+    BadRequestException:ApiError, TooManyRequestsException:ApiError, InternalServerErrorException:ApiError, CampaignQueueWindowError, resolveCampaignLinkPreview,
     normalizeVideoGifOptions, nativeMediaIdleTimeout, isURL, mimeTypes, generateWAMessageFromContent, getBizNodeForMessage, isJidGroup, isPnUser, isArray: Array.isArray, v4: randomUUID,
     createJid, validateOutboundIdentifier, applyMistakesToMessage, CumulativeMistakesService, Long, nativeButtons, nativeList,
     Events:{SEND_MESSAGE:'send.message'},

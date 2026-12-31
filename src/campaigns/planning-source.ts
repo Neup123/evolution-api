@@ -5,13 +5,19 @@ import type { OutreachWarmup } from '../utils/outreach-warmup';
 import { RecipientContext, SenderSnapshot } from './distribution';
 import { CampaignDefinition, CampaignRecipient } from './model';
 import type { CampaignPlanningSource } from './router';
+import { singleZoneCountries } from './single-zone-countries';
 import { discoverVariableFields } from './variable-fields';
 
 export interface CampaignSenderPolicy {
   campaignsAllowed: boolean;
+  safetyDisabled?: boolean;
+  warmupMissing?: boolean;
+  senderPaused?: boolean;
   region: string;
   languages: readonly string[];
   privateDailyCap?: number;
+  numberHourlyCap?: number;
+  hourlyUsed?: number;
   usedToday: number;
   dormantAfterDays?: number;
   warmup?: OutreachWarmup;
@@ -45,12 +51,31 @@ export class CoreCampaignPlanningSource implements CampaignPlanningSource {
     private readonly recipientContext: (phone: string) => Promise<RecipientContext>,
   ) {}
 
+  async senderNameFor(instanceId: string): Promise<string | undefined> {
+    const instance = await this.prisma.instance.findUnique({ where: { id: instanceId }, select: { name: true } });
+    return instance?.name?.trim() || undefined;
+  }
+
   async contextFor(phone: string): Promise<RecipientContext> {
     return resolveRecipientHints(phone, await this.recipientContext(phone));
   }
 
+  /** Post-send conversation activity, independent of optional archive storage. No campaign attribution inferred. */
+  async lastInboundAt(phone: string, instanceId: string): Promise<string | undefined> {
+    const row = await this.prisma.recipientEngagement.findUnique({
+      where: { instanceId_recipient: { instanceId, recipient: phone.slice(1) + '@s.whatsapp.net' } },
+      select: { lastInboundAt: true },
+    });
+    return row?.lastInboundAt?.toISOString();
+  }
+
   /** Read only schema-approved values on the selected instance, never from another sender. */
-  async variablesFor(phone: string, instanceId: string): Promise<Record<string, string>> {
+  async variablesFor(
+    phone: string,
+    instanceId: string,
+    language = 'en',
+    timezone?: string,
+  ): Promise<Record<string, string>> {
     const remoteJid = phone.slice(1) + '@s.whatsapp.net';
     const [contact, chat, engagement] = await Promise.all([
       this.prisma.contact.findUnique({ where: { remoteJid_instanceId: { remoteJid, instanceId } } }),
@@ -61,12 +86,25 @@ export class CoreCampaignPlanningSource implements CampaignPlanningSource {
     ]);
     const rows: Record<string, unknown> = { Contact: contact, Chat: chat, RecipientEngagement: engagement };
     const values: Record<string, string> = {};
-    for (const field of discoverVariableFields()) {
+    for (const field of discoverVariableFields().filter((field) => field.source === 'database')) {
       const row = rows[field.model] as Record<string, unknown> | null;
       const value = row?.[field.field];
       if (value === null || value === undefined) continue;
       const text = value instanceof Date ? value.toISOString() : String(value);
       if (text.trim()) values[field.name] = text;
+    }
+    if (engagement?.lastInboundAt && timezone) {
+      try {
+        const locale = ['he', 'el', 'en'].includes(language.toLowerCase().split('-')[0])
+          ? language.toLowerCase().split('-')[0]
+          : 'en';
+        values['recipient.lastWroteToUs'] = new Intl.DateTimeFormat(locale, {
+          dateStyle: 'medium',
+          timeZone: timezone,
+        }).format(engagement.lastInboundAt);
+      } catch {
+        // Missing or invalid timezone must not silently use the server timezone.
+      }
     }
     return values;
   }
@@ -84,6 +122,7 @@ export class CoreCampaignPlanningSource implements CampaignPlanningSource {
       senders.push({
         ...policy,
         id: instance.id,
+        name: instance.name,
         connected: this.connected(instance.name),
       });
     }
@@ -98,7 +137,19 @@ export class CoreCampaignPlanningSource implements CampaignPlanningSource {
         const phone = phoneFromJid(row.remoteJid);
         if (!phone || contexts.has(phone)) continue;
         contexts.set(phone, await this.contextFor(phone));
-        recipients.push({ campaignId: campaign.id, phone, sources: ['contacts'], variables: {} });
+        const parsed = parsePhoneNumberFromString(phone);
+        const country = parsed?.isValid() ? parsed.country : undefined;
+        const timezone = country ? singleZoneCountries[country] : undefined;
+        recipients.push({
+          campaignId: campaign.id,
+          phone,
+          sources: ['contacts'],
+          variables: {},
+          country: country ?? null,
+          timezoneSource: timezone ? 'phone-prefix' : 'unknown',
+          ...(timezone ? { timezone } : {}),
+          location: null,
+        });
       }
     }
     return { recipients, contexts, senders };

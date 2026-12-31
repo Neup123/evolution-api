@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { Pool } from 'pg';
 
 import { PrismaClient } from '@prisma/client';
 
@@ -8,8 +11,11 @@ import { WebhookController } from '../src/api/integrations/event/webhook/webhook
 import { CampaignDefinition, CampaignSendRecord } from '../src/campaigns/model';
 import { suppressInboundOptOut } from '../src/campaigns/opt-out';
 import { PostgresCampaignStorage } from '../src/campaigns/postgres-storage';
+import { OutboundSafetyService } from '../src/api/services/outbound-safety.service';
 import { CampaignDispatchWorker, runCampaignTickWithLock } from '../src/campaigns/production-dispatch';
 import { reconcileCampaignQueue } from '../src/campaigns/queue-reconciliation';
+import { withCampaignEligibilityDeadline } from '../src/campaigns/queue-eligibility-postgres';
+import { queuedCampaignWindowDecision } from '../src/campaigns/queue-window';
 import { captureCampaignReceipts } from '../src/campaigns/receipt-correlation';
 import { CampaignWebhookWorker } from '../src/campaigns/webhook-worker';
 
@@ -94,6 +100,248 @@ test('PostgreSQL correlates early and out-of-order receipts without crossing ins
   }
 });
 
+test('sender receipt inbox survives early arrival and requires a unique sender audit', async () => {
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL;
+  assert.ok(url, 'CAMPAIGNS_TEST_DATABASE_URL is required');
+  const db = new PrismaClient({ datasourceUrl: url });
+  const store = new PostgresCampaignStorage(db);
+  const instance = await db.instance.create({ data: { name: 'sender-receipt-' + randomUUID() } });
+  const campaignId = 'sender-protection-' + randomUUID();
+  const template = await db.settingsTemplate.create({ data: { name: 'sender-policy-' + randomUUID(),
+    settings: { campaigns: { allowed: true, region: '', languages: [], optOutPausePercent: 75, warmup: { startedAt: '2025-01-01T00:00:00Z', dailyCaps: [100000] } }, automationSafety: { enabled: true, outreach: { enabled: true } } } } });
+  await db.settingsTemplateBinding.create({ data: { instanceId: instance.id, templateId: template.id, scope: 'instance', target: '' } });
+  const recipient = '12025550992@s.whatsapp.net';
+  try {
+    const audit = await db.outboundMessageAudit.create({ data: {
+      instanceId: instance.id, recipient, messageType: 'text', status: 'PENDING',
+    } });
+    const receipt = { instanceId: instance.id, jid: recipient, messageId: 'receipt-id', kind: 'read' as const,
+      occurredAt: new Date().toISOString() };
+    await store.recordSenderReceipt(receipt);
+    await store.recordSenderReceipt(receipt);
+    const pending = (await store.listPendingSenderReceipts(100)).filter(row => row.instanceId === instance.id);
+    assert.equal(pending.length, 1);
+    assert.equal(await store.applySenderReceipt(pending[0].id, '+12025550992'), false);
+    await db.outboundMessageAudit.update({ where: { id: audit.id }, data: {
+      status: 'SENT', providerMessageId: 'receipt-id', sentAt: audit.requestedAt,
+    } });
+    assert.equal(await store.applySenderReceipt(pending[0].id, '+12025550993'), false);
+    assert.equal(await store.applySenderReceipt(pending[0].id, '+12025550992'), true);
+    assert.equal(await store.applySenderReceipt(pending[0].id, '+12025550992'), false);
+    const rows = await db.$queryRawUnsafe<{ audit_id: string; kind: string }[]>(
+      'SELECT audit_id,kind FROM campaigns.sender_receipts WHERE audit_id=$1', audit.id,
+    );
+    assert.deepEqual(rows, [{ audit_id: audit.id, kind: 'read' }]);
+    const snapshot = await store.listSenderAuditReceipts(instance.id);
+    assert.equal(snapshot.length, 1);
+    assert.equal(snapshot[0].providerMessageId, 'receipt-id');
+    assert.equal(snapshot[0].recipient, recipient);
+    assert.equal(snapshot[0].readAt, receipt.occurredAt);
+    assert.equal(snapshot[0].deliveredAt, null);
+    assert.deepEqual(await store.listSenderAuditReceipts('unrelated-instance'), []);
+    const delivery = { ...receipt, kind: 'delivered' as const };
+    await store.recordSenderReceipt(delivery);
+    const deliveryRow = (await store.listPendingSenderReceipts(100)).find(
+      row => row.instanceId === instance.id && row.kind === 'delivered',
+    );
+    assert.ok(deliveryRow);
+    assert.equal(await store.applySenderReceipt(deliveryRow.id, '+12025550992'), true);
+    await db.$executeRawUnsafe(
+      `INSERT INTO campaigns.opt_out_evidence(instance_id,message_id,phone,opted_out_at)
+       VALUES ($1,'synthetic-opt-out',$2,$3::timestamptz)`,
+      instance.id, '+12025550992', new Date(Date.parse(receipt.occurredAt) + 1000).toISOString(),
+    );
+    assert.deepEqual(await store.evaluateSenderOptOutRate(instance.id, 100),
+      { kind: 'evaluated', numerator: 1, denominator: 1, percentage: 100, pause: true });
+    await store.saveCampaign({ id: campaignId, name: 'Protection', audience: { sources: ['imported'], combine: 'OR' },
+      templates: { en: { text: 'Test' } }, variableDefaults: {}, fallbackLanguage: 'en', participatingInstances: 'all',
+      defaultDailyCap: 10, optOutPausePercent: 50, routingRules: [], cooldownDays: 0, optOutKeywords: {} });
+    // Admit the queued send before the opt-out evidence crosses the threshold.
+    await db.$executeRawUnsafe('DELETE FROM campaigns.opt_out_evidence WHERE instance_id=$1', instance.id);
+    await store.upsertRecipient({ campaignId, phone: '+12025550993', sources: ['imported'], variables: {},
+      timezone: 'Europe/Athens', location: { latitude: 37.9838, longitude: 23.7275 } });
+    await store.transitionLifecycle(campaignId, 'draft', 'start', [instance.id]);
+    const queueId = randomUUID(), now = '2026-01-05T12:00:00.000Z';
+    const { CampaignDispatcher } = await import('../src/campaigns/dispatch');
+    const activeCampaign = (await store.getCampaign(campaignId))!;
+    const queuedRecipient = (await store.listRecipients(campaignId))[0];
+    const sender = { id: instance.id, connected: true, campaignsAllowed: true, region: '+30', languages: ['en'], usedToday: 0 };
+    let queueCalls = 0;
+    const dispatcher = new CampaignDispatcher(store, { send: async (_sender, _phone, _template, id) => {
+      queueCalls++;
+      assert.equal(await store.recordQueueAdmission(id, queueId, now), true);
+      return { queued: true as const, queueId, correlated: true as const };
+    } }, { startHour: 0, endHour: 24, minimumIntervalMs: 0, jitterMs: 0, failureThreshold: 1,
+      breakerPauseMs: 1000, isShabbat: () => false }, () => new Date(now));
+    assert.equal(await dispatcher.dispatch(activeCampaign, queuedRecipient, { region: '+30' }, [sender]), 'queued');
+    assert.equal(queueCalls, 1);
+    const inboundAt = new Date(Date.parse(receipt.occurredAt) + 3000).toISOString();
+    assert.equal(await suppressInboundOptOut(store, 'messages.upsert', {
+      key: { id: 'synthetic-inbound-stop', fromMe: false, remoteJid: recipient },
+      messageTimestamp: Math.floor((Date.parse(receipt.occurredAt) + 2000) / 1000),
+      message: { conversation: 'STOP' },
+    }, inboundAt, instance.id), true);
+    const earlier = new Date(Date.parse(receipt.occurredAt) - 2000);
+    const secondAudit = await db.outboundMessageAudit.create({ data: { instanceId: instance.id,
+      recipient: '12025550993@s.whatsapp.net', messageType: 'text', status: 'SENT', providerMessageId: 'earlier',
+      requestedAt: earlier, sentAt: earlier } });
+    await db.$executeRawUnsafe(
+      `INSERT INTO campaigns.sender_receipts(audit_id,kind,occurred_at) VALUES ($1,'delivered',$2),($1,'read',$2)`,
+      secondAudit.id, new Date(Date.parse(receipt.occurredAt) - 1000),
+    );
+    await store.optOut({ phone: '+12025550993', optedOutAt: receipt.occurredAt });
+    assert.equal(await store.senderProtection(instance.id, campaignId), 'hold');
+    await db.$executeRawUnsafe('DELETE FROM campaigns.suppressions WHERE phone=$1', '+12025550993');
+    await db.$executeRawUnsafe("DELETE FROM campaigns.sender_receipts WHERE audit_id=$1 AND kind='delivered'", audit.id);
+    assert.equal(await store.senderProtection(instance.id, campaignId), 'hold');
+    await db.$executeRawUnsafe("INSERT INTO campaigns.sender_receipts(audit_id,kind,occurred_at) VALUES ($1,'delivered',$2)",
+      audit.id, new Date(receipt.occurredAt));
+    const unknown = await db.outboundMessageAudit.create({ data: { instanceId: instance.id,
+      recipient: '12025550994@s.whatsapp.net', messageType: 'text', status: 'PENDING', requestedAt: earlier } });
+    assert.equal(await store.senderProtection(instance.id, campaignId), 'hold');
+    await db.outboundMessageAudit.delete({ where: { id: unknown.id } });
+    await store.markUnattributedOptOut(instance.id);
+    assert.equal(await store.senderProtection(instance.id, campaignId), 'hold');
+    await db.$executeRawUnsafe('DELETE FROM campaigns.unattributed_optout_holds WHERE instance_id=$1', instance.id);
+    assert.equal(await store.senderProtection(instance.id, campaignId), 'paused');
+    const [pause] = await db.$queryRawUnsafe<any[]>(
+      'SELECT threshold_percent::float8 AS threshold, numerator, denominator FROM campaigns.sender_pauses WHERE instance_id=$1', instance.id,
+    );
+    assert.deepEqual(pause, { threshold: 50, numerator: 1, denominator: 2 });
+    const blockedRecipient = { ...queuedRecipient, phone: '+12025550995' };
+    await store.upsertRecipient(blockedRecipient);
+    assert.equal(await dispatcher.dispatch(activeCampaign, blockedRecipient, { region: '+30' }, [sender]), 'no_eligible_sender');
+    assert.equal(queueCalls, 1);
+    const directId = randomUUID();
+    await store.upsertRecipient({ campaignId, phone: "+12025550995", sources: ["imported"], variables: {} });
+    assert.equal(await store.reserve({ id: directId, campaignId, phone: '+12025550995', instanceId: instance.id,
+      language: 'en', state: 'reserved', createdAt: now, updatedAt: now }), true);
+    assert.equal(await store.transition(directId, 'reserved', 'dispatching', now), true);
+    assert.equal(await store.directSendProtection(instance.id, directId), 'paused');
+    // Control all other queue gates while leaving the persisted sender pause intact.
+    const control = new Proxy(store, { get(target, property) {
+      if (property === 'senderProtection') return async () => 'allowed';
+      const value = Reflect.get(target, property, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    } });
+    assert.deepEqual(await queuedCampaignWindowDecision(control, instance.id, queueId, new Date(now), true), { kind: 'allowed' });
+    assert.deepEqual(await queuedCampaignWindowDecision(store, instance.id, queueId, new Date(now), true), { kind: 'hold' });
+    const detail = (await store.listSenderProtection()).numbers.find(row => row.instanceId === instance.id)!;
+    assert.ok(detail.pause);
+    const request = { instanceId: instance.id, target: 'pause' as const, generation: detail.pause.generation,
+      operator: 'Synthetic operator', evidence: 'Reviewed synthetic evidence in test' };
+    assert.equal((await store.resolveSenderProtection({ ...request, action: 'keep' })).outcome, 'kept');
+    assert.equal((await store.resolveSenderProtection({ ...request, action: 'release' })).outcome, 'blocked');
+    assert.equal(await new PostgresCampaignStorage(db).senderProtection(instance.id, campaignId), 'paused');
+    await store.markUnattributedOptOut(instance.id);
+    const held = (await store.listSenderProtection()).numbers.find(row => row.instanceId === instance.id)!.hold!;
+    const holdRequest = { ...request, target: 'unattributed' as const, generation: held.generation, action: 'release' as const };
+    assert.equal((await store.resolveSenderProtection(holdRequest)).outcome, 'blocked');
+    await store.markUnattributedOptOut(instance.id);
+    assert.equal((await store.resolveSenderProtection({ ...holdRequest, verifiedFalsePositive: true })).outcome, 'stale');
+    const currentHold = (await store.listSenderProtection()).numbers.find(row => row.instanceId === instance.id)!.hold!;
+    assert.equal((await store.resolveSenderProtection({ ...holdRequest, generation: currentHold.generation, verifiedFalsePositive: true })).reason, 'legacy_evidence_required');
+    assert.equal((await store.attachUnattributedEvidence({ instanceId: instance.id, generation: currentHold.generation,
+      reference: 'case:legacy-fixture', operator: 'Synthetic operator', evidence: 'Verified all historical observations' })).outcome, 'attached');
+    const supportedHold = (await store.listSenderProtection()).numbers.find(row => row.instanceId === instance.id)!.hold!;
+    assert.equal((await store.resolveSenderProtection({ ...holdRequest, generation: supportedHold.generation, verifiedFalsePositive: true })).reason, 'legacy_conflicting_opt_out_evidence');
+    await db.$executeRawUnsafe('DELETE FROM campaigns.unattributed_optout_holds WHERE instance_id=$1', instance.id); // Fixture cleanup; the conflict kept the hold.
+    const third = await db.outboundMessageAudit.create({ data: { instanceId: instance.id,
+      recipient: '12025550996@s.whatsapp.net', messageType: 'text', status: 'SENT', providerMessageId: 'third',
+      requestedAt: earlier, sentAt: earlier } });
+    await db.$executeRawUnsafe(
+      `INSERT INTO campaigns.sender_receipts(audit_id,kind,occurred_at) VALUES ($1,'delivered',$2),($1,'read',$2)`,
+      third.id, new Date(Date.parse(receipt.occurredAt) - 1000),
+    );
+    assert.equal((await store.resolveSenderProtection({ ...request, action: 'release' })).outcome, 'released');
+    assert.equal(await store.senderProtection(instance.id, campaignId), 'allowed');
+    assert.ok((await store.listSenderProtectionActions(instance.id)).length >= 5);
+  } finally {
+    await db.$executeRawUnsafe('DELETE FROM campaigns.opt_out_evidence WHERE instance_id=$1', instance.id);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.suppressions WHERE phone IN ($1,$2)', '+12025550993', '+12025550992');
+    await db.$executeRawUnsafe('DELETE FROM campaigns.sender_receipt_inbox WHERE instance_id=$1', instance.id);
+    await db.outboundMessageAudit.deleteMany({ where: { instanceId: instance.id } });
+    await db.$executeRawUnsafe('DELETE FROM campaigns.sender_operator_actions WHERE instance_id=$1', instance.id);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.sender_pauses WHERE instance_id=$1', instance.id);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.unattributed_optout_holds WHERE instance_id=$1', instance.id);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.sends WHERE campaign_id=$1', campaignId);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.recipients WHERE campaign_id=$1', campaignId);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.definitions WHERE id=$1', campaignId);
+    await db.instance.delete({ where: { id: instance.id } });
+    await db.settingsTemplate.delete({ where: { id: template.id } });
+    await db.$disconnect();
+  }
+});
+
+test('follow-up eligibility stops after a sender-scoped reply and retains it across history replay', async () => {
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL; assert.ok(url);
+  const db = new PrismaClient({ datasourceUrl: url }); const store = new PostgresCampaignStorage(db);
+  const instance = await db.instance.create({ data: { name: 'follow-up-' + randomUUID() } });
+  const otherInstance = await db.instance.create({ data: { name: 'follow-up-other-' + randomUUID() } });
+  const readyTemplate = await db.settingsTemplate.create({ data: { name: 'follow-up-policy-' + randomUUID(),
+    settings: { campaigns: { allowed: true, region: '', languages: [], warmup: { startedAt: '2025-01-01T00:00:00Z', dailyCaps: [100] } },
+      automationSafety: { enabled: true, outreach: { enabled: true } } } } });
+  await db.settingsTemplateBinding.create({ data: { instanceId: instance.id, templateId: readyTemplate.id, scope: 'instance', target: '' } });
+  const parent = 'follow-up-parent-' + randomUUID(); const child = 'follow-up-child-' + randomUUID(); const phone = '+12025550995'; const sentAt = new Date();
+  try {
+    await store.saveCampaign({ id: parent, name: 'Parent', audience: { sources: ['imported'], combine: 'OR' },
+      templates: { en: { text: 'synthetic' } }, variableDefaults: {}, fallbackLanguage: 'en',
+      participatingInstances: 'all', defaultDailyCap: 10, routingRules: [], cooldownDays: 0, optOutKeywords: {} });
+    await store.upsertRecipient({ campaignId: parent, phone, sources: ['imported'], variables: {} });
+    const id = 'send-' + randomUUID(); const at = sentAt.toISOString();
+    assert.equal(await store.reserve({ id, campaignId: parent, phone, instanceId: instance.id, language: 'en',
+      state: 'reserved', createdAt: at, updatedAt: at }), true);
+    await store.transition(id, 'reserved', 'dispatching', at); await store.transition(id, 'dispatching', 'sent', at, 'synthetic-provider-id');
+    const safety = new OutboundSafetyService(db as any);
+    await safety.recordActivity(instance.id, phone.slice(1) + '@s.whatsapp.net', true, sentAt);
+    assert.equal(await store.followUpDecision(parent, phone), 'eligible');
+    await store.saveCampaign({ id: child, name: 'Follow-up', followUpOfCampaignId: parent,
+      audience: { sources: ['imported'], combine: 'OR' }, templates: { en: { text: 'synthetic follow-up' } },
+      variableDefaults: {}, fallbackLanguage: 'en', participatingInstances: 'all', defaultDailyCap: 10,
+      routingRules: [], cooldownDays: 0, optOutKeywords: {} });
+    await store.upsertRecipient({ campaignId: child, phone, sources: ['imported'], variables: {}, timezone: 'UTC',
+      location: { latitude: 0, longitude: 0 } });
+    await store.transitionLifecycle(child, 'draft', 'start', [instance.id]);
+    const childSend = 'child-send-' + randomUUID(); const queue = 'queue-' + randomUUID();
+    await store.reserve({ id: childSend, campaignId: child, phone, instanceId: instance.id, language: 'en',
+      state: 'reserved', createdAt: at, updatedAt: at });
+    await store.transition(childSend, 'reserved', 'dispatching', at);
+    assert.equal(await store.directSendProtection(instance.id, childSend), 'allowed');
+    await store.recordQueueAdmission(childSend, queue, at);
+    await safety.recordActivity(otherInstance.id, phone.slice(1) + '@s.whatsapp.net', false, new Date(sentAt.getTime()+1000));
+    assert.equal(await store.followUpDecision(parent, phone), 'replied');
+    assert.deepEqual(await queuedCampaignWindowDecision(store, instance.id, queue, new Date('2026-01-05T12:00:00Z'), true),
+      { kind: 'terminal', reason: 'follow_up_replied' });
+    await safety.recordActivity(instance.id, phone.slice(1) + '@s.whatsapp.net', false, new Date(sentAt.getTime()-1000));
+    assert.equal(await store.followUpDecision(parent, phone), 'replied');
+    assert.equal(await store.followUpDecision(parent, '+12025550996'), 'unavailable');
+    const unknownPhone = '+12025550996';
+    await store.upsertRecipient({ campaignId: child, phone: unknownPhone, sources: ['imported'], variables: {} });
+    assert.ok((await store.listFollowUpReviews()).some(row => row.campaignId === child && row.phone === unknownPhone && row.reason === 'unavailable'));
+    const review = { campaignId: child, phone: unknownPhone, operator: 'Synthetic operator', evidence: 'Reviewed missing identity evidence' };
+    assert.equal(await store.resolveFollowUp({ ...review, action: 'keep' }), 'kept');
+    assert.equal(await store.resolveFollowUp({ ...review, action: 'skip' }), 'skipped');
+    assert.equal(await store.reserve({ id: randomUUID(), campaignId: child, phone: unknownPhone, instanceId: instance.id,
+      language: 'en', state: 'reserved', createdAt: at, updatedAt: at }), false);
+    assert.ok((await store.listFollowUpDispositions(child)).includes(unknownPhone));
+    assert.equal(await store.resolveFollowUp({ ...review, phone, action: 'skip' }), 'in_flight');
+    assert.equal((await store.listFollowUpActions(child, unknownPhone)).length, 2);
+  } finally {
+    await db.$executeRawUnsafe('DELETE FROM campaigns.follow_up_operator_actions WHERE campaign_id=$1', child);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.follow_up_dispositions WHERE campaign_id=$1', child);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.sends WHERE campaign_id=$1', child);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.recipients WHERE campaign_id=$1', child);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.definitions WHERE id=$1', child);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.sends WHERE campaign_id=$1', parent);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.recipients WHERE campaign_id=$1', parent);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.definitions WHERE id=$1', parent);
+    await db.recipientEngagement.deleteMany({ where: { instanceId: { in: [instance.id, otherInstance.id] } } });
+    await db.instance.delete({ where: { id: instance.id } });
+    await db.instance.delete({ where: { id: otherInstance.id } });
+    await db.settingsTemplate.delete({ where: { id: readyTemplate.id } }); await db.$disconnect();
+  }
+});
+
 test('PostgreSQL preserves editable opt-out defaults and explicit empty configuration', async () => {
   const url = process.env.CAMPAIGNS_TEST_DATABASE_URL;
   assert.ok(url, 'CAMPAIGNS_TEST_DATABASE_URL is required');
@@ -117,6 +365,8 @@ test('PostgreSQL preserves editable opt-out defaults and explicit empty configur
   } finally {
     await db.$executeRaw`DELETE FROM campaigns.suppressions WHERE phone=${phone}`;
     await db.$executeRaw`DELETE FROM campaigns.settings WHERE key='opt-out-sentences'`;
+    await db.$executeRawUnsafe("DELETE FROM campaigns.unattributed_optout_observations WHERE hold_instance_id=''");
+    await db.$executeRawUnsafe("DELETE FROM campaigns.unattributed_optout_holds WHERE instance_id=''");
     await Promise.all([db.$disconnect(), second.$disconnect()]);
   }
 });
@@ -126,6 +376,8 @@ test('PostgreSQL workers prioritize the first campaign and serialize a shared co
   assert.ok(url, 'CAMPAIGNS_TEST_DATABASE_URL is required');
   const db = new PrismaClient({ datasourceUrl: url });
   const otherDb = new PrismaClient({ datasourceUrl: url });
+  const fence1 = new Pool({ connectionString: url, max: 2 });
+  const fence2 = new Pool({ connectionString: url, max: 2 });
   const firstStore = new PostgresCampaignStorage(db);
   const secondStore = new PostgresCampaignStorage(otherDb);
   const suffix = randomUUID();
@@ -164,31 +416,44 @@ test('PostgreSQL workers prioritize the first campaign and serialize a shared co
       for (const phone of phones) await firstStore.upsertRecipient({ campaignId: definition.id, phone,
         sources: ['imported'], variables: {}, timezone: 'UTC' });
     }
-    assert.equal(await firstStore.startIdempotent(first.id, 'first'), 'started');
-    assert.equal(await secondStore.startIdempotent(second.id, 'second'), 'started');
+    assert.equal(await firstStore.startIdempotent(first.id, 'first', ['shared']), 'started');
+    assert.equal(await secondStore.startIdempotent(second.id, 'second', ['shared']), 'started');
     await firstStore.transitionLifecycle(first.id, 'running', 'pause');
-    await firstStore.startIdempotent(first.id, 'first');
+    await firstStore.startIdempotent(first.id, 'first', ['shared']);
     await secondStore.saveCampaign({ ...first, name: 'Edited' });
     await firstStore.transitionLifecycle(first.id, 'paused', 'resume');
     assert.deepEqual((await secondStore.listCampaigns()).filter(row => [first.id, second.id].includes(row.id)).map(row => row.id), [first.id, second.id]);
-    const ongoing = runCampaignTickWithLock(db, worker1);
-    await inTransport;
-    await runCampaignTickWithLock(otherDb, worker2);
-    assert.deepEqual(sent, ['first']);
+    const ongoing = runCampaignTickWithLock(fence1, worker1);
+    await Promise.race([inTransport, new Promise<never>((_, reject) => {
+      const timer = setTimeout(() => reject(new Error('synthetic transport did not start')), 15000); timer.unref();
+    })]);
+    await runCampaignTickWithLock(fence2, worker2, 1000);
+    assert.deepEqual(sent, ['first\nTo opt out, reply STOP.']);
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    const errors: unknown[][] = [];
+    const originalError = console.error;
+    try {
+      console.error = (...args: unknown[]) => { errors.push(args); };
+      await runCampaignTickWithLock(fence2, worker2, 1000);
+    } finally { console.error = originalError; }
+    assert.ok(errors.some(args => String(args[0]).includes('fence has blocked dispatch')));
+    assert.deepEqual(sent, ['first\nTo opt out, reply STOP.']);
     release();
     await ongoing;
-    await runCampaignTickWithLock(otherDb, worker2);
-    await runCampaignTickWithLock(db, worker1);
-    assert.deepEqual(sent, ['first', 'first']);
+    await runCampaignTickWithLock(fence2, worker2);
+    await runCampaignTickWithLock(fence1, worker1);
+    assert.deepEqual(sent, ['first\nTo opt out, reply STOP.', 'first\nTo opt out, reply STOP.']);
     assert.equal(used, 2);
     assert.equal((await secondStore.listSends(second.id)).length, 0);
-    await assert.rejects(runCampaignTickWithLock(db, { tick: async () => { throw new Error('synthetic'); } }));
+    await assert.rejects(runCampaignTickWithLock(fence1, { tick: async () => { throw new Error('synthetic'); } }));
     let runs = 0;
-    await runCampaignTickWithLock(otherDb, { tick: async () => { runs++; } });
+    await runCampaignTickWithLock(fence2, { tick: async () => { runs++; } });
     assert.equal(runs, 1);
     await db.$executeRaw`UPDATE campaigns.dispatch_fence SET token='synthetic-crashed-worker' WHERE id=1`;
-    await runCampaignTickWithLock(otherDb, { tick: async () => { runs++; } });
-    assert.equal(runs, 1);
+    await runCampaignTickWithLock(fence2, { tick: async () => { runs++; } });
+    assert.equal(runs, 2);
+    const cleared = await db.$queryRawUnsafe<any[]>('SELECT token FROM campaigns.dispatch_fence WHERE id=1');
+    assert.equal(cleared[0].token, null);
   } finally {
     release();
     await db.$executeRaw`UPDATE campaigns.dispatch_fence SET token=NULL WHERE id=1 AND token='synthetic-crashed-worker'`;
@@ -197,7 +462,67 @@ test('PostgreSQL workers prioritize the first campaign and serialize a shared co
       await db.$executeRaw`DELETE FROM campaigns.recipients WHERE campaign_id=${id}`;
       await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${id}`;
     }
-    await Promise.all([db.$disconnect(), otherDb.$disconnect()]);
+    await Promise.all([db.$disconnect(), otherDb.$disconnect(), fence1.end(), fence2.end()]);
+  }
+});
+
+test('killed dispatch owner recovers uncertain delivery without resend and resumes', async () => {
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL;
+  assert.ok(url, 'CAMPAIGNS_TEST_DATABASE_URL is required');
+  const db = new PrismaClient({ datasourceUrl: url });
+  const pool = new Pool({ connectionString: url, max: 2 });
+  const store = new PostgresCampaignStorage(db);
+  const suffix = randomUUID();
+  const id = 'fence-recovery-' + suffix;
+  const firstPhone = '+12025550681';
+  const nextPhone = '+12025550682';
+  const campaign: CampaignDefinition = { id, name: 'Fence recovery', audience: { sources: ['imported'], combine: 'OR' },
+    templates: { en: { text: 'Synthetic' } }, variableDefaults: {}, fallbackLanguage: 'en',
+    participatingInstances: 'all', defaultDailyCap: 10, routingRules: [], cooldownDays: 0, optOutKeywords: {} };
+  const sent: string[] = [];
+  const source = {
+    snapshot: async () => ({ recipients: [], contexts: new Map(), senders: [{ id: 'synthetic-fence', connected: true,
+      campaignsAllowed: true, region: '+1', languages: ['en'], privateDailyCap: 10, usedToday: 0 }] }),
+    contextFor: async () => ({ region: '+1' }),
+  };
+  const worker = new CampaignDispatchWorker(store, source, { send: async (_instance, phone) => {
+    sent.push(phone); return { messageId: 'synthetic-resumed-send' };
+  } }, { startHour: 0, endHour: 24, minimumIntervalMs: 0, jitterMs: 0,
+    failureThreshold: 1, breakerPauseMs: 1000, isShabbat: () => false }, () => new Date('2026-01-05T12:00:00Z'));
+  let child: ReturnType<typeof spawn> | undefined;
+  try {
+    await store.saveCampaign(campaign);
+    for (const phone of [firstPhone, nextPhone])
+      await store.upsertRecipient({ campaignId: id, phone, sources: ['imported'], variables: {}, timezone: 'UTC' });
+    assert.equal(await store.startIdempotent(id, 'synthetic-start', ['synthetic-fence']), 'started');
+    child = spawn(process.execPath, ['--import', 'tsx', 'test/fixtures/campaign-fence-kill.ts', url], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stderr = '';
+    child.stderr!.on('data', chunk => { stderr += String(chunk); });
+    await Promise.race([
+      new Promise<void>((resolve, reject) => {
+        child!.stdout!.on('data', chunk => { if (String(chunk).includes('dispatching')) resolve(); });
+        child!.once('exit', () => reject(new Error('fence child exited before dispatching: ' + stderr)));
+      }),
+      new Promise<never>((_, reject) => { const timer = setTimeout(() => reject(new Error('fence child did not reach dispatching')), 20000); timer.unref(); }),
+    ]);
+    const exited = once(child, 'exit');
+    child.kill('SIGKILL');
+    await exited;
+    await runCampaignTickWithLock(pool, worker);
+    const sends = await store.listSends(id);
+    assert.equal(sends.find(row => row.phone === firstPhone)?.state, 'uncertain');
+    assert.deepEqual(sent, [nextPhone]);
+    assert.equal(sends.find(row => row.phone === nextPhone)?.state, 'sent');
+    await runCampaignTickWithLock(pool, worker);
+    assert.deepEqual(sent, [nextPhone]);
+    const marker = await db.$queryRawUnsafe<any[]>('SELECT token FROM campaigns.dispatch_fence WHERE id=1');
+    assert.equal(marker[0].token, null);
+  } finally {
+    child?.kill('SIGKILL');
+    await db.$executeRaw`DELETE FROM campaigns.sends WHERE campaign_id=${id}`;
+    await db.$executeRaw`DELETE FROM campaigns.recipients WHERE campaign_id=${id}`;
+    await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${id}`;
+    await Promise.all([db.$disconnect(), pool.end()]);
   }
 });
 
@@ -348,6 +673,7 @@ test('campaign PostgreSQL repository persists records and prevents duplicate res
     assert.equal(await restarted.transition(winner.id, 'read', 'replied', '2026-01-07T12:00:00Z'), true);
     assert.equal((await store.listSends(id))[0].deliveredAt, at);
     assert.equal((await store.listSends(id))[0].readAt, readAt);
+    assert.equal((await store.listSends(id))[0].sentAt, at);
     const request = { campaignId: id, operation: 'import' as const, key: 'test', requestFingerprint: 'a', result: 1 };
     await store.recordIdempotency(request);
     assert.deepEqual(await restarted.recordIdempotency({ ...request, result: 2 }), request);
@@ -373,6 +699,15 @@ test('campaign PostgreSQL repository persists records and prevents duplicate res
       data: { ...suppression, instanceId: winner.instanceId, language: winner.language },
     });
     await restarted.optOut({ ...suppression, optedOutAt: '2027-01-01T00:00:00Z' });
+    // Distinct sender-scoped opt-out events remain available even after global suppression exists.
+    const evidence = { phone, optedOutAt: at, evidenceAt: at, instanceId: winner.instanceId, messageId: 'fixture-opt-out-' + id };
+    await Promise.all([store.optOut(evidence), restarted.optOut(evidence)]);
+    const evidenceRows = await db.$queryRawUnsafe<{ count: bigint }[]>(
+      'SELECT count(*) AS count FROM campaigns.opt_out_evidence WHERE instance_id=$1 AND message_id=$2', evidence.instanceId, evidence.messageId);
+    assert.equal(Number(evidenceRows[0].count), 1);
+    assert.deepEqual((await restarted.listOptOutEvidence(evidence.instanceId)).filter(row => row.messageId === evidence.messageId), [{ instanceId: evidence.instanceId, messageId: evidence.messageId, phone, optedOutAt: new Date(at).toISOString() }]);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.opt_out_evidence WHERE instance_id=$1 AND message_id=$2', evidence.instanceId, evidence.messageId);
+
     assert.deepEqual((await store.listWebhookEvents(id)).filter(row => row.event === 'recipient.opt_out'), optOutEvents);
   } finally {
     try {
@@ -954,9 +1289,20 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     assert.equal((await source.contextFor(phone)).previousInstanceId, undefined);
     await db.archiveIdentityMapping.update({ where: { id: identityMapping.id }, data: { validTo: null } });
     await db.chat.create({ data: { instanceId: senderId, remoteJid: phone.slice(1) + '@s.whatsapp.net', labels: [] } });
-    await db.settingsTemplate.create({ data: { id: senderId, name: senderId, settings: { campaigns: { allowed: true, region: '+1', languages: ['en'], dailyCap: 10 }, automationSafety: { enabled: true, typing: { enabled: false }, rateLimit: { minimumIntervalMs: 0 }, duplicate: { enabled: false }, outreach: { enabled: true, newOrDormantRecipientsPerDay: 10, dormantAfterDays: 180 } } } } });
+    await db.settingsTemplate.create({ data: { id: senderId, name: senderId, settings: { campaigns: { allowed: true, region: '+1', languages: ['en'], dailyCap: 10, warmup: { startedAt: '2025-01-01T00:00:00Z', dailyCaps: [100000] } }, automationSafety: { enabled: true, typing: { enabled: false }, rateLimit: { minimumIntervalMs: 0 }, duplicate: { enabled: false }, outreach: { enabled: true, newOrDormantRecipientsPerDay: 10, dormantAfterDays: 180 } } } } });
     await db.settingsTemplateBinding.create({ data: { instanceId: senderId, templateId: senderId, scope: 'instance', target: '' } });
     await db.settingsTemplateBinding.create({ data: { instanceId: otherSenderId, templateId: senderId, scope: 'instance', target: '' } });
+    await db.contact.create({ data: { instanceId: senderId, remoteJid: '306944444444@s.whatsapp.net' } });
+    const contactDefinition = { ...sourceDefinition, audience: { sources: ['contacts' as const], combine: 'OR' as const } };
+    const contactSnapshot = await source.snapshot(contactDefinition);
+    const greekContact = contactSnapshot.recipients.find((row) => row.phone === '+306944444444');
+    assert.equal(greekContact?.country, 'GR'); assert.equal(greekContact?.timezone, 'Europe/Athens'); assert.equal(greekContact?.timezoneSource, 'phone-prefix'); assert.equal(greekContact?.location, null);
+    const americanContact = contactSnapshot.recipients.find((row) => row.phone === phone);
+    assert.equal(americanContact?.timezoneSource, 'unknown'); assert.equal(americanContact?.location, null);
+    const { selectAudience } = await import('../src/campaigns/distribution');
+    const mergedContact = selectAudience(contactDefinition, [{ ...greekContact!, timezone: 'UTC', timezoneSource: 'provided', location: { latitude: 38, longitude: 23 } }, greekContact!])[0];
+    assert.equal(mergedContact.timezone, 'UTC'); assert.equal(mergedContact.timezoneSource, 'provided'); assert.deepEqual(mergedContact.location, { latitude: 38, longitude: 23 });
+
     monitor.waInstances[otherSenderId] = { connectionStatus: { state: 'open' } };
     await db.archiveIdentityMapping.update({ where: { id: identityMapping.id }, data: { validTo: new Date(identityMapping.validFrom.getTime() + 1) } });
     assert.equal((await source.contextFor(phone)).previousInstanceId, undefined);
@@ -980,7 +1326,7 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     assert.equal((await db.message.findUniqueOrThrow({ where: { id: storedHistory.id } })).instanceId, senderId);
     await db.archiveIdentityMapping.update({ where: { id: identityMapping.id }, data: { validTo: null } });
     const importRequest = { method: 'POST', headers: { 'content-type': 'application/json', 'Idempotency-Key': 'synthetic-import' },
-      body: JSON.stringify({ recipients: [{ phone, timezone: 'UTC' }, { phone, timezone: 'UTC' }] }) };
+      body: JSON.stringify({ recipients: [{ phone, timezone: 'UTC', location: { latitude: 38, longitude: 23 } }, { phone }] }) };
     const imported = await fetch(base + '/recipients/import', importRequest); assert.equal(imported.status, 200);
     const importedAgain = await fetch(base + '/recipients/import', importRequest); assert.equal(importedAgain.status, 200);
     assert.deepEqual(await importedAgain.json(), await imported.json());
@@ -989,8 +1335,15 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     assert.equal(conflictingImport.status, 409);
     const persistedRecipients = await store.listRecipients(id); assert.equal(persistedRecipients.length, 1);
     assert.equal(persistedRecipients[0].timezone, 'UTC');
+    assert.deepEqual(persistedRecipients[0].location, { latitude: 38, longitude: 23 });
+    const reimport = await fetch(base + '/recipients/import', { method: 'POST', headers: { 'content-type': 'application/json', 'Idempotency-Key': 'metadata-reimport' }, body: JSON.stringify({ recipients: [{ phone }] }) });
+    assert.equal(reimport.status, 200);
+    const afterReimport = (await new PostgresCampaignStorage(db).listRecipients(id))[0];
+    assert.equal(afterReimport.timezone, 'UTC'); assert.equal(afterReimport.timezoneSource, 'provided'); assert.deepEqual(afterReimport.location, { latitude: 38, longitude: 23 });
+    const invalidZone = await fetch(base + '/recipients/import', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ recipients: [{ phone, timezone: 'Invalid/Zone' }] }) });
+    assert.equal(invalidZone.status, 400);
     const importRows = await db.$queryRaw<{ count: bigint }[]>`SELECT count(*) AS count FROM campaigns.requests WHERE campaign_id=${id} AND operation='import'`;
-    assert.equal(Number(importRows[0].count), 1); assert.equal((await store.listRecipients(id)).length, 1);
+    assert.equal(Number(importRows[0].count), 2); assert.equal((await store.listRecipients(id)).length, 1);
     monitor.waInstances[senderId] = { connectionStatus: { state: 'close' } };
     const closed = await fetch(base + '/preview'); assert.equal(closed.status, 200);
     assert.equal((await closed.json()).assignedCount, 0);
@@ -1005,6 +1358,36 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     const worker = new CampaignDispatchWorker(store, source, { send: async (_id, number) => { attempts.push(number); return { messageId: 'synthetic-ack' }; } },
       { startHour: 0, endHour: 24, minimumIntervalMs: 0, jitterMs: 0, failureThreshold: 1, breakerPauseMs: 1000, isShabbat: () => false },
       () => new Date(workerNow));
+    await db.$executeRaw`UPDATE "SettingsTemplate" SET settings=jsonb_set(settings, '{automationSafety,enabled}', 'false'::jsonb) WHERE id=${senderId}`;
+    assert.notEqual((await source.snapshot(sourceDefinition)).senders.find((entry) => entry.id === senderId)?.safetyDisabled, true);
+    const legacyPreview = await (await fetch(base + '/preview')).json();
+    assert.equal(legacyPreview.assignments[0].instanceId, senderId);
+    await db.$executeRaw`UPDATE "SettingsTemplate" SET settings=jsonb_set(settings, '{automationSafety,enabled}', 'true'::jsonb) WHERE id=${senderId}`;
+    await db.$executeRaw`UPDATE "SettingsTemplate" SET settings=jsonb_set(settings, '{automationSafety,outreach,enabled}', 'false'::jsonb) WHERE id=${senderId}`;
+    assert.equal((await source.snapshot(sourceDefinition)).senders.find((entry) => entry.id === senderId)?.safetyDisabled, true);
+    const safetyPreview = await (await fetch(base + '/preview')).json();
+    assert.ok(safetyPreview.assignments[0].blockers.some((blocker: { reason: string }) => blocker.reason === 'safety_tracking_disabled'));
+    await worker.tick(); assert.deepEqual(attempts, []); assert.equal((await store.listSends(id)).length, 0);
+    await db.$executeRaw`UPDATE "SettingsTemplate" SET settings=jsonb_set(settings, '{automationSafety,outreach,enabled}', 'true'::jsonb) WHERE id=${senderId}`;
+    // Fill the persisted rolling private-outreach budget and exercise the real worker.
+    // Use the reader's clock because outreach is a rolling 24-hour counter.
+    const capRecipients = Array.from({ length: 50 }, (_, index) => `1999000${String(index).padStart(4, '0')}@s.whatsapp.net`);
+    await db.recipientEngagement.createMany({ data: capRecipients.slice(0, 6).map((recipient) => ({
+      instanceId: senderId, recipient, lastOutreachAt: new Date(),
+    })) });
+    await db.$executeRaw`UPDATE "SettingsTemplate" SET settings=jsonb_set(jsonb_set(settings, '{campaigns,dailyCap}', '50'::jsonb), '{automationSafety,outreach,newOrDormantRecipientsPerDay}', '50'::jsonb) WHERE id=${senderId}`;
+    await store.saveCampaign({ ...(await store.getCampaign(id))!, defaultDailyCap: 45 });
+    const quotaPreview = await (await fetch(base + '/preview')).json();
+    const quota = quotaPreview.numbers.find((entry: { instanceId: string }) => entry.instanceId === senderId);
+    assert.equal(quota.privateDailyCap, 50); assert.equal(quota.campaignDailyCap, 45); assert.equal(quota.coldOpeningsUsed, 6); assert.equal(quota.effectiveCap, 45); assert.equal(quota.remaining, 39);
+    await db.recipientEngagement.createMany({ data: capRecipients.slice(6).map((recipient) => ({ instanceId: senderId, recipient, lastOutreachAt: new Date() })) });
+    const cappedSender = (await source.snapshot(sourceDefinition)).senders.find((entry) => entry.id === senderId);
+    assert.equal(cappedSender?.privateDailyCap, 50); assert.equal(cappedSender?.usedToday, 50);
+    await worker.tick(); assert.deepEqual(attempts, []); assert.equal((await store.listSends(id)).length, 0);
+    assert.equal(await db.recipientEngagement.count({ where: { instanceId: senderId, recipient: { in: capRecipients } } }), 50);
+    await db.recipientEngagement.deleteMany({ where: { instanceId: senderId, recipient: { in: capRecipients } } });
+    await store.saveCampaign({ ...(await store.getCampaign(id))!, defaultDailyCap: sourceDefinition.defaultDailyCap });
+    await db.$executeRaw`UPDATE "SettingsTemplate" SET settings=jsonb_set(jsonb_set(settings, '{campaigns,dailyCap}', '10'::jsonb), '{automationSafety,outreach,newOrDormantRecipientsPerDay}', '10'::jsonb) WHERE id=${senderId}`;
     await db.$executeRaw`UPDATE "SettingsTemplate" SET settings=jsonb_set(settings, '{campaigns,allowed}', 'false'::jsonb) WHERE id=${senderId}`;
     const vetoed = await fetch(base + '/preview'); assert.equal(vetoed.status, 200);
     assert.equal((await vetoed.json()).assignedCount, 0);
@@ -1025,6 +1408,8 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     await worker.tick(); assert.deepEqual(attempts, []); assert.equal((await store.listSends(id)).length, 0);
     await db.$executeRaw`DELETE FROM campaigns.suppressions WHERE phone=${phone}`;
     await db.$executeRaw`DELETE FROM campaigns.settings WHERE key='opt-out-sentences'`;
+    await db.$executeRawUnsafe("DELETE FROM campaigns.unattributed_optout_observations WHERE hold_instance_id=''");
+    await db.$executeRawUnsafe("DELETE FROM campaigns.unattributed_optout_holds WHERE instance_id=''");
     const priorId = randomUUID(), priorAt = '2026-01-04T12:00:00.000Z';
     await store.upsertRecipient({ campaignId: sourceCampaignId, phone, sources: ['imported'], variables: {} });
     assert.equal(await store.reserve({ id: priorId, campaignId: sourceCampaignId, phone, instanceId: senderId,
@@ -1194,5 +1579,514 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     await db.instance.deleteMany({ where: { id: { in: [senderId, otherSenderId] } } });
     await db.settingsTemplate.deleteMany({ where: { id: senderId } });
     await db.$disconnect();
+  }
+});
+
+test('queued campaign terminal decisions and post-typing window use persisted state', async () => {
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL;
+  assert.ok(url);
+  const db = new PrismaClient({ datasourceUrl: url });
+  const store = new PostgresCampaignStorage(db);
+  const restarted = new PostgresCampaignStorage(db);
+  const instance = await db.instance.create({ data: { name: 'queue-window-' + randomUUID() } });
+  const template = await db.settingsTemplate.create({ data: { name: 'queue-policy-' + randomUUID(),
+    settings: { campaigns: { allowed: true, region: '', languages: [], optOutPausePercent: 50, warmup: { startedAt: '2025-01-01T00:00:00Z', dailyCaps: [100000] } }, automationSafety: { enabled: true, outreach: { enabled: true } } } } });
+  await db.settingsTemplateBinding.create({ data: { instanceId: instance.id, templateId: template.id, scope: 'instance', target: '' } });
+  const ids: string[] = [];
+  const at = '2026-01-05T19:59:59.000Z';
+  try {
+    for (const kind of ['expired', 'expiredPaused', 'cancelled', 'disabled', 'window'] as const) {
+      const id = randomUUID();
+      ids.push(id);
+      const phone = '+306900000001';
+      const queueId = randomUUID();
+      await store.saveCampaign({
+        id, name: 'Synthetic queue', audience: { sources: ['imported'], combine: 'OR' },
+        templates: { en: { text: 'Test' } }, variableDefaults: {}, fallbackLanguage: 'en',
+        participatingInstances: 'all', defaultDailyCap: 45, routingRules: [], cooldownDays: 2,
+        optOutKeywords: {}, endDate: kind === 'expired' || kind === 'expiredPaused' ? '2026-01-04' : '2026-01-06',
+      });
+      await store.upsertRecipient({
+        campaignId: id, phone, sources: ['imported'], variables: {}, timezone: 'Europe/Athens',
+        location: { latitude: 37.9838, longitude: 23.7275 },
+      });
+      assert.equal(await store.transitionLifecycle(id, 'draft', 'start', [instance.id]), true);
+      const send: CampaignSendRecord = {
+        id: randomUUID(), campaignId: id, phone, instanceId: instance.id, language: 'en',
+        state: 'reserved', createdAt: at, updatedAt: at,
+      };
+      assert.equal(await store.reserve(send), true);
+      assert.equal(await store.transition(send.id, 'reserved', 'dispatching', at), true);
+      assert.equal(await store.recordQueueAdmission(send.id, queueId, at), true);
+      if (kind === 'expiredPaused') assert.equal(await store.transitionLifecycle(id, 'running', 'pause'), true);
+      if (kind === 'cancelled') assert.equal(await store.transitionLifecycle(id, 'running', 'cancel'), true);
+      const decision = await queuedCampaignWindowDecision(restarted, instance.id, queueId, new Date(at), kind !== 'disabled');
+      if (kind === 'window') {
+        assert.equal(decision.kind, 'allowed');
+        const afterTyping = await queuedCampaignWindowDecision(
+          restarted, instance.id, queueId, new Date('2026-01-05T20:00:00.000Z'), true,
+        );
+        assert.equal(afterTyping.kind, 'hold');
+        assert.equal((await restarted.listSends(id))[0].state, 'uncertain');
+      } else {
+        assert.deepEqual(decision, {
+          kind: 'terminal',
+          reason: kind === 'expired' || kind === 'expiredPaused' ? 'campaign_expired' : kind === 'cancelled' ? 'campaign_cancelled' : 'dispatch_disabled',
+        });
+        assert.equal(await db.$transaction(tx =>
+          reconcileCampaignQueue(new PostgresCampaignStorage(tx), instance.id, queueId, { kind: 'rejected' }, at)
+        ), true);
+        assert.equal((await restarted.listSends(id))[0].state, 'failed');
+      }
+    }
+  } finally {
+    for (const id of ids) {
+      await db.$executeRaw`DELETE FROM campaigns.sends WHERE campaign_id=${id}`;
+      await db.$executeRaw`DELETE FROM campaigns.recipients WHERE campaign_id=${id}`;
+      await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${id}`;
+    }
+    await db.instance.delete({ where: { id: instance.id } });
+    await db.settingsTemplate.delete({ where: { id: template.id } });
+    await db.$disconnect();
+  }
+});
+
+test('eligibility timeout cancels an executing PostgreSQL read on the server', async () => {
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL;
+  assert.ok(url);
+  const db = new PrismaClient({ datasourceUrl: url });
+  const observer = new PrismaClient({ datasourceUrl: url });
+  const marker = 'synthetic-eligibility-' + randomUUID();
+  let backendPid = 0;
+  try {
+    await assert.rejects(withCampaignEligibilityDeadline(db, 500, new AbortController().signal, async (tx) => {
+      const rows = await tx.$queryRawUnsafe<{ pid: number }[]>('SELECT pg_backend_pid() AS pid');
+      backendPid = rows[0].pid;
+      await tx.$queryRawUnsafe(`SELECT pg_sleep(10) /* ${marker} */`);
+    }), /57014|statement timeout/i);
+    assert.ok(backendPid > 0);
+    const active = await observer.$queryRawUnsafe<{ active: boolean }[]>(
+      "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pid = $1 AND state = 'active' AND query LIKE $2) AS active",
+      backendPid, '%' + marker + '%',
+    );
+    assert.equal(active[0].active, false);
+  } finally {
+    await Promise.all([db.$disconnect(), observer.$disconnect()]);
+  }
+});
+
+test('genuine unattributed opt-outs require matching archived evidence and reject stale reviews', async () => {
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL; assert.ok(url);
+  const db = new PrismaClient({ datasourceUrl: url }); const store = new PostgresCampaignStorage(db);
+  const instance = await db.instance.create({ data: { name: 'reconcile-' + randomUUID() } });
+  const phone = '+1202' + String(Math.floor(Math.random() * 10000000)).padStart(7, '0');
+  const lid = '123456789@lid', pn = phone.slice(1) + '@s.whatsapp.net', id = randomUUID();
+  const timestamp = Math.floor(Date.now() / 1000), at = new Date(timestamp * 1000).toISOString();
+  try {
+    await suppressInboundOptOut(store, 'messages.upsert', { key: { id, fromMe: false, remoteJid: lid },
+      messageTimestamp: timestamp, message: { conversation: 'STOP' } }, at, instance.id);
+    let overview = await store.listSenderProtection();
+    const generation = overview.numbers.find(n => n.instanceId === instance.id)!.hold!.generation;
+    const observations = await store.listUnattributedObservations(instance.id); assert.equal(observations.length, 1);
+    const archived = await db.message.create({ data: { instanceId: instance.id, remoteJid: lid, remoteJidAlt: pn,
+      waMessageId: id, key: { id, fromMe: false, remoteJid: lid, remoteJidAlt: pn },
+      message: { conversation: 'STOP' }, messageType: 'conversation', source: 'web', messageTimestamp: timestamp } });
+    const review = { instanceId: instance.id, generation, observationId: observations[0].id,
+      archiveRecordId: archived.id, operator: 'Synthetic reviewer', evidence: 'Matched original inbound event and archive' };
+    assert.equal((await store.reconcileUnattributedOptOut({ ...review, archiveRecordId: 'incorrect' })).outcome, 'blocked');
+    assert.ok((await store.listSenderProtection()).numbers.find(n => n.instanceId === instance.id)!.hold);
+    assert.equal((await store.reconcileUnattributedOptOut({ ...review, generation: 'stale' })).outcome, 'stale');
+    assert.equal((await store.reconcileUnattributedOptOut(review)).outcome, 'reconciled');
+    assert.equal((await store.getOptOut(phone))?.instanceId, instance.id);
+    assert.equal((await store.listOptOutEvidence(instance.id))[0].messageId, id);
+    overview = await store.listSenderProtection();
+    assert.equal(overview.numbers.find(n => n.instanceId === instance.id)!.hold, undefined);
+    assert.equal((await store.reconcileUnattributedOptOut(review)).outcome, 'stale');
+    assert.ok((await store.listSenderProtectionActions(instance.id)).some(a => a.action.includes(archived.id)));
+  } finally {
+    await db.$executeRawUnsafe('DELETE FROM campaigns.sender_operator_actions WHERE instance_id=$1', instance.id);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.unattributed_optout_observations WHERE hold_instance_id=$1', instance.id);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.unattributed_optout_holds WHERE instance_id=$1', instance.id);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.opt_out_evidence WHERE instance_id=$1', instance.id);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.suppressions WHERE phone=$1', phone);
+    await db.instance.delete({ where: { id: instance.id } }); await db.$disconnect();
+  }
+});
+
+test('individual false positives are audited, conflict checked and never clear other protection', async () => {
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL; assert.ok(url);
+  const db = new PrismaClient({ datasourceUrl: url }); const store = new PostgresCampaignStorage(db);
+  const instance = await db.instance.create({ data: { name: 'false-positive-' + randomUUID() } });
+  const lid = '123456789@lid', phone = '+12025550987', pn = phone.slice(1) + '@s.whatsapp.net';
+  const timestamp = Math.floor(Date.now() / 1000), at = new Date(timestamp * 1000).toISOString();
+  async function capture() {
+    const messageId = randomUUID();
+    const archived = await db.message.create({ data: { instanceId: instance.id, remoteJid: lid, remoteJidAlt: pn,
+      waMessageId: messageId, key: { id: messageId, fromMe: false, remoteJid: lid, remoteJidAlt: pn },
+      message: { conversation: 'STOP' }, messageType: 'conversation', source: 'web', messageTimestamp: timestamp } });
+    await store.markUnattributedOptOut(instance.id, { messageId, jid: lid, messageText: 'STOP', occurredAt: at, observedAt: at });
+    const observation = (await store.listUnattributedObservations(instance.id)).find(o => o.messageId === messageId)!;
+    return { archived, observation, messageId };
+  }
+  async function generation() { return (await store.listSenderProtection()).numbers.find(n => n.instanceId === instance.id)!.hold!.generation; }
+  try {
+    const first = await capture(), second = await capture();
+    const initial = await generation();
+    await db.$executeRawUnsafe('INSERT INTO campaigns.sender_pauses(instance_id,threshold_percent,numerator,denominator) VALUES ($1,25,1,4)', instance.id);
+    const review = { instanceId: instance.id, generation: initial, observationId: first.observation.id,
+      archiveRecordId: first.archived.id, operator: 'Reviewer', evidence: 'Reviewed the original context independently',
+      resolution: 'false_positive' as const, verifiedFalsePositive: true };
+    assert.equal((await store.reconcileUnattributedOptOut({ ...review, verifiedFalsePositive: false })).reason, 'verification_required');
+    assert.equal((await store.reconcileUnattributedOptOut({ ...review, generation: 'stale' })).outcome, 'stale');
+    await db.$executeRawUnsafe('INSERT INTO campaigns.opt_out_evidence(instance_id,message_id,phone,opted_out_at) VALUES ($1,$2,$3,$4::timestamptz)', instance.id, first.messageId, phone, at);
+    assert.equal((await store.reconcileUnattributedOptOut(review)).reason, 'conflicting_opt_out_evidence');
+    await db.$executeRawUnsafe('DELETE FROM campaigns.opt_out_evidence WHERE instance_id=$1', instance.id);
+    await store.optOut({ phone, optedOutAt: at });
+    assert.equal((await store.reconcileUnattributedOptOut(review)).reason, 'conflicting_opt_out_evidence');
+    await db.$executeRawUnsafe('DELETE FROM campaigns.suppressions WHERE phone=$1', phone);
+    assert.equal((await store.reconcileUnattributedOptOut(review)).outcome, 'reconciled');
+    assert.equal((await store.listUnattributedObservations(instance.id)).length, 1);
+    assert.equal(await store.senderProtection(instance.id, 'unused'), 'paused');
+    const secondReview = { ...review, observationId: second.observation.id, archiveRecordId: second.archived.id };
+    assert.equal((await store.reconcileUnattributedOptOut(secondReview)).outcome, 'stale');
+    assert.equal((await store.reconcileUnattributedOptOut({ ...secondReview, generation: await generation() })).outcome, 'reconciled');
+    assert.equal((await store.listSenderProtection()).numbers.find(n => n.instanceId === instance.id)!.hold, undefined);
+    assert.equal(await store.senderProtection(instance.id, 'unused'), 'paused');
+    assert.equal(await store.getOptOut(phone), undefined);
+    const resolved = await db.$queryRawUnsafe<Array<{ resolution_kind: string; resolved_phone: string | null }>>(
+      'SELECT resolution_kind,resolved_phone FROM campaigns.unattributed_optout_observations WHERE hold_instance_id=$1', instance.id);
+    assert.ok(resolved.every(row => row.resolution_kind === 'false_positive' && row.resolved_phone === null));
+    assert.ok((await store.listSenderProtectionActions(instance.id)).some(row => row.action.startsWith('false_positive:') && row.outcome === 'reconciled'));
+    await store.markUnattributedOptOut(instance.id); // Pre-existing aggregate without observation evidence.
+    const third = await capture();
+    assert.equal((await store.reconcileUnattributedOptOut({ ...review, generation: await generation(), observationId: third.observation.id, archiveRecordId: third.archived.id })).outcome, 'reconciled');
+    assert.ok((await store.listSenderProtection()).numbers.find(n => n.instanceId === instance.id)!.hold);
+    const legacyGeneration = await generation();
+    const legacyRelease = { instanceId: instance.id, target: 'unattributed' as const, generation: legacyGeneration,
+      action: 'release' as const, operator: 'Reviewer', evidence: 'Reviewed all legacy observations', verifiedFalsePositive: true };
+    assert.equal((await store.resolveSenderProtection(legacyRelease)).reason, 'legacy_evidence_required');
+    assert.equal((await store.attachUnattributedEvidence({instanceId:instance.id,generation:legacyGeneration,
+      reference:'case:legacy-reviewed',operator:'Reviewer',evidence:'Verified all legacy observations independently'})).outcome, 'attached');
+    assert.equal((await store.resolveSenderProtection({...legacyRelease,generation:await generation()})).outcome, 'released');
+    assert.equal(await store.senderProtection(instance.id, 'unused'), 'paused');
+  } finally {
+    await db.$executeRawUnsafe('DELETE FROM campaigns.sender_operator_actions WHERE instance_id=$1', instance.id);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.unattributed_optout_observations WHERE hold_instance_id=$1', instance.id);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.unattributed_optout_holds WHERE instance_id=$1', instance.id);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.opt_out_evidence WHERE instance_id=$1', instance.id);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.sender_pauses WHERE instance_id=$1', instance.id);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.suppressions WHERE phone=$1', phone);
+    await db.instance.delete({ where: { id: instance.id } }); await db.$disconnect();
+  }
+});
+
+test('missing message IDs remain held despite similar archived records and evidence attachments', async () => {
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL; assert.ok(url);
+  const db = new PrismaClient({ datasourceUrl: url }); const store = new PostgresCampaignStorage(db);
+  const instance = await db.instance.create({ data: { name: 'missing-evidence-' + randomUUID() } });
+  const lid='88776655@lid', phone='+12025550763', pn=phone.slice(1)+'@s.whatsapp.net';
+  const timestamp=Math.floor(Date.now()/1000), at=new Date(timestamp*1000).toISOString();
+  async function archive() { const id=randomUUID(); return db.message.create({ data: { instanceId:instance.id, remoteJid:lid,remoteJidAlt:pn,
+    waMessageId:id,key:{id,fromMe:false,remoteJid:lid,remoteJidAlt:pn},message:{conversation:'STOP'},messageType:'conversation',source:'web',messageTimestamp:timestamp } }); }
+  async function hold() { return (await store.listSenderProtection()).numbers.find(n=>n.instanceId===instance.id)!.hold!; }
+  try {
+    await store.markUnattributedOptOut(instance.id,{jid:lid, messageText:'STOP',occurredAt:at,observedAt:at});
+    const first=await archive(), duplicate=await archive();
+    const observation=(await store.listUnattributedObservations(instance.id))[0]; assert.equal(observation.candidates.length,0);
+    const before=(await hold()).generation;
+    assert.equal((await store.attachUnattributedEvidence({instanceId:instance.id,generation:before,observationId:observation.id,
+      reference:'',operator:'Reviewer',evidence:'Keep pending independent evidence',action:'keep'})).outcome,'kept');
+    const attachment={instanceId:instance.id,generation:(await hold()).generation,observationId:observation.id,reference:'case:synthetic-42',operator:'Reviewer',evidence:'Independently reviewed original records'};
+    assert.equal((await store.attachUnattributedEvidence(attachment)).outcome,'attached');
+    assert.ok(await hold());
+    assert.equal((await store.attachUnattributedEvidence(attachment)).outcome,'stale');
+    const review={instanceId:instance.id,generation:await hold().then(h=>h.generation),observationId:observation.id,
+      archiveRecordId:first.id,operator:'Reviewer',evidence:'Matched source event to archived message'};
+    assert.equal((await store.reconcileUnattributedOptOut(review)).reason,'message_id_missing');
+    await db.message.delete({where:{id:duplicate.id}});
+    assert.equal((await store.listUnattributedObservations(instance.id))[0].candidates.length,0);
+    assert.equal((await store.reconcileUnattributedOptOut(review)).reason,'message_id_missing');
+    assert.deepEqual(await store.listOptOutEvidence(instance.id),[]);
+    assert.ok(await hold());
+    await store.markUnattributedOptOut(instance.id);
+    const legacy=await hold(); assert.equal(legacy.legacyUntracked,true);
+    assert.equal((await store.attachUnattributedEvidence({...attachment,generation:legacy.generation,observationId:undefined})).outcome,'attached');
+    assert.ok((await hold()).legacyUntracked);
+    const actions=await store.listSenderProtectionActions(instance.id);
+    assert.ok(actions.some(a=>a.action==='keep_observation:'+observation.id && a.outcome==='kept'));
+    assert.ok(actions.some(a=>a.action==='attach_evidence:legacy' && a.evidence.includes('case:synthetic-42')));
+    assert.ok(actions.some(a=>a.action==='attach_evidence:'+observation.id && a.outcome==='attached'));
+  } finally {
+    await db.$executeRawUnsafe('DELETE FROM campaigns.sender_operator_actions WHERE instance_id=$1',instance.id);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.unattributed_optout_observations WHERE hold_instance_id=$1',instance.id);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.unattributed_optout_holds WHERE instance_id=$1',instance.id);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.opt_out_evidence WHERE instance_id=$1',instance.id);
+    await db.$executeRawUnsafe('DELETE FROM campaigns.suppressions WHERE phone=$1',phone);
+    await db.instance.delete({where:{id:instance.id}});await db.$disconnect();
+  }
+});
+
+test('sender enrollment survives start replays and only explicit approval adds a later number', async () => {
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL; assert.ok(url);
+  const db = new PrismaClient({ datasourceUrl: url }); const store = new PostgresCampaignStorage(db);
+  const id = 'sender-enrollment-' + randomUUID();
+  try {
+    await store.saveCampaign({ id, name: 'Enrollment', audience: { sources: ['imported'], combine: 'OR' },
+      templates: { en: { text: 'Synthetic' } }, variableDefaults: {}, fallbackLanguage: 'en',
+      participatingInstances: 'all', defaultDailyCap: 10, routingRules: [], cooldownDays: 0, optOutKeywords: {} });
+    assert.equal(await store.startIdempotent(id, 'start', ['first']), 'started');
+    assert.equal(await store.startIdempotent(id, 'start', ['later']), 'started');
+    assert.deepEqual((await store.getCampaign(id))?.enrolledInstanceIds, ['first']);
+    assert.deepEqual(await Promise.all([store.enrollSender(id, 'later'), store.enrollSender(id, 'later')]), [true, true]);
+    assert.deepEqual((await store.getCampaign(id))?.enrolledInstanceIds, ['first','later']);
+    await db.$executeRawUnsafe("UPDATE campaigns.definitions SET payload=payload-'enrolledInstanceIds' WHERE id=$1", id);
+    assert.equal(await store.enrollSender(id, 'reviewed'), true);
+    assert.deepEqual((await store.getCampaign(id))?.enrolledInstanceIds, ['reviewed']);
+  } finally {
+    await db.$executeRawUnsafe('DELETE FROM campaigns.definitions WHERE id=$1', id); await db.$disconnect();
+  }
+});
+
+test('concurrent outcome initialization preserves operator outcomes and creates one mapped automatic outcome', async () => {
+  const { default: express } = await import('express');
+  const { createCampaignRouter } = await import('../src/campaigns/router');
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL; assert.ok(url);
+  const db = new PrismaClient({ datasourceUrl: url });
+  const other = new PrismaClient({ datasourceUrl: url });
+  const store = new PostgresCampaignStorage(db), second = new PostgresCampaignStorage(other);
+  const id = randomUUID(), phone = '+12025550981', markedPhone = '+12025550982', sender = 'synthetic-' + id;
+  const at = new Date().toISOString();
+  let entered!: () => void, release!: () => void;
+  const started = new Promise<void>(resolve => { entered = resolve; });
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let labels = 0;
+  const source = { snapshot: async () => { throw new Error('unexpected planning'); } };
+  const app = express(); app.use(express.json());
+  const label = async (_instance: string, recipient: string) => {
+    assert.equal(recipient, phone); labels++;
+    assert.ok(await second.getOutcomeLabelClaim(id, phone));
+    entered(); await gate;
+  };
+  app.use('/a', createCampaignRouter(store, source, (_req, _res, next) => next(), undefined, label));
+  app.use('/b', createCampaignRouter(second, source, (_req, _res, next) => next(), undefined, label));
+  const server = app.listen(0, '127.0.0.1'); await once(server, 'listening');
+  try {
+    await store.saveCampaign({ id, name: 'Concurrent defaults', audience: { sources: ['imported'], combine: 'OR' },
+      templates: { en: { text: 'Synthetic' } }, variableDefaults: {}, fallbackLanguage: 'en',
+      participatingInstances: 'all', defaultDailyCap: 10, routingRules: [], cooldownDays: 0, optOutKeywords: {},
+      webhook: { targetUrl: 'https://example.invalid/hooks', signingSecret: 'synthetic-only' },
+      outcomeStatuses: [{ id: 'needs-follow-up', name: 'Needs follow-up', color: '#000000', countsAsSuccess: false, labelId: 'follow-up' },
+        { id: 'done', name: 'Done', color: '#111111', countsAsSuccess: true }] });
+    for (const recipient of [phone, markedPhone]) {
+      await store.upsertRecipient({ campaignId: id, phone: recipient, sources: ['imported'], variables: {} });
+      const send = randomUUID();
+      assert.equal(await store.reserve({ id: send, campaignId: id, phone: recipient, instanceId: sender, language: 'en', state: 'reserved', createdAt: at, updatedAt: at }), true);
+      assert.equal(await store.transition(send, 'reserved', 'dispatching', at), true);
+      assert.equal(await store.transition(send, 'dispatching', 'sent', at, randomUUID()), true);
+    }
+    await store.appendOutcome({ id: randomUUID(), campaignId: id, phone: markedPhone, statusId: 'done', markedBy: 'operator', markedAt: at });
+    const address = server.address(); assert.ok(address && typeof address !== 'string');
+    const base = `http://127.0.0.1:${address.port}`;
+    const first = fetch(`${base}/a/${id}/replies/initialize-outcomes`, { method: 'POST' });
+    await Promise.race([started, new Promise<never>((_, reject) => { const timer = setTimeout(() => reject(new Error('label not entered')), 10000); timer.unref(); })]);
+    const concurrent = await fetch(`${base}/b/${id}/replies/initialize-outcomes`, { method: 'POST' }); assert.equal(concurrent.status, 204);
+    assert.equal(labels, 1); assert.ok(await second.getOutcomeLabelClaim(id, phone));
+    release(); assert.equal((await first).status, 204);
+    const outcomes = await second.listOutcomes(id, phone);
+    assert.equal(outcomes.length, 1); assert.equal(outcomes[0].statusId, 'needs-follow-up');
+    assert.equal((await second.listOutcomes(id, markedPhone))[0].statusId, 'done');
+    assert.equal((await second.listOutcomes(id, markedPhone)).length, 1);
+    assert.equal(await second.getOutcomeLabelClaim(id, phone), undefined);
+    assert.equal((await second.listWebhookEvents(id)).filter(event => event.event === 'recipient.outcome_changed' && event.data.phone === phone).length, 1);
+  } finally {
+    release(); await new Promise<void>(resolve => server.close(() => resolve()));
+    await db.$executeRaw`DELETE FROM campaigns.webhook_events WHERE campaign_id=${id}`;
+    await db.$executeRaw`DELETE FROM campaigns.sends WHERE campaign_id=${id}`;
+    await db.$executeRaw`DELETE FROM campaigns.recipients WHERE campaign_id=${id}`;
+    await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${id}`;
+    await Promise.all([db.$disconnect(), other.$disconnect()]);
+  }
+});
+
+
+test('real inbound activity and quoted reply attribution drive campaign-scoped replies and canonical outcomes without duplicate events', async () => {
+  const { default: express } = await import('express');
+  const { createCampaignRouter } = await import('../src/campaigns/router');
+  const { createCampaignInboundHandler } = await import('../src/campaigns/inbound-events');
+  const { CoreCampaignPlanningSource } = await import('../src/campaigns/planning-source');
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL;
+  assert.ok(url);
+  assert.equal(process.env.DATABASE_CONNECTION_URI, url);
+  const db = new PrismaClient({ datasourceUrl: url });
+  const reader = new PrismaClient({ datasourceUrl: url });
+  const store = new PostgresCampaignStorage(db), reopened = new PostgresCampaignStorage(reader);
+  const activity = new OutboundSafetyService(db as any);
+  const source = new CoreCampaignPlanningSource(reader as any, () => false, async () => undefined,
+    async () => { throw new Error('unexpected campaign planning'); });
+  const id = randomUUID(), overlapId = randomUUID();
+  const ids = [id, overlapId];
+  const sendTime = Math.floor((Date.now() - 3600000) / 1000) * 1000;
+  const at = new Date(sendTime).toISOString();
+  const inboundAt = new Date(sendTime + 60000);
+  const single = '+12025550951', shared = '+12025550952', wrong = '+12025550953';
+  const outgoingOnly = '+12025550954', historic = '+12025550955', old = '+12025550956';
+  const jid = (phone: string) => phone.slice(1) + '@s.whatsapp.net';
+  const sender = await db.instance.create({ data: { name: 'replies-a-' + id } });
+  const different = await db.instance.create({ data: { name: 'replies-b-' + id } });
+  const warns: string[] = [];
+  const capture = (storage: PostgresCampaignStorage) => createCampaignInboundHandler({
+    storage,
+    resolveInstanceId: async (name) => name === sender.name ? sender.id : name === different.name ? different.id : undefined,
+    reconcileReceipts: async () => undefined,
+    warn: message => warns.push(message),
+  });
+  const ingest = capture(store), ingestOther = capture(reopened);
+  const definition: CampaignDefinition = {
+    id, name: 'Reply evidence fixture', audience: { sources: ['imported'], combine: 'OR' },
+    templates: { en: { text: 'Synthetic' } }, variableDefaults: {}, fallbackLanguage: 'en',
+    participatingInstances: 'all', defaultDailyCap: 10, routingRules: [], cooldownDays: 0, optOutKeywords: {},
+    outcomeStatuses: [{ id: 'custom-resolved', name: 'Resolved with operator', color: '#000000', countsAsSuccess: true }],
+    webhook: { targetUrl: 'https://example.invalid/hooks', signingSecret: 'synthetic-only' },
+  };
+  const ops: string[] = [];
+  const app = express(); app.use(express.json());
+  app.use('/campaigns', createCampaignRouter(reopened, source, (_req, _res, next) => next(), {
+    send: async (instanceId, phone, message) => {
+      assert.equal(instanceId, sender.id); assert.equal(phone, single);
+      ops.push(message); return { messageId: 'synthetic-operator-answer' };
+    },
+  }));
+  const server = app.listen(0, '127.0.0.1'); await once(server, 'listening');
+  try {
+    await store.saveCampaign(definition);
+    await store.saveCampaign({ ...definition, id: overlapId });
+    const sendIds = new Map<string, string>();
+    for (const [campaignId, phone] of [
+      [id, single], [id, shared], [id, wrong], [id, outgoingOnly], [id, historic], [id, old], [overlapId, shared],
+    ]) {
+      const rowId = randomUUID(), providerId = randomUUID();
+      sendIds.set(campaignId + phone, providerId);
+      await store.upsertRecipient({ campaignId, phone, sources: ['imported'], variables: phone === single ? { full_name: 'Imported Example' } : {} });
+      assert.equal(await store.reserve({ id: rowId, campaignId, phone, instanceId: sender.id,
+        language: 'en', state: 'reserved', createdAt: at, updatedAt: at }), true);
+      assert.equal(await store.transition(rowId, 'reserved', 'dispatching', at), true);
+      assert.equal(await store.transition(rowId, 'dispatching', 'sent', at, providerId), true);
+    }
+    await db.contact.create({ data: { instanceId: sender.id, remoteJid: jid(single), pushName: 'Synthetic Ada', username: 'ada-demo' } });
+    await db.chat.create({ data: { instanceId: sender.id, remoteJid: jid(single), name: 'Ada Saved' } });
+    await db.contact.create({ data: { instanceId: different.id, remoteJid: jid(single), pushName: 'Wrong sender name' } });
+    await store.appendOutcome({ id: randomUUID(), campaignId: id, phone: single, statusId: 'custom-resolved',
+      markedBy: 'operator', markedAt: at });
+
+    const address = server.address(); assert.ok(address && typeof address !== 'string');
+    const base = `http://127.0.0.1:${address.port}/campaigns`;
+    const list = async (campaignId: string) => {
+      const response = await fetch(`${base}/${campaignId}/replies`);
+      assert.equal(response.status, 200); return (await response.json()).conversations as any[];
+    };
+    const get = (rows: any[], phone: string) => rows.find(row => row.phone === phone);
+    const replyEvents = async (campaignId: string) =>
+      (await reopened.listWebhookEvents(campaignId)).filter(event => event.event === 'recipient.reply_received');
+    const event = (phone: string, messageId: string, time: Date, options: { quoted?: string; fromMe?: boolean; instanceId?: string; lid?: string } = {}) => ({
+      key: { remoteJid: options.lid ?? jid(phone), ...(options.lid ? { remoteJidAlt: jid(phone) } : {}),
+        id: messageId, fromMe: options.fromMe ?? false },
+      instanceId: options.instanceId ?? sender.id, messageTimestamp: time.getTime() / 1000,
+      message: { conversation: 'Synthetic hello' },
+      ...(options.quoted ? { contextInfo: { stanzaId: options.quoted } } : {}),
+    });
+
+    assert.equal(get(await list(id), shared).replied, false);
+    assert.equal(get(await list(id), shared).outcomeStatusId, null);
+    assert.equal((await reopened.listOutcomes(id, shared)).length, 0); // GET remains pure.
+    // Conflicting explicit phone aliases, status publications, future timestamps and LID-only events
+    // must not be attributed by guessing.
+    const rejected = event(wrong, 'conflicting-pn', inboundAt);
+    await ingest('messages.upsert', { ...rejected, key: { ...rejected.key, remoteJidAlt: jid(single) } }, '', sender.name);
+    await ingest('messages.upsert', { ...event(wrong, 'status-publication', inboundAt), statusKind: 'group' }, '', sender.name);
+    await ingest('messages.upsert', event(wrong, 'future-event', new Date(Math.floor(Date.now() / 1000) * 1000 + 30000)), '', sender.name);
+    const lidOnly = event(wrong, 'unknown-lid', inboundAt, { lid: '123456789@lid' });
+    await ingest('messages.upsert', { ...lidOnly, key: { ...lidOnly.key, remoteJidAlt: undefined } }, '', sender.name);
+    await activity.recordActivity(sender.id, jid(single), false, inboundAt);
+    const reply = event(single, 'real-inbound-single', inboundAt, { lid: '123456789@lid' });
+    // The exact production campaign inbound callback receives duplicate provider events on independent connections.
+    await Promise.all([ingest('messages.upsert', reply, '', sender.name), ingestOther('messages.upsert', reply, '', sender.name)]);
+    await activity.recordActivity(sender.id, jid(shared), false, inboundAt);
+    await ingest('messages.upsert', event(shared, 'overlap-unquoted', inboundAt), '', sender.name);
+    await activity.recordActivity(different.id, jid(wrong), false, inboundAt);
+    await ingest('messages.upsert', event(wrong, 'wrong-sender', inboundAt, { instanceId: different.id }), '', different.name);
+    await activity.recordActivity(sender.id, jid(outgoingOnly), true, inboundAt);
+    await ingest('messages.upsert', event(outgoingOnly, 'outbound-not-reply', inboundAt, { fromMe: true }), '', sender.name);
+    await activity.recordActivity(sender.id, jid(old), false, new Date(sendTime - 10000));
+    await ingest('messages.upsert', event(old, 'before-campaign', new Date(sendTime - 10000)), '', sender.name);
+    // Historical core activity exists even if the campaign callback wasn't yet installed.
+    await activity.recordActivity(sender.id, jid(historic), false, inboundAt);
+    // Unmatched provider quote cannot manufacture campaign attribution.
+    await ingest('messages.upsert', event(shared, 'unknown-quote', inboundAt, { quoted: 'noncampaign' }), '', sender.name);
+    const ambiguous = await list(id);
+    assert.equal(get(ambiguous, single).replyEvidence, 'attributed');
+    assert.equal(get(ambiguous, single).replies.length, 1);
+    assert.equal(get(ambiguous, single).outcomeStatusName, 'Resolved with operator');
+    assert.deepEqual(get(ambiguous, single).searchNames, ['Synthetic Ada', 'Ada Saved', 'ada-demo', 'Imported Example']);
+    assert.equal(get(ambiguous, shared).replyEvidence, 'activity');
+    assert.equal(get(ambiguous, shared).replies.length, 0);
+    assert.equal(get(await list(overlapId), shared).replyEvidence, 'activity');
+    assert.equal(get(ambiguous, historic).replyEvidence, 'activity');
+    for (const phone of [wrong, outgoingOnly, old]) {
+      assert.equal(get(ambiguous, phone).replied, false);
+      assert.equal(get(ambiguous, phone).replyEvidence, null);
+    }
+    assert.equal((await replyEvents(id)).length, 1);
+    assert.equal((await replyEvents(overlapId)).length, 0);
+    assert.equal((await reopened.listOutcomes(id, shared)).length, 0); // Ambiguous activity caused no write.
+
+    const quote = event(shared, 'exact-quoted', inboundAt, { quoted: sendIds.get(overlapId + shared) });
+    await Promise.all([ingest('messages.upsert', quote, '', sender.name), ingestOther('messages.upsert', quote, '', sender.name)]);
+    assert.equal(get(await list(id), shared).replyEvidence, 'activity');
+    assert.equal(get(await list(overlapId), shared).replyEvidence, 'attributed');
+    assert.equal((await replyEvents(id)).length, 1);
+    assert.equal((await replyEvents(overlapId)).length, 1);
+    assert.equal((await replyEvents(overlapId))[0].data.messageId, 'exact-quoted');
+
+    const statuses = await (await fetch(`${base}/${id}/outcome-statuses`)).json();
+    assert.deepEqual(statuses.map((status: any) => status.id), ['custom-resolved', 'needs-follow-up']);
+    assert.equal(statuses[1].countsAsSuccess, false); assert.equal(statuses[1].labelId, undefined);
+    const initialize = () => fetch(`${base}/${id}/replies/initialize-outcomes`, { method: 'POST' });
+    assert.deepEqual((await Promise.all([initialize(), initialize()])).map(response => response.status), [204, 204]);
+    const initialized = await list(id);
+    assert.equal(get(initialized, single).outcomeStatusId, 'custom-resolved');
+    assert.equal(get(initialized, single).outcomeStatusName, 'Resolved with operator');
+    assert.equal(get(initialized, shared).outcomeStatusId, 'needs-follow-up');
+    assert.equal(get(initialized, wrong).outcomeStatusId, 'needs-follow-up'); // Workflow default is independent of evidence.
+    assert.equal(get(initialized, shared).outcomeStatusName, 'Needs follow-up');
+    assert.equal((await reopened.listOutcomes(id, single)).length, 1);
+    assert.equal((await reopened.listOutcomes(id, shared)).length, 1);
+    assert.equal((await reopened.listWebhookEvents(id)).filter(event =>
+      event.event === 'recipient.outcome_changed' && event.data.phone === shared).length, 1);
+    const media = event(single, 'real-inbound-media', new Date(inboundAt.getTime() + 1000));
+    await ingest('messages.upsert', { ...media, message: { imageMessage: { caption: 'Synthetic caption', mediaKey: 'not copied' } } }, '', sender.name);
+    const recordedMedia = (await reopened.listReplies(id)).find(row => row.messageId === 'real-inbound-media');
+    assert.equal(recordedMedia?.text, 'Synthetic caption');
+    assert.equal((await replyEvents(id)).length, 2);
+    const answered = await fetch(`${base}/${id}/replies`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ phone: single, text: 'Synthetic answer' }),
+    });
+    assert.equal(answered.status, 201); assert.deepEqual(ops, ['Synthetic answer']);
+    const after = get(await list(id), single);
+    assert.equal(after.replied, true); assert.equal(after.replyEvidence, 'attributed');
+    assert.deepEqual(after.replies.map((row: any) => row.direction), ['inbound', 'inbound', 'outbound']);
+    assert.equal(after.outcomeStatusId, 'custom-resolved');
+    assert.equal((await replyEvents(id)).length, 2); assert.deepEqual(warns, []);
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    for (const campaignId of ids) {
+      await db.$executeRaw`DELETE FROM campaigns.webhook_events WHERE campaign_id=${campaignId}`;
+      await db.$executeRaw`DELETE FROM campaigns.replies WHERE campaign_id=${campaignId}`;
+      await db.$executeRaw`DELETE FROM campaigns.sends WHERE campaign_id=${campaignId}`;
+      await db.$executeRaw`DELETE FROM campaigns.recipients WHERE campaign_id=${campaignId}`;
+      await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${campaignId}`;
+    }
+    await db.instance.deleteMany({ where: { id: { in: [sender.id, different.id] } } });
+    await Promise.all([db.$disconnect(), reader.$disconnect()]);
   }
 });

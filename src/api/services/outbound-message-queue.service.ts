@@ -11,6 +11,7 @@ export const QUEUEABLE_OUTBOUND_SAFETY_CODES = new Set([
   'concurrency_limit',
   'failure_circuit_open',
   'instance_rate_limit',
+  'instance_hourly_limit',
   'instance_daily_limit',
   'minimum_interval',
   'outreach_recipient_limit',
@@ -136,11 +137,17 @@ export class OutboundMessageQueueService {
     isIntegration = false,
     admission?: QueueAdmission,
     campaignDailyCap?: number,
+    campaignHourlyCap?: number,
   ) {
     return this.enqueue(
       instanceId,
       recipient,
-      { data: payload, isIntegration, ...(campaignDailyCap !== undefined ? { campaignDailyCap } : {}) },
+      {
+        data: payload,
+        isIntegration,
+        ...(campaignDailyCap !== undefined ? { campaignDailyCap } : {}),
+        ...(campaignHourlyCap !== undefined ? { campaignHourlyCap } : {}),
+      },
       payload.settingsTemplateId,
       reason,
       retryAfterSeconds,

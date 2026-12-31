@@ -108,7 +108,7 @@ async function main() {
     try {
       await store.saveCampaign(definition);
       await store.upsertRecipient(target);
-      assert.equal(await store.transitionLifecycle(campaignId, 'draft', 'start'), true);
+      assert.equal(await store.transitionLifecycle(campaignId, 'draft', 'start', [instance.id]), true);
       const transport = createCoreCampaignTransport(async instanceId => ({
         connected: true,
         sendCampaignMessage: async (recipientPhone, template, sendId, campaignDailyCap) => {
@@ -278,7 +278,7 @@ async function main() {
     const lowerInstance = await prisma.instance.create({ data: { name: `outreach-lower-${Date.now()}` } });
     const lowerTemplate = await prisma.settingsTemplate.create({ data: {
       name: `outreach-lower-template-${Date.now()}`,
-      settings: { campaigns: { allowed: true, region: '+1', languages: ['en'], dailyCap: 4 },
+      settings: { campaigns: { allowed: true, region: '+1', languages: ['en'], dailyCap: 4, warmup: { startedAt: '2025-01-01T00:00:00Z', dailyCaps: [100000] } },
         automationSafety: { enabled: true, typing: { enabled: false }, rateLimit: { minimumIntervalMs: 0 },
           duplicate: { enabled: false }, outreach: { enabled: true, newOrDormantRecipientsPerDay: 20, dormantAfterDays: 180 } } },
     } });
@@ -287,11 +287,14 @@ async function main() {
       const first = await safetyService.begin(lowerInstance.id, '15550003001@s.whatsapp.net', { conversation: 'Synthetic' }, { enabled: false });
       assert.equal(first.allowed, true);
       if (first.allowed) await safetyService.sent(lowerInstance.id, first.auditId);
-      const second = await safetyService.begin(lowerInstance.id, '15550003002@s.whatsapp.net', { conversation: 'Synthetic' }, { enabled: false }, 1);
+      const blocked = await safetyService.begin(lowerInstance.id, '15550003009@s.whatsapp.net', { conversation: 'Synthetic' }, { enabled: false }, 1);
+      assert.equal(blocked.allowed, false);
+      if (!blocked.allowed) { assert.equal(blocked.code, 'outreach_recipient_limit'); assert.ok(blocked.retryAfterSeconds); }
+      const second = await safetyService.begin(lowerInstance.id, '15550003002@s.whatsapp.net', { conversation: 'Synthetic' }, outreachPolicy, 1);
       assert.equal(second.allowed, false);
       if (!second.allowed) assert.equal(second.code, 'outreach_recipient_limit');
       await safetyService.recordActivity(lowerInstance.id, '15550003003@s.whatsapp.net', false, new Date());
-      const reply = await safetyService.begin(lowerInstance.id, '15550003003@s.whatsapp.net', { conversation: 'Synthetic reply' }, { enabled: false }, 1);
+      const reply = await safetyService.begin(lowerInstance.id, '15550003003@s.whatsapp.net', { conversation: 'Synthetic reply' }, outreachPolicy, 1);
       assert.equal(reply.allowed, true);
       if (reply.allowed) await safetyService.sent(lowerInstance.id, reply.auditId);
       console.log('campaign-outreach-cap-shared-tests-pass');

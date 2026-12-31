@@ -1,9 +1,10 @@
 import type { PrismaRepository } from '@api/repository/repository.service';
-import { applyNumberOutreachLimit } from '@api/services/outbound-safety.service';
+import { applyNumberOutreachLimit, normalizeAutomationSafety } from '@api/services/outbound-safety.service';
 
-import { validateOutreachWarmup } from '../utils/outreach-warmup';
+import { campaignNumberReady, validateOutreachWarmup } from '../utils/outreach-warmup';
 import { readOutreachSnapshot } from './outreach-adapter';
 import { CoreCampaignPlanningSource } from './planning-source';
+import { readSenderPause } from './sender-protection-adapter';
 
 export function createCoreCampaignPlanningSource(
   prisma: PrismaRepository,
@@ -32,6 +33,17 @@ export function createCoreCampaignPlanningSource(
         (policy.dailyCap !== undefined && (!Number.isSafeInteger(policy.dailyCap) || policy.dailyCap < 0))
       )
         return undefined;
+      // The rolling counter is not maintained when number-level protection is off.
+      // Reject before applying campaign limits, which otherwise enable the effective policy.
+      const numberSafety = normalizeAutomationSafety(settings?.automationSafety);
+      if (!numberSafety.outreach.enabled)
+        return {
+          campaignsAllowed: false,
+          region: policy.region,
+          languages: policy.languages,
+          usedToday: 0,
+          safetyDisabled: true,
+        };
       const warmup = validateOutreachWarmup(policy.warmup) ? policy.warmup : undefined;
       if (policy.warmup !== undefined && !warmup) return undefined;
       const outreach = await readOutreachSnapshot(
@@ -41,8 +53,24 @@ export function createCoreCampaignPlanningSource(
         policy.dailyCap,
       );
       if (!outreach) return undefined;
+      const hourlyUsed = await prisma.outboundMessageAudit.count({
+        where: {
+          instanceId,
+          OR: [
+            { status: 'PENDING' },
+            { status: 'SENT', sentAt: { gte: new Date(Date.now() - 3_600_000) } },
+            { status: 'FAILED', reason: 'delivery_unknown' },
+          ],
+        },
+      });
       return {
-        campaignsAllowed: policy.allowed,
+        hourlyUsed,
+        ...(numberSafety.rateLimit.instancePerHour === undefined
+          ? {}
+          : { numberHourlyCap: numberSafety.rateLimit.instancePerHour }),
+        campaignsAllowed: campaignNumberReady(settings),
+        warmupMissing: policy.allowed && !validateOutreachWarmup(policy.warmup),
+        senderPaused: await readSenderPause(prisma, instanceId),
         region: policy.region,
         languages: policy.languages,
         ...outreach,

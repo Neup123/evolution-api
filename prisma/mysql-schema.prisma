@@ -362,6 +362,7 @@ model OutboundMessageAudit {
   messageHash        String?   @db.VarChar(64)
   messageFingerprint String?   @db.VarChar(16)
   messageType        String    @db.VarChar(50)
+  providerMessageId  String?   @db.VarChar(100)
   status             String    @db.VarChar(30)
   reason             String?   @db.VarChar(100)
   recipientCategory  String?   @db.VarChar(20)
@@ -371,6 +372,7 @@ model OutboundMessageAudit {
   Instance           Instance  @relation(fields: [instanceId], references: [id], onDelete: Cascade)
   OutreachClaim      OutboundOutreachClaim?
 
+  @@index([instanceId, providerMessageId])
   @@index([instanceId, requestedAt])
   @@index([instanceId, recipient, requestedAt])
   @@index([instanceId, recipient, messageHash, requestedAt])

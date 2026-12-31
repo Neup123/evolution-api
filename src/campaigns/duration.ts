@@ -56,7 +56,12 @@ export function forecastCampaignDuration(
     }
     const context = contexts.get(row.phone) ?? { region: '' };
     const candidate = assignRecipient(campaign, recipient, context, emptySenders, future);
-    if ('instanceId' in candidate || senders.some((sender) => sender.warmup !== undefined)) pending.push(recipient);
+    if (
+      'instanceId' in candidate ||
+      campaign.warmup !== undefined ||
+      senders.some((sender) => sender.warmup !== undefined)
+    )
+      pending.push(recipient);
     else excludedRecipients++;
   }
 
@@ -82,7 +87,9 @@ export function forecastCampaignDuration(
         next.push(recipient);
       }
     }
-    const waitingForWarmup = senders.some((sender) => warmupCap(sender.warmup, at) !== undefined);
+    const waitingForWarmup =
+      warmupCap(campaign.warmup, at) !== undefined ||
+      senders.some((sender) => warmupCap(sender.warmup, at) !== undefined);
     if (!assignedThisDay && !waitingForCooldown && !waitingForWarmup) {
       excludedRecipients += next.length;
       pending = [];
