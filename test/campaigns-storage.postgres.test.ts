@@ -161,12 +161,20 @@ test('sender receipt inbox survives early arrival and requires a unique sender a
     await store.upsertRecipient({ campaignId, phone: '+12025550993', sources: ['imported'], variables: {},
       timezone: 'Europe/Athens', location: { latitude: 37.9838, longitude: 23.7275 } });
     await store.transitionLifecycle(campaignId, 'draft', 'start', [instance.id]);
-    const sendId = randomUUID(), queueId = randomUUID(), now = '2026-01-05T12:00:00.000Z';
-    assert.equal(await store.senderProtection(instance.id, campaignId), 'allowed');
-    assert.equal(await store.reserve({ id: sendId, campaignId, phone: '+12025550993', instanceId: instance.id,
-      language: 'en', state: 'reserved', createdAt: now, updatedAt: now }), true);
-    assert.equal(await store.transition(sendId, 'reserved', 'dispatching', now), true);
-    assert.equal(await store.recordQueueAdmission(sendId, queueId, now), true);
+    const queueId = randomUUID(), now = '2026-01-05T12:00:00.000Z';
+    const { CampaignDispatcher } = await import('../src/campaigns/dispatch');
+    const activeCampaign = (await store.getCampaign(campaignId))!;
+    const queuedRecipient = (await store.listRecipients(campaignId))[0];
+    const sender = { id: instance.id, connected: true, campaignsAllowed: true, region: '+30', languages: ['en'], usedToday: 0 };
+    let queueCalls = 0;
+    const dispatcher = new CampaignDispatcher(store, { send: async (_sender, _phone, _template, id) => {
+      queueCalls++;
+      assert.equal(await store.recordQueueAdmission(id, queueId, now), true);
+      return { queued: true as const, queueId, correlated: true as const };
+    } }, { startHour: 0, endHour: 24, minimumIntervalMs: 0, jitterMs: 0, failureThreshold: 1,
+      breakerPauseMs: 1000, isShabbat: () => false }, () => new Date(now));
+    assert.equal(await dispatcher.dispatch(activeCampaign, queuedRecipient, { region: '+30' }, [sender]), 'queued');
+    assert.equal(queueCalls, 1);
     await db.$executeRawUnsafe(
       `INSERT INTO campaigns.opt_out_evidence(instance_id,message_id,phone,opted_out_at)
        VALUES ($1,'synthetic-opt-out',$2,$3::timestamptz)`,
@@ -199,6 +207,10 @@ test('sender receipt inbox survives early arrival and requires a unique sender a
       'SELECT threshold_percent::float8 AS threshold, numerator, denominator FROM campaigns.sender_pauses WHERE instance_id=$1', instance.id,
     );
     assert.deepEqual(pause, { threshold: 50, numerator: 1, denominator: 2 });
+    const blockedRecipient = { ...queuedRecipient, phone: '+12025550995' };
+    await store.upsertRecipient(blockedRecipient);
+    assert.equal(await dispatcher.dispatch(activeCampaign, blockedRecipient, { region: '+30' }, [sender]), 'no_eligible_sender');
+    assert.equal(queueCalls, 1);
     const directId = randomUUID();
     await store.upsertRecipient({ campaignId, phone: "+12025550995", sources: ["imported"], variables: {} });
     assert.equal(await store.reserve({ id: directId, campaignId, phone: '+12025550995', instanceId: instance.id,
