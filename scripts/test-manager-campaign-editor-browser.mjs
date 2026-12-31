@@ -447,7 +447,7 @@ export async function testCampaignEditorBrowser({base,apiKey,prisma,evidenceDir,
   const root=process.env.PLAYWRIGHT_FIXTURE_ROOT;assert(root,'Disposable browser fixture required');
   const {chromium}=createRequire(resolve(root,'package.json'))('playwright');
   const out=join(evidenceDir,'editor');mkdirSync(out,{recursive:true});
-  const ledger=[],writes=[],blocked=[],errors=[],knownCampaigns=new Set();let language='en',width=1280,ownId='',templateId='';
+  const ledger=[],writes=[],blocked=[],errors=[],sectionErrors=[],knownCampaigns=new Set();let language='en',width=1280,ownId='',templateId='';
   const browser=await chromium.launch({headless:true,...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE}:{}),args:['--no-sandbox']});
   const page=await browser.newPage({viewport:{width,height:900},serviceWorkers:'block'});
   page.setDefaultTimeout(12000);
@@ -465,7 +465,7 @@ export async function testCampaignEditorBrowser({base,apiKey,prisma,evidenceDir,
   const lab=(key,scope=page)=>fieldLabel(t(key),scope);
   const region=key=>page.getByRole('region',{name:t(key),exact:true});
   const redact=value=>String(value).replaceAll(apiKey,'[FIXTURE_KEY]');
-  const saveLedger=()=>writeFileSync(join(out,'actions.json'),JSON.stringify({fixture:'actual packaged Manager browser and disposable loopback API/DB; no mocked responses, no sending',actions:ledger,writes,blockedOrigins:[...new Set(blocked.filter(x=>x.startsWith('http')))],blockedMutations:blocked.filter(x=>!x.startsWith('http')),errors},null,2));
+  const saveLedger=()=>writeFileSync(join(out,'actions.json'),JSON.stringify({fixture:'actual packaged Manager browser and disposable loopback API/DB; no mocked responses, no sending',actions:ledger,writes,blockedOrigins:[...new Set(blocked.filter(x=>x.startsWith('http')))],blockedMutations:blocked.filter(x=>!x.startsWith('http')),errors,sectionErrors},null,2));
   const record=(action,control,extra={})=>{ledger.push({language,width,action,control,...extra});saveLedger();};
   const visible=async(target)=>{await target.waitFor({state:'visible'});await target.scrollIntoViewIfNeeded();const box=await target.boundingBox();assert(box&&box.x<width&&box.x+box.width>0&&box.y<900&&box.y+box.height>0,'Control must intersect actual browser viewport');return {x:Math.round(box.x),y:Math.round(box.y),width:Math.round(box.width),height:Math.round(box.height)};};
   const click=async(target,control)=>{const box=await visible(target);await target.click();record('click',control,{bounds:box});};
@@ -528,10 +528,11 @@ export async function testCampaignEditorBrowser({base,apiKey,prisma,evidenceDir,
     // Never screenshot or log credentials.
     await page.locator('#login-serverUrl').fill(base);await page.locator('#login-apiKey').fill(apiKey);await page.locator('button[type=submit]').click();await page.waitForURL(base+'/manager/');record('actual authentication','synthetic account');
     for(const row of await list())knownCampaigns.add(row.id);
+    const baseline=(await list()).length,templateBaseline=(await templates()).length;
+    try {
     await page.goto(base+'/manager/campaigns',{waitUntil:'domcontentloaded'});
     await switchLocale('en');await click(nav(3),'Create campaign');let draft=region('Campaign creation draft');
     const f=(key,value)=>fill(lab(key,draft),value,key), s=(key,value)=>select(lab(key,draft),value,key), b=key=>click(button(key,draft),key);
-    const baseline=(await list()).length,templateBaseline=(await templates()).length;
     await f('Campaign name',draftName);await f('Daily cap per number',12);await f('Cross-campaign cooldown (days)',7);await f('Opt-out pause threshold (%)',25);
     await f('Start date','2027-01-05');await f('End date','2027-01-04');assert(await button('Save campaign',draft).isDisabled());record('negative validation','invalid schedule');await f('End date','2027-01-15');await s('Start hour','10');await s('End hour','20');
     const parent=await list();if(parent.length){await s('Follow-up to campaign (optional)',parent[0].id);await s('Follow-up to campaign (optional)','');}
@@ -548,7 +549,9 @@ export async function testCampaignEditorBrowser({base,apiKey,prisma,evidenceDir,
     for(const [code,text] of [['fr','Temporary'],['he','שלום https://example.invalid/synthetic'],['el','Γεια σας https://example.invalid/synthetic']]){
       await f('Add language code',code);await b('Add language');await f('Message template',text);
       if(code==='fr'){await click(draft.getByRole('button',{name:t('Remove language')+' fr',exact:true}),'Remove language');continue;}
-      await check(fieldLabel(t('Request link preview')+` (${code})`,draft),code==='el','language-specific link preview');
+      const localeLink=fieldLabel(t('Request link preview')+` (${code})`,draft);
+      await check(localeLink,false,'Explicit disable language-specific link preview');
+      if(code==='el')await check(localeLink,true,'Explicit enable Greek language-specific link preview');
       await fill(fieldLabel(t('Opt-out keywords')+` (${code})`,draft),code==='he'?'הסר':'παύση','language-specific opt-out keyword');
     }
     await s('Fallback language','en');await s('Template language','en');await f('Hourly cap (optional)',3);await f('Warm-up start (UTC, optional)','2026-12-29T12:00');await f('Warm-up daily caps, comma-separated','5, 10, 12');
@@ -580,8 +583,17 @@ export async function testCampaignEditorBrowser({base,apiKey,prisma,evidenceDir,
     await switchLocale('en');await click(nav(0),'Manage campaigns');const manage=region('Manage campaigns');await select(lab('Campaign',manage),ownId,'Select own saved draft');await click(button('Edit draft',manage),'Edit draft');await fill(lab('Campaign name',manage),updatedName,'Rename own draft');await check(lab('Enable inbound trigger',manage),true,'Enable draft-only inbound trigger');
     await select(lab('Message',manage),'different','Different inbound text');await fill(fieldLabel('Inbound message (en)',manage),'Thanks for writing','Inbound template');await fill(lab('Delay',manage),5,'Inbound delay');await select(lab('Unit',manage),'1','Minutes');await shot('edit-inbound-configured',lab('Delay',manage));await click(button('Save changes',manage),'Save synthetic draft edit');await until(async()=>(await get('/campaigns/'+ownId)).name===updatedName,'Actual draft edit not persisted');def=await get('/campaigns/'+ownId);assert.equal(def.inboundTrigger.delayMinutes,5);assert.equal(def.inboundTrigger.templates.en.text,'Thanks for writing');record('readback','actual inbound settings persisted only on draft');
 
-    // Real settings dialogs in all nine cells, including scroll/keyboard and no-write exits.
+    } catch(error) {
+      sectionErrors.push({section:'campaign-editor',message:redact(error.message),stack:redact(error.stack??'')});
+      record('section failed','Campaign creation/manage', { message:redact(error.message) });
+    }
+
+    // Independent actual settings/assignment journey, even when a campaign locator fails.
+    // Both branches still fail the combined gate if any assertion fails. Never reuse
+    // the campaign form state or unverified identifiers to clean up settings.
+    try {
     await page.goto(base+'/manager/settings-templates',{waitUntil:'domcontentloaded'});
+
     for(const lang of languages){await switchLocale(lang);for(const size of widths){width=size;await page.setViewportSize({width,height:900});const opener=button('New template'),dialog=page.getByRole('dialog');
       for(const exit of ['Escape','Close','outside','Cancel']){
         await click(opener,'Open new safety settings');await dialog.waitFor();assert.equal(await dialog.getAttribute('dir'),lang==='he'?'rtl':'ltr');
@@ -627,7 +639,21 @@ export async function testCampaignEditorBrowser({base,apiKey,prisma,evidenceDir,
     await page.goto(base+'/manager/settings-templates',{waitUntil:'domcontentloaded'});await card().waitFor();
     // Delete only the explicitly created disposable template, to leave existing gate fixtures untouched.
     page.once('dialog',d=>d.accept());await click(button('Delete',card()),'Delete own disposable template');await card().waitFor({state:'hidden'});assert.equal((await templates()).length,templateBaseline);
-    await page.goto(base+'/manager/campaigns',{waitUntil:'domcontentloaded'});await click(nav(0),'Manage draft cleanup');await select(lab('Campaign',manage),ownId,'Select own draft to clean');await click(button('Delete draft',manage),'Open own draft delete');await click(button('Confirm delete',manage),'Delete own disposable draft only');await until(async()=>!(await list()).some(row=>row.id===ownId),'Own draft not deleted');assert.equal((await list()).length,baseline);record('readback','only own fixture records removed');
+    } catch(error) {
+      sectionErrors.push({section:'settings-and-assignment',message:redact(error.message),stack:redact(error.stack??'')});
+      record('section failed','Settings and assignment',{message:redact(error.message)});
+    }
+    // Cleanup is intentionally constrained to the exact own draft ID and a verified
+    // current draft name/state. An unconfirmed write is never guessed or retried.
+    if(ownId){
+      try {
+        const savedRow=(await list()).find(row=>row.id===ownId);
+        assert(savedRow&&[draftName,updatedName].includes(savedRow.name)&&savedRow.state==='draft','Cannot verify exact disposable draft for cleanup');
+        await page.goto(base+'/manager/campaigns',{waitUntil:'domcontentloaded'});await switchLocale('en');
+        await click(nav(0),'Manage draft cleanup');const cleanup=region('Manage campaigns');await select(lab('Campaign',cleanup),ownId,'Select own draft to clean');await click(button('Delete draft',cleanup),'Open own draft delete');await click(button('Confirm delete',cleanup),'Delete own disposable draft only');await until(async()=>!(await list()).some(row=>row.id===ownId),'Own draft not deleted');assert.equal((await list()).length,baseline);record('readback','only own fixture draft removed');
+      } catch(error) {sectionErrors.push({section:'verified-draft-cleanup',message:redact(error.message),stack:redact(error.stack??'')});record('section failed','Verified own-draft cleanup',{message:redact(error.message)});}
+    } else record('cleanup skipped','No verified campaign ID; disposable DB teardown only');
+    assert.equal(sectionErrors.length,0,'One or more actual editor sections failed; see redacted editor/actions.json');
     assert.deepEqual(blocked.filter(x=>!x.startsWith('http')),[],'Unexpected browser mutation blocked');assert.deepEqual(errors,[],'Actual browser page exceptions');
     console.log('MANAGER_EDITOR_BROWSER_GATE_OK '+JSON.stringify({actions:ledger.length,screenshots:ledger.filter(a=>a.file).length,writes:writes.length,locales:languages,widths,actualPackagedUI:true,noProvider:true,ownerAcceptance:false}));
   } catch(error){errors.push(redact(error.stack??error));throw new Error(redact(error.message));}
