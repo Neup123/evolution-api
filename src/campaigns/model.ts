@@ -46,7 +46,7 @@ export const defaultOutcomeStatuses: readonly CampaignOutcomeStatus[] = [
   { id: 'not-relevant', name: 'Not relevant', color: '#475569', countsAsSuccess: false },
 ];
 
-/** The workflow default is always available, even in a legacy custom status list. */
+/** Keep the manual follow-up status available for legacy custom lists and explicit historical marks. */
 export function effectiveOutcomeStatuses(campaign: Pick<CampaignDefinition, 'outcomeStatuses'>) {
   const statuses = campaign.outcomeStatuses ?? defaultOutcomeStatuses;
   if (statuses.some((status) => status.id === 'needs-follow-up')) return statuses;
@@ -62,6 +62,54 @@ export interface CampaignOutcomeChange {
   note?: string;
   markedBy: string;
   markedAt: string;
+  /** Server-owned provenance for explicit operator writes. Historical rows predate this field. */
+  source?: 'operator';
+}
+
+/**
+ * Read projection only. The old initializer marked every confirmed send as
+ * needs-follow-up with a random UUID, system actor, no note and no predecessor.
+ * That exact legacy shape is neutral by default; keep the raw history,
+ * historical webhook and any provider-label claim untouched. A historical
+ * operator who deliberately used the same system actor with no note/key is
+ * indistinguishable; a later explicit mark or server-owned source always wins.
+ */
+export function effectiveCampaignOutcome(history: readonly CampaignOutcomeChange[]) {
+  const current = history[history.length - 1];
+  if (!current) return { current: null, source: null } as const;
+  const legacyAutomatic =
+    history.length === 1 &&
+    current.source === undefined &&
+    current.statusId === 'needs-follow-up' &&
+    current.markedBy === 'system' &&
+    current.previousStatusId === null &&
+    current.note === undefined &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(current.id);
+  if (legacyAutomatic) return { current: null, source: 'legacy-automatic' } as const;
+  return { current, source: 'operator' } as const;
+}
+
+/** A status used by recorded history or an in-flight provider label claim cannot be reinterpreted. */
+export function changedUsedOutcomeStatusIds(
+  before: Pick<CampaignDefinition, 'outcomeStatuses'>,
+  after: Pick<CampaignDefinition, 'outcomeStatuses'>,
+  usedIds: readonly string[],
+): string[] {
+  const previous = effectiveOutcomeStatuses(before);
+  const next = effectiveOutcomeStatuses(after);
+  return [...new Set(usedIds)].filter((id) => {
+    const old = previous.find((status) => status.id === id);
+    const updated = next.find((status) => status.id === id);
+    if (!old && !updated) return false; // Preserve an already-unavailable legacy mapping.
+    return !old || !updated || old.countsAsSuccess !== updated.countsAsSuccess || old.labelId !== updated.labelId;
+  }).sort();
+}
+
+export function outcomeStatusConfigChanged(
+  before: Pick<CampaignDefinition, 'outcomeStatuses'>,
+  after: Pick<CampaignDefinition, 'outcomeStatuses'>,
+): boolean {
+  return JSON.stringify(before.outcomeStatuses ?? null) !== JSON.stringify(after.outcomeStatuses ?? null);
 }
 
 /** Internal configuration; the signing secret must never be serialized in public responses. */

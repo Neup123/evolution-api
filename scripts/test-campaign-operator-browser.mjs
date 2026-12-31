@@ -32,7 +32,8 @@ const words = {
   unassigned: ['Unassigned','לא משויך','Χωρίς ανάθεση'], unmarkedStatus: ['Unmarked','טרם סומן','Χωρίς σήμανση'],
   csv: ['Export CSV','ייצוא CSV','Εξαγωγή CSV'], json: ['Export JSON','ייצוא JSON','Εξαγωγή JSON'],
   search: ['Search phone or name','חיפוש שם או מספר טלפון','Αναζήτηση ονόματος ή τηλεφώνου'],
-  filter: ['Only conversations with replies','רק שיחות שהתקבלה בהן תשובה','Μόνο συνομιλίες με απάντηση'],
+  allReplies: ['All','הכול','Όλες'],
+  filter: ['With replies','עם תשובות','Με απαντήσεις'],
   unread: ['Unread','לא נקראו','Μη αναγνωσμένα'],
   waiting: ['Waiting for reply','ממתין לתשובה','Αναμονή απάντησης'],
   status: ['Status','סטטוס','Κατάσταση'],
@@ -215,10 +216,6 @@ export async function testCampaignOperatorBrowser({base,apiKey,prisma,evidenceDi
     const {api,campaignId,followId,a,b,countSends,countWrites}=fixture;
     assert.equal(await countSends(),5);
     const route='/campaigns/'+campaignId, routePrefix=route;
-    // The Manager initializes all listed campaigns. Permit our two fixtures and only other known synthetic campaigns proven to have zero send rows. Auto-init on these cannot write outcomes or labels.
-    const initializable=new Set([campaignId,followId]);
-    const all=await api('/campaigns/');
-    for(const campaign of all.campaigns){if(initializable.has(campaign.id))continue;const n=Number((await prisma.$queryRawUnsafe('SELECT count(*)::int AS n FROM campaigns.sends WHERE campaign_id=$1',campaign.id))[0].n);assert.equal(n,0,'Unexpected other fixture campaign has sends');initializable.add(campaign.id);}
     matrix: for(const [li,lang] of locales.entries()) for(const width of widths){
       const ctx=await browser.newContext({viewport:{width,height:960},acceptDownloads:true});
       const page=await ctx.newPage(); page.setDefaultTimeout(15000);
@@ -251,13 +248,12 @@ export async function testCampaignOperatorBrowser({base,apiKey,prisma,evidenceDi
           const path=url.pathname;
           const authenticate=method==='POST'&&path==='/verify-creds'&&url.search===''&&route.request().headers().apikey===apiKey&&
             (()=>{try{const body=route.request().postDataJSON();return body!==null&&typeof body==='object'&&!Array.isArray(body)&&Object.keys(body).length===0;}catch{return false;}})();
-          const initializer=method==='POST'&&[...initializable].some(campaign=>path==='/campaigns/'+encodeURIComponent(campaign)+'/replies/initialize-outcomes');
           const preview=method==='POST'&&path===routePrefix+'/retro-match/preview';
           const chatRead=method==='POST'&&[a,b].some(instance=>path==='/chat/findChats/'+encodeURIComponent(instance.name));
           const stateReview=method==='POST'&&path==='/campaigns/operator/sender-protection/resolve'&&
             (()=>{try{const body=route.request().postDataJSON();return body.action==='keep'&&body.target==='pause'&&body.instanceId===a.id;}catch{return false;}})();
           const outcome=method==='POST'&&path===routePrefix+'/recipients/'+encodeURIComponent(phones.ada)+'/outcome'&&lang==='el'&&width===1280;
-          if(!authenticate&&!initializer&&!preview&&!chatRead&&!stateReview&&!outcome){
+          if(!authenticate&&!preview&&!chatRead&&!stateReview&&!outcome){
             unsafe.push({lang,width,method,path});return route.abort();
           }
         }
@@ -271,10 +267,10 @@ export async function testCampaignOperatorBrowser({base,apiKey,prisma,evidenceDi
         await page.locator('button[type=submit]').click();await page.waitForURL(base+'/manager/',{timeout:20000});
         await page.goto(base+'/manager/campaigns',{waitUntil:'domcontentloaded'});
         const nav=page.getByRole('navigation',{name:L('views'),exact:true});await nav.waitFor();
-        // Wait for this context's real auto-initialization to settle before auditing cancel/preview writes.
+        // Wait for the actual read-only replies board before auditing cancel/preview writes.
         await page.getByRole('button',{name:new RegExp(phones.ada.slice(1))}).waitFor();
         const initialWrites=await countWrites();
-        assert.equal(initialWrites.outcomes,4,'Four confirmed non-pending conversations receive/retain a status');assert.equal(initialWrites.labelClaims,1);
+        assert.equal(initialWrites.outcomes,1,'Only the explicit operator outcome is retained before any new mark');assert.equal(initialWrites.labelClaims,1);
         const go=async(key)=>{const btn=nav.getByRole('button',{name:L(key),exact:true});await btn.click();assert.equal(await btn.getAttribute('aria-current'),'page');};
         const row=phone=>page.getByRole('button',{name:new RegExp(phone.slice(1))});
         const visible=async(locator)=>{await locator.waitFor({state:'visible'});};
@@ -404,10 +400,12 @@ export async function testCampaignOperatorBrowser({base,apiKey,prisma,evidenceDi
           assert((await row(phones.activity).innerText()).includes(L('activity')));
           assert(!(await row(phones.activity).innerText()).includes(L('followStatus')),'Pending claim must not invent an outcome');
           const actualRows=await api(route+'/replies');assert.equal(actualRows.conversations.find(x=>x.phone===phones.activity).outcomeStatusId,null);
+          assert.equal(actualRows.conversations.find(x=>x.phone===phones.ada).outcomeStatusId,null);
+          assert.equal(actualRows.conversations.find(x=>x.phone===phones.noReply).replied,false);
           const search=page.getByLabel(L('search'),{exact:true});await search.fill('Fixture Ada');await visible(row(phones.ada));await absent(row(phones.ben));
           await search.fill('+1 (202) 555-0932');await visible(row(phones.ben));await absent(row(phones.ada));await search.clear();
-          const status=page.getByLabel(L('status'),{exact:true});await status.selectOption('successful');await visible(row(phones.ben));await absent(row(phones.ada));await status.selectOption('');
-          await page.getByLabel(L('filter'),{exact:true}).uncheck();await visible(row(phones.noReply));await page.getByLabel(L('filter'),{exact:true}).check();
+          const status=page.getByLabel(L('status'),{exact:true});await status.selectOption('outcome:successful');await visible(row(phones.ben));await absent(row(phones.ada));await status.selectOption('');
+          await page.getByRole('radio',{name:L('allReplies'),exact:true}).check();await visible(row(phones.noReply));await page.getByRole('radio',{name:L('filter'),exact:true}).check();
           await page.getByLabel(L('unread'),{exact:true}).check();
           const unreadHelp=page.getByText(lang==='en'?'Unread counts are for the whole chat. Opening a conversation here does not mark it read.':lang==='he'?'מספר ההודעות שלא נקראו מתייחס לכל השיחה. פתיחת השיחה כאן אינה מסמנת אותה כנקראה.':/ολόκληρη τη συνομιλία|ολόκληρης της συνομιλίας|όλη τη συνομιλία/i).first();
           await visible(unreadHelp);await shot('replies-unread-helper');
@@ -459,6 +457,7 @@ export async function testCampaignOperatorBrowser({base,apiKey,prisma,evidenceDi
           const stats=await api(route+'/stats');const result=await api(route+'/results');
           assert.equal(stats.totals.recipients,result.rows.length);assert.equal(stats.totals.recipients,6);assert.equal(stats.totals.sent,5);
           assert.equal(stats.totals.replied,result.rows.filter(row=>row.replied).length);
+          assert.equal(stats.outcomes.find(row=>row.statusId==='needs-follow-up').count,0);
           assert.equal(stats.totals.successes,result.rows.filter(row=>row.countsAsSuccess).length);
           for(const [word,n] of [['recipients',6],['sent',5],['replied',stats.totals.replied],['successful',stats.totals.successes]]){
             const tile=totals.getByText(L(word),{exact:true}).locator('xpath=..');
@@ -497,7 +496,7 @@ export async function testCampaignOperatorBrowser({base,apiKey,prisma,evidenceDi
           const save=selected.getByRole('button',{name:L('saveOutcome'),exact:true});
           const submitted=page.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname===path);
           await save.click();assert.equal((await submitted).status(),201);
-          const next=await api(path);assert.equal(next.current.statusId,customStatus.id);assert.equal(next.history.length,prior.history.length+1);assert.equal(next.current.markedBy,'Fixture operator');
+          const next=await api(path);assert.equal(next.current.statusId,customStatus.id);assert.equal(next.history.length,prior.history.length+1);assert.equal(next.current.markedBy,'Fixture operator');assert.equal(next.current.source,'operator');
           await visible(selected.locator('header').getByText(customStatus.name,{exact:true}));
           const statusSelect=selected.getByLabel(L('outcome'),{exact:true});await visible(statusSelect);assert.equal(await statusSelect.inputValue(),customStatus.id);
           await shot('outcome-actual-save-visible',selected.locator('header').getByText(customStatus.name,{exact:true}));

@@ -19,7 +19,10 @@ import {
   CampaignRecipient,
   CampaignReply,
   CampaignSendRecord,
+  changedUsedOutcomeStatusIds,
+  effectiveCampaignOutcome,
   effectiveOutcomeStatuses,
+  outcomeStatusConfigChanged,
 } from './model';
 import { defaultOptOutLines, validOptOutLine } from './opt-out-lines';
 import { resolveRecipientHints } from './planning-source';
@@ -55,6 +58,43 @@ export interface CampaignReplyTransport {
 
 const confirmedSend = (row: CampaignSendRecord) =>
   Boolean(row.messageId) && ['sent', 'delivered', 'read', 'replied'].includes(row.state);
+
+const validInstant = (value: string | null | undefined): number | undefined => {
+  if (typeof value !== 'string') return undefined;
+  const time = Date.parse(value);
+  return Number.isFinite(time) ? time : undefined;
+};
+
+/** A recorded, dated inbound message on this campaign's original sender. */
+function attributedInbound(send: CampaignSendRecord, reply: CampaignReply): boolean {
+  const at = validInstant(reply.createdAt);
+  const boundary = validInstant(send.sentAt == null ? send.createdAt : send.sentAt);
+  return (
+    confirmedSend(send) &&
+    reply.direction === 'inbound' &&
+    reply.campaignId === send.campaignId &&
+    reply.phone === send.phone &&
+    reply.instanceId === send.instanceId &&
+    at !== undefined &&
+    boundary !== undefined &&
+    at >= boundary
+  );
+}
+
+/** Never infer a reply from an outcome, opt-out flag, outbound message or bare send state. */
+function campaignReplyEvidence(
+  send: CampaignSendRecord | undefined,
+  replies: readonly CampaignReply[],
+  lastInboundAt?: string,
+): 'attributed' | 'activity' | null {
+  if (!send || !confirmedSend(send)) return null;
+  if (replies.some((reply) => attributedInbound(send, reply))) return 'attributed';
+  const sentAt = validInstant(send.sentAt);
+  // Core engagement is historical sender-scoped activity, not an attributable message;
+  // its legacy timestamps depend on the existing core ingestion path.
+  const activityAt = validInstant(lastInboundAt);
+  return sentAt !== undefined && activityAt !== undefined && activityAt >= sentAt ? 'activity' : null;
+}
 
 export interface CampaignPlanningSource {
   senderNameFor?(instanceId: string): Promise<string | undefined>;
@@ -546,11 +586,28 @@ export function createCampaignRouter(
   router.get('/variable-fields', (_req, res) => {
     return res.json({ fields: discoverVariableFields(), customNamePolicy: discoverCustomVariablePolicy() });
   });
+  async function definitionEditability(id: string) {
+    const [state, sends, lockedOutcomeStatusIds] = await Promise.all([
+      storage.getLifecycle(id),
+      storage.listSends(id),
+      storage.listUsedOutcomeStatusIds?.(id) ?? Promise.resolve(null),
+    ]);
+    const reason =
+      state === undefined
+        ? 'lifecycle-unavailable'
+        : state !== 'draft'
+          ? 'sealed-after-start'
+          : sends.length
+            ? 'has-send-records'
+            : null;
+    return { editable: reason === null, reason, lockedOutcomeStatusIds };
+  }
+
   router.get('/:id', async (req, res, next) => {
     try {
       const campaign = await storage.getCampaign(req.params.id);
       if (!campaign) return res.status(404).json({ message: 'Campaign not found' });
-      return res.json(publicCampaign(campaign));
+      return res.json({ ...publicCampaign(campaign), editability: await definitionEditability(campaign.id) });
     } catch (error) {
       next(error);
     }
@@ -583,6 +640,9 @@ export function createCampaignRouter(
         'inboundTrigger',
       ];
       if (!object(req.body) || Object.keys(req.body).some((key) => !allowed.includes(key))) return res.sendStatus(400);
+      const editability = await definitionEditability(current.id);
+      if (!editability.editable)
+        return res.status(409).json({ message: 'Campaign definition is sealed', reason: editability.reason });
       const updated = { ...current, ...req.body, id: current.id };
       for (const key of [
         'followUpOfCampaignId',
@@ -600,9 +660,20 @@ export function createCampaignRouter(
       if (!validDefinition(updated)) return res.status(400).json({ message: 'Invalid campaign definition' });
       if (updated.followUpOfCampaignId && !(await storage.getCampaign(updated.followUpOfCampaignId)))
         return res.status(400).json({ message: 'Follow-up campaign not found' });
+      if (outcomeStatusConfigChanged(current, updated)) {
+        if (editability.lockedOutcomeStatusIds === null)
+          return res.status(503).json({ message: 'Outcome status history unavailable' });
+        const locked = changedUsedOutcomeStatusIds(current, updated, editability.lockedOutcomeStatusIds);
+        if (locked.length)
+          return res.status(409).json({
+            message: 'Recorded outcome status semantics are sealed',
+            reason: 'used-outcome-status',
+            lockedOutcomeStatusIds: locked,
+          });
+      }
       if (!(await storage.updateDraft(updated, current)))
         return res.status(409).json({ message: 'Draft changed, started, or has send records' });
-      return res.json(publicCampaign(updated));
+      return res.json({ ...publicCampaign(updated), editability });
     } catch (error) {
       next(error);
     }
@@ -892,19 +963,29 @@ export function createCampaignRouter(
         const sentAt =
           send && confirmedSend(send)
             ? ((await messageTimestamp?.(send.instanceId, phone, send.messageId!, true)) ??
+              send.sentAt ??
               (send.state === 'sent' ? send.updatedAt : null))
             : null;
+        const inbound = send ? replies.filter((row) => attributedInbound(send, row)) : [];
         const replyTimes = await Promise.all(
-          replies
-            .filter((row) => row.phone === phone && row.direction === 'inbound' && row.instanceId === send?.instanceId)
-            .map(
-              async (row) => (await messageTimestamp?.(row.instanceId, phone, row.messageId, false)) ?? row.createdAt,
-            ),
+          inbound.map(async (row) => {
+            const archived = await messageTimestamp?.(row.instanceId, phone, row.messageId, false);
+            return validInstant(archived) !== undefined ? archived! : row.createdAt;
+          }),
         );
-        const firstReply = replyTimes.filter((at) => !sentAt || Date.parse(at) >= Date.parse(sentAt)).sort()[0];
+        const sentTime = validInstant(sentAt);
+        const firstReply = replyTimes
+          .filter((at) => validInstant(at) !== undefined && (sentTime === undefined || validInstant(at)! >= sentTime))
+          .sort((a, b) => Date.parse(a) - Date.parse(b))[0];
+        const activityAt =
+          send && confirmedSend(send) && !inbound.length
+            ? await source.lastInboundAt?.(phone, send.instanceId).catch(() => undefined)
+            : undefined;
+        const replyEvidence = campaignReplyEvidence(send, inbound, activityAt);
         const optOut = await storage.getOptOut(phone);
         const history = await storage.listOutcomes!(campaign.id, phone);
-        const outcome = history[history.length - 1];
+        const effective = effectiveCampaignOutcome(history);
+        const outcome = effective.current;
         const status = statuses.find((item) => item.id === outcome?.statusId);
         return {
           phone,
@@ -916,12 +997,15 @@ export function createCampaignRouter(
           sentAt,
           delivered: Boolean(send && (send.deliveredAt || send.readAt || ['delivered', 'read'].includes(send.state))),
           read: Boolean(send && (send.readAt || send.state === 'read')),
-          replied: Boolean(firstReply || send?.state === 'replied'),
+          replied: replyEvidence !== null,
+          replyEvidence,
+          // Core activity proves a reply occurred, not the first message timestamp.
           firstReplyAt: firstReply ?? null,
           optedOut: Boolean(optOut),
           optedOutAt: optOut?.optedOutAt ?? null,
           outcomeStatusId: outcome?.statusId ?? null,
           outcomeStatusName: status?.name ?? null,
+          outcomeStatusSource: effective.source,
           note: outcome?.note ?? null,
           markedBy: outcome?.markedBy ?? null,
           markedAt: outcome?.markedAt ?? null,
@@ -1191,7 +1275,14 @@ export function createCampaignRouter(
       if (!(await storage.getCampaign(req.params.id))) return res.sendStatus(404);
       if (!storage.listOutcomes) return res.sendStatus(503);
       const history = await storage.listOutcomes(req.params.id, req.params.phone);
-      return res.json({ current: history[history.length - 1] ?? null, history });
+      const effective = effectiveCampaignOutcome(history);
+      return res.json({
+        current: effective.current,
+        effectiveCurrent: effective.current,
+        history,
+        outcomeStatusSource: effective.source,
+        outcomeLabelPending: Boolean(await storage.getOutcomeLabelClaim?.(req.params.id, req.params.phone)),
+      });
     } catch (error) {
       next(error);
     }
@@ -1211,9 +1302,8 @@ export function createCampaignRouter(
       )
         return res.sendStatus(400);
       const markedBy = body.markedBy;
-      const statuses = effectiveOutcomeStatuses(campaign);
-      const status = statuses.find((item) => item.id === body.statusId);
-      if (!status) return res.sendStatus(400);
+      const requestedStatusId = body.statusId;
+      if (!effectiveOutcomeStatuses(campaign).some((item) => item.id === requestedStatusId)) return res.sendStatus(400);
       const sends = (await storage.listSends(campaign.id)).filter((row) => row.phone === phone && confirmedSend(row));
       const recipients = await storage.listRecipients(campaign.id);
       if (!sends.length && !recipients.some((row) => row.phone === phone)) return res.sendStatus(404);
@@ -1230,6 +1320,11 @@ export function createCampaignRouter(
       const prepared = await storage.withOutcomeLock(campaign.id, phone, async (locked) => {
         if (!locked.getOutcomeLabelClaim || !locked.claimOutcomeLabel || !locked.appendOutcome || !locked.listOutcomes)
           return { code: 503 as const };
+        const lockedCampaign = await locked.getCampaign(campaign.id);
+        if (!lockedCampaign) return { code: 404 as const };
+        const statuses = effectiveOutcomeStatuses(lockedCampaign);
+        const status = statuses.find((item) => item.id === requestedStatusId);
+        if (!status) return { code: 400 as const };
         const history = await locked.listOutcomes(campaign.id, phone);
         const existing = history.find((item) => item.id === outcomeId);
         if (existing) {
@@ -1248,6 +1343,7 @@ export function createCampaignRouter(
           note: typeof body.note === 'string' ? body.note : undefined,
           markedBy,
           markedAt: new Date().toISOString(),
+          source: 'operator' as const,
         };
         if (sender && status.labelId !== previous?.labelId && (status.labelId || previous?.labelId)) {
           if (!outcomeLabel) return { code: 503 as const };
@@ -1356,77 +1452,11 @@ export function createCampaignRouter(
       next(error);
     }
   });
+  // Backward-compatible endpoint for older managers. A received reply is a
+  // neutral read projection, not an operator outcome or a provider label.
   router.post('/:id/replies/initialize-outcomes', async (req, res, next) => {
     try {
-      const id = req.params.id;
-      const campaign = await storage.getCampaign(id);
-      if (!campaign) return res.status(404).json({ message: 'Campaign not found' });
-      const sends = (await storage.listSends(id)).filter(confirmedSend);
-      const defaultStatus = effectiveOutcomeStatuses(campaign).find((status) => status.id === 'needs-follow-up');
-      if (defaultStatus && storage.withOutcomeLock) {
-        const phones = [...new Set(sends.map((send) => send.phone))];
-        for (let offset = 0; offset < phones.length; offset += 10) {
-          await Promise.all(
-            phones.slice(offset, offset + 10).map((phone) =>
-              (async () => {
-                const sender = sends.find((send) => send.phone === phone)?.instanceId;
-                const claim = await storage.withOutcomeLock!(id, phone, async (locked) => {
-                  if (
-                    !locked.listOutcomes ||
-                    !locked.appendOutcome ||
-                    !locked.getOutcomeLabelClaim ||
-                    !locked.claimOutcomeLabel
-                  )
-                    throw new Error('Outcome storage unavailable');
-                  if ((await locked.listOutcomes(id, phone)).length || (await locked.getOutcomeLabelClaim(id, phone)))
-                    return;
-                  const change = {
-                    id: randomUUID(),
-                    campaignId: id,
-                    phone,
-                    statusId: defaultStatus.id,
-                    markedBy: 'system',
-                    markedAt: new Date().toISOString(),
-                  };
-                  if (!defaultStatus.labelId) {
-                    await locked.appendOutcome(change);
-                    return;
-                  }
-                  if (!sender || !outcomeLabel) return;
-                  const pending = {
-                    claimId: randomUUID(),
-                    change,
-                    instanceId: sender,
-                    addLabelId: defaultStatus.labelId,
-                  };
-                  return (await locked.claimOutcomeLabel(pending)) ? pending : undefined;
-                });
-                if (!claim) return;
-                try {
-                  await outcomeLabel!(claim.instanceId, phone, claim.addLabelId, 'add');
-                } catch {
-                  // Keep the claim for operator reconciliation; the provider may have applied the label.
-                  return;
-                }
-                await storage.withOutcomeLock!(id, phone, async (locked) => {
-                  if (!locked.getOutcomeLabelClaim || !locked.releaseOutcomeLabel || !locked.appendOutcome)
-                    throw new Error('Campaign outcome claim storage unavailable');
-                  const pending = await locked.getOutcomeLabelClaim(id, phone);
-                  if (
-                    !pending ||
-                    pending.change.id !== claim.change.id ||
-                    outcomeLabelClaimId(pending) !== claim.claimId
-                  )
-                    throw new Error('Campaign outcome label claim changed');
-                  await locked.appendOutcome(claim.change);
-                  if (!(await locked.releaseOutcomeLabel(id, phone, claim.change.id, claim.claimId)))
-                    throw new Error('Campaign outcome label claim release failed');
-                });
-              })(),
-            ),
-          );
-        }
-      }
+      if (!(await storage.getCampaign(req.params.id))) return res.status(404).json({ message: 'Campaign not found' });
       return res.sendStatus(204);
     } catch (error) {
       next(error);
@@ -1442,7 +1472,7 @@ export function createCampaignRouter(
       const replies = await storage.listReplies(id);
       const people = new Map((await storage.listRecipients(id)).map((person) => [person.phone, person]));
       const names = new Map<string, string[]>();
-      const activity = new Set<string>();
+      const activity = new Map<string, string>();
       for (let offset = 0; offset < sends.length; offset += 10) {
         await Promise.all(
           sends.slice(offset, offset + 10).map(async (send) => {
@@ -1458,25 +1488,19 @@ export function createCampaignRouter(
               .map((value) => value?.trim())
               .filter((value): value is string => Boolean(value));
             if (aliases.length) names.set(key, aliases);
-            if (send.sentAt && lastInboundAt && Date.parse(lastInboundAt) >= Date.parse(send.sentAt)) activity.add(key);
+            if (validInstant(lastInboundAt) !== undefined) activity.set(key, lastInboundAt!);
           }),
         );
       }
       const conversations = await Promise.all(
         sends.map(async (send) => {
           const key = `${send.instanceId}:${send.phone}`;
-          const outcomeStatusId = (await storage.listOutcomes?.(id, send.phone))?.slice(-1)[0]?.statusId ?? null;
+          const effective = effectiveCampaignOutcome((await storage.listOutcomes?.(id, send.phone)) ?? []);
+          const outcomeStatusId = effective.current?.statusId ?? null;
           const conversationReplies = replies
             .filter((reply) => reply.phone === send.phone && reply.instanceId === send.instanceId)
             .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-          const attributed =
-            send.state === 'replied' ||
-            conversationReplies.some(
-              (reply) =>
-                reply.direction === 'inbound' &&
-                (!send.sentAt || Date.parse(reply.createdAt) >= Date.parse(send.sentAt)),
-            );
-          const replyEvidence = attributed ? 'attributed' : activity.has(key) ? 'activity' : null;
+          const replyEvidence = campaignReplyEvidence(send, conversationReplies, activity.get(key));
           return {
             campaignId: id,
             phone: send.phone,
@@ -1498,6 +1522,8 @@ export function createCampaignRouter(
             ],
             outcomeStatusId,
             outcomeStatusName: statuses.find((status) => status.id === outcomeStatusId)?.name ?? null,
+            outcomeStatusSource: effective.source,
+            outcomeLabelPending: Boolean(await storage.getOutcomeLabelClaim?.(id, send.phone)),
             optedOut: Boolean(await storage.getOptOut(send.phone)),
             replied: replyEvidence !== null,
             replyEvidence,
