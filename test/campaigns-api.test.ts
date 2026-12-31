@@ -13,6 +13,85 @@ import { CampaignReplyTransport, createCampaignRouter } from '../src/campaigns/r
 import { MemoryCampaignStorage } from '../src/campaigns/storage';
 import { discoverCustomVariablePolicy, discoverVariableFields, isAllowedCustomVariable, resolveCampaignVariables } from '../src/campaigns/variable-fields';
 
+test('campaign HTTP different inbound message mode validates and persists', async () => {
+  const storage = new MemoryCampaignStorage();
+  const definition: Omit<CampaignDefinition, 'id'> = {
+    name: 'Synthetic inbound mode',
+    audience: { sources: ['imported'], combine: 'OR' },
+    templates: { en: { text: 'List greeting {{name}}' } },
+    variableDefaults: { name: 'friend' },
+    fallbackLanguage: 'en',
+    participatingInstances: 'all',
+    defaultDailyCap: 10,
+    routingRules: [],
+    cooldownDays: 2,
+    optOutKeywords: { en: ['STOP'] },
+  };
+  const same = { existing: true, newRecipients: false, delayMinutes: 60, messageMode: 'same' };
+  const different = {
+    ...same,
+    messageMode: 'different',
+    templates: { en: { text: 'Inbound greeting {{name}}', linkPreview: false } },
+  };
+  const app = express();
+  app.use(express.json());
+  app.use('/campaigns', createCampaignRouter(storage, {
+    snapshot: async () => ({ recipients: [], contexts: new Map(), senders: [] }),
+  }, (req, res, next) => {
+    if (req.get('apikey') !== 'synthetic-test-key') return void res.sendStatus(401);
+    next();
+  }));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const base = 'http://127.0.0.1:' + address.port + '/campaigns';
+    const headers = { apikey: 'synthetic-test-key', 'Content-Type': 'application/json' };
+    const write = (path: string, method: 'POST' | 'PATCH', body: unknown) =>
+      fetch(base + path, { method, headers, body: JSON.stringify(body) });
+    const createDifferent = await write('/create', 'POST', { ...definition, inboundTrigger: different });
+    assert.equal(createDifferent.status, 201);
+    const createdDifferent = await createDifferent.json() as CampaignDefinition;
+    assert.deepEqual(createdDifferent.inboundTrigger, different);
+    assert.deepEqual((await storage.getCampaign(createdDifferent.id))?.inboundTrigger, different);
+    const createSame = await write('/create', 'POST', { ...definition, inboundTrigger: same });
+    assert.equal(createSame.status, 201);
+    const createdSame = await createSame.json() as CampaignDefinition;
+    const path = '/' + createdSame.id;
+    const update = await write(path, 'PATCH', { inboundTrigger: different });
+    assert.equal(update.status, 200);
+    const updated = await update.json() as CampaignDefinition;
+    assert.deepEqual(updated.inboundTrigger, different);
+    assert.deepEqual(updated.templates, definition.templates);
+    const persisted = await storage.getCampaign(createdSame.id);
+    assert.deepEqual(persisted?.inboundTrigger, different);
+    assert.deepEqual(persisted?.templates, definition.templates);
+    const invalid = [
+      { ...different, templates: undefined },
+      { ...different, templates: { he: { text: 'Missing fallback' } } },
+      { ...different, templates: { en: { text: '{{contact.remoteJid}}' } } },
+      { ...different, templates: { en: { text: 'Invalid preview', linkPreview: true, buttons: [{ id: 'b', label: 'Button' }] } } },
+      { ...different, messageMode: 'same' },
+      { ...different, messageMode: 'none' },
+      { ...different, delayMinutes: 4 },
+    ];
+    for (const inboundTrigger of invalid) {
+      assert.equal((await write('/create', 'POST', { ...definition, inboundTrigger })).status, 400);
+      assert.equal((await write(path, 'PATCH', { inboundTrigger })).status, 400);
+    }
+    assert.equal((await write('/create', 'POST', { ...definition, inboundTrigger: different, defaultDailyCap: -1 })).status, 400);
+    assert.equal((await write(path, 'PATCH', { inboundTrigger: different, defaultDailyCap: -1 })).status, 400);
+    assert.deepEqual(await storage.getCampaign(createdSame.id), persisted);
+    const readback = await fetch(base + path, { headers });
+    assert.equal(readback.status, 200);
+    assert.deepEqual((await readback.json() as CampaignDefinition).inboundTrigger, different);
+    assert.deepEqual((await storage.getCampaign(createdSame.id))?.templates, definition.templates);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
 test('campaign HTTP routes validate, authorize, persist and preview without reservations', async () => {
   const storage = new MemoryCampaignStorage();
   const recipients: CampaignRecipient[] = [];

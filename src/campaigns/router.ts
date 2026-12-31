@@ -200,10 +200,10 @@ export function validDefinition(value: unknown): value is Omit<CampaignDefinitio
     return false;
   // The optional inbound message follows the same validation and variable
   // contract as the ordinary list message, including the fallback language.
+  // The trigger metadata was already validated above; do not recursively
+  // revalidate it without its required templates in explicit different mode.
   if (object(value.inboundTrigger) && value.inboundTrigger.templates !== undefined) {
-    const trigger = value.inboundTrigger;
-    const { templates: inboundTemplates, ...withoutTemplates } = trigger;
-    if (!validDefinition({ ...value, templates: inboundTemplates, inboundTrigger: withoutTemplates })) return false;
+    if (!validDefinition({ ...value, templates: value.inboundTrigger.templates, inboundTrigger: undefined })) return false;
   }
   if (participatingInstances !== 'all' && !strings(participatingInstances)) return false;
   if (!nonnegative(value.defaultDailyCap) || !nonnegative(value.cooldownDays)) return false;
