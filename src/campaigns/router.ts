@@ -243,7 +243,8 @@ export function validDefinition(value: unknown): value is Omit<CampaignDefinitio
   // The trigger metadata was already validated above; do not recursively
   // revalidate it without its required templates in explicit different mode.
   if (object(value.inboundTrigger) && value.inboundTrigger.templates !== undefined) {
-    if (!validDefinition({ ...value, templates: value.inboundTrigger.templates, inboundTrigger: undefined })) return false;
+    if (!validDefinition({ ...value, templates: value.inboundTrigger.templates, inboundTrigger: undefined }))
+      return false;
   }
   if (participatingInstances !== 'all' && !strings(participatingInstances)) return false;
   if (!nonnegative(value.defaultDailyCap) || !nonnegative(value.cooldownDays)) return false;

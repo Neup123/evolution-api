@@ -97,12 +97,14 @@ export function changedUsedOutcomeStatusIds(
 ): string[] {
   const previous = effectiveOutcomeStatuses(before);
   const next = effectiveOutcomeStatuses(after);
-  return [...new Set(usedIds)].filter((id) => {
-    const old = previous.find((status) => status.id === id);
-    const updated = next.find((status) => status.id === id);
-    if (!old && !updated) return false; // Preserve an already-unavailable legacy mapping.
-    return !old || !updated || old.countsAsSuccess !== updated.countsAsSuccess || old.labelId !== updated.labelId;
-  }).sort();
+  return [...new Set(usedIds)]
+    .filter((id) => {
+      const old = previous.find((status) => status.id === id);
+      const updated = next.find((status) => status.id === id);
+      if (!old && !updated) return false; // Preserve an already-unavailable legacy mapping.
+      return !old || !updated || old.countsAsSuccess !== updated.countsAsSuccess || old.labelId !== updated.labelId;
+    })
+    .sort();
 }
 
 export function outcomeStatusConfigChanged(

@@ -339,8 +339,7 @@ export class MemoryCampaignStorage implements CampaignStorage {
   private usedOutcomeStatusIds(campaignId: string): string[] {
     const ids = new Set<string>();
     for (const history of this.outcomes.values())
-      for (const change of history)
-        if (change.campaignId === campaignId) ids.add(change.statusId);
+      for (const change of history) if (change.campaignId === campaignId) ids.add(change.statusId);
     for (const claim of this.outcomeLabelClaims.values())
       if (claim.change.campaignId === campaignId) ids.add(claim.change.statusId);
     return [...ids].sort();
