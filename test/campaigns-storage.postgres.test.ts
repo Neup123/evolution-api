@@ -205,6 +205,13 @@ test('sender receipt inbox survives early arrival and requires a unique sender a
       language: 'en', state: 'reserved', createdAt: now, updatedAt: now }), true);
     assert.equal(await store.transition(directId, 'reserved', 'dispatching', now), true);
     assert.equal(await store.directSendProtection(instance.id, directId), 'paused');
+    // Control all other queue gates while leaving the persisted sender pause intact.
+    const control = new Proxy(store, { get(target, property) {
+      if (property === 'senderProtection') return async () => 'allowed';
+      const value = Reflect.get(target, property, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    } });
+    assert.deepEqual(await queuedCampaignWindowDecision(control, instance.id, queueId, new Date(now), true), { kind: 'allowed' });
     assert.deepEqual(await queuedCampaignWindowDecision(store, instance.id, queueId, new Date(now), true), { kind: 'hold' });
     const detail = (await store.listSenderProtection()).numbers.find(row => row.instanceId === instance.id)!;
     assert.ok(detail.pause);
