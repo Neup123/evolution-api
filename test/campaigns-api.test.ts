@@ -331,7 +331,7 @@ test('GET campaign and status enforce authentication, isolate campaigns and repo
     }
     const campaign = await get('/target');
     assert.equal(campaign.status, 200);
-    assert.deepEqual(await campaign.json(), { ...definition, editability: { editable: true, reason: null, lockedOutcomeStatusIds: [] } });
+    assert.deepEqual(await campaign.json(), { ...definition, contentRevision: null, editability: { editable: true, contentEditable: false, reason: null, lockedOutcomeStatusIds: [] } });
     const status = async () => {
       const response = await get('/target/status');
       assert.equal(response.status, 200);
@@ -632,6 +632,190 @@ test('campaign reply HTTP endpoints enforce scope, original sender and transport
   }
 });
 
+test('manual campaign reply transport preserves safety refusal and distinguishes confirmed, queued and unknown replies', async () => {
+  const { createCoreCampaignReplyTransport } = await import('../src/campaigns/reply-transport');
+  class ReplyStorage extends MemoryCampaignStorage {
+    failRecording = false;
+    throwAfterRecording = false;
+    failReadback = false;
+    ambiguousReadback = false;
+    outboundWrites = 0;
+    override async saveReply(value: Parameters<MemoryCampaignStorage['saveReply']>[0]) {
+      if (value.direction === 'outbound') this.outboundWrites++;
+      if (this.failRecording && value.direction === 'outbound') throw new Error('Synthetic local history write failure');
+      const inserted = await super.saveReply(value);
+      if (this.throwAfterRecording && inserted && value.direction === 'outbound')
+        throw new Error('Synthetic lost local commit receipt');
+      return inserted;
+    }
+    override async listReplies(campaignId: string) {
+      if (this.failReadback) throw new Error('Synthetic readback unavailable');
+      const rows = await super.listReplies(campaignId);
+      return this.ambiguousReadback ? [...rows, ...rows] : rows;
+    }
+  }
+  const storage = new ReplyStorage();
+  const id = 'manual-reply-transport', phone = '+12025550180', at = '2026-01-05T12:00:00Z';
+  await storage.saveCampaign({
+    id, name: 'Manual reply', audience: { sources: ['imported'], combine: 'OR' },
+    templates: { en: { text: 'Synthetic' } }, variableDefaults: {}, fallbackLanguage: 'en',
+    participatingInstances: 'all', defaultDailyCap: 10, routingRules: [], cooldownDays: 0, optOutKeywords: {},
+  });
+  assert.equal(await storage.reserve({ id: 'initial', campaignId: id, phone, instanceId: 'original',
+    language: 'en', state: 'reserved', createdAt: at, updatedAt: at }), true);
+  assert.equal(await storage.transition('initial', 'reserved', 'dispatching', at), true);
+  assert.equal(await storage.transition('initial', 'dispatching', 'sent', at, 'initial-ack'), true);
+  let mode: 'blocked' | 'sent' | 'queued' | 'missing' | 'unknown' | 'accepted-error' | 'generic' | 'duplicate' | 'history-error' | 'committed-error' | 'mismatch' = 'blocked';
+  let connected = true, supported = true;
+  let providerCalls = 0, lookups = 0, implicitEnqueues = 0;
+  const safetyError = { status: 429, error: 'Too Many Requests', message: [{
+    code: 'minimum_interval', message: 'Synthetic outbound safety refusal', retryAfterSeconds: 12,
+  }] };
+  const unknownCode = (code: string) => ({ status: 400, error: 'Bad Request', message: [{
+    code, message: 'Synthetic delivery reconciliation required', retryable: false,
+  }] });
+  const transport = createCoreCampaignReplyTransport(async (instanceId) => {
+    lookups++; assert.equal(instanceId, 'original');
+    return {
+      connectionStatus: { state: connected ? 'open' : 'close' },
+      // A custom provider that exposes only ordinary text must never be invoked as a fallback.
+      async textMessage() { implicitEnqueues++; return { queued: true, queueId: 'hidden-queue' }; },
+      sendManualCampaignReply: supported ? async (recipient: string, text: string) => {
+        providerCalls++;
+        assert.equal(recipient, phone); assert.equal(text, 'Synthetic reply');
+        if (mode === 'blocked') throw safetyError;
+        if (mode === 'queued') return { queued: true, queueId: 'unexpected-queue' };
+        if (mode === 'missing') return {};
+        if (mode === 'unknown') throw unknownCode('delivery_unknown');
+        if (mode === 'accepted-error') throw unknownCode('post_acceptance_failed');
+        if (mode === 'generic') throw new Error('Synthetic private provider detail');
+        return { key: { id: mode === 'history-error' ? 'history-ack' :
+          mode === 'committed-error' ? 'committed-ack' : mode === 'mismatch' ? 'mismatch-ack' : 'manual-ack' } };
+      } : undefined,
+    };
+  });
+  const app = express(); app.use(express.json());
+  app.use('/campaigns', createCampaignRouter(storage, {
+    snapshot: async () => { throw new Error('Manual replies must not use campaign planning'); },
+  }, (_req, _res, next) => next(), transport));
+  // Mirror the production global exception response for existing core safety/uncertainty errors.
+  app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    const status = err.status || 500;
+    return res.status(status).json({ status, error: err.error || 'Internal Server Error', response: { message: err.message } });
+  });
+  const server = app.listen(0, '127.0.0.1'); await once(server, 'listening');
+  try {
+    const address = server.address(); assert.ok(address && typeof address !== 'string');
+    const base = `http://127.0.0.1:${address.port}/campaigns/${id}/replies`;
+    const post = (body: object = { phone, instanceId: 'original', text: 'Synthetic reply' }) => fetch(base, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    const check = async (response: Response, status: number, code: string) => {
+      assert.equal(response.status, status);
+      const data = await response.json();
+      assert.equal(data.code, code);
+      return data;
+    };
+    await check(await post({ phone, instanceId: 'alternative', text: 'Synthetic reply' }), 403, 'campaign_reply_wrong_sender');
+    await check(await post({ phone: '+12025550181', text: 'Synthetic reply' }), 404, 'campaign_reply_conversation_not_found');
+    assert.equal(lookups, 0); assert.equal(providerCalls, 0);
+    connected = false;
+    const unavailable = await check(await post(), 503, 'campaign_reply_sender_unavailable');
+    assert.equal(unavailable.retryable, true); assert.equal(providerCalls, 0);
+    connected = true; supported = false;
+    const unsupported = await check(await post(), 503, 'campaign_reply_transport_unavailable');
+    assert.equal(unsupported.retryable, false); assert.equal(providerCalls, 0); assert.equal(implicitEnqueues, 0);
+    supported = true;
+    const refused = await post(); assert.equal(refused.status, 429);
+    assert.deepEqual((await refused.json()).response.message, safetyError.message);
+    assert.equal(implicitEnqueues, 0); assert.equal(providerCalls, 1);
+    assert.equal((await storage.listReplies(id)).length, 0);
+
+    for (const [scenario, code] of [
+      ['queued', 'campaign_reply_unexpected_queue'],
+      ['missing', 'campaign_reply_delivery_unknown'],
+      ['generic', 'campaign_reply_delivery_unknown'],
+    ] as const) {
+      mode = scenario;
+      const before = providerCalls;
+      const result = await check(await post(), 409, code);
+      assert.equal(result.retryable, false); assert.equal(providerCalls, before + 1);
+      if (scenario === 'queued') { assert.equal(result.queued, true); assert.equal(result.queueId, 'unexpected-queue'); }
+      assert.ok(!JSON.stringify(result).includes('Synthetic private provider detail'));
+      assert.equal((await storage.listReplies(id)).length, 0);
+    }
+    for (const [scenario, code] of [['unknown', 'delivery_unknown'], ['accepted-error', 'post_acceptance_failed']] as const) {
+      mode = scenario;
+      const before = providerCalls;
+      const response = await post(); assert.equal(response.status, 400);
+      assert.deepEqual((await response.json()).response.message, unknownCode(code).message);
+      assert.equal(providerCalls, before + 1); assert.equal((await storage.listReplies(id)).length, 0);
+    }
+    mode = 'sent';
+    const sent = await post(); assert.equal(sent.status, 201);
+    const reply = await sent.json();
+    assert.equal(reply.instanceId, 'original'); assert.equal(reply.phone, phone);
+    assert.equal(reply.direction, 'outbound'); assert.equal(reply.messageId, 'manual-ack');
+    assert.deepEqual(await storage.listReplies(id), [reply]);
+
+    // Recording is idempotent for a repeated provider acknowledgement, not
+    // whole-POST delivery idempotency: this explicit synthetic request invokes
+    // transport once, and the router never invokes it or writes a ledger row again.
+    mode = 'duplicate';
+    const beforeDuplicate = providerCalls, writesBeforeDuplicate = storage.outboundWrites;
+    const duplicate = await post(); assert.equal(duplicate.status, 201);
+    assert.deepEqual(await duplicate.json(), reply);
+    assert.equal(providerCalls, beforeDuplicate + 1);
+    assert.equal(storage.outboundWrites, writesBeforeDuplicate + 1);
+    assert.deepEqual(await storage.listReplies(id), [reply]);
+
+    // Multiple, unavailable or mismatched readback records cannot establish
+    // a canonical receipt even when the provider acknowledged.
+    storage.ambiguousReadback = true;
+    const ambiguous = await check(await post(), 409, 'campaign_reply_history_unconfirmed');
+    assert.equal(ambiguous.providerAccepted, true); assert.equal(ambiguous.retryable, false);
+    storage.ambiguousReadback = false;
+    storage.failReadback = true;
+    const readError = await check(await post(), 409, 'campaign_reply_history_unconfirmed');
+    assert.equal(readError.providerAccepted, true); assert.equal(readError.retryable, false);
+    storage.failReadback = false;
+    assert.deepEqual(await storage.listReplies(id), [reply]);
+
+    // The local write can commit and then lose its response; return the persisted
+    // record's original ID/time, not a manufactured new row or another send.
+    mode = 'committed-error'; storage.throwAfterRecording = true;
+    const beforeCommitError = providerCalls, writesBeforeCommitError = storage.outboundWrites;
+    const committed = await post(); assert.equal(committed.status, 201);
+    const committedReply = await committed.json();
+    storage.throwAfterRecording = false;
+    assert.equal(committedReply.messageId, 'committed-ack');
+    assert.equal(providerCalls, beforeCommitError + 1); assert.equal(storage.outboundWrites, writesBeforeCommitError + 1);
+    assert.deepEqual(await storage.listReplies(id), [reply, committedReply]);
+
+    const conflicting = { ...reply, id: 'existing-mismatch', messageId: 'mismatch-ack', text: 'Different synthetic reply' };
+    assert.equal(await storage.saveReply(conflicting), true);
+    mode = 'mismatch';
+    const mismatch = await check(await post(), 409, 'campaign_reply_history_unconfirmed');
+    assert.equal(mismatch.providerAccepted, true); assert.equal(mismatch.retryable, false);
+    assert.equal(mismatch.messageId, 'mismatch-ack');
+    assert.deepEqual(await storage.listReplies(id), [reply, committedReply, conflicting]);
+
+    mode = 'history-error'; storage.failRecording = true;
+    const historyError = await check(await post(), 409, 'campaign_reply_history_unconfirmed');
+    assert.equal(historyError.providerAccepted, true); assert.equal(historyError.retryable, false);
+    assert.equal(historyError.messageId, 'history-ack');
+    assert.deepEqual(await storage.listReplies(id), [reply, committedReply, conflicting]);
+    assert.equal(implicitEnqueues, 0);
+    storage.failRecording = false;
+    await storage.optOut({ phone, optedOutAt: at });
+    const before = providerCalls;
+    await check(await post(), 409, 'campaign_reply_opted_out');
+    assert.equal(providerCalls, before);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  }
+});
+
 test('neutral reply projection preserves legacy history, label claims and explicit operator marks without automatic effects', async () => {
   const storage = new MemoryCampaignStorage();
   const definition: CampaignDefinition = {
@@ -818,7 +1002,7 @@ test('draft editability covers creation fields and preserves recorded outcome st
       inboundTrigger: { existing: true, newRecipients: false, delayMinutes: 60, messageMode: 'different',
         templates: { el: { text: 'Different inbound' } } },
     };
-    assert.deepEqual((await detail(id)).editability, { editable: true, reason: null, lockedOutcomeStatusIds: [] });
+    assert.deepEqual((await detail(id)).editability, { editable: true, contentEditable: false, reason: null, lockedOutcomeStatusIds: [] });
     assert.equal((await write('/' + id, 'PATCH', allFields)).status, 200);
     const edited = await detail(id);
     for (const [field, expected] of Object.entries(allFields)) {
@@ -826,7 +1010,7 @@ test('draft editability covers creation fields and preserves recorded outcome st
       else assert.deepEqual(edited[field], expected, field);
     }
     assert.equal((await storage.getCampaign(id))?.webhook?.signingSecret, allFields.webhook.signingSecret);
-    assert.deepEqual(edited.editability, { editable: true, reason: null, lockedOutcomeStatusIds: [] });
+    assert.deepEqual(edited.editability, { editable: true, contentEditable: false, reason: null, lockedOutcomeStatusIds: [] });
     assert.equal((await write('/' + id, 'PATCH', { defaultDailyCap: -1 })).status, 400);
     assert.equal((await detail(id)).defaultDailyCap, 14);
     const phone = '+12025550171', claimPhone = '+12025550172';
@@ -839,7 +1023,7 @@ test('draft editability covers creation fields and preserves recorded outcome st
         statusId: 'claim', markedBy: 'Operator', markedAt: '2026-01-05T00:00:00Z' },
       instanceId: 'sender-a', addLabelId: 'pending-label',
     }), true);
-    assert.deepEqual((await detail(id)).editability, { editable: true, reason: null, lockedOutcomeStatusIds: ['claim', 'manual'] });
+    assert.deepEqual((await detail(id)).editability, { editable: true, contentEditable: false, reason: null, lockedOutcomeStatusIds: ['claim', 'manual'] });
     const cosmetic = allFields.outcomeStatuses.map(status => ({ ...status, name: status.name + ' edited', color: '#abcdef' }));
     assert.equal((await write('/' + id, 'PATCH', { outcomeStatuses: cosmetic })).status, 200);
     for (const invalid of [
@@ -875,7 +1059,7 @@ test('draft editability covers creation fields and preserves recorded outcome st
     assert.equal(await storage.reserve({ id: 'sealed-send', campaignId: sealed, phone, instanceId: 'sender-a',
       language: 'en', state: 'reserved', createdAt: at, updatedAt: at }), true);
     assert.equal(await storage.transition('sealed-send', 'reserved', 'released', at), true);
-    assert.deepEqual((await detail(sealed)).editability, { editable: false, reason: 'has-send-records', lockedOutcomeStatusIds: [] });
+    assert.deepEqual((await detail(sealed)).editability, { editable: false, contentEditable: false, reason: 'has-send-records', lockedOutcomeStatusIds: [] });
     const sealedPatch = await write('/' + sealed, 'PATCH', { defaultDailyCap: 12 });
     assert.equal(sealedPatch.status, 409); assert.equal((await sealedPatch.json()).reason, 'has-send-records');
     assert.equal((await detail(sealed)).defaultDailyCap, 10);
@@ -1096,7 +1280,7 @@ test('optional webhook configuration persists privately and never returns its si
     assert.deepEqual((await storage.getCampaign(created.id))?.webhook, webhook);
     const retrieved = await fetch(base + '/' + created.id, { headers });
     assert.equal(retrieved.status, 200);
-    assert.deepEqual(await retrieved.json(), { ...created, editability: { editable: true, reason: null, lockedOutcomeStatusIds: [] } });
+    assert.deepEqual(await retrieved.json(), { ...created, contentRevision: null, editability: { editable: true, contentEditable: false, reason: null, lockedOutcomeStatusIds: [] } });
     const without = await create(definition);
     assert.equal(without.status, 201);
     assert.equal((await without.json()).webhook, undefined);
@@ -1555,4 +1739,187 @@ test('authoritative context flows through preview, dispatch and reply without im
       variableOrigins: { 'campaign.name': 'database', 'recipient.phone': 'database', 'recipient.lastWroteToUs': 'database' } }, 'en');
     assert.equal(rendered.text, ' |  |  | Community |  |\nTo opt out, reply STOP.');
   } finally { server.close(); }
+});
+
+
+test('active campaign content HTTP edit preserves sealed fields and revisions', async () => {
+  const storage = new MemoryCampaignStorage();
+  const definition: Omit<CampaignDefinition, 'id'> = {
+    name: 'Synthetic active content',
+    audience: { sources: ['imported'], combine: 'OR' },
+    templates: {
+      en: { text: 'Original English', linkPreview: false },
+      he: { text: 'טקסט קודם', buttons: [{ id: 'existing-button', label: 'קישור' }] },
+    },
+    inboundTrigger: {
+      existing: true, newRecipients: false, delayMinutes: 45, messageMode: 'different',
+      templates: { en: { text: 'Original inbound', linkPreview: false } },
+    },
+    variableDefaults: { name: 'Friend' },
+    fallbackLanguage: 'en',
+    participatingInstances: ['sender'],
+    defaultDailyCap: 10,
+    hourlyCap: 4,
+    warmup: { startedAt: '2026-01-01T00:00:00.000Z', dailyCaps: [5, 10] },
+    routingRules: [{ dimension: 'language', recipientValue: 'he', senderValue: 'he', enforcement: 'mandatory' }],
+    cooldownDays: 2,
+    optOutKeywords: { en: ['STOP'], he: ['הסר'] },
+    optOutPausePercent: 12,
+    webhook: { targetUrl: 'https://example.invalid/hooks', signingSecret: 'synthetic-only' },
+  };
+  const app = express();
+  app.use(express.json());
+  app.use('/campaigns', createCampaignRouter(storage, {
+    snapshot: async () => ({ recipients: [], contexts: new Map(), senders: [] }),
+  }, (req, res, next) => {
+    if (req.get('apikey') !== 'synthetic-test-key') return void res.sendStatus(401);
+    next();
+  }));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const base = 'http://127.0.0.1:' + address.port + '/campaigns';
+    const headers = { apikey: 'synthetic-test-key', 'Content-Type': 'application/json' };
+    const write = (path: string, method: 'POST' | 'PATCH', body: unknown, authorized = true) =>
+      fetch(base + path, { method, headers: authorized ? headers : { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const details = async (id: string) => {
+      const response = await fetch(base + '/' + id, { headers });
+      assert.equal(response.status, 200);
+      return response.json();
+    };
+    const createdResponse = await write('/create', 'POST', {
+      ...definition, contentRevision: 'forged', contentHistory: [{ revision: 'forged' }], contentSelectedOptOutLines: { en: 'forged' },
+    });
+    assert.equal(createdResponse.status, 201);
+    const { id } = await createdResponse.json();
+    assert.equal((await storage.getCampaign(id))?.contentRevision, undefined);
+    assert.equal((await storage.getCampaign(id))?.contentHistory, undefined);
+    assert.equal((await storage.getCampaign(id))?.contentSelectedOptOutLines, undefined);
+    const path = '/' + id + '/content';
+    const edit = {
+      expectedRevision: null,
+      templates: { en: 'New English greeting {{name}}', he: 'טקסט חדש' },
+      inboundTemplates: { en: 'New inbound greeting {{name}}' },
+      optOutLines: { en: 'Not relevant? Reply STOP and we will not message again.', he: 'לא רלוונטי? כתבו הסר.' },
+    };
+    assert.equal((await details(id)).editability.contentEditable, false);
+    assert.equal((await write(path, 'PATCH', edit)).status, 409);
+    assert.equal((await write(path, 'PATCH', edit, false)).status, 401);
+    assert.equal(await storage.startIdempotent(id, 'synthetic-start', ['sender']), 'started');
+    const at = '2026-01-05T12:00:00.000Z';
+    for (const [sendId, phone] of [['old-sent', '+12025550981'], ['old-queued', '+12025550982']]) {
+      await storage.upsertRecipient({ campaignId: id, phone, sources: ['imported'], variables: {} });
+      assert.equal(await storage.reserve({ id: sendId, campaignId: id, phone, instanceId: 'sender', language: 'en',
+        state: 'reserved', createdAt: at, updatedAt: at }, null), true);
+      assert.equal(await storage.transition(sendId, 'reserved', 'dispatching', at), true);
+    }
+    assert.equal(await storage.transition('old-sent', 'dispatching', 'sent', at, 'historic-message-id'), true);
+    assert.equal(await storage.recordQueueAdmission('old-queued', 'old-queue-id', at), true);
+    const sentBefore = await storage.listSends(id);
+    const before = await storage.getCampaign(id);
+    const active = await details(id);
+    assert.equal(active.editability.editable, false);
+    assert.equal(active.editability.contentEditable, true);
+    assert.equal(active.contentRevision, null);
+    assert.equal((await write('/' + id, 'PATCH', { templates: definition.templates })).status, 409);
+    for (const invalid of [
+      { ...edit, defaultDailyCap: 2000 }, { ...edit, hourlyCap: null }, { ...edit, variableDefaults: {} },
+      { ...edit, optOutKeywords: {} }, { ...edit, optOutPausePercent: 100 }, { ...edit, name: 'Changed name' },
+      { ...edit, templates: { en: 'Only one' } }, { ...edit, templates: { ...edit.templates, el: 'New language' } },
+      { ...edit, templates: { ...edit.templates, en: { text: 'Change transport shape' } } },
+      { ...edit, templates: { ...edit.templates, en: '{{contact.remoteJid}}' } },
+      { ...edit, inboundTemplates: { en: 'Valid', he: 'New inbound language' } },
+      { ...edit, optOutLines: { en: 'No existing response keyword here' } },
+      { ...edit, optOutLines: { en: 'Reply STOP\nSecond line' } },
+      { ...edit, optOutLines: { he: null } }, { ...edit, optOutLines: { el: 'Reply παύση' } },
+      { ...edit, contentRevision: 'forged' }, { ...edit, contentHistory: [] }, { ...edit, contentSelectedOptOutLines: {} },
+    ]) {
+      assert.equal((await write(path, 'PATCH', invalid)).status, 400, JSON.stringify(invalid));
+    }
+    assert.deepEqual(await storage.getCampaign(id), before);
+    const response = await write(path, 'PATCH', edit);
+    assert.equal(response.status, 200);
+    const saved = await response.json();
+    assert.ok(typeof saved.contentRevision === 'string' && saved.contentRevision.length > 0);
+    assert.equal(saved.editability.contentEditable, true);
+    assert.equal(saved.contentHistory, undefined);
+    assert.equal(saved.contentSelectedOptOutLines, undefined);
+    assert.deepEqual(saved.webhook, { targetUrl: definition.webhook!.targetUrl, configured: true });
+    assert.deepEqual(saved.templates, {
+      en: { text: edit.templates.en, linkPreview: false },
+      he: { text: edit.templates.he, buttons: definition.templates.he.buttons },
+    });
+    assert.deepEqual(saved.inboundTrigger, {
+      ...definition.inboundTrigger, templates: { en: { text: edit.inboundTemplates.en, linkPreview: false } },
+    });
+    assert.deepEqual(saved.optOutLines, edit.optOutLines);
+    const current = await storage.getCampaign(id);
+    assert.ok(current && before);
+    assert.deepEqual(current.contentHistory?.map(({ replacedAt: _at, ...entry }) => entry), [
+      { revision: null, templates: { en: 'Original English', he: 'טקסט קודם' }, inboundTemplates: { en: 'Original inbound' },
+        selectedOptOutLines: { en: 'To opt out, reply STOP.', he: 'להסרה, השיבו הסר.' } },
+    ]);
+    assert.deepEqual(current.contentSelectedOptOutLines, edit.optOutLines);
+    for (const key of ['name', 'audience', 'variableDefaults', 'fallbackLanguage', 'participatingInstances',
+      'enrolledInstanceIds', 'defaultDailyCap', 'hourlyCap', 'warmup', 'routingRules', 'cooldownDays',
+      'optOutKeywords', 'optOutPausePercent', 'webhook'] as const) {
+      assert.deepEqual(current[key], before[key], key);
+    }
+    assert.deepEqual(await storage.listSends(id), sentBefore);
+    const readback = await details(id);
+    assert.equal(readback.contentRevision, saved.contentRevision);
+    assert.deepEqual(readback.templates, saved.templates);
+    assert.equal(readback.contentHistory, undefined);
+    assert.equal(readback.contentSelectedOptOutLines, undefined);
+    const catalog = await (await fetch(base + '/', { headers })).json();
+    const listed = catalog.campaigns.find((row: CampaignDefinition) => row.id === id);
+    assert.ok(listed);
+    assert.equal(listed.contentHistory, undefined);
+    assert.equal(listed.contentRevision, undefined);
+    assert.equal(listed.contentSelectedOptOutLines, undefined);
+    assert.equal((await write(path, 'PATCH', edit)).status, 409);
+    const unchanged = await write(path, 'PATCH', { ...edit, expectedRevision: saved.contentRevision });
+    assert.equal(unchanged.status, 200);
+    assert.equal((await unchanged.json()).contentRevision, saved.contentRevision);
+    assert.equal((await storage.getCampaign(id))?.contentHistory?.length, 1);
+
+    // Competing edits of the same version cannot both succeed.
+    const writes = await Promise.all(['One', 'Two'].map((text) => write(path, 'PATCH', {
+      ...edit, expectedRevision: saved.contentRevision, templates: { ...edit.templates, en: text },
+    })));
+    assert.deepEqual(writes.map((result) => result.status).sort(), [200, 409]);
+    assert.deepEqual(await storage.listSends(id), sentBefore);
+    assert.equal(await storage.transitionLifecycle(id, 'running', 'pause'), true);
+    assert.equal((await details(id)).editability.contentEditable, true);
+    const paused = await write(path, 'PATCH', {
+      ...edit, expectedRevision: (await details(id)).contentRevision,
+      templates: { ...edit.templates, en: 'Paused draft message' },
+    });
+    assert.equal(paused.status, 200);
+    assert.equal(await storage.transitionLifecycle(id, 'paused', 'cancel'), true);
+    assert.equal((await details(id)).editability.contentEditable, false);
+    assert.equal((await write(path, 'PATCH', {
+      ...edit, expectedRevision: (await details(id)).contentRevision,
+    })).status, 409);
+
+    // Adding an override to the fallback cannot silently alter an unedited,
+    // unsupported alternate locale which previously used the standard default.
+    const guarded = await write('/create', 'POST', {
+      ...definition, inboundTrigger: { ...definition.inboundTrigger,
+        templates: { en: { text: 'Inbound English' }, fr: { text: 'Inbound French' } } },
+    });
+    assert.equal(guarded.status, 201);
+    const guardedId = (await guarded.json()).id;
+    assert.equal(await storage.startIdempotent(guardedId, 'alternate-start', ['sender']), 'started');
+    assert.equal((await write('/' + guardedId + '/content', 'PATCH', {
+      expectedRevision: null,
+      templates: edit.templates,
+      optOutLines: { en: edit.optOutLines.en },
+    })).status, 400);
+    assert.equal((await storage.getCampaign(guardedId))?.contentRevision, undefined);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
 });

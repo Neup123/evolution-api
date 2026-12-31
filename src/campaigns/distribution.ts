@@ -1,7 +1,13 @@
 import { classifyOutreachRecipient } from '../utils/outreach-classification';
 import { numberCapWithWarmup, OutreachWarmup, warmupCap } from '../utils/outreach-warmup';
 import { CampaignDefinition, CampaignRecipient, CampaignSendRecord, CampaignTemplate } from './model';
-import { appendOptOutLine, optOutLine, safeRenderedOptOutLine, validStoredOptOutLine } from './opt-out-lines';
+import {
+  appendOptOutLine,
+  optOutLine,
+  safeRenderedOptOutLine,
+  standardOptOutLine,
+  validStoredOptOutLine,
+} from './opt-out-lines';
 import { isAllowedCampaignVariable, isContextOnlyVariable } from './variable-fields';
 
 export interface SenderSnapshot {
@@ -211,7 +217,9 @@ export function renderCampaignTemplate(campaign: CampaignDefinition, recipient: 
     .trim();
   const line = safeRenderedOptOutLine(campaign, language, renderedLine);
   return {
-    text: appendOptOutLine(render(template.text), line, renderedLine === line ? undefined : renderedLine),
+    text: appendOptOutLine(render(template.text), line, renderedLine === line ? undefined : renderedLine, [
+      standardOptOutLine(campaign, language),
+    ]),
     optOutLine: line,
     ...(template.linkPreview === undefined ? {} : { linkPreview: template.linkPreview }),
     ...(template.buttons

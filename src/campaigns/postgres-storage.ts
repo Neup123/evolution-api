@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { numberCapWithWarmup } from '../utils/outreach-warmup';
+import { applyCampaignContentEdit, type CampaignContentEdit } from './content-edit';
 import type { InboundTrigger } from './inbound-trigger';
 import { CampaignCommand, CampaignState, lifecycleWebhookEvents, nextCampaignState } from './lifecycle';
 import {
@@ -830,6 +831,32 @@ export class PostgresCampaignStorage implements CampaignStorage {
     return changed === 1;
   }
 
+  /** Serialize active content edits with new reservations. Merge under the locked
+   * definition row so concurrent outcomes, enrollment and audit fields survive. */
+  async updateContent(id: string, edit: CampaignContentEdit): Promise<CampaignDefinition | undefined> {
+    if (!this.db.$transaction) throw new Error('Campaign content transaction unavailable');
+    return this.db.$transaction(
+      async (tx) => {
+        const [row] = await tx.$queryRawUnsafe<{ payload: CampaignDefinition }[]>(
+          "SELECT payload FROM campaigns.definitions WHERE id=$1 AND payload->>'lifecycle' IN ('running','paused') FOR UPDATE",
+          id,
+        );
+        if (!row) return undefined;
+        const updated = applyCampaignContentEdit(row.payload, edit, randomUUID(), new Date().toISOString());
+        if (!updated) return undefined;
+        if (updated === row.payload) return row.payload;
+        const changed = await tx.$executeRawUnsafe(
+          "UPDATE campaigns.definitions SET payload=$2::jsonb WHERE id=$1 AND payload=$3::jsonb AND payload->>'lifecycle' IN ('running','paused')",
+          id,
+          JSON.stringify(updated),
+          JSON.stringify(row.payload),
+        );
+        return changed === 1 ? updated : undefined;
+      },
+      { timeout: 15000 },
+    );
+  }
+
   /** A tombstone retains related records and global suppression; start/update cannot revive it. */
   async deleteDraft(id: string): Promise<boolean> {
     const changed = await this.db.$executeRawUnsafe(
@@ -1037,7 +1064,7 @@ export class PostgresCampaignStorage implements CampaignStorage {
     );
   }
 
-  async reserve(value: CampaignSendRecord) {
+  async reserve(value: CampaignSendRecord, expectedContentRevision?: string | null) {
     if (value.state !== 'reserved') return false;
     if (!this.db.$transaction) throw new Error('Campaign reservation transaction unavailable');
     return this.db.$transaction(
@@ -1046,6 +1073,23 @@ export class PostgresCampaignStorage implements CampaignStorage {
           'SELECT pg_advisory_xact_lock(hashtextextended($1, 1689004))::text',
           JSON.stringify([value.campaignId, value.phone]),
         );
+        // A definition edit and a new durable reservation must observe a single
+        // order. If a stale tick prepared old body text, reject before insertion.
+        // Lock only when the dispatcher supplies a revision, preserving the
+        // existing lower-level storage contract for migration/fixture callers.
+        if (expectedContentRevision !== undefined) {
+          const [current] = await tx.$queryRawUnsafe<{ revision: string | null; lifecycle: string | null }[]>(
+            "SELECT payload->>'contentRevision' AS revision, payload->>'lifecycle' AS lifecycle FROM campaigns.definitions WHERE id=$1 FOR SHARE",
+            value.campaignId,
+          );
+          if (
+            !current ||
+            current.lifecycle !== 'running' ||
+            current.revision !== expectedContentRevision ||
+            (value.contentRevision ?? null) !== expectedContentRevision
+          )
+            return false;
+        }
         return (
           (await tx.$executeRawUnsafe(
             `INSERT INTO campaigns.sends(id,campaign_id,phone,payload)

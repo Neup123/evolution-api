@@ -140,7 +140,7 @@ export class CampaignDispatchWorker {
             }
             continue;
           }
-          if (['paced', 'worker_busy'].includes(result)) return;
+          if (['paced', 'worker_busy', 'content_changed'].includes(result)) return;
         }
         const waiting = new Set(triggers.map((row) => row.phone));
         for (const recipient of recipients) {
@@ -168,7 +168,7 @@ export class CampaignDispatchWorker {
             });
             continue;
           }
-          if (['sent', 'queued', 'uncertain', 'paced', 'worker_busy'].includes(result)) return;
+          if (['sent', 'queued', 'uncertain', 'paced', 'worker_busy', 'content_changed'].includes(result)) return;
         }
         await this.dispatcher.completeIfFinished(campaign);
       }

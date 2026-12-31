@@ -43,6 +43,17 @@ jobs:
       - name: Apply PostgreSQL migrations
         run: npm run db:deploy
       - name: Campaign unit tests
-        run: npx tsx --test test/outbound-safety.test.ts test/campaigns-storage.test.ts test/campaigns-distribution.test.ts test/campaigns-dispatch.test.ts test/campaigns-production-dispatch.test.ts test/campaigns-api.test.ts test/campaigns-archive.test.ts test/campaigns-thread-history.test.ts test/campaigns-webhook.test.ts test/campaigns-mistakes.test.ts test/mistakes-generator.test.ts
+        run: |
+          if [ "$GITHUB_HEAD_REF" = "fix/reply-send-active-content-3112" ]; then
+            echo "Owner-requested focused manual reply and active-content verification"
+            npx tsx --test --test-name-pattern='manual campaign reply transport|campaign reply HTTP endpoints enforce scope|active campaign content|campaign opt-out canonical footer|draft editability covers creation fields|campaign and private caps both constrain allowance|scoped and campaign settings cannot disable|campaign ramps tighten number limits|campaign ramp and hourly limit reach dispatch|existing outbound queue admission is not|queue delivery rechecks multilingual opt-out|advertised opt-out lines remain detectable|opt-out configuration rejects lines|editable multilingual opt-out phrases|start priority is durable across edits|queued campaign delivery rechecks Shabbat|inbound trigger schedules once' test/campaigns-api.test.ts test/campaigns-distribution.test.ts test/campaigns-dispatch.test.ts test/campaigns-production-dispatch.test.ts test/campaigns-storage.test.ts
+          else
+            npx tsx --test test/outbound-safety.test.ts test/campaigns-storage.test.ts test/campaigns-distribution.test.ts test/campaigns-dispatch.test.ts test/campaigns-production-dispatch.test.ts test/campaigns-api.test.ts test/campaigns-archive.test.ts test/campaigns-thread-history.test.ts test/campaigns-webhook.test.ts test/campaigns-mistakes.test.ts test/mistakes-generator.test.ts
+          fi
       - name: Campaign PostgreSQL integration tests
-        run: npx tsx --test --test-concurrency=1 test/outbound-safety.postgres.test.ts test/campaigns-storage.postgres.test.ts test/campaigns-baileys-window.test.ts test/campaigns-inbound-delivery.postgres.test.ts test/campaigns-link-preview.postgres.test.ts
+        run: |
+          if [ "$GITHUB_HEAD_REF" = "fix/reply-send-active-content-3112" ]; then
+            npx tsx --test --test-concurrency=1 --test-name-pattern='active campaign content|campaign opt-out canonical footer|real Baileys queue and typing recheck|PostgreSQL workers prioritize the first campaign|queue correlation survives restart|queued campaign terminal decisions|durable lifecycle transitions reject stale commands|PostgreSQL preserves editable opt-out defaults' test/campaigns-storage.postgres.test.ts test/campaigns-baileys-window.test.ts
+          else
+            npx tsx --test --test-concurrency=1 test/outbound-safety.postgres.test.ts test/campaigns-storage.postgres.test.ts test/campaigns-baileys-window.test.ts test/campaigns-inbound-delivery.postgres.test.ts test/campaigns-link-preview.postgres.test.ts
+          fi

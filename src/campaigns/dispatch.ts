@@ -217,18 +217,25 @@ export class CampaignDispatcher {
       if ((this.nextAt.get(sender) ?? 0) > now.getTime()) return 'paced';
       const id = randomUUID();
       const at = now.toISOString();
-      const reserved = await this.storage.reserve({
-        id,
-        campaignId: campaign.id,
-        phone: recipient.phone,
-        instanceId: sender,
-        language: assignment.language,
-        ...(source ? { source } : {}),
-        state: 'reserved',
-        createdAt: at,
-        updatedAt: at,
-      });
+      const reserved = await this.storage.reserve(
+        {
+          id,
+          campaignId: campaign.id,
+          phone: recipient.phone,
+          instanceId: sender,
+          language: assignment.language,
+          ...(campaign.contentRevision ? { contentRevision: campaign.contentRevision } : {}),
+          ...(source ? { source } : {}),
+          state: 'reserved',
+          createdAt: at,
+          updatedAt: at,
+        },
+        campaign.contentRevision ?? null,
+      );
       if (!reserved) {
+        const current = await this.storage.getCampaign(campaign.id);
+        if (current && (current.contentRevision ?? null) !== (campaign.contentRevision ?? null))
+          return 'content_changed';
         await this.completeIfFinished(campaign);
         return 'not_reserved';
       }

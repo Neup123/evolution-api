@@ -34,6 +34,7 @@ import {
   runCampaignTickWithLock,
   startCampaignDispatchWorker,
 } from '../../campaigns/production-dispatch';
+import { createCoreCampaignReplyTransport } from '../../campaigns/reply-transport';
 import { createCampaignRouter, RetroMatchCandidate } from '../../campaigns/router';
 import { readCampaignThread } from '../../campaigns/thread-history';
 import { BusinessRouter } from './business.router';
@@ -321,24 +322,13 @@ if ((process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql') {
       campaignStorage,
       campaignSource,
       authGuard['apikey'],
-      {
-        send: async (instanceId, phone, text) => {
-          const instance = await prismaRepository.instance.findUnique({
-            where: { id: instanceId },
-            select: { name: true },
-          });
-          const service = instance && waMonitor.waInstances[instance.name];
-          if (!service || service.connectionStatus?.state !== 'open' || typeof service.textMessage !== 'function') {
-            throw new Error('Original campaign sending instance unavailable');
-          }
-          const result = await service.textMessage({ number: phone.slice(1), text });
-          const messageId = result?.key?.id;
-          if (typeof messageId !== 'string' || !messageId) {
-            throw new Error('Campaign reply acknowledgement missing');
-          }
-          return { messageId };
-        },
-      },
+      createCoreCampaignReplyTransport(async (instanceId) => {
+        const instance = await prismaRepository.instance.findUnique({
+          where: { id: instanceId },
+          select: { name: true },
+        });
+        return instance ? waMonitor.waInstances[instance.name] : undefined;
+      }),
       async (instanceId, phone, labelId, action) => {
         const instance = await prismaRepository.instance.findUnique({
           where: { id: instanceId },

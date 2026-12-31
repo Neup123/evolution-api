@@ -59,6 +59,37 @@ test('real Baileys queue and typing recheck after typing and native cooldown bef
     await probe.sendPresence({ number: '15550000000', presence: 'composing', delay: 65000 });
     assert.deepEqual(presenceEvents, ['composing', 'paused', 'composing', 'paused']);
     assert.deepEqual(waits, [20000, 20000, 25000]);
+    // Exercise the real textMessage catch/admission seam with only the provider-send method stubbed.
+    // The ordinary text path still autoqueues retryable safety refusals; a manual campaign reply
+    // must use the existing no-autoqueue argument, retain the refusal, and never start that worker.
+    const { createCoreCampaignReplyTransport } = await import('../src/campaigns/reply-transport');
+    const manual: any = Object.create(BaileysStartupService.prototype);
+    const manualSafety = { status: 429, error: 'Too Many Requests', message: [{ code: 'minimum_interval', retryAfterSeconds: 12 }] };
+    let manualBlocked = true, manualChecks = 0, manualQueues = 0, manualWorkers = 0;
+    Object.assign(manual, {
+      stateConnection: { state: 'open' }, instance: { id: 'manual-original' },
+      sendMessageWithTyping: async (number: string, message: { conversation: string }) => {
+        manualChecks++;
+        assert.equal(number, '12025550180'); assert.equal(message.conversation, 'Synthetic manual reply');
+        if (manualBlocked) throw manualSafety;
+        return { key: { id: 'manual-provider-ack' } };
+      },
+      settingsTemplates: { resolve: async () => ({ automationSafety: {} }) },
+      outboundMessageQueue: { enqueueText: async () => { manualQueues++; return { queued: true, queueId: 'ordinary-queue' }; } },
+      startOutboundQueueWorker: () => { manualWorkers++; },
+    });
+    const manualTransport = createCoreCampaignReplyTransport(async instanceId => {
+      assert.equal(instanceId, 'manual-original'); return manual;
+    });
+    await assert.rejects(manualTransport.send('manual-original', '+12025550180', 'Synthetic manual reply'), error => error === manualSafety);
+    assert.equal(manualChecks, 1); assert.equal(manualQueues, 0); assert.equal(manualWorkers, 0);
+    const ordinary = await manual.textMessage({ number: '12025550180', text: 'Synthetic manual reply' });
+    assert.equal(ordinary.queueId, 'ordinary-queue');
+    assert.equal(manualQueues, 1); assert.equal(manualWorkers, 1);
+    manualBlocked = false;
+    assert.deepEqual(await manualTransport.send('manual-original', '+12025550180', 'Synthetic manual reply'),
+      { messageId: 'manual-provider-ack' });
+    assert.equal(manualChecks, 3); assert.equal(manualQueues, 1); assert.equal(manualWorkers, 1);
     for (const scenario of ['typing-crosses', 'gate-crosses', 'allowed', 'stalled', 'pause-after-typing', 'reply-after-typing'] as const) {
       now = OriginalDate.parse(scenario === 'typing-crosses' ? '2026-01-05T19:59:59.000Z' : scenario === 'gate-crosses' ? '2026-01-05T19:59:58.000Z' : '2026-01-05T19:59:50.000Z');
       typingDelay = scenario === 'typing-crosses' ? 2000 : 1000;

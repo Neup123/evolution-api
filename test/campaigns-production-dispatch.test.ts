@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { CampaignDefinition, CampaignRecipient } from '../src/campaigns/model';
+import { CampaignDefinition, CampaignRecipient, CampaignSendRecord } from '../src/campaigns/model';
 import { CoreCampaignPlanningSource } from '../src/campaigns/planning-source';
 import { bindCampaignService, CampaignDispatchWorker, createCoreCampaignTransport } from '../src/campaigns/production-dispatch';
 import { isShabbatBlocked } from '../src/campaigns/shabbat-calendar';
@@ -429,4 +429,90 @@ test('new inbound person stays outside the audience until location is supplied a
     const [sent] = await store.listSends(campaign.id);
     assert.equal(sent.source, 'inbound-trigger');
   } finally { server.close(); }
+});
+
+
+test('active campaign content reservation fence rejects a stale prepared tick', async () => {
+  class RaceStorage extends MemoryCampaignStorage {
+    beforeReserve?: (value: CampaignSendRecord, expected?: string | null) => Promise<void>;
+    override async reserve(value: CampaignSendRecord, expected?: string | null) {
+      const action = this.beforeReserve;
+      this.beforeReserve = undefined;
+      if (action) await action(value, expected);
+      return super.reserve(value, expected);
+    }
+  }
+  const store = new RaceStorage();
+  const definition: CampaignDefinition = {
+    ...campaign, id: 'revision-fence', hourlyCap: 3,
+    templates: { en: { text: 'Original approved message', linkPreview: false } },
+    optOutKeywords: { en: ['STOP'] },
+  };
+  const people = ['+12025550131', '+12025550132', '+12025550133'].map((phone) => ({
+    ...recipient, campaignId: definition.id, phone,
+  }));
+  await store.saveCampaign(definition);
+  for (const person of people) await store.upsertRecipient(person);
+  await store.startIdempotent(definition.id, 'revision-start', ['original']);
+  const source = new CoreCampaignPlanningSource(
+    { instance: { findMany: async () => [{ id: 'original', name: 'one' }] } } as any,
+    () => true,
+    async () => ({ campaignsAllowed: true, region: '+1', languages: ['en'], usedToday: 0 }),
+    async () => ({ region: '+1', previousInstanceId: 'original' }),
+  );
+  const at = '2026-01-05T12:00:00.000Z';
+  const transport: { phone: string; text: string; cap: number; hourly?: number }[] = [];
+  const worker = new CampaignDispatchWorker(store, source, {
+    send: async (_, phone, message, sendId, cap, hourly) => {
+      transport.push({ phone, text: message.text, cap, hourly });
+      if (phone === people[0].phone) {
+        assert.equal(await store.recordQueueAdmission(sendId, 'admitted-old-queue', at), true);
+        return { queued: true, queueId: 'admitted-old-queue', correlated: true };
+      }
+      return { messageId: 'ack-' + phone };
+    },
+  }, {
+    startHour: 0, endHour: 24, minimumIntervalMs: 0, jitterMs: 0,
+    failureThreshold: 1, breakerPauseMs: 1000, isShabbat: isShabbatBlocked,
+  }, () => new Date(at));
+
+  await worker.tick();
+  assert.equal(transport.length, 1);
+  assert.equal(transport[0].text, 'Original approved message\nTo opt out, reply STOP.');
+  const [admitted] = await store.listSends(definition.id);
+  assert.equal(admitted.state, 'uncertain');
+  assert.equal(admitted.queueId, 'admitted-old-queue');
+  assert.equal(admitted.contentRevision, undefined);
+  let replacementRevision: string | undefined;
+  store.beforeReserve = async (value, expected) => {
+    assert.equal(value.phone, people[1].phone);
+    assert.equal(expected, null);
+    const changed = await store.updateContent(definition.id, {
+      expectedRevision: null,
+      templates: { en: 'Replacement future message' },
+      optOutLines: { en: 'For removal reply STOP.' },
+    });
+    assert.ok(changed?.contentRevision);
+    replacementRevision = changed.contentRevision;
+  };
+  // The old tick has already rendered and performed all preceding planning.
+  // Edit commits immediately before reserve; nothing from that stale tick ships.
+  await worker.tick();
+  assert.equal(transport.length, 1);
+  assert.deepEqual(await store.listSends(definition.id), [admitted]);
+  assert.ok(replacementRevision);
+  await worker.tick();
+  await worker.tick();
+  assert.deepEqual(transport, [
+    { phone: people[0].phone, text: 'Original approved message\nTo opt out, reply STOP.', cap: 10, hourly: 3 },
+    { phone: people[1].phone, text: 'Replacement future message\nFor removal reply STOP.', cap: 10, hourly: 3 },
+    { phone: people[2].phone, text: 'Replacement future message\nFor removal reply STOP.', cap: 10, hourly: 3 },
+  ]);
+  const records = await store.listSends(definition.id);
+  assert.deepEqual(records.find((value) => value.id === admitted.id), admitted);
+  assert.equal(records.find((value) => value.phone === people[1].phone)?.contentRevision, replacementRevision);
+  assert.equal(records.find((value) => value.phone === people[2].phone)?.contentRevision, replacementRevision);
+  const { queuedCampaignLimit } = await import('../src/campaigns/queue-window');
+  assert.deepEqual(await queuedCampaignLimit(store, 'original', 'admitted-old-queue', 10, 3),
+    { kind: 'campaign', cap: 10, hourlyCap: 3 });
 });
