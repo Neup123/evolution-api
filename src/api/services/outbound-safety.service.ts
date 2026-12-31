@@ -388,11 +388,7 @@ export class OutboundSafetyService {
         (process.env.DATABASE_PROVIDER ?? 'postgresql') !== 'postgresql' ||
         typeof this.repository.$transaction !== 'function'
       ) {
-        if (
-          enforceSenderProtection &&
-          this.senderProtection &&
-          (await this.senderProtection(instanceId)) !== 'allowed'
-        )
+        if (enforceSenderProtection && this.senderProtection && (await this.senderProtection(instanceId)) !== 'allowed')
           return { allowed: false, code: 'sender_protection_hold' };
         return await this.evaluate(instanceId, recipient, message, effectivePolicy, numberSettings?.automationSafety);
       }

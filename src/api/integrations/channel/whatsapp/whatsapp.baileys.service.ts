@@ -3976,12 +3976,7 @@ export class BaileysStartupService extends ChannelStartupService {
 
   /** Explicit checked direct transport for manual campaign replies; no implicit ordinary queue. */
   public async sendManualCampaignReply(phone: string, text: string) {
-    if (
-      typeof phone !== 'string' ||
-      !/^\+[1-9][0-9]{1,14}$/.test(phone) ||
-      typeof text !== 'string' ||
-      !text.trim()
-    )
+    if (typeof phone !== 'string' || !/^\+[1-9][0-9]{1,14}$/.test(phone) || typeof text !== 'string' || !text.trim())
       throw new CampaignReplyTransportError(400, 'campaign_reply_invalid', 'Invalid reply', false);
     // The campaign router has verified the unique confirmed original sender and
     // recipient. Recheck global suppression after typing/native cooldown, just
