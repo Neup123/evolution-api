@@ -29,6 +29,7 @@ const words = {
   followStatus: ['Needs follow-up','דורש מעקב','Χρειάζεται παρακολούθηση'],
   successfulStatus: ['Successful','הצליח','Επιτυχής'],
   byNumber: ['By sending number','לפי מספר שולח','Ανά αριθμό αποστολής'],
+  unassigned: ['Unassigned','לא משויך','Χωρίς ανάθεση'], unmarkedStatus: ['Unmarked','טרם סומן','Χωρίς σήμανση'],
   csv: ['Export CSV','ייצוא CSV','Εξαγωγή CSV'], json: ['Export JSON','ייצוא JSON','Εξαγωγή JSON'],
   search: ['Search phone or name','חיפוש שם או מספר טלפון','Αναζήτηση ονόματος ή τηλεφώνου'],
   filter: ['Only conversations with replies','רק שיחות שהתקבלה בהן תשובה','Μόνο συνομιλίες με απάντηση'],
@@ -73,6 +74,8 @@ const words = {
   previewMatches: ['Preview matches','תצוגת התאמות','Προεπισκόπηση αντιστοιχιών'],
   addSelected: ['Add selected as already sent','הוספת הנבחרים כהודעות שנשלחו','Προσθήκη επιλεγμένων ως ήδη σταλμένων'],
   selectPrefix: ['Select ','בחירת ','Επιλογή '],
+  retroTable: ['Sent message matches table','טבלת התאמות הודעות שנשלחו','Πίνακας αντιστοίχισης απεσταλμένων'],
+  messageId: ['Message ID','מזהה הודעה','Αναγνωριστικό μηνύματος'],
 };
 const locales = ['en','he','el'];
 const widths = [360,768,1280];
@@ -221,7 +224,20 @@ export async function testCampaignOperatorBrowser({base,apiKey,prisma,evidenceDi
       const page=await ctx.newPage(); page.setDefaultTimeout(15000);
       const L=key=>words[key][li];
       const id=lang+'-'+width;
-      const shot=async(name)=>{const file='operator-'+id+'-'+name+'.png';await page.screenshot({path:join(evidenceDir,file),fullPage:true,mask:[page.locator('input[type=password],input[name*=token i],input[name*=apikey i],#login-apiKey')]});return file;};
+      const shot=async(name,target)=>{
+        const file='operator-'+id+'-'+name+'.png';
+        if(target){
+          await target.waitFor({state:'visible'});
+          await target.scrollIntoViewIfNeeded();
+          await target.evaluate(el=>el.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'}));
+          assert(await target.evaluate(el=>{
+            const r=el.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
+            if(r.width<=0||r.height<=0||x<0||x>=window.innerWidth||y<0||y>=window.innerHeight)return false;
+            const hit=document.elementFromPoint(x,y);return !!hit&&(el.contains(hit)||hit.contains(el));
+          }),'Screenshot target not in visible viewport: '+name);
+        }
+        await page.screenshot({path:join(evidenceDir,file),fullPage:!target,mask:[page.locator('input[type=password],input[name*=token i],input[name*=apikey i],#login-apiKey')]});return file;
+      };
       const step=async(name,fn)=>{
         try{const detail=await fn(); const screenshot=await shot(name); checks.push({lang,width,name,result:'PASS',screenshot,...(detail||{})});}
         catch(error){const message=scrub(error?.message??error).slice(0,700);let screenshot=null;try{screenshot=await shot(name+'-FAIL');}catch{}failures.push({lang,width,name,message});checks.push({lang,width,name,result:'FAIL',message,screenshot});}
@@ -295,19 +311,19 @@ export async function testCampaignOperatorBrowser({base,apiKey,prisma,evidenceDi
           let counts=await countWrites();
           await cardA.getByRole('button',{name:L('releasePause'),exact:true}).click();
           await visible(review);assert(await review.getByRole('button',{name:L('confirm'),exact:true}).isDisabled());
-          await shot('safety-release-pause-confirm-disabled');
+          await review.scrollIntoViewIfNeeded();await shot('safety-release-pause-confirm-disabled',review.getByRole('button',{name:L('confirm'),exact:true}));
           await review.getByRole('button',{name:L('cancel'),exact:true}).click();await absent(review);
           await cardB.getByRole('button',{name:L('releaseHold'),exact:true}).click();await visible(review);
           await review.getByLabel(L('operator'),{exact:true}).fill('Fixture reviewer');
           await review.getByLabel(L('evidence'),{exact:true}).fill('Fixture evidence remains unresolved');
           assert(await review.getByRole('button',{name:L('confirm'),exact:true}).isDisabled());
-          await shot('safety-hold-evidence-and-cancel');
+          await review.scrollIntoViewIfNeeded();await shot('safety-hold-evidence-and-cancel',review.getByRole('button',{name:L('confirm'),exact:true}));
           await review.getByRole('button',{name:L('cancel'),exact:true}).click();await absent(review);
           await region.getByRole('button',{name:L('releaseGlobal'),exact:true}).click();await visible(review);
           await review.getByLabel(L('operator'),{exact:true}).fill('Fixture reviewer');
           await review.getByLabel(L('evidence'),{exact:true}).fill('Fixture evidence remains unresolved');
           assert(await review.getByRole('button',{name:L('confirm'),exact:true}).isDisabled());
-          await shot('safety-global-release-disabled');
+          await review.scrollIntoViewIfNeeded();await shot('safety-global-release-disabled',review.getByRole('button',{name:L('confirm'),exact:true}));
           // Check a stale verification is deliberately discarded on outer collapse; never submit release.
           await review.locator('input[type=checkbox]').first().check();
           assert(await review.getByRole('button',{name:L('confirm'),exact:true}).isEnabled());
@@ -318,12 +334,12 @@ export async function testCampaignOperatorBrowser({base,apiKey,prisma,evidenceDi
           assert.equal(await review.getByLabel(L('evidence'),{exact:true}).inputValue(),'');
           assert(!(await review.locator('input[type=checkbox]').first().isChecked()));
           assert(await review.getByRole('button',{name:L('confirm'),exact:true}).isDisabled());
-          await shot('safety-collapse-reset-fresh-disabled');
+          await review.scrollIntoViewIfNeeded();await shot('safety-collapse-reset-fresh-disabled',review.getByRole('button',{name:L('confirm'),exact:true}));
           await review.getByRole('button',{name:L('cancel'),exact:true}).click();await absent(review);
           const follow=region.locator('article').filter({hasText:followName});await visible(follow);
           await follow.getByRole('button',{name:L('reviewSkip'),exact:true}).click();await visible(review);
           assert(await review.getByRole('button',{name:L('confirm'),exact:true}).isDisabled());
-          await shot('safety-followup-skip-review');
+          await review.scrollIntoViewIfNeeded();await shot('safety-followup-skip-review',review.getByRole('button',{name:L('confirm'),exact:true}));
           await review.getByRole('button',{name:L('cancel'),exact:true}).click();await absent(review);
           assert.deepEqual(await countWrites(),counts,'Cancel should not write audit or send history');
           if(width===1280){
@@ -338,7 +354,7 @@ export async function testCampaignOperatorBrowser({base,apiKey,prisma,evidenceDi
             assert.equal((await countWrites()).operatorActions,counts.operatorActions+1);
             await cardA.getByRole('button',{name:L('keepPause'),exact:true}).click();
             await review.getByRole('button',{name:L('audit'),exact:true}).click();await visible(review.getByText(actor,{exact:false}).last());
-            await shot('safety-kept-pause-audit');
+            await review.scrollIntoViewIfNeeded();await shot('safety-kept-pause-audit',review.getByText(actor,{exact:false}).last());
             await review.getByRole('button',{name:L('cancel'),exact:true}).click();await absent(review);
           }
           const overview=await api('/campaigns/operator/sender-protection');
@@ -363,9 +379,21 @@ export async function testCampaignOperatorBrowser({base,apiKey,prisma,evidenceDi
           const n=await countWrites();await page.getByRole('button',{name:L('previewMatches'),exact:true}).click();
           const item=page.getByRole('checkbox',{name:new RegExp(phones.retro.slice(1))});
           await visible(item);
+          if(width===768){
+            const scroller=page.getByRole('region',{name:L('retroTable'),exact:true});await visible(scroller);await scroller.scrollIntoViewIfNeeded();
+            const position=await scroller.evaluate(el=>{
+              const prior=el.scrollLeft,max=el.scrollWidth-el.clientWidth;
+              el.scrollLeft=getComputedStyle(el).direction==='rtl'?-max:max;
+              return {prior,max,current:el.scrollLeft};
+            });
+            assert(position.max>0&&Math.abs(position.current)>=position.max-1,'Local retro table did not reach far horizontal edge');
+            const farColumn=scroller.getByRole('columnheader',{name:L('messageId'),exact:true});await visible(farColumn);
+            await shot('retro-far-horizontal-edge',farColumn);
+            await scroller.evaluate((el,prior)=>{el.scrollLeft=prior;},position.prior);
+          }
           await item.check();assert(await item.isChecked());await shot('retro-selected-not-approved');
           await item.uncheck();assert(!(await item.isChecked()));
-          assert.deepEqual(await countWrites(),n);return {actualHistoricalMatch:true,approvalNotRun:true};
+          assert.deepEqual(await countWrites(),n);return {actualHistoricalMatch:true,approvalNotRun:true,localFarEdgeChecked:width===768};
         });
         await step('replies-real-filters-and-quick-draft',async()=>{
           await go('manage');const manage=page.getByRole('region',{name:L('manage'),exact:true});
@@ -436,9 +464,14 @@ export async function testCampaignOperatorBrowser({base,apiKey,prisma,evidenceDi
             const tile=totals.getByText(L(word),{exact:true}).locator('xpath=..');
             await visible(tile);assert.equal((await tile.locator('dd').first().textContent()).trim(),String(n));
           }
-          await visible(section.getByRole('region',{name:L('byNumber'),exact:true}));
-          await visible(section.getByText(L('followStatus')+':',{exact:false}).first());
-          await visible(section.getByText(L('successfulStatus')+':',{exact:false}).first());
+          const numberBreakdown=section.getByRole('region',{name:L('byNumber'),exact:true});await visible(numberBreakdown);
+          assert(stats.byInstance.some(row=>!row.instanceId),'Fixture needs one unassigned recipient for statistics');
+          await visible(numberBreakdown.getByRole(width===1280?'rowheader':'heading',{name:L('unassigned'),exact:true}));
+          const percent=new Intl.NumberFormat(lang,{style:'percent',minimumFractionDigits:0,maximumFractionDigits:1});
+          for(const [statusId,word] of [['successful','successfulStatus'],['needs-follow-up','followStatus'],[null,'unmarkedStatus']]){
+            const bucket=stats.outcomes.find(row=>row.statusId===statusId);assert(bucket,'Missing API status bucket '+statusId);
+            await visible(section.getByText(L(word)+': '+bucket.count+' · '+percent.format(bucket.rate),{exact:true}));
+          }
           if(lang!=='en')assert(!(await section.innerText()).includes('Needs follow-up:'),'English default status leaked in localized statistics');
           const buttons=['csv','json'].map(k=>section.getByRole('button',{name:L(k),exact:true}));
           for(const btn of buttons){await visible(btn);const rect=await btn.boundingBox();assert(rect&&rect.height>=44);}
@@ -451,7 +484,7 @@ export async function testCampaignOperatorBrowser({base,apiKey,prisma,evidenceDi
             }
           }
           assert(!(await section.innerText()).includes('T00:00:00'),'Raw ISO timestamp exposed');
-          return {realTotals:stats.totals,jsonCsvDownloads:width===1280,exportRows:result.rows.length};
+          return {realTotals:stats.totals,jsonCsvDownloads:width===1280,exportRows:result.rows.length,localizedStatusRates:true,unassignedSenderLabel:true};
         });
         if(lang==='el'&&width===1280)await step('outcome-actual-save-readback',async()=>{
           await go('replies');await page.getByLabel(L('campaign'),{exact:true}).selectOption(campaignId);
@@ -465,8 +498,10 @@ export async function testCampaignOperatorBrowser({base,apiKey,prisma,evidenceDi
           const submitted=page.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname===path);
           await save.click();assert.equal((await submitted).status(),201);
           const next=await api(path);assert.equal(next.current.statusId,customStatus.id);assert.equal(next.history.length,prior.history.length+1);assert.equal(next.current.markedBy,'Fixture operator');
-          await visible(selected.getByText(customStatus.name,{exact:true}).last());
-          await selected.getByRole('button',{name:L('back'),exact:true}).click();await visible(row(phones.ada));assert((await row(phones.ada).innerText()).includes(customStatus.name));
+          await visible(selected.locator('header').getByText(customStatus.name,{exact:true}));
+          const statusSelect=selected.getByLabel(L('outcome'),{exact:true});await visible(statusSelect);assert.equal(await statusSelect.inputValue(),customStatus.id);
+          await shot('outcome-actual-save-visible',selected.locator('header').getByText(customStatus.name,{exact:true}));
+          await selected.getByRole('button',{name:L('back'),exact:true}).click();await visible(row(phones.ada));await visible(row(phones.ada).getByText(customStatus.name,{exact:true}));assert((await row(phones.ada).innerText()).includes(customStatus.name));
           return {before:prior.history.length,after:next.history.length,statusId:customStatus.id,persisted:true};
         });
       } catch(error){failures.push({lang,width,name:'matrix-setup',message:scrub(error?.message??error).slice(0,700)});break matrix;}

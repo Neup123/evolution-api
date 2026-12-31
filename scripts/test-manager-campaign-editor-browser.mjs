@@ -82,7 +82,7 @@ const labels = {
     "Γλώσσα προτύπου"
   ],
   "Fallback language": [
-    "שפת ברירת מחדל",
+    "שפת גיבוי",
     "Εναλλακτική γλώσσα"
   ],
   "Add language code": [
@@ -453,7 +453,16 @@ export async function testCampaignEditorBrowser({base,apiKey,prisma,evidenceDir,
   page.setDefaultTimeout(12000);
   const t=key=>local(key,language);
   const button=(key,scope=page)=>scope.getByRole('button',{name:t(key),exact:true});
-  const lab=(key,scope=page)=>scope.getByLabel(t(key),{exact:true});
+  // A native select nested in a label can contribute its option text to Playwright's
+  // label lookup. Match the exact operator-visible label's own text nodes, excluding
+  // child select options/textarea contents. The fallback is a real adjacent native
+  // form control, never an approximate text match or forced click.
+  const fieldLabel=(text,scope=page)=>{
+    const literal=JSON.stringify(text);
+    const native=scope.locator(`xpath=.//label[normalize-space(concat(text()[1],text()[2],text()[3],text()[4],text()[5],text()[6]))=${literal}]/*[self::select or self::input or self::textarea]`);
+    return scope.getByLabel(text,{exact:true}).or(native);
+  };
+  const lab=(key,scope=page)=>fieldLabel(t(key),scope);
   const region=key=>page.getByRole('region',{name:t(key),exact:true});
   const redact=value=>String(value).replaceAll(apiKey,'[FIXTURE_KEY]');
   const saveLedger=()=>writeFileSync(join(out,'actions.json'),JSON.stringify({fixture:'actual packaged Manager browser and disposable loopback API/DB; no mocked responses, no sending',actions:ledger,writes,blockedOrigins:[...new Set(blocked.filter(x=>x.startsWith('http')))],blockedMutations:blocked.filter(x=>!x.startsWith('http')),errors},null,2));
@@ -530,17 +539,17 @@ export async function testCampaignEditorBrowser({base,apiKey,prisma,evidenceDir,
     await fill(lab('Variable name',picker),'handoff_name','custom variable name');await fill(lab('Default value',picker),'Friend','custom default');await click(button('Insert variable',picker),'Insert custom variable');assert((await lab('Message template',draft).inputValue()).includes('{{handoff_name}}'));
     await select(lab('Variable source',picker),'field:sender.name','server variable');assert(await lab('Default value',picker).isDisabled());record('negative validation','server variable cannot have forged default');await click(button('Insert variable',picker),'Insert authoritative variable');
     await click(picker.locator('summary').filter({hasText:t('Advanced')}),'Advanced variable catalog');await click(picker.getByRole('button',{name:/Last wrote to us/}),'Last inbound date variable');assert(await lab('Default value',picker).isDisabled());await shot('create-advanced-catalog',picker);await click(button('Insert variable',picker),'Insert last inbound date');
-    const template=lab('Message template',draft);await template.fill((await template.inputValue())+' https://example.invalid/synthetic');
-    const enLine=draft.getByLabel(t('Opt-out line')+' (en)',{exact:true});await enLine.waitFor();await until(async()=>!!(await enLine.inputValue()),'Bundled default opt-out line missing');
+    const template=lab('Message template',draft);await fill(template,(await template.inputValue())+' https://example.invalid/synthetic','Append plain URL in draft');
+    const enLine=fieldLabel(t('Opt-out line')+' (en)',draft);await enLine.waitFor();await until(async()=>!!(await enLine.inputValue()),'Bundled default opt-out line missing');
     await fill(enLine,'Reply STOP, {{handoff_name}}.','en opt-out line');
     const preview=page.getByRole('complementary',{name:t('Message preview'),exact:true});await until(async()=>(await preview.innerText()).includes('Reply STOP, Friend.'),'Actual custom opt-out preview');await shot('create-message-preview',preview);
-    const link=draft.getByLabel(t('Request link preview')+' (en)',{exact:true});await check(link,false,'disable plain link preview');await check(link,true,'enable plain link preview');
+    const link=fieldLabel(t('Request link preview')+' (en)',draft);await check(link,false,'disable plain link preview');await check(link,true,'enable plain link preview');
     await f('Button ID','temp');await f('Button label','Temporary action');await b('Add button');assert(await link.isDisabled());record('constraint','buttons disable link card');await f('Button ID','temp');await f('Button label','Duplicate');assert(await button('Add button',draft).isDisabled());await click(draft.getByRole('button',{name:t('Remove button ')+'temp',exact:true}),'Remove optional test button');await f('Button ID','');await f('Button label','');assert(await link.isEnabled());await check(link,true,'Restore explicit link preview after button removal');
     for(const [code,text] of [['fr','Temporary'],['he','שלום https://example.invalid/synthetic'],['el','Γεια σας https://example.invalid/synthetic']]){
       await f('Add language code',code);await b('Add language');await f('Message template',text);
       if(code==='fr'){await click(draft.getByRole('button',{name:t('Remove language')+' fr',exact:true}),'Remove language');continue;}
-      await check(draft.getByLabel(t('Request link preview')+` (${code})`,{exact:true}),code==='el','language-specific link preview');
-      await fill(draft.getByLabel(t('Opt-out keywords')+` (${code})`,{exact:true}),code==='he'?'הסר':'παύση','language-specific opt-out keyword');
+      await check(fieldLabel(t('Request link preview')+` (${code})`,draft),code==='el','language-specific link preview');
+      await fill(fieldLabel(t('Opt-out keywords')+` (${code})`,draft),code==='he'?'הסר':'παύση','language-specific opt-out keyword');
     }
     await s('Fallback language','en');await s('Template language','en');await f('Hourly cap (optional)',3);await f('Warm-up start (UTC, optional)','2026-12-29T12:00');await f('Warm-up daily caps, comma-separated','5, 10, 12');
     const distribution=draft.getByRole('group',{name:t('Distribution rules')});await select(lab('Language matching',distribution),'mandatory','require language match');await select(lab('Region matching',distribution),'prefer','prefer region match');await fill(lab('Recipient language',distribution),'he','recipient language rule');assert(await button('Save campaign',draft).isDisabled());await fill(lab('Sender language',distribution),'he','sender language rule');await fill(lab('Recipient region',distribution),'+30','recipient region rule');await fill(lab('Sender region',distribution),'+30','sender region rule');
@@ -551,8 +560,8 @@ export async function testCampaignEditorBrowser({base,apiKey,prisma,evidenceDir,
       for(const size of widths){width=size;await page.setViewportSize({width,height:900});await languageAndExit();
         await click(nav(0),'Manage navigation without writing draft');await click(nav(3),'Return to creation');assert.equal(await lab('Campaign name',draft).inputValue(),draftName);assert.equal(await page.locator('section[dir]').first().getAttribute('dir'),lang==='he'?'rtl':'ltr');
         await select(lab('Template language',draft),lang,'Select populated template language');await shot('creation-schedule',lab('Start date',draft));await shot('creation-template',lab('Message template',draft));await shot('creation-preview',page.getByRole('complementary',{name:t('Message preview'),exact:true}));
-        const opt=draft.getByLabel(t('Opt-out line')+` (${lang})`,{exact:true});await until(async()=>!!(await opt.inputValue()),'Missing actual locale opt-out');await shot('creation-opt-out',opt);
-        await shot('creation-link-preview',draft.getByLabel(t('Request link preview')+` (${lang})`,{exact:true}));await shot('creation-buttons',lab('Button ID',draft));
+        const opt=fieldLabel(t('Opt-out line')+` (${lang})`,draft);await until(async()=>!!(await opt.inputValue()),'Missing actual locale opt-out');await shot('creation-opt-out',opt);
+        await shot('creation-link-preview',fieldLabel(t('Request link preview')+` (${lang})`,draft));await shot('creation-buttons',lab('Button ID',draft));
         const vars=region('Campaign variables');await click(vars.locator('summary').filter({hasText:t('Advanced')}),'Open Advanced variables');await shot('creation-variable-picker',vars);await click(vars.locator('summary').filter({hasText:t('Advanced')}),'Close Advanced variables');
         await shot('creation-limits',lab('Hourly cap (optional)',draft));await shot('creation-distribution',lab('Language matching',draft));await shot('creation-audience',lab('Combine sources',draft));await shot('creation-safety',lab('Cross-campaign cooldown (days)',draft));await shot('creation-save',button('Save campaign',draft));assert.equal(await button('Save campaign',draft).isEnabled(),true);
       }
@@ -569,7 +578,7 @@ export async function testCampaignEditorBrowser({base,apiKey,prisma,evidenceDir,
     }
     assert.equal((await get('/campaigns/'+ownId)).name,draftName);assert.equal((await list()).length,baseline+1);record('readback','cancel edit/delete at nine cells preserved saved draft');
     await switchLocale('en');await click(nav(0),'Manage campaigns');const manage=region('Manage campaigns');await select(lab('Campaign',manage),ownId,'Select own saved draft');await click(button('Edit draft',manage),'Edit draft');await fill(lab('Campaign name',manage),updatedName,'Rename own draft');await check(lab('Enable inbound trigger',manage),true,'Enable draft-only inbound trigger');
-    await select(lab('Message',manage),'different','Different inbound text');await fill(manage.getByLabel('Inbound message (en)',{exact:true}),'Thanks for writing','Inbound template');await fill(lab('Delay',manage),5,'Inbound delay');await select(lab('Unit',manage),'1','Minutes');await shot('edit-inbound-configured',lab('Delay',manage));await click(button('Save changes',manage),'Save synthetic draft edit');await until(async()=>(await get('/campaigns/'+ownId)).name===updatedName,'Actual draft edit not persisted');def=await get('/campaigns/'+ownId);assert.equal(def.inboundTrigger.delayMinutes,5);assert.equal(def.inboundTrigger.templates.en.text,'Thanks for writing');record('readback','actual inbound settings persisted only on draft');
+    await select(lab('Message',manage),'different','Different inbound text');await fill(fieldLabel('Inbound message (en)',manage),'Thanks for writing','Inbound template');await fill(lab('Delay',manage),5,'Inbound delay');await select(lab('Unit',manage),'1','Minutes');await shot('edit-inbound-configured',lab('Delay',manage));await click(button('Save changes',manage),'Save synthetic draft edit');await until(async()=>(await get('/campaigns/'+ownId)).name===updatedName,'Actual draft edit not persisted');def=await get('/campaigns/'+ownId);assert.equal(def.inboundTrigger.delayMinutes,5);assert.equal(def.inboundTrigger.templates.en.text,'Thanks for writing');record('readback','actual inbound settings persisted only on draft');
 
     // Real settings dialogs in all nine cells, including scroll/keyboard and no-write exits.
     await page.goto(base+'/manager/settings-templates',{waitUntil:'domcontentloaded'});
