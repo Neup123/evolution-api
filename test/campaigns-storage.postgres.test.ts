@@ -190,19 +190,39 @@ test('sender receipt inbox survives early arrival and requires a unique sender a
       secondAudit.id, new Date(Date.parse(receipt.occurredAt) - 1000),
     );
     await store.optOut({ phone: '+12025550993', optedOutAt: receipt.occurredAt });
-    assert.equal(await store.senderProtection(instance.id, campaignId), 'hold');
+    // The independently proven measured crossing outranks the unrelated unmatched
+    // assessment. Inspect read-only first so the next fixture steps can isolate missing rate
+    // evidence without already having a durable pause.
+    const predicted = (await store.listSenderProtection(campaignId)).numbers.find(row => row.instanceId === instance.id)!;
+    assert.equal(predicted.decision, 'paused');
+    assert.equal(predicted.reason, 'threshold_crossed');
+    assert.ok(predicted.advisoryReasons?.includes('unmatched_suppression'));
+    assert.equal(predicted.unmatchedSuppressions, 1);
+    assert.equal(predicted.pause, undefined);
     await db.$executeRawUnsafe('DELETE FROM campaigns.suppressions WHERE phone=$1', '+12025550993');
     await db.$executeRawUnsafe("DELETE FROM campaigns.sender_receipts WHERE audit_id=$1 AND kind='delivered'", audit.id);
-    assert.equal(await store.senderProtection(instance.id, campaignId), 'hold');
+    assert.equal(await store.senderProtection(instance.id, campaignId), 'allowed');
+    const incomplete = (await store.listSenderProtection(campaignId)).numbers.find(row => row.instanceId === instance.id)!;
+    assert.equal(incomplete.reason, 'insufficient_evidence');
+    assert.equal(incomplete.optOutEvidenceCount, 1);
+    assert.equal(incomplete.pause, undefined);
+    assert.equal((await store.getOptOut('+12025550992'))?.phone, '+12025550992');
     await db.$executeRawUnsafe("INSERT INTO campaigns.sender_receipts(audit_id,kind,occurred_at) VALUES ($1,'delivered',$2)",
       audit.id, new Date(receipt.occurredAt));
     const unknown = await db.outboundMessageAudit.create({ data: { instanceId: instance.id,
       recipient: '12025550994@s.whatsapp.net', messageType: 'text', status: 'PENDING', requestedAt: earlier } });
-    assert.equal(await store.senderProtection(instance.id, campaignId), 'hold');
-    await db.outboundMessageAudit.delete({ where: { id: unknown.id } });
+    assert.equal(await store.senderProtection(instance.id, campaignId), 'allowed');
+    const uncertain = (await store.listSenderProtection(campaignId)).numbers.find(row => row.instanceId === instance.id)!;
+    assert.equal(uncertain.reason, 'uncertain_delivery');
+    assert.equal(uncertain.pause, undefined);
+    // Keep an actual untracked recipient-identity hold separate from insufficient rate proof.
     await store.markUnattributedOptOut(instance.id);
     assert.equal(await store.senderProtection(instance.id, campaignId), 'hold');
+    const identity = (await store.listSenderProtection(campaignId)).numbers.find(row => row.instanceId === instance.id)!;
+    assert.equal(identity.reason, 'unattributed_identity_unresolved');
+    assert.equal(identity.hold?.active, true);
     await db.$executeRawUnsafe('DELETE FROM campaigns.unattributed_optout_holds WHERE instance_id=$1', instance.id);
+    await db.outboundMessageAudit.delete({ where: { id: unknown.id } });
     assert.equal(await store.senderProtection(instance.id, campaignId), 'paused');
     const [pause] = await db.$queryRawUnsafe<any[]>(
       'SELECT threshold_percent::float8 AS threshold, numerator, denominator FROM campaigns.sender_pauses WHERE instance_id=$1', instance.id,
@@ -489,9 +509,12 @@ test('unmatched suppression requires exact canonical phone JID on the same sende
 
     await audit(matched, exactJid);
     await audit(matched, exactJid);
-    assert.equal(await store.senderProtection(matched), 'hold');
+    assert.equal(await store.senderProtection(matched), 'allowed');
     const assessment = await detail(matched);
+    assert.equal(assessment.decision, 'allowed');
     assert.equal(assessment.reason, 'unmatched_suppression');
+    assert.deepEqual(assessment.advisoryReasons, ['unmatched_suppression']);
+    assert.equal(assessment.optOutEvidenceCount, 0);
     assert.equal(assessment.unmatchedSuppressions, 1, 'count suppression rows, not repeated SENT audits');
     assert.equal(assessment.pause, undefined);
     assert.equal((await detail(unrelated)).decision, 'allowed');
@@ -501,21 +524,26 @@ test('unmatched suppression requires exact canonical phone JID on the same sende
     assert.equal((await store.resolveSenderProtection({ ...review, action: 'keep' })).outcome, 'kept');
     assert.deepEqual(await store.resolveSenderProtection({ ...review, action: 'release', verifiedFalsePositive: true }),
       { outcome: 'blocked', reason: 'evidence_must_be_resolved' });
-    assert.equal(await store.senderProtection(matched), 'hold');
+    assert.equal(await store.senderProtection(matched), 'allowed');
     assert.equal((await store.getOptOut(phone))?.phone, phone);
     assert.ok((await store.listSenderProtectionActions(matched)).some(action => action.action === 'keep' && action.outcome === 'kept'));
-    // A newly established exact match on a previously unrelated sender now holds that
-    // sender, rather than inheriting the earlier non-match or affecting the third number.
+    // A newly established exact match now creates an assessment, never a sender pause.
+    // The unrelated sender remains allowed, and its own exact count is visible.
     await audit(unrelated, exactJid);
-    assert.equal(await store.senderProtection(unrelated), 'hold');
-    assert.equal((await detail(unrelated)).unmatchedSuppressions, 1);
+    assert.equal(await store.senderProtection(unrelated), 'allowed');
+    const newlyMatched = await detail(unrelated);
+    assert.equal(newlyMatched.reason, 'unmatched_suppression');
+    assert.equal(newlyMatched.unmatchedSuppressions, 1);
     assert.equal(await store.senderProtection(never), 'allowed');
 
     // A genuine captured unattributed sender observation remains its independent hard hold.
     await store.markUnattributedOptOut(never, { messageId: suffix + '-unattributed', jid: '55512345@lid',
       messageText: 'STOP', occurredAt: at, observedAt: at });
     assert.equal(await store.senderProtection(never), 'hold');
-    assert.equal((await detail(never)).reason, 'unattributed_opt_out');
+    const unresolved = await detail(never);
+    assert.equal(unresolved.reason, 'unattributed_identity_unresolved');
+    assert.equal(unresolved.hold?.active, true);
+    assert.equal(unresolved.unresolvedIdentityObservations, 1);
     assert.equal((await store.getOptOut(phone))?.phone, phone);
   } finally {
     for (const id of instanceIds) {
@@ -528,6 +556,246 @@ test('unmatched suppression requires exact canonical phone JID on the same sende
     await db.$executeRawUnsafe('DELETE FROM campaigns.sends WHERE campaign_id=$1', campaignId);
     await db.$executeRawUnsafe('DELETE FROM campaigns.definitions WHERE id=$1', campaignId);
     await db.instance.deleteMany({ where: { id: { in: instanceIds } } });
+    await db.$disconnect();
+  }
+});
+
+
+test('sender opt-out evidence advisories preserve recipient suppression and real measured threshold pause', async () => {
+  const url = process.env.CAMPAIGNS_TEST_DATABASE_URL;
+  assert.ok(url);
+  const db = new PrismaClient({ datasourceUrl: url });
+  const store = new PostgresCampaignStorage(db);
+  const suffix = randomUUID();
+  const instanceIds: string[] = [], templateIds: string[] = [], campaignIds: string[] = [];
+  const suppressedPhones = new Set<string>();
+  const missingPhone = '+12025557351', unmatchedPhone = '+12025557352', pendingPhone = '+12025557353',
+    measuredPhone = '+12025557354', measuredUnmatchedPhone = '+12025557355', globalPhone = '+12025557356',
+    safePhone = '+12025557357';
+  const at = '2026-01-05T12:00:00.000Z', receivedAt = '2026-01-05T12:00:01.000Z',
+    inboundAt = '2026-01-05T12:00:03.000Z', laterInboundAt = '2026-01-05T12:00:04.000Z';
+  let globalCreated = false;
+  const jid = (phone: string) => phone.slice(1) + '@s.whatsapp.net';
+  async function instance(name: string) {
+    const row = await db.instance.create({ data: { name: name + '-' + suffix } });
+    instanceIds.push(row.id);
+    const template = await db.settingsTemplate.create({ data: { name: name + '-template-' + suffix,
+      settings: { campaigns: { allowed: true, region: '+30', languages: ['en'],
+        warmup: { startedAt: '2025-01-01T00:00:00Z', dailyCaps: [100000] } },
+        automationSafety: { outreach: { enabled: true } } } } });
+    templateIds.push(template.id);
+    await db.settingsTemplateBinding.create({ data: { instanceId: row.id, templateId: template.id, scope: 'instance', target: '' } });
+    return row.id;
+  }
+  async function campaign(name: string, running = false) {
+    const id = name + '-' + suffix;
+    campaignIds.push(id);
+    await store.saveCampaign({ id, name, audience: { sources: ['imported'], combine: 'OR' },
+      templates: { en: { text: 'Synthetic only' } }, variableDefaults: {}, fallbackLanguage: 'en',
+      participatingInstances: 'all', defaultDailyCap: 10, routingRules: [], cooldownDays: 0, optOutKeywords: { en: ['STOP'] } });
+    if (running) assert.equal(await store.transitionLifecycle(id, 'draft', 'start', instanceIds), true);
+    return id;
+  }
+  const recipient = (campaignId: string, phone: string) => ({
+    campaignId, phone, sources: ['imported'] as ['imported'], variables: {},
+    timezone: 'Europe/Athens', location: { latitude: 37.9838, longitude: 23.7275 },
+  });
+  const reserve = (campaignId: string, phone: string, instanceId: string, id = randomUUID()) =>
+    store.reserve({ id, campaignId, phone, instanceId, language: 'en', state: 'reserved', createdAt: at, updatedAt: at });
+  const detail = async (instanceId: string, campaignId?: string) => {
+    const row = (await store.listSenderProtection(campaignId)).numbers.find(value => value.instanceId === instanceId);
+    assert.ok(row);
+    return row;
+  };
+  const pauseRows = (instanceId: string) => db.$queryRawUnsafe<Array<{ threshold: number; numerator: number; denominator: number }>>(
+    'SELECT threshold_percent::float8 AS threshold,numerator,denominator FROM campaigns.sender_pauses WHERE instance_id=$1', instanceId);
+  async function inboundOptOut(instanceId: string, phone: string, messageId: string, received = inboundAt) {
+    suppressedPhones.add(phone);
+    assert.equal(await suppressInboundOptOut(store, 'messages.upsert', {
+      key: { id: messageId, fromMe: false, remoteJid: jid(phone) },
+      messageTimestamp: Date.parse(received) / 1000, message: { conversation: 'STOP' },
+    }, received, instanceId), true);
+    assert.equal((await store.getOptOut(phone))?.phone, phone);
+  }
+  async function legacySuppression(phone: string) {
+    suppressedPhones.add(phone);
+    await store.optOut({ phone, optedOutAt: inboundAt });
+  }
+  async function audit(instanceId: string, phone: string, withReceipts = false) {
+    const row = await db.outboundMessageAudit.create({ data: {
+      instanceId, recipient: jid(phone), messageType: 'text', status: 'SENT', providerMessageId: randomUUID(),
+      requestedAt: new Date(at), sentAt: new Date(at),
+    } });
+    if (withReceipts)
+      await db.$executeRawUnsafe(
+        "INSERT INTO campaigns.sender_receipts(audit_id,kind,occurred_at) VALUES ($1,'delivered',$2::timestamptz),($1,'read',$2::timestamptz)",
+        row.id, receivedAt,
+      );
+    return row;
+  }
+
+  try {
+    const missing = await instance('advisory-insufficient'), unmatched = await instance('advisory-unmatched'),
+      measured = await instance('advisory-measured');
+    const queueCampaign = await campaign('advisory-queued', true), directCampaign = await campaign('advisory-direct', true),
+      newCampaign = await campaign('advisory-new-reservation');
+    await store.upsertRecipient(recipient(queueCampaign, missingPhone));
+    await store.upsertRecipient(recipient(directCampaign, missingPhone));
+    // Every reservation attempt references an existing campaign recipient; this isolates
+    // suppression from the recipient FK rather than testing an invalid fixture.
+    for (const phone of [missingPhone, safePhone, unmatchedPhone, globalPhone])
+      await store.upsertRecipient(recipient(newCampaign, phone));
+    const queueSendId = randomUUID(), queueId = randomUUID(), directSendId = randomUUID();
+    assert.equal(await reserve(queueCampaign, missingPhone, missing, queueSendId), true);
+    assert.equal(await store.transition(queueSendId, 'reserved', 'dispatching', at), true);
+    assert.equal(await store.recordQueueAdmission(queueSendId, queueId, at), true);
+    assert.equal(await reserve(directCampaign, missingPhone, missing, directSendId), true);
+    assert.equal(await store.transition(directSendId, 'reserved', 'dispatching', at), true);
+    assert.deepEqual(await queuedCampaignWindowDecision(store, missing, queueId, new Date(at), true), { kind: 'allowed' });
+    assert.equal(await store.directSendProtection(missing, directSendId), 'allowed');
+
+    // Actual known inbound STOP, but no correlated outbound delivery/read history to measure.
+    // The sender remains eligible; the opted-out person's existing queue, direct transport and
+    // fresh admission are all independently held by durable recipient suppression.
+    await inboundOptOut(missing, missingPhone, suffix + '-missing');
+    assert.equal(await store.senderProtection(missing), 'allowed');
+    const noRate = await detail(missing);
+    assert.equal(noRate.reason, 'insufficient_evidence');
+    assert.deepEqual(noRate.advisoryReasons, ['insufficient_evidence']);
+    assert.equal(noRate.optOutEvidenceCount, 1);
+    assert.deepEqual(noRate.optOutTag, { id: 'campaign-opt-out', type: 'internal', recipientCount: 1 });
+    assert.equal(noRate.numerator, undefined);
+    assert.equal(noRate.denominator, undefined);
+    assert.deepEqual(await pauseRows(missing), []);
+    assert.deepEqual(await queuedCampaignWindowDecision(store, missing, queueId, new Date(at), true), { kind: 'hold' });
+    assert.equal(await store.directSendProtection(missing, directSendId), 'hold');
+    const contentionControl = new Proxy(store, { get(target, property) {
+      if (property === 'getOptOut') return async () => undefined;
+      const value = Reflect.get(target, property, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    } });
+    assert.deepEqual(await queuedCampaignWindowDecision(contentionControl, missing, queueId, new Date(at), true), { kind: 'allowed' });
+    assert.equal(await reserve(newCampaign, missingPhone, missing), false);
+    assert.equal(await reserve(newCampaign, safePhone, missing), true);
+
+    // An old evidence-less global suppression with an exact matching SENT audit is an
+    // assessment, not an attribution or rate. It does not create a tag on this sender.
+    await legacySuppression(unmatchedPhone);
+    await audit(unmatched, unmatchedPhone);
+    assert.equal(await store.senderProtection(unmatched), 'allowed');
+    const unmatchedDetail = await detail(unmatched);
+    assert.equal(unmatchedDetail.reason, 'unmatched_suppression');
+    assert.equal(unmatchedDetail.unmatchedSuppressions, 1);
+    assert.deepEqual(unmatchedDetail.advisoryReasons, ['unmatched_suppression']);
+    assert.equal(unmatchedDetail.optOutEvidenceCount, 0);
+    assert.deepEqual(unmatchedDetail.optOutTag, { id: 'campaign-opt-out', type: 'internal', recipientCount: 0 });
+    assert.equal(await reserve(newCampaign, unmatchedPhone, unmatched), false);
+    assert.deepEqual(await pauseRows(unmatched), []);
+
+    // A prior captured observation may lack attribution while its exact person is already
+    // suppressed. Retain the observation and audit row, but remove only the sender-wide gate.
+    await store.markUnattributedOptOut(unmatched, { jid: jid(unmatchedPhone), messageText: 'STOP', observedAt: inboundAt });
+    assert.equal(await store.senderProtection(unmatched), 'allowed');
+    const known = await detail(unmatched);
+    assert.equal(known.reason, 'unattributed_opt_out');
+    assert.deepEqual(known.advisoryReasons, ['unattributed_opt_out', 'unmatched_suppression']);
+    assert.equal(known.unattributedObservations, 1);
+    assert.equal(known.unresolvedIdentityObservations, 0);
+    assert.equal(known.hold?.active, false);
+    assert.equal((await store.listUnattributedObservations(unmatched)).length, 1);
+    assert.equal(await reserve(newCampaign, unmatchedPhone, unmatched), false);
+
+    // A known phone without an actual durable suppression is still a real identity protection
+    // gap (e.g. mark-before-suppress interrupted). Once the exact recipient is durably
+    // suppressed, the same historical observation becomes advisory, without deleting evidence.
+    await store.markUnattributedOptOut(unmatched, { jid: jid(pendingPhone), messageText: 'STOP', observedAt: inboundAt });
+    assert.equal(await store.senderProtection(unmatched), 'hold');
+    const notSuppressed = await detail(unmatched);
+    assert.equal(notSuppressed.reason, 'unattributed_identity_unresolved');
+    assert.equal(notSuppressed.hold?.active, true);
+    assert.equal(notSuppressed.unresolvedIdentityObservations, 1);
+    await legacySuppression(pendingPhone);
+    assert.equal(await store.senderProtection(unmatched), 'allowed');
+    const recovered = await detail(unmatched);
+    assert.equal(recovered.hold?.active, false);
+    assert.equal(recovered.unattributedObservations, 2);
+    assert.equal(recovered.unresolvedIdentityObservations, 0);
+    // Two conflicting canonical phone candidates cannot be guessed even if each independently
+    // has a suppression. Preserve residual identity fail-closed and the exact records.
+    await store.markUnattributedOptOut(unmatched, { jid: jid(unmatchedPhone), jidAlt: jid(pendingPhone),
+      messageText: 'STOP', observedAt: inboundAt });
+    assert.equal(await store.senderProtection(unmatched), 'hold');
+    const conflict = await detail(unmatched);
+    assert.equal(conflict.reason, 'unattributed_identity_unresolved');
+    assert.equal(conflict.hold?.active, true);
+    assert.equal(conflict.unresolvedIdentityObservations, 1);
+
+    // A complete, independently correlated denominator still crosses the effective threshold
+    // even while another exact matched suppression has no attribution. GET is read-only;
+    // enforcement persists the measured crossing, not the advisory.
+    const measuredAudit = await audit(measured, measuredPhone, true);
+    await audit(measured, measuredUnmatchedPhone, true);
+    await legacySuppression(measuredUnmatchedPhone);
+    await inboundOptOut(measured, measuredPhone, suffix + '-measured');
+    const prediction = await detail(measured);
+    assert.equal(prediction.decision, 'paused');
+    assert.ok(prediction.advisoryReasons?.includes('unmatched_suppression'));
+    assert.equal(prediction.unmatchedSuppressions, 1);
+    assert.deepEqual([prediction.numerator, prediction.denominator], [1, 2]);
+    assert.deepEqual(await pauseRows(measured), []);
+    assert.equal(await store.senderProtection(measured), 'paused');
+    assert.deepEqual(await pauseRows(measured), [{ threshold: 5, numerator: 1, denominator: 2 }]);
+    const historic = (await detail(measured)).pause!;
+    // Resolve the unrelated attribution with a later real inbound event, not by deleting
+    // suppression. If original measured receipt evidence is then unavailable, the old
+    // valid pause must remain durable and audited release must not interpret advisory as proof.
+    await inboundOptOut(measured, measuredUnmatchedPhone, suffix + '-later-measured', laterInboundAt);
+    await db.$executeRawUnsafe("DELETE FROM campaigns.sender_receipts WHERE audit_id=$1 AND kind='delivered'", measuredAudit.id);
+    assert.equal(await store.senderProtection(measured), 'paused');
+    const release = await store.resolveSenderProtection({ instanceId: measured, target: 'pause', generation: historic.generation,
+      action: 'release', operator: 'Synthetic reviewer', evidence: 'Verify exact original measured pause is not released from missing evidence' });
+    assert.deepEqual(release, { outcome: 'blocked', reason: 'insufficient_evidence' });
+    assert.deepEqual((await detail(measured)).pause, historic);
+    assert.deepEqual((await detail(measured)).optOutTag, { id: 'campaign-opt-out', type: 'internal', recipientCount: 2 });
+
+    // A historical global attribution row with a known exact recipient must also become
+    // nonblocking after actual global suppression, without deleting its observation.
+    assert.equal((await store.listSenderProtection()).globalHold, undefined);
+    await store.markUnattributedOptOut('', { messageId: suffix + '-global', jid: jid(globalPhone),
+      messageText: 'STOP', observedAt: inboundAt });
+    globalCreated = true;
+    assert.equal(await store.senderProtection(missing), 'hold');
+    assert.equal((await store.listSenderProtection()).globalHold?.active, true);
+    await legacySuppression(globalPhone);
+    assert.equal(await store.senderProtection(missing), 'allowed');
+    const global = await store.listSenderProtection();
+    assert.equal(global.globalHold?.active, false);
+    assert.equal(global.numbers.find(row => row.instanceId === missing)?.globalHold?.active, false);
+    assert.equal((await store.getOptOut(globalPhone))?.phone, globalPhone);
+    assert.equal(await reserve(newCampaign, globalPhone, missing), false);
+    assert.equal((await store.listUnattributedObservations('')).length, 1);
+    assert.deepEqual(await pauseRows(missing), []);
+    assert.deepEqual(await pauseRows(unmatched), []);
+  } finally {
+    for (const id of instanceIds) {
+      await db.$executeRawUnsafe('DELETE FROM campaigns.opt_out_evidence WHERE instance_id=$1', id);
+      await db.$executeRawUnsafe('DELETE FROM campaigns.sender_operator_actions WHERE instance_id=$1', id);
+      await db.$executeRawUnsafe('DELETE FROM campaigns.sender_pauses WHERE instance_id=$1', id);
+      await db.$executeRawUnsafe('DELETE FROM campaigns.unattributed_optout_observations WHERE hold_instance_id=$1', id);
+      await db.$executeRawUnsafe('DELETE FROM campaigns.unattributed_optout_holds WHERE instance_id=$1', id);
+    }
+    if (globalCreated) {
+      await db.$executeRawUnsafe("DELETE FROM campaigns.unattributed_optout_observations WHERE hold_instance_id='' AND message_id=$1", suffix + '-global');
+      await db.$executeRawUnsafe("DELETE FROM campaigns.unattributed_optout_holds WHERE instance_id=''");
+    }
+    for (const phone of suppressedPhones) await db.$executeRawUnsafe('DELETE FROM campaigns.suppressions WHERE phone=$1', phone);
+    for (const id of campaignIds) {
+      await db.$executeRawUnsafe('DELETE FROM campaigns.sends WHERE campaign_id=$1', id);
+      await db.$executeRawUnsafe('DELETE FROM campaigns.recipients WHERE campaign_id=$1', id);
+      await db.$executeRawUnsafe('DELETE FROM campaigns.definitions WHERE id=$1', id);
+    }
+    await db.instance.deleteMany({ where: { id: { in: instanceIds } } });
+    await db.settingsTemplate.deleteMany({ where: { id: { in: templateIds } } });
     await db.$disconnect();
   }
 });

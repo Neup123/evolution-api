@@ -8,7 +8,9 @@ import { CampaignDispatcher } from '../src/campaigns/dispatch';
 import { renderCampaignTemplate } from '../src/campaigns/distribution';
 import { CampaignCommand, CampaignState, nextCampaignState } from '../src/campaigns/lifecycle';
 import { CampaignDefinition, CampaignRecipient } from '../src/campaigns/model';
+import { queuedCampaignOptOut, suppressInboundOptOut } from '../src/campaigns/opt-out';
 import { resolveSenderOptOutThreshold } from '../src/campaigns/opt-out-rate';
+import { campaignOptOutTagSummary, projectCampaignOptOutTag } from '../src/campaigns/opt-out-tag';
 import { phoneFromJid, resolveRecipientHints } from '../src/campaigns/planning-source';
 import { CampaignReplyTransport, createCampaignRouter } from '../src/campaigns/router';
 import { MemoryCampaignStorage } from '../src/campaigns/storage';
@@ -626,7 +628,7 @@ test('campaign reply HTTP endpoints enforce scope, original sender and transport
     assert.equal(suppressionOnly.replyEvidence, null);
     assert.equal(suppressionOnly.optedOut, true);
     assert.deepEqual(conversations.find((row: { phone: string }) => row.phone === phone), {
-      campaignId: 'target', phone, instanceId: 'original', historyUrl: `/campaigns/target/replies/${encodeURIComponent(phone)}/history`, language: 'en', name: 'Miriam', searchNames: ['Miriam', 'Miriam Cohen', 'miri', 'Miriam Example'], outcomeStatusId: null, outcomeStatusName: null, outcomeStatusSource: null, outcomeLabelPending: false, optedOut: false, replied: true, replyEvidence: 'attributed', replies: [inbound],
+      campaignId: 'target', phone, instanceId: 'original', historyUrl: `/campaigns/target/replies/${encodeURIComponent(phone)}/history`, language: 'en', name: 'Miriam', searchNames: ['Miriam', 'Miriam Cohen', 'miri', 'Miriam Example'], outcomeStatusId: null, outcomeStatusName: null, outcomeStatusSource: null, outcomeLabelPending: false, optedOut: false, optOutTagApplied: false, replied: true, replyEvidence: 'attributed', replies: [inbound],
     });
     // The opt-out conversation enters With replies only when an actual STOP arrives.
     await storage.saveReply({ ...inbound, id: 'inbound-stop', phone: suppressed, messageId: 'incoming-stop', text: 'STOP' });
@@ -659,6 +661,203 @@ test('campaign reply HTTP endpoints enforce scope, original sender and transport
     assert.equal(answered.replyEvidence, 'attributed');
     assert.equal(answered.outcomeStatusId, null);
     assert.deepEqual(labels, []);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
+
+test('campaign opt-out tag is exact-instance internal evidence and global campaign suppression remains', async () => {
+  const storage = new MemoryCampaignStorage();
+  const definition: CampaignDefinition = {
+    id: 'sender-a-campaign',
+    name: 'Synthetic campaign opt-out tag',
+    audience: { sources: ['imported'], combine: 'OR' },
+    templates: { en: { text: 'Synthetic greeting' } },
+    variableDefaults: {},
+    fallbackLanguage: 'en',
+    participatingInstances: 'all',
+    defaultDailyCap: 10,
+    routingRules: [],
+    cooldownDays: 2,
+    optOutKeywords: { en: ['STOP'] },
+  };
+  const senderA = 'sender-a';
+  const senderB = 'sender-b';
+  const campaignA = definition.id;
+  const campaignB = 'sender-b-campaign';
+  const queueCampaign = 'queued-campaign';
+  const futureCampaign = 'future-campaign';
+  for (const id of [campaignA, campaignB, queueCampaign, futureCampaign])
+    await storage.saveCampaign({ ...definition, id });
+  const phone = '+12025550131';
+  const legacyPhone = '+12025550132';
+  const incompletePhone = '+12025550133';
+  const sentAt = '2026-01-05T11:00:00Z';
+  const at = '2026-01-05T12:00:00Z';
+  const confirmed = async (id: string, campaignId: string, recipient: string, instanceId: string) => {
+    assert.equal(
+      await storage.reserve({
+        id,
+        campaignId,
+        phone: recipient,
+        instanceId,
+        language: 'en',
+        state: 'reserved',
+        createdAt: sentAt,
+        updatedAt: sentAt,
+      }),
+      true,
+    );
+    assert.equal(await storage.transition(id, 'reserved', 'dispatching', sentAt), true);
+    assert.equal(await storage.transition(id, 'dispatching', 'sent', sentAt, 'sent-' + id), true);
+  };
+  await confirmed('sent-a', campaignA, phone, senderA);
+  await confirmed('sent-b', campaignB, phone, senderB);
+  await confirmed('legacy-a', campaignA, legacyPhone, senderA);
+  await confirmed('incomplete-b', campaignB, incompletePhone, senderB);
+  assert.equal(
+    await storage.reserve({
+      id: 'queued',
+      campaignId: queueCampaign,
+      phone,
+      instanceId: senderB,
+      language: 'en',
+      state: 'reserved',
+      createdAt: sentAt,
+      updatedAt: sentAt,
+    }),
+    true,
+  );
+  assert.equal(await storage.transition('queued', 'reserved', 'dispatching', sentAt), true);
+  assert.equal(await storage.recordQueueAdmission('queued', 'queued-b', sentAt), true);
+  assert.equal(await queuedCampaignOptOut(storage, senderB, 'queued-b'), false);
+
+  const incoming = {
+    key: { id: 'inbound-stop', fromMe: false, remoteJid: phone.slice(1) + '@s.whatsapp.net' },
+    messageTimestamp: Date.parse(at) / 1000,
+    message: { conversation: 'STOP' },
+  };
+  assert.equal(await suppressInboundOptOut(storage, 'messages.upsert', [incoming], at, senderA), true);
+  assert.equal(await suppressInboundOptOut(storage, 'messages.upsert', [incoming], at, senderA), true);
+  assert.equal(
+    await suppressInboundOptOut(
+      storage,
+      'messages.upsert',
+      [{ ...incoming, key: { ...incoming.key, id: 'second-stop' } }],
+      at,
+      senderA,
+    ),
+    true,
+  );
+  await storage.optOut({ phone: legacyPhone, optedOutAt: at });
+  assert.equal(
+    await suppressInboundOptOut(
+      storage,
+      'messages.upsert',
+      [{
+        ...incoming,
+        key: { ...incoming.key, id: 'undated-stop', remoteJid: incompletePhone.slice(1) + '@s.whatsapp.net' },
+        messageTimestamp: undefined,
+      }],
+      at,
+      senderB,
+    ),
+    true,
+  );
+
+  const evidenceA = await storage.listOptOutEvidence(senderA);
+  const evidenceB = await storage.listOptOutEvidence(senderB);
+  assert.equal(evidenceA.length, 2);
+  assert.deepEqual(evidenceB, []);
+  assert.deepEqual(campaignOptOutTagSummary(senderA, evidenceA), {
+    id: 'campaign-opt-out', type: 'internal', recipientCount: 1,
+  });
+  assert.deepEqual(campaignOptOutTagSummary(senderB, evidenceB), {
+    id: 'campaign-opt-out', type: 'internal', recipientCount: 0,
+  });
+  assert.deepEqual(
+    [...projectCampaignOptOutTag(senderA, [
+      ...evidenceA,
+      { ...evidenceA[0], instanceId: senderB, phone: legacyPhone },
+      { ...evidenceA[0], phone: '12025550132' },
+      { ...evidenceA[0], messageId: '', phone: legacyPhone },
+      { ...evidenceA[0], optedOutAt: 'missing', phone: incompletePhone },
+    ])],
+    [phone],
+  );
+  assert.ok(await storage.getOptOut(phone));
+  assert.ok(await storage.getOptOut(legacyPhone));
+  assert.ok(await storage.getOptOut(incompletePhone));
+  assert.equal(
+    await storage.reserve({
+      id: 'future',
+      campaignId: futureCampaign,
+      phone,
+      instanceId: senderB,
+      language: 'en',
+      state: 'reserved',
+      createdAt: at,
+      updatedAt: at,
+    }),
+    false,
+  );
+  assert.equal(await queuedCampaignOptOut(storage, senderB, 'queued-b'), true);
+  // An unrelated ordinary queue record is not a campaign opt-out target.
+  assert.equal(await queuedCampaignOptOut(storage, senderB, 'ordinary-unlinked'), false);
+
+  let transportCalls = 0;
+  let providerLabelCalls = 0;
+  const app = express();
+  app.use(express.json());
+  app.use('/campaigns', createCampaignRouter(storage, {
+    snapshot: async () => ({ recipients: [], contexts: new Map(), senders: [] }),
+  }, (req, res, next) => {
+    if (req.get('apikey') !== 'synthetic-tag-key') return void res.sendStatus(401);
+    next();
+  }, {
+    send: async () => { transportCalls++; throw new Error('No provider send expected'); },
+  }, async () => { providerLabelCalls++; throw new Error('No provider label expected'); }));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const base = 'http://127.0.0.1:' + address.port + '/campaigns';
+    const headers = { apikey: 'synthetic-tag-key', 'Content-Type': 'application/json' };
+    const read = async (campaignId: string) => {
+      const result = await fetch(base + '/' + campaignId + '/replies', { headers });
+      assert.equal(result.status, 200);
+      const body = await result.json() as { conversations: Array<{ phone: string; optedOut: boolean; optOutTagApplied: boolean }> };
+      return body.conversations;
+    };
+    assert.equal((await fetch(base + '/' + campaignA + '/replies')).status, 401);
+    const first = await read(campaignA);
+    const second = await read(campaignB);
+    assert.deepEqual(first.map(({ phone, optedOut, optOutTagApplied }) => ({ phone, optedOut, optOutTagApplied })), [
+      { phone, optedOut: true, optOutTagApplied: true },
+      { phone: legacyPhone, optedOut: true, optOutTagApplied: false },
+    ]);
+    assert.deepEqual(second.map(({ phone, optedOut, optOutTagApplied }) => ({ phone, optedOut, optOutTagApplied })), [
+      { phone, optedOut: true, optOutTagApplied: false },
+      { phone: incompletePhone, optedOut: true, optOutTagApplied: false },
+    ]);
+    for (const [campaign, instanceId] of [[campaignA, senderA], [campaignB, senderB]]) {
+      const refused = await fetch(base + '/' + campaign + '/replies', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ phone, instanceId, text: 'Synthetic forbidden campaign reply' }),
+      });
+      assert.equal(refused.status, 409);
+      assert.equal((await refused.json()).code, 'campaign_reply_opted_out');
+    }
+    assert.equal(transportCalls, 0);
+    assert.equal(providerLabelCalls, 0);
+    assert.deepEqual(await storage.listOptOutEvidence(senderA), evidenceA);
+    assert.deepEqual(await storage.listOptOutEvidence(senderB), evidenceB);
+    assert.equal((await storage.listOutcomes(campaignA, phone)).length, 0);
+    assert.equal((await storage.listOutcomes(campaignB, phone)).length, 0);
+    assert.equal((await storage.getOptOut(phone))?.instanceId, senderA);
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }

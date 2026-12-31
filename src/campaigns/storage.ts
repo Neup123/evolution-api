@@ -21,6 +21,7 @@ import {
   sendWebhookEvents,
 } from './model';
 import type { EffectiveSenderOptOutThreshold } from './opt-out-rate';
+import type { CampaignOptOutTagSummary } from './opt-out-tag';
 
 export interface CampaignOutcomeLabelClaim {
   claimId?: string;
@@ -57,6 +58,12 @@ export interface FollowUpResolution {
   evidence: string;
 }
 
+export type SenderProtectionAdvisoryReason =
+  | 'unmatched_suppression'
+  | 'insufficient_evidence'
+  | 'uncertain_delivery'
+  | 'unattributed_opt_out';
+
 export interface SenderProtectionDetail extends EffectiveSenderOptOutThreshold {
   instanceId: string;
   name: string;
@@ -65,11 +72,19 @@ export interface SenderProtectionDetail extends EffectiveSenderOptOutThreshold {
   /** Present only for a freshly evaluated rate; the durable pause below is historical. */
   numerator?: number;
   denominator?: number;
+  /** Concurrent incomplete-evidence assessments, never a sender pause or release override. */
+  advisoryReasons?: SenderProtectionAdvisoryReason[];
+  /** Exact attributed inbound evidence rows, not a measured numerator or recipient total. */
+  optOutEvidenceCount?: number;
+  optOutTag?: CampaignOptOutTagSummary;
   /** Exact matched suppression rows only; read-only assessment, never an override. */
   unmatchedSuppressions?: number;
+  /** Pending captured observations in the applicable sender/global scope. Legacy rows may lack observations. */
+  unattributedObservations?: number;
+  unresolvedIdentityObservations?: number;
   pause?: { generation: string; pausedAt: string; threshold: number; numerator: number; denominator: number };
-  hold?: { generation: string; observedAt: string; legacyUntracked?: boolean };
-  globalHold?: { generation: string; observedAt: string; legacyUntracked?: boolean };
+  hold?: { generation: string; observedAt: string; legacyUntracked?: boolean; active?: boolean };
+  globalHold?: { generation: string; observedAt: string; legacyUntracked?: boolean; active?: boolean };
 }
 export interface UnattributedObservation {
   id: string;
@@ -181,7 +196,7 @@ export interface CampaignStorage {
   senderProtection?(instanceId: string, campaignId: string): Promise<'allowed' | 'hold' | 'paused'>;
   listSenderProtection?(campaignId?: string): Promise<{
     campaignId?: string;
-    globalHold?: { generation: string; observedAt: string; legacyUntracked?: boolean };
+    globalHold?: { generation: string; observedAt: string; legacyUntracked?: boolean; active?: boolean };
     numbers: SenderProtectionDetail[];
   }>;
   listSenderProtectionActions?(
