@@ -131,13 +131,51 @@ Response `result` structure:
 
 ```json
 {
-  "type": "array",
+  "type": [
+    "array",
+    "null"
+  ],
   "items": {
     "type": "object",
     "properties": {
       "id": {
         "type": "string",
         "description": "Stable identifier in the namespace implied by its surrounding object."
+      },
+      "pn": {
+        "type": "string",
+        "description": "string"
+      },
+      "status": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": false,
+        "description": "Optional observed About record. Missing or null does not establish a visible status, audience, online state or expiry.",
+        "properties": {
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "About text; empty string or null when absent or hidden."
+          },
+          "setAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Native Date serialized to ISO. Unix epoch sentinel is not proof of an observed About update time."
+          },
+          "emoji": {
+            "type": "string",
+            "description": "Optional emoji actually returned by the provider."
+          },
+          "duration": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "Reported duration in seconds after setAt; not seconds remaining or proof of expiry. Omitted if unknown or nonexpiring."
+          }
+        }
       }
     },
     "required": [
@@ -146,7 +184,7 @@ Response `result` structure:
     "additionalProperties": false,
     "description": "USyncQueryResultList"
   },
-  "description": "USyncQueryResultList[]"
+  "description": "Provider About-text results (not status posts or audience). Null means the provider returned no result. Existing local snapshots may omit newer optional fields."
 }
 ```
 
@@ -171,6 +209,10 @@ Response `result` structure:
       "id": {
         "type": "string",
         "description": "Stable identifier in the namespace implied by its surrounding object."
+      },
+      "pn": {
+        "type": "string",
+        "description": "string"
       }
     },
     "required": [
@@ -477,6 +519,78 @@ Response `result` structure:
     {
       "type": "object",
       "properties": {
+        "categories": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Stable identifier in the namespace implied by its surrounding object."
+              },
+              "name": {
+                "type": "string",
+                "description": "Human-visible name returned by WhatsApp."
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "additionalProperties": false,
+            "description": "{ id: string; name: string; }"
+          },
+          "description": "{ id: string; name: string; }[]"
+        },
+        "latitude": {
+          "type": "number",
+          "description": "number"
+        },
+        "longitude": {
+          "type": "number",
+          "description": "number"
+        },
+        "serviceAreas": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "areaDescription": {
+                "type": "string",
+                "description": "string"
+              },
+              "radius": {
+                "type": "number",
+                "description": "number"
+              },
+              "latitude": {
+                "type": "number",
+                "description": "number"
+              },
+              "longitude": {
+                "type": "number",
+                "description": "number"
+              }
+            },
+            "required": [
+              "areaDescription",
+              "radius",
+              "latitude",
+              "longitude"
+            ],
+            "additionalProperties": false,
+            "description": "BusinessServiceArea"
+          },
+          "description": "BusinessServiceArea[]"
+        },
+        "priceTier": {
+          "type": "string",
+          "description": "string"
+        },
+        "cartEnabled": {
+          "type": "boolean",
+          "description": "boolean"
+        },
         "description": {
           "type": "string",
           "description": "string"
@@ -488,6 +602,10 @@ Response `result` structure:
         "business_hours": {
           "type": "object",
           "properties": {
+            "note": {
+              "type": "string",
+              "description": "string"
+            },
             "timezone": {
               "type": "string",
               "description": "string"
@@ -512,7 +630,7 @@ Response `result` structure:
             }
           },
           "additionalProperties": false,
-          "description": "{ timezone?: string; config?: WABusinessHoursConfig[]; business_config?: WABusinessHoursConfig[]; }"
+          "description": "{ note?: string; timezone?: string; config?: WABusinessHoursConfig[]; business_config?: WABusinessHoursConfig[]; }"
         },
         "website": {
           "type": "array",
@@ -1184,5 +1302,349 @@ Response `result` structure:
   },
   "additionalProperties": false,
   "description": "NewChatMessageCapInfo"
+}
+```
+
+## Dedicated current-account self diagnostics
+
+These two instance-authorized live reads use closed shared contracts and are not part of the generic native method registry. They expose observed facts only, never sending permission or an account-setting mutation.
+
+### Read current account default disappearing timer
+
+`POST /baileys/account/fetchDefaultDisappearingMode/{instanceName}`
+
+Explicit existing instance-authorized one fresh current Baileys provider read, JSON body exactly {}, no query, JID, other owner, cache selector or raw arguments. Reports the actual parsed native default timer duration in seconds (observed zero is off) and actual provider setting timestamp in Unix seconds, both nonnegative safe integers; missing or invalid observations are not zero. No per-chat expiry, timer setter, remote privacy change or sender permission. Native read may update local account-settings credentials via its existing creds.update synchronization, even when a late result cannot be returned; no new credential disclosure or proof of its persistence. Exact current service/socket/account owner/generation/instance remain verified before and after the provider read. One bounded 60-second API wait is not proof the native query or existing local sync was canceled. Outbound sendReady is independent; no cache/fallback or automatic retry.
+
+Request body:
+
+```json
+{
+  "type": "object",
+  "properties": {},
+  "maxProperties": 0,
+  "additionalProperties": false
+}
+```
+
+Success response:
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "method": {
+      "enum": [
+        "fetchDefaultDisappearingMode"
+      ]
+    },
+    "result": {
+      "type": "object",
+      "properties": {
+        "duration": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Actual reported default new-chat timer in seconds; observed 0 is off."
+        },
+        "timestamp": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Actual reported setting timestamp in Unix seconds; observed 0 is preserved."
+        }
+      },
+      "required": [
+        "duration",
+        "timestamp"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "method",
+    "result"
+  ],
+  "additionalProperties": false
+}
+```
+
+### Read current account new-chat thread cap observations
+
+`POST /baileys/account/fetchNewChatThreadCap/{instanceName}`
+
+Explicit existing instance-authorized one fresh current Baileys INDIVIDUAL_NEW_CHAT_THREAD provider read, JSON body exactly {}, no query, JID, other owner, cache selector or raw arguments. Only actual optional signed safe integer total/used quota values, exact bounded decimal Unix-second timestamp strings and known provider status labels. At least one observed known fact is required; absent/null is unknown, malformed recognized evidence is unverified. Negative numbers and timestamp strings with leading zeroes are preserved, not reinterpreted. No private subscription/free-text fields, derived remaining/unlimited/eligibility/reset time, message-cap fallback, upgrade or quota mutation, recipient admission or override of independent hard safety. Exact current service/socket/account owner/generation/instance remain verified before and after the provider read. One bounded 60-second API wait is not proof a late native query was canceled. Outbound sendReady is independent; no cache/fallback or automatic retry.
+
+Request body:
+
+```json
+{
+  "type": "object",
+  "properties": {},
+  "maxProperties": 0,
+  "additionalProperties": false
+}
+```
+
+Success response:
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "method": {
+      "enum": [
+        "fetchNewChatThreadCap"
+      ]
+    },
+    "result": {
+      "type": "object",
+      "properties": {
+        "total_quota": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991,
+          "description": "Actual reported thread quota; signed native value unchanged, not an inferred permission or remaining amount."
+        },
+        "used_quota": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991,
+          "description": "Actual reported thread usage; signed native value unchanged."
+        },
+        "cycle_start_timestamp": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20,
+          "pattern": "^[0-9]{1,20}$",
+          "not": {
+            "pattern": "\\s"
+          },
+          "description": "Exact observed decimal Unix seconds; no conversion or inferred timestamp."
+        },
+        "cycle_end_timestamp": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20,
+          "pattern": "^[0-9]{1,20}$",
+          "not": {
+            "pattern": "\\s"
+          },
+          "description": "Exact observed decimal Unix seconds; no conversion or inferred timestamp."
+        },
+        "server_sent_timestamp": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20,
+          "pattern": "^[0-9]{1,20}$",
+          "not": {
+            "pattern": "\\s"
+          },
+          "description": "Exact observed decimal Unix seconds; no conversion or inferred timestamp."
+        },
+        "capping_status": {
+          "enum": [
+            "NONE",
+            "FIRST_WARNING",
+            "SECOND_WARNING",
+            "CAPPED"
+          ],
+          "description": "Observed known native status, not an independent authorization to start a chat."
+        },
+        "ote_status": {
+          "enum": [
+            "NOT_ELIGIBLE",
+            "ELIGIBLE",
+            "ACTIVE_IN_CURRENT_CYCLE",
+            "EXHAUSTED"
+          ],
+          "description": "Observed known native OTE status; no derived eligibility."
+        },
+        "mv_status": {
+          "enum": [
+            "NOT_ELIGIBLE",
+            "NOT_ACTIVE",
+            "ACTIVE",
+            "ACTIVE_UPGRADE_AVAILABLE"
+          ],
+          "description": "Observed known native MV status; no inferred upgrade or subscription."
+        }
+      },
+      "minProperties": 1,
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "method",
+    "result"
+  ],
+  "additionalProperties": false
+}
+```
+
+## Dedicated own privacy-exception observations
+
+This bounded self-account read exposes exact observed parsed primary IDs for one category only. It is not a complete or active exception set, status-post audience or generic native method.
+
+### Read bounded observed own privacy exception identifiers
+
+`POST /baileys/account/fetchPrivacyExceptions/{instanceName}`
+
+Explicit existing instance-authorized JSON-only current self-account read for category last, profile, status (About privacy, not status-post audience), or groupadd. No query options, other-account identity, contact probe, alias, raw native args or cache selector. Exact reviewed private patched native callable and actual selected same native logger at fatal or silent level are required; default error-level logger is deliberately unavailable, with no configuration change implicit in this draft. One bounded current-owner native method invocation; its existing LID-first/explicit-refusal PN fallback is guarded before each actual GET and after the reply. No automatic application retry or broad provider fallback. The guarded branch validates the actual privacy/list container and rejects explicit list name mismatch; category is still exact request context, not proof the setting is active. Only version-backed actual parsed primary IDs, max 100 unique canonical bare PN/LID IDs, no alias/username/mode, native revision value, counts, completeness or inferred active audience. Native parser can omit unrecognized raw rows; an allowed empty array is only no observed returned rows, never proof nobody is excluded. The guarded branch skips native identity learning (unlike ordinary native method), not a new webhook or provider-setting mutation. Exact current service/socket/account owner/generation/instance and actual logger/function remain verified; outbound sendReady independent. No privacy exception mutation, status-audience replacement, recipient resolution or send permission.
+
+Request body:
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "category": {
+      "enum": [
+        "last",
+        "profile",
+        "status",
+        "groupadd"
+      ],
+      "description": "Exact selected own-account privacy exception category; status is the About privacy setting, not the Story audience."
+    }
+  },
+  "required": [
+    "category"
+  ],
+  "additionalProperties": false
+}
+```
+
+Success response:
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "method": {
+      "enum": [
+        "fetchPrivacyExceptions"
+      ]
+    },
+    "result": {
+      "type": "object",
+      "properties": {
+        "category": {
+          "enum": [
+            "last",
+            "profile",
+            "status",
+            "groupadd"
+          ],
+          "description": "Exact selected request context for the current authorized native read; not an independent provider assertion that the setting is active."
+        },
+        "observedExceptionIds": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 100,
+          "uniqueItems": true,
+          "description": "Only exact parsed, version-backed observed primary exception IDs for this category. No alias, raw version, completeness or active-setting assertion; empty means no returned observed rows, not proof nobody is excluded.",
+          "items": {
+            "type": "string",
+            "maxLength": 100,
+            "pattern": "^(?:[1-9][0-9]{1,14}@s\\.whatsapp\\.net|[1-9][0-9]{0,79}@lid)$",
+            "not": {
+              "pattern": "\\s"
+            },
+            "description": "Exact observed standard PN or LID primary JID; no suffix inference, device or hosted address."
+          }
+        }
+      },
+      "required": [
+        "category",
+        "observedExceptionIds"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "method",
+    "result"
+  ],
+  "additionalProperties": false
+}
+```
+
+## Dedicated current local status-mute observations
+
+This bounded instance-authorized local observation read reports latest recorded native status-mute event arrivals in the verified current scope only. It is not a provider getter, complete remote mute list, setter, webhook event or generic native method.
+
+### Read bounded current local status-mute observations
+
+`POST /baileys/account/getObservedStatusMutes/{instanceName}`
+
+Explicit existing instance-authorized JSON-only local observation read, required empty object, no query, target JID, other account or raw arguments. Returns at most 100 latest distinct exact primary canonical bare PN/LID/group IDs with the literal muted boolean actually observed at the physical current native status-mute.update event entry. No provider getter/query, setter, identity lookup, alias reconstruction, timestamp, cache fallback or persistence. The native event can reflect initial app-state synchronization and ignores REMOVE mutations; the result is latest recorded local arrival per retained ID, not server chronology, authoritative current remote setting or a complete mute list. An empty array means no retained observations in this verified current scope only, never no muted statuses or inferred false. Eviction or scope reset leaves prior observations unknown. Requires exact current selected Baileys instance/socket/account owner/generation and observed self identity; missing scope is unavailable. Outbound sendReady independent. No new webhook event, subscription, privacy audience resolution, send permission or delivery claim.
+
+Request body:
+
+```json
+{
+  "type": "object",
+  "properties": {},
+  "maxProperties": 0,
+  "additionalProperties": false
+}
+```
+
+Success response:
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "method": {
+      "enum": [
+        "getObservedStatusMutes"
+      ]
+    },
+    "result": {
+      "type": "object",
+      "properties": {
+        "observations": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 100,
+          "uniqueItems": true,
+          "description": "Bounded retained actual native event observations for the current local owner scope. Empty means no recorded observations, not no muted statuses; omitted or evicted posters are unknown.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "maxLength": 100,
+                "pattern": "^(?:[1-9][0-9]{1,14}@s\\.whatsapp\\.net|[1-9][0-9]{0,79}@lid|[0-9]+(?:-[0-9]+)?@g\\.us)$",
+                "not": {
+                  "pattern": "\\s"
+                },
+                "description": "Exact observed primary person or group poster JID; no alias inference or normalization."
+              },
+              "muted": {
+                "type": "boolean",
+                "description": "Literal mute value received in an actual native event; not a current authoritative remote setting."
+              }
+            },
+            "required": [
+              "id",
+              "muted"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "observations"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "method",
+    "result"
+  ],
+  "additionalProperties": false
 }
 ```

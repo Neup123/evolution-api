@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import YAML from 'yaml';
+import { baileysWebhookEvidenceFields, loadBaileysEvidenceSchemas } from './baileys-evidence-docs.mjs';
 
 const manifest = JSON.parse(fs.readFileSync('package.json', 'utf8'));
 const installed = JSON.parse(fs.readFileSync('node_modules/baileys/package.json', 'utf8'));
@@ -12,6 +13,26 @@ const jid = (description) => ({
   description,
   examples: ['120363000000000000@g.us'],
 });
+
+const typedEvidence = baileysWebhookEvidenceFields(loadBaileysEvidenceSchemas());
+
+// Observed native 7.4 message variants pass through the existing raw-compatible
+// MessageContent envelope. These are optional schema descriptions only, not a
+// new event, new raw transport admission or evidence of provider delivery.
+const nativePollCreationVariant = (description) => ({
+  type: 'object', description, additionalProperties: true,
+  properties: {
+    name: { type: ['string', 'null'] },
+    selectableOptionsCount: { type: ['integer', 'null'], description: 'Native reported count; 0 represents unrestricted selection.' },
+    options: { type: ['array', 'null'], items: { type: 'object', additionalProperties: true, properties: { optionName: { type: ['string', 'null'] } } } },
+    allowAddOption: { type: ['boolean', 'null'], description: 'Present when actually carried by the native poll creation variant.' },
+    correctAnswer: { type: ['object', 'null'], additionalProperties: true, properties: { optionName: { type: ['string', 'null'] } }, description: 'Native quiz answer option when present; not proof a recipient app supports or displayed the quiz.' },
+  },
+});
+const nativeEventSeconds = {
+  oneOf: [{ type: 'integer' }, { type: 'string' }, { type: 'object', additionalProperties: true }, { type: 'null' }],
+  description: 'Observed native Unix seconds. Existing protobuf Long JSON representations may vary; not the HTTP input date string.',
+};
 
 const schemas = {
   Jid: jid(
@@ -30,6 +51,8 @@ const schemas = {
       fromMe: { type: 'boolean', description: 'True when the connected account sent the message.' },
       participant: { $ref: '#/components/schemas/Jid' },
       participantAlt: { $ref: '#/components/schemas/Jid' },
+      device: { type: 'integer', description: 'Observed native device index when supplied; not an identity mapping or inferred fallback.' },
+      addressingMode: { type: 'string', description: 'Native addressing mode when supplied; safe messageKeyEvidence separately bounds known PN/LID modes.' },
     },
     additionalProperties: true,
   },
@@ -66,7 +89,18 @@ const schemas = {
         additionalProperties: true,
       },
       pollCreationMessage: { type: 'object', additionalProperties: true },
+      pollCreationMessageV3: nativePollCreationVariant('Native single-selection, image or quiz poll creation when actually observed.'),
+      pollCreationMessageV6: nativePollCreationVariant('Native 7.4 poll creation variant carrying opt-in option addition or other native poll flags when observed.'),
       pollUpdateMessage: { type: 'object', additionalProperties: true },
+      eventMessage: {
+        type: 'object', additionalProperties: true,
+        description: 'Existing raw-compatible native event creation observation, not an event API action or proof of attendance, reminder delivery, or recipient acceptance.',
+        properties: {
+          name: { type: ['string', 'null'] }, description: { type: ['string', 'null'] }, startTime: nativeEventSeconds, endTime: nativeEventSeconds,
+          isCanceled: { type: ['boolean', 'null'] }, extraGuestsAllowed: { type: ['boolean', 'null'] },
+          hasReminder: { type: ['boolean', 'null'] }, reminderOffsetSec: { ...nativeEventSeconds, description: 'Observed native number of seconds before the event; not confirmation a reminder was delivered.' },
+        },
+      },
       buttonsResponseMessage: { type: 'object', additionalProperties: true },
       listResponseMessage: { type: 'object', additionalProperties: true },
       templateButtonReplyMessage: { type: 'object', additionalProperties: true },
@@ -183,6 +217,7 @@ const schemas = {
       },
       messageId: { type: 'string', description: 'Evolution database message ID when found.' },
       instanceId: { type: 'string' },
+      ...typedEvidence.MessageUpdate,
     },
     additionalProperties: true,
   },
@@ -753,6 +788,17 @@ const schemas = {
   NullableObject: { oneOf: [{ type: 'object', additionalProperties: true }, { type: 'null' }] },
 };
 
+// Evidence is emitted only by the actual upsert/connection update producers,
+// not by historical messages.set, send.message or status.instance payloads.
+schemas.MessageUpsert = {
+  ...structuredClone(schemas.Message),
+  properties: { ...structuredClone(schemas.Message.properties), ...typedEvidence.Message },
+};
+schemas.ConnectionUpdate = {
+  ...structuredClone(schemas.Connection),
+  properties: { ...structuredClone(schemas.Connection.properties), ...typedEvidence.Connection },
+};
+
 const event = (key, wire, group, summary, dataSchema, dataExample, details = '') => ({
   key,
   wire,
@@ -783,7 +829,7 @@ const events = [
   event('QRCODE_UPDATED', 'qrcode.updated', 'Connection', 'QR or pairing code changed', 'QrCodeUpdate', {
     qrcode: { pairingCode: 'ABCD-EFGH', code: '2@...' },
   }),
-  event('CONNECTION_UPDATE', 'connection.update', 'Connection', 'WhatsApp connection state changed', 'Connection', {
+  event('CONNECTION_UPDATE', 'connection.update', 'Connection', 'WhatsApp connection state changed', 'ConnectionUpdate', {
     instance: 'my-instance',
     state: 'open',
     statusReason: 200,
@@ -813,7 +859,7 @@ const events = [
     'messages.upsert',
     'Messages',
     'One new or newly synchronized message',
-    'Message',
+    'MessageUpsert',
     {
       key: { remoteJid: '15551234567@s.whatsapp.net', id: 'ABC123', fromMe: false },
       pushName: 'Alice',
@@ -1299,6 +1345,10 @@ The interactive event documentation is served at **\`/webhooks/docs\`**. The dow
 
 AsyncAPI is the event/webhook equivalent of OpenAPI/Swagger. It displays every event, the full HTTP envelope, event-specific \`data\` schema, allowed enum values, and realistic examples.
 
+The downloaded AsyncAPI YAML is authoritative. The checked-in standalone HTML renderer snapshot predates the new Baileys 7.4 evidence fields in this draft; its full refresh remains a separate verification step. Use the YAML for those fields until the viewer is regenerated.
+
+New optional 7.4 evidence on \`messages.upsert\`, \`messages.update\` and \`connection.update\` is bounded and observation-only: \`messageKeyEvidence\` preserves observed PN/LID/device identity independently of legacy display projection; \`interactiveResponseEvidence\` omits raw form answers and parameters; \`editTimestampMs\` is actual observed milliseconds when present; \`loginFailure\` and \`passkeyRequired\` expose only current-attempt safe evidence. Existing \`message-receipt.update\` timestamps remain native per-recipient evidence, not aggregate group playback or delivery proof.
+
 ## The envelope received by n8n
 
 Every normal instance webhook is an HTTP \`POST\` with this top-level structure:
@@ -1363,6 +1413,7 @@ ${table}
 - \`GROUP_JOIN_REQUEST\` can contain \`authorPushName\` when a nonblank display name is supplied. Use \`author\`/\`authorPn\` for identity; the display name is not verified and does not replace a known contact name.
 - \`CREDS_UPDATE\` never exposes Baileys credentials; only instance metadata is sent.
 - \`CONTACTS_SET\` remains selectable for compatibility, but Baileys 7 currently does not emit it.
+- Existing message payloads may contain native \`pollCreationMessageV3\` (single-selection/image or quiz), \`pollCreationMessageV6\` (option-addition variant) or \`eventMessage\` when actually observed. These remain raw-compatible variants, not new webhook events, new transport arguments or evidence of provider/recipient acceptance. The typed HTTP event uses explicit offset-aware date strings; native event start/end values are Unix seconds. Never infer a reminder delivery or attendance from the creation payload.
 - Protobuf/WhatsApp payloads evolve. Documented objects allow additional fields; workflows should read the fields they need and tolerate unknown fields.
 - Numbers represented internally as protobuf \`Long\` values can arrive as JSON numbers or strings. Convert explicitly in n8n before arithmetic.
 

@@ -4,6 +4,10 @@ The interactive event documentation is served at **`/webhooks/docs`**. The downl
 
 AsyncAPI is the event/webhook equivalent of OpenAPI/Swagger. It displays every event, the full HTTP envelope, event-specific `data` schema, allowed enum values, and realistic examples.
 
+The downloaded AsyncAPI YAML is authoritative. The checked-in standalone HTML renderer snapshot predates the new Baileys 7.4 evidence fields in this draft; its full refresh remains a separate verification step. Use the YAML for those fields until the viewer is regenerated.
+
+New optional 7.4 evidence on `messages.upsert`, `messages.update` and `connection.update` is bounded and observation-only: `messageKeyEvidence` preserves observed PN/LID/device identity independently of legacy display projection; `interactiveResponseEvidence` omits raw form answers and parameters; `editTimestampMs` is actual observed milliseconds when present; `loginFailure` and `passkeyRequired` expose only current-attempt safe evidence. Existing `message-receipt.update` timestamps remain native per-recipient evidence, not aggregate group playback or delivery proof.
+
 ## The envelope received by n8n
 
 Every normal instance webhook is an HTTP `POST` with this top-level structure:
@@ -116,6 +120,7 @@ Webhook delivery can be retried. Make downstream writes idempotent. For messages
 - `GROUP_JOIN_REQUEST` can contain `authorPushName` when a nonblank display name is supplied. Use `author`/`authorPn` for identity; the display name is not verified and does not replace a known contact name.
 - `CREDS_UPDATE` never exposes Baileys credentials; only instance metadata is sent.
 - `CONTACTS_SET` remains selectable for compatibility, but Baileys 7 currently does not emit it.
+- Existing message payloads may contain native `pollCreationMessageV3` (single-selection/image or quiz), `pollCreationMessageV6` (option-addition variant) or `eventMessage` when actually observed. These remain raw-compatible variants, not new webhook events, new transport arguments or evidence of provider/recipient acceptance. The typed HTTP event uses explicit offset-aware date strings; native event start/end values are Unix seconds. Never infer a reminder delivery or attendance from the creation payload.
 - Protobuf/WhatsApp payloads evolve. Documented objects allow additional fields; workflows should read the fields they need and tolerate unknown fields.
 - Numbers represented internally as protobuf `Long` values can arrive as JSON numbers or strings. Convert explicitly in n8n before arithmetic.
 

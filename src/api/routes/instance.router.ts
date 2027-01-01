@@ -2,8 +2,14 @@ import { RouterBroker } from '@api/abstract/abstract.router';
 import { InstanceDto, SetPresenceDto } from '@api/dto/instance.dto';
 import { instanceController } from '@api/server.module';
 import { ConfigService } from '@config/env.config';
-import { instanceSchema, presenceOnlySchema } from '@validate/validate.schema';
+import { BadRequestException } from '@exceptions';
+import {
+  instanceCreateEventSelectionSchema,
+  instanceCreateSchema,
+  presenceOnlySchema,
+} from '@validate/validate.schema';
 import { RequestHandler, Router } from 'express';
+import { validate } from 'jsonschema';
 
 import { HttpStatus } from './index.router';
 
@@ -17,9 +23,17 @@ export class InstanceRouter extends RouterBroker {
       .post('/create', ...guards, async (req, res) => {
         const response = await this.dataValidate<InstanceDto>({
           request: req,
-          schema: instanceSchema,
+          schema: instanceCreateSchema,
           ClassRef: InstanceDto,
-          execute: (instance) => instanceController.createInstance(instance),
+          execute: async (instance) => {
+            // The broker validates the body, but createInstance consumes the merged
+            // query/params/body. Check only its effective event selections before
+            // performing any creation or subscription work.
+            if (!validate(instance, instanceCreateEventSelectionSchema).valid) {
+              throw new BadRequestException('Invalid instance creation event selection.');
+            }
+            return instanceController.createInstance(instance);
+          },
         });
 
         return res.status(HttpStatus.CREATED).json(response);

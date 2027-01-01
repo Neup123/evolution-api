@@ -1,8 +1,10 @@
 import fs from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
 import path from 'node:path';
 import vm from 'node:vm';
 
 import YAML from 'yaml';
+import { baileysWebhookEvidenceFields, loadBaileysEvidenceSchemas } from './baileys-evidence-docs.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const controllerSource = fs.readFileSync(
@@ -75,4 +77,19 @@ if (sourceName?.type !== 'string' || renderedName?.type !== sourceName.type || r
   throw new Error('Standalone join-request display-name documentation is stale.');
 }
 
-console.log(`Audited ${configuredEvents.length} webhook event contracts successfully.`);
+// The authoritative YAML contains the new optional observed fields on their
+// actual event producers. Existing historical/legacy events do not acquire a
+// false evidence guarantee. Standalone viewer refresh is a separate gate.
+const typedEvidence = baileysWebhookEvidenceFields(loadBaileysEvidenceSchemas(repoRoot));
+for (const [schemaName, fields] of Object.entries({ MessageUpsert: typedEvidence.Message, MessageUpdate: typedEvidence.MessageUpdate, ConnectionUpdate: typedEvidence.Connection })) {
+  const actual = spec.components?.schemas?.[schemaName];
+  for (const [field, expected] of Object.entries(fields)) {
+    if (!isDeepStrictEqual(actual?.properties?.[field], expected) || actual?.required?.includes(field))
+      throw new Error(schemaName + '.' + field + ': missing or incorrect optional Baileys evidence in authoritative YAML');
+  }
+}
+for (const field of Object.keys(typedEvidence.Message))
+  if (spec.components.schemas.Message.properties[field]) throw new Error('Legacy Message schema must not claim ' + field);
+for (const field of Object.keys(typedEvidence.Connection))
+  if (spec.components.schemas.Connection.properties[field]) throw new Error('Legacy Connection schema must not claim ' + field);
+console.log(`Audited ${configuredEvents.length} webhook event contracts and new Baileys typed evidence in authoritative YAML successfully.`);

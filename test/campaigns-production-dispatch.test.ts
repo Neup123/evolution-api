@@ -3,7 +3,9 @@ import { test } from 'node:test';
 
 import { CampaignDefinition, CampaignRecipient, CampaignSendRecord } from '../src/campaigns/model';
 import { CoreCampaignPlanningSource } from '../src/campaigns/planning-source';
+import { CampaignQueueWindowError } from '../src/campaigns/pre-transport-error';
 import { bindCampaignService, CampaignDispatchWorker, createCoreCampaignTransport } from '../src/campaigns/production-dispatch';
+import { isCampaignSenderReady } from '../src/campaigns/sender-readiness';
 import { isShabbatBlocked } from '../src/campaigns/shabbat-calendar';
 import { MemoryCampaignStorage } from '../src/campaigns/storage';
 import { captureCampaignReceipts, extractCampaignReceipts, reconcileCampaignReceipts } from '../src/campaigns/receipt-correlation';
@@ -143,14 +145,16 @@ test('production worker looks up imported-recipient stickiness and binds campaig
   await store.upsertRecipient(recipient);
   await store.startIdempotent(campaign.id, 'start', ['original']);
   const calls: string[] = [];
+  let ready = false;
+  const liveSender = { connectionStatus: { state: 'open' }, isSendReady: () => ready };
   const source = new CoreCampaignPlanningSource(
     { instance: { findMany: async () => [{ id: 'original', name: 'one' }, { id: 'other', name: 'two' }] } } as any,
-    () => true,
+    () => isCampaignSenderReady(liveSender),
     async id => ({ campaignsAllowed: true, region: id === 'other' ? '+1' : '+2', languages: ['en'], usedToday: 0 }),
     async phone => { calls.push('context:' + phone); return { region: '+1', previousInstanceId: 'original' }; },
   );
   const transport = createCoreCampaignTransport(async id => bindCampaignService({
-    connectionStatus: { state: 'open' },
+    ...liveSender,
     sendCampaignMessage: async (phone, template, sendId, campaignCap, hourlyCap) => {
       calls.push([id, phone, template.text, Boolean(sendId), campaignCap, hourlyCap].join(':'));
       return { messageId: 'synthetic-ack' };
@@ -160,6 +164,24 @@ test('production worker looks up imported-recipient stickiness and binds campaig
     startHour: 0, endHour: 24, minimumIntervalMs: 0, jitterMs: 0,
     failureThreshold: 1, breakerPauseMs: 1000, isShabbat: isShabbatBlocked,
   }, () => new Date('2026-01-05T12:00:00Z'));
+  // A sender whose readiness is lost after planning is still known unsent
+  // at this adapter boundary; missing/failed resolution stays uncertain.
+  await assert.rejects(transport.send('original', recipient.phone, campaign.templates.en, 'synthetic-hold', 10, 3),
+    error => error instanceof CampaignQueueWindowError && error.decision.kind === 'hold');
+  assert.deepEqual(calls, []);
+  const unavailable = createCoreCampaignTransport(async () => undefined);
+  await assert.rejects(unavailable.send('original', recipient.phone, campaign.templates.en, 'synthetic-absent', 10, 3),
+    error => error instanceof Error && !(error instanceof CampaignQueueWindowError));
+  const failedLookup = createCoreCampaignTransport(async () => { throw new Error('lookup failed'); });
+  await assert.rejects(failedLookup.send('original', recipient.phone, campaign.templates.en, 'synthetic-error', 10, 3),
+    error => error instanceof Error && !(error instanceof CampaignQueueWindowError));
+  // Early native open has not drained offline notifications. No recipient is
+  // reserved, queued or sent while the actual sender readiness is false.
+  await worker.tick();
+  assert.deepEqual(await store.listSends(campaign.id), []);
+  assert.ok(calls.every(call => call.startsWith('context:')));
+  ready = true;
+  calls.length = 0;
   await worker.tick();
   await worker.tick();
   assert.deepEqual(calls, ['context:' + recipient.phone, 'original:' + recipient.phone + ':Hello\nTo opt out, reply STOP.:true:10:3']);

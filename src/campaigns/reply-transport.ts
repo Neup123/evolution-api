@@ -1,4 +1,5 @@
 import type { CampaignReplyTransport } from './router';
+import { type CampaignSenderReadinessService, isCampaignSenderReady } from './sender-readiness';
 
 export type CampaignReplyFailureCode =
   | 'campaign_reply_sender_unavailable'
@@ -22,8 +23,7 @@ export class CampaignReplyTransportError extends Error {
   }
 }
 
-export interface CampaignReplyService {
-  connectionStatus?: { state?: string };
+export interface CampaignReplyService extends CampaignSenderReadinessService {
   // Only an explicitly supported provider may promise this checked, no-autoqueue path.
   sendManualCampaignReply?: (phone: string, text: string) => Promise<unknown>;
 }
@@ -78,6 +78,15 @@ export function createCoreCampaignReplyTransport(
           'campaign_reply_transport_unavailable',
           'Original sending instance does not provide a checked direct campaign reply transport',
           false,
+        );
+      }
+
+      if (!isCampaignSenderReady(service)) {
+        throw new CampaignReplyTransportError(
+          503,
+          'campaign_reply_sender_unavailable',
+          'Original campaign sending instance unavailable',
+          true,
         );
       }
 

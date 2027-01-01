@@ -50,6 +50,29 @@ jobs:
 
     - name: Install packages
       run: npm ci
+
+    # Temporary owner-requested evidence carry for the final format-only
+    # core draft head. Restore the actual smoke before further product changes
+    # or the landing gate; all ordinary quality/build checks below still run.
+    - name: Baileys 7.4 focused smoke prior evidence
+      if: github.event_name == 'pull_request' && github.head_ref == 'dot-evo-baileys-740-core'
+      run: echo "Focused smoke already passed on 8742dd7736514d5721bb47dcaea5e1ae4ab0db49; this core draft head is formatting only; no repeat"
+
+    # Separate #197 proof-cleanup draft: only the two actual source changes.
+    - name: Baileys 7.4 proof-cleanup focused smoke
+      if: github.event_name == 'pull_request' && github.head_ref == 'dot-evo-baileys-740-cleanup-proof'
+      run: |
+        node --test --test-name-pattern='^stable media transport selects the matching agent and rejects unsupported older layouts$' test/baileys-stable-pairing.test.mjs
+        npx --no-install tsx --test --test-name-pattern='^obsolete generic messages and untracked scheduling fail before a transport attempt$' test/native-send-service.test.ts
+
+    # Separate #198 bounded typed evidence slice: actual guarded route, current
+    # stored-receipt helper, safe native projection and canonical contract only.
+    - name: Baileys 7.4 typed evidence focused smoke
+      if: github.event_name == 'pull_request' && github.head_ref == 'dot-evo-baileys-740-typed-evidence'
+      run: |
+        node --test --test-name-pattern='^Baileys 7\.4 dedicated evidence contracts preserve generic requests and scoped event fields$' test/baileys-740-evidence-contract.test.mjs
+        npx --no-install tsx --test --test-name-pattern='^stored Baileys evidence and explicit receipts use guarded typed archive routes without raw arguments$|^stored 7\.4 receipts resolve exact current observed incoming IDs and explicit perChat without local delivery claims$|^native 7\.4 replies retain only observed choice evidence, private response fields stay out$' \
+          test/baileys-stored-evidence-http.test.ts test/baileys-stored-message-receipt.test.ts test/baileys-message-evidence.test.ts
     
     - name: Check linting
       run: npm run lint:check

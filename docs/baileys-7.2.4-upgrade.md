@@ -1,5 +1,7 @@
 # Baileys 7.2.4 / Evolution 5.6.2 upgrade
 
+> **Historical upgrade record (7.2.4 / Evolution 5.6.2).** The source branches, package versions, Actions recovery commands, release tags and evidence below are specific to the earlier upgrade. Do not dispatch or publish those old targets as a current gate. The [Baileys 7.4 security-core draft](baileys-740-security-core.md) and [exact dependency closure](baileys/7.4.0-security-dependency-closure.md) identify the current review; connected acceptance and release require their own explicit approval.
+
 Upstream: [7.2.3](https://github.com/WhiskeySockets/Baileys/releases/tag/v7.2.3), [7.2.4](https://github.com/WhiskeySockets/Baileys/releases/tag/v7.2.4), [comparison](https://github.com/WhiskeySockets/Baileys/compare/v7.2.2...v7.2.4). Both are stable. The package remains MIT, and npm publishes integrity and provenance metadata (presence is not cryptographic attestation verification). npm lock resolution changes only the Baileys package itself. All previously reviewed postinstall guards still apply and must remain idempotent.
 
 ## Compatibility and scope

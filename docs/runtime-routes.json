@@ -50444,8 +50444,8 @@
       "tags": [
         "Instances"
       ],
-      "summary": "Get connection State",
-      "description": "Get connection State for Instances.",
+      "summary": "Get instance connection state and observed Baileys readiness",
+      "description": "Existing instance-authorized connection state. Optional baileys reports the current observed socket/attempt. Open is not equivalent to send-ready; unknown native store/capability/failure values stay null. Optional sibling baileysPublications is the exact current implemented Baileys service support for checkedTextPoll, checkedEvent and pollAddOption. The support marker is independent of sendReady and is omitted if unproved; true is not current authorization, recipient eligibility, hard safety clearance or delivery. pollAddOption is creation support only and requires checkedTextPoll. No credentials or raw provider notices.",
       "operationId": "get_instance_connectionState",
       "parameters": [
         {
@@ -50460,26 +50460,150 @@
       ],
       "responses": {
         "200": {
-          "description": "Successful response. See the domain documentation for the operation-specific response fields.",
+          "description": "Instance connection state with optional bounded Baileys evidence and separate implementation support.",
           "content": {
             "application/json": {
               "schema": {
-                "oneOf": [
-                  {
+                "type": "object",
+                "required": [
+                  "instance"
+                ],
+                "additionalProperties": true,
+                "properties": {
+                  "instance": {
                     "type": "object",
-                    "additionalProperties": true
-                  },
-                  {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "additionalProperties": true
+                    "required": [
+                      "instanceName"
+                    ],
+                    "additionalProperties": true,
+                    "properties": {
+                      "instanceName": {
+                        "type": "string"
+                      },
+                      "state": {
+                        "type": "string"
+                      },
+                      "baileys": {
+                        "type": "object",
+                        "properties": {
+                          "version": {
+                            "type": "string",
+                            "maxLength": 32,
+                            "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:-[A-Za-z0-9.-]+)?$"
+                          },
+                          "nativeSocketStatus": {
+                            "enum": [
+                              "idle",
+                              "connecting",
+                              "open",
+                              "closing",
+                              "reconnecting",
+                              "closed",
+                              "destroyed",
+                              null
+                            ]
+                          },
+                          "sendReady": {
+                            "type": "boolean"
+                          },
+                          "authStore": {
+                            "enum": [
+                              "provider-files",
+                              "redis",
+                              "database",
+                              null
+                            ]
+                          },
+                          "nativeLifecycleEnabled": {
+                            "type": [
+                              "boolean",
+                              "null"
+                            ]
+                          },
+                          "loginFailure": {
+                            "oneOf": [
+                              {
+                                "type": "null"
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "enum": [
+                                      "logged-out",
+                                      "temporarily-banned",
+                                      "locked",
+                                      "banned",
+                                      "client-outdated",
+                                      "bad-client",
+                                      "server-error",
+                                      "unknown"
+                                    ]
+                                  },
+                                  "reason": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "expiresAt": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "reason"
+                                ],
+                                "additionalProperties": false
+                              }
+                            ]
+                          },
+                          "passkeyRequired": {
+                            "enum": [
+                              true,
+                              null
+                            ]
+                          }
+                        },
+                        "required": [
+                          "version",
+                          "nativeSocketStatus",
+                          "sendReady",
+                          "authStore",
+                          "nativeLifecycleEnabled",
+                          "loginFailure",
+                          "passkeyRequired"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "baileysPublications": {
+                        "type": "object",
+                        "description": "Reviewed checked publication route support on this Baileys instance, independent of current send readiness or recipient eligibility. Omitted on unknown or unsupported providers.",
+                        "properties": {
+                          "checkedTextPoll": {
+                            "type": "boolean",
+                            "description": "The checked individual POST /message/sendTypedPoll route and its reviewed provider method are supported."
+                          },
+                          "checkedEvent": {
+                            "type": "boolean",
+                            "description": "The checked individual POST /message/sendEvent route and its reviewed provider method are supported."
+                          },
+                          "pollAddOption": {
+                            "type": "boolean",
+                            "description": "The checked text poll creation route supports explicitly enabling add-option. Requires checkedTextPoll. This does not authorize an archived poll mutation."
+                          }
+                        },
+                        "required": [
+                          "checkedTextPoll",
+                          "checkedEvent",
+                          "pollAddOption"
+                        ],
+                        "additionalProperties": false
+                      }
                     }
-                  },
-                  {
-                    "type": "string"
                   }
-                ]
+                }
               }
             }
           }
@@ -50717,7 +50841,7 @@
     "method": "post",
     "path": "/instance/create",
     "source": "src/api/routes/instance.router.ts",
-    "schemaName": "instanceSchema",
+    "schemaName": "instanceCreateSchema",
     "schema": {
       "type": "object",
       "properties": {
@@ -50817,14 +50941,37 @@
               "CHATS_UPDATE",
               "CHATS_DELETE",
               "GROUPS_UPSERT",
-              "GROUP_UPDATE",
+              "GROUPS_UPDATE",
               "GROUP_PARTICIPANTS_UPDATE",
               "CONNECTION_UPDATE",
               "LABELS_EDIT",
               "LABELS_ASSOCIATION",
               "CALL",
               "TYPEBOT_START",
-              "TYPEBOT_CHANGE_STATUS"
+              "TYPEBOT_CHANGE_STATUS",
+              "REMOVE_INSTANCE",
+              "LOGOUT_INSTANCE",
+              "INSTANCE_CREATE",
+              "INSTANCE_DELETE",
+              "STATUS_INSTANCE",
+              "CREDS_UPDATE",
+              "MESSAGING_HISTORY_SET",
+              "MESSAGING_HISTORY_STATUS",
+              "LID_MAPPING_UPDATE",
+              "MESSAGES_MEDIA_UPDATE",
+              "MESSAGES_REACTION",
+              "MESSAGE_RECEIPT_UPDATE",
+              "GROUP_JOIN_REQUEST",
+              "GROUP_MEMBER_TAG_UPDATE",
+              "BLOCKLIST_SET",
+              "BLOCKLIST_UPDATE",
+              "NEWSLETTER_REACTION",
+              "NEWSLETTER_VIEW",
+              "NEWSLETTER_PARTICIPANTS_UPDATE",
+              "NEWSLETTER_SETTINGS_UPDATE",
+              "MESSAGE_CAPPING_UPDATE",
+              "CHATS_LOCK",
+              "SETTINGS_UPDATE"
             ]
           }
         },
@@ -50855,14 +51002,37 @@
               "CHATS_UPDATE",
               "CHATS_DELETE",
               "GROUPS_UPSERT",
-              "GROUP_UPDATE",
+              "GROUPS_UPDATE",
               "GROUP_PARTICIPANTS_UPDATE",
               "CONNECTION_UPDATE",
               "LABELS_EDIT",
               "LABELS_ASSOCIATION",
               "CALL",
               "TYPEBOT_START",
-              "TYPEBOT_CHANGE_STATUS"
+              "TYPEBOT_CHANGE_STATUS",
+              "REMOVE_INSTANCE",
+              "LOGOUT_INSTANCE",
+              "INSTANCE_CREATE",
+              "INSTANCE_DELETE",
+              "STATUS_INSTANCE",
+              "CREDS_UPDATE",
+              "MESSAGING_HISTORY_SET",
+              "MESSAGING_HISTORY_STATUS",
+              "LID_MAPPING_UPDATE",
+              "MESSAGES_MEDIA_UPDATE",
+              "MESSAGES_REACTION",
+              "MESSAGE_RECEIPT_UPDATE",
+              "GROUP_JOIN_REQUEST",
+              "GROUP_MEMBER_TAG_UPDATE",
+              "BLOCKLIST_SET",
+              "BLOCKLIST_UPDATE",
+              "NEWSLETTER_REACTION",
+              "NEWSLETTER_VIEW",
+              "NEWSLETTER_PARTICIPANTS_UPDATE",
+              "NEWSLETTER_SETTINGS_UPDATE",
+              "MESSAGE_CAPPING_UPDATE",
+              "CHATS_LOCK",
+              "SETTINGS_UPDATE"
             ]
           }
         },
@@ -50893,14 +51063,37 @@
               "CHATS_UPDATE",
               "CHATS_DELETE",
               "GROUPS_UPSERT",
-              "GROUP_UPDATE",
+              "GROUPS_UPDATE",
               "GROUP_PARTICIPANTS_UPDATE",
               "CONNECTION_UPDATE",
               "LABELS_EDIT",
               "LABELS_ASSOCIATION",
               "CALL",
               "TYPEBOT_START",
-              "TYPEBOT_CHANGE_STATUS"
+              "TYPEBOT_CHANGE_STATUS",
+              "REMOVE_INSTANCE",
+              "LOGOUT_INSTANCE",
+              "INSTANCE_CREATE",
+              "INSTANCE_DELETE",
+              "STATUS_INSTANCE",
+              "CREDS_UPDATE",
+              "MESSAGING_HISTORY_SET",
+              "MESSAGING_HISTORY_STATUS",
+              "LID_MAPPING_UPDATE",
+              "MESSAGES_MEDIA_UPDATE",
+              "MESSAGES_REACTION",
+              "MESSAGE_RECEIPT_UPDATE",
+              "GROUP_JOIN_REQUEST",
+              "GROUP_MEMBER_TAG_UPDATE",
+              "BLOCKLIST_SET",
+              "BLOCKLIST_UPDATE",
+              "NEWSLETTER_REACTION",
+              "NEWSLETTER_VIEW",
+              "NEWSLETTER_PARTICIPANTS_UPDATE",
+              "NEWSLETTER_SETTINGS_UPDATE",
+              "MESSAGE_CAPPING_UPDATE",
+              "CHATS_LOCK",
+              "SETTINGS_UPDATE"
             ]
           }
         },
@@ -50931,14 +51124,37 @@
               "CHATS_UPDATE",
               "CHATS_DELETE",
               "GROUPS_UPSERT",
-              "GROUP_UPDATE",
+              "GROUPS_UPDATE",
               "GROUP_PARTICIPANTS_UPDATE",
               "CONNECTION_UPDATE",
               "LABELS_EDIT",
               "LABELS_ASSOCIATION",
               "CALL",
               "TYPEBOT_START",
-              "TYPEBOT_CHANGE_STATUS"
+              "TYPEBOT_CHANGE_STATUS",
+              "REMOVE_INSTANCE",
+              "LOGOUT_INSTANCE",
+              "INSTANCE_CREATE",
+              "INSTANCE_DELETE",
+              "STATUS_INSTANCE",
+              "CREDS_UPDATE",
+              "MESSAGING_HISTORY_SET",
+              "MESSAGING_HISTORY_STATUS",
+              "LID_MAPPING_UPDATE",
+              "MESSAGES_MEDIA_UPDATE",
+              "MESSAGES_REACTION",
+              "MESSAGE_RECEIPT_UPDATE",
+              "GROUP_JOIN_REQUEST",
+              "GROUP_MEMBER_TAG_UPDATE",
+              "BLOCKLIST_SET",
+              "BLOCKLIST_UPDATE",
+              "NEWSLETTER_REACTION",
+              "NEWSLETTER_VIEW",
+              "NEWSLETTER_PARTICIPANTS_UPDATE",
+              "NEWSLETTER_SETTINGS_UPDATE",
+              "MESSAGE_CAPPING_UPDATE",
+              "CHATS_LOCK",
+              "SETTINGS_UPDATE"
             ]
           }
         },
@@ -50990,7 +51206,447 @@
             "description": "The \"instanceName\" cannot be empty"
           }
         }
-      }
+      },
+      "allOf": [
+        {
+          "properties": {
+            "webhook": {
+              "properties": {
+                "events": {
+                  "type": "array",
+                  "minItems": 0,
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "APPLICATION_STARTUP",
+                      "QRCODE_UPDATED",
+                      "MESSAGES_SET",
+                      "MESSAGES_UPSERT",
+                      "MESSAGES_EDITED",
+                      "MESSAGES_UPDATE",
+                      "MESSAGES_DELETE",
+                      "SEND_MESSAGE",
+                      "SEND_MESSAGE_UPDATE",
+                      "CONTACTS_SET",
+                      "CONTACTS_UPSERT",
+                      "CONTACTS_UPDATE",
+                      "PRESENCE_UPDATE",
+                      "CHATS_SET",
+                      "CHATS_UPSERT",
+                      "CHATS_UPDATE",
+                      "CHATS_DELETE",
+                      "GROUPS_UPSERT",
+                      "GROUPS_UPDATE",
+                      "GROUP_PARTICIPANTS_UPDATE",
+                      "CONNECTION_UPDATE",
+                      "LABELS_EDIT",
+                      "LABELS_ASSOCIATION",
+                      "CALL",
+                      "TYPEBOT_START",
+                      "TYPEBOT_CHANGE_STATUS",
+                      "REMOVE_INSTANCE",
+                      "LOGOUT_INSTANCE",
+                      "INSTANCE_CREATE",
+                      "INSTANCE_DELETE",
+                      "STATUS_INSTANCE",
+                      "CREDS_UPDATE",
+                      "MESSAGING_HISTORY_SET",
+                      "MESSAGING_HISTORY_STATUS",
+                      "LID_MAPPING_UPDATE",
+                      "MESSAGES_MEDIA_UPDATE",
+                      "MESSAGES_REACTION",
+                      "MESSAGE_RECEIPT_UPDATE",
+                      "GROUP_JOIN_REQUEST",
+                      "GROUP_MEMBER_TAG_UPDATE",
+                      "BLOCKLIST_SET",
+                      "BLOCKLIST_UPDATE",
+                      "NEWSLETTER_REACTION",
+                      "NEWSLETTER_VIEW",
+                      "NEWSLETTER_PARTICIPANTS_UPDATE",
+                      "NEWSLETTER_SETTINGS_UPDATE",
+                      "MESSAGE_CAPPING_UPDATE",
+                      "CHATS_LOCK",
+                      "SETTINGS_UPDATE"
+                    ]
+                  }
+                }
+              }
+            },
+            "websocket": {
+              "properties": {
+                "events": {
+                  "type": "array",
+                  "minItems": 0,
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "APPLICATION_STARTUP",
+                      "QRCODE_UPDATED",
+                      "MESSAGES_SET",
+                      "MESSAGES_UPSERT",
+                      "MESSAGES_EDITED",
+                      "MESSAGES_UPDATE",
+                      "MESSAGES_DELETE",
+                      "SEND_MESSAGE",
+                      "SEND_MESSAGE_UPDATE",
+                      "CONTACTS_SET",
+                      "CONTACTS_UPSERT",
+                      "CONTACTS_UPDATE",
+                      "PRESENCE_UPDATE",
+                      "CHATS_SET",
+                      "CHATS_UPSERT",
+                      "CHATS_UPDATE",
+                      "CHATS_DELETE",
+                      "GROUPS_UPSERT",
+                      "GROUPS_UPDATE",
+                      "GROUP_PARTICIPANTS_UPDATE",
+                      "CONNECTION_UPDATE",
+                      "LABELS_EDIT",
+                      "LABELS_ASSOCIATION",
+                      "CALL",
+                      "TYPEBOT_START",
+                      "TYPEBOT_CHANGE_STATUS",
+                      "REMOVE_INSTANCE",
+                      "LOGOUT_INSTANCE",
+                      "INSTANCE_CREATE",
+                      "INSTANCE_DELETE",
+                      "STATUS_INSTANCE",
+                      "CREDS_UPDATE",
+                      "MESSAGING_HISTORY_SET",
+                      "MESSAGING_HISTORY_STATUS",
+                      "LID_MAPPING_UPDATE",
+                      "MESSAGES_MEDIA_UPDATE",
+                      "MESSAGES_REACTION",
+                      "MESSAGE_RECEIPT_UPDATE",
+                      "GROUP_JOIN_REQUEST",
+                      "GROUP_MEMBER_TAG_UPDATE",
+                      "BLOCKLIST_SET",
+                      "BLOCKLIST_UPDATE",
+                      "NEWSLETTER_REACTION",
+                      "NEWSLETTER_VIEW",
+                      "NEWSLETTER_PARTICIPANTS_UPDATE",
+                      "NEWSLETTER_SETTINGS_UPDATE",
+                      "MESSAGE_CAPPING_UPDATE",
+                      "CHATS_LOCK",
+                      "SETTINGS_UPDATE"
+                    ]
+                  }
+                }
+              }
+            },
+            "rabbitmq": {
+              "properties": {
+                "events": {
+                  "type": "array",
+                  "minItems": 0,
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "APPLICATION_STARTUP",
+                      "QRCODE_UPDATED",
+                      "MESSAGES_SET",
+                      "MESSAGES_UPSERT",
+                      "MESSAGES_EDITED",
+                      "MESSAGES_UPDATE",
+                      "MESSAGES_DELETE",
+                      "SEND_MESSAGE",
+                      "SEND_MESSAGE_UPDATE",
+                      "CONTACTS_SET",
+                      "CONTACTS_UPSERT",
+                      "CONTACTS_UPDATE",
+                      "PRESENCE_UPDATE",
+                      "CHATS_SET",
+                      "CHATS_UPSERT",
+                      "CHATS_UPDATE",
+                      "CHATS_DELETE",
+                      "GROUPS_UPSERT",
+                      "GROUPS_UPDATE",
+                      "GROUP_PARTICIPANTS_UPDATE",
+                      "CONNECTION_UPDATE",
+                      "LABELS_EDIT",
+                      "LABELS_ASSOCIATION",
+                      "CALL",
+                      "TYPEBOT_START",
+                      "TYPEBOT_CHANGE_STATUS",
+                      "REMOVE_INSTANCE",
+                      "LOGOUT_INSTANCE",
+                      "INSTANCE_CREATE",
+                      "INSTANCE_DELETE",
+                      "STATUS_INSTANCE",
+                      "CREDS_UPDATE",
+                      "MESSAGING_HISTORY_SET",
+                      "MESSAGING_HISTORY_STATUS",
+                      "LID_MAPPING_UPDATE",
+                      "MESSAGES_MEDIA_UPDATE",
+                      "MESSAGES_REACTION",
+                      "MESSAGE_RECEIPT_UPDATE",
+                      "GROUP_JOIN_REQUEST",
+                      "GROUP_MEMBER_TAG_UPDATE",
+                      "BLOCKLIST_SET",
+                      "BLOCKLIST_UPDATE",
+                      "NEWSLETTER_REACTION",
+                      "NEWSLETTER_VIEW",
+                      "NEWSLETTER_PARTICIPANTS_UPDATE",
+                      "NEWSLETTER_SETTINGS_UPDATE",
+                      "MESSAGE_CAPPING_UPDATE",
+                      "CHATS_LOCK",
+                      "SETTINGS_UPDATE"
+                    ]
+                  }
+                }
+              }
+            },
+            "nats": {
+              "properties": {
+                "events": {
+                  "type": "array",
+                  "minItems": 0,
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "APPLICATION_STARTUP",
+                      "QRCODE_UPDATED",
+                      "MESSAGES_SET",
+                      "MESSAGES_UPSERT",
+                      "MESSAGES_EDITED",
+                      "MESSAGES_UPDATE",
+                      "MESSAGES_DELETE",
+                      "SEND_MESSAGE",
+                      "SEND_MESSAGE_UPDATE",
+                      "CONTACTS_SET",
+                      "CONTACTS_UPSERT",
+                      "CONTACTS_UPDATE",
+                      "PRESENCE_UPDATE",
+                      "CHATS_SET",
+                      "CHATS_UPSERT",
+                      "CHATS_UPDATE",
+                      "CHATS_DELETE",
+                      "GROUPS_UPSERT",
+                      "GROUPS_UPDATE",
+                      "GROUP_PARTICIPANTS_UPDATE",
+                      "CONNECTION_UPDATE",
+                      "LABELS_EDIT",
+                      "LABELS_ASSOCIATION",
+                      "CALL",
+                      "TYPEBOT_START",
+                      "TYPEBOT_CHANGE_STATUS",
+                      "REMOVE_INSTANCE",
+                      "LOGOUT_INSTANCE",
+                      "INSTANCE_CREATE",
+                      "INSTANCE_DELETE",
+                      "STATUS_INSTANCE",
+                      "CREDS_UPDATE",
+                      "MESSAGING_HISTORY_SET",
+                      "MESSAGING_HISTORY_STATUS",
+                      "LID_MAPPING_UPDATE",
+                      "MESSAGES_MEDIA_UPDATE",
+                      "MESSAGES_REACTION",
+                      "MESSAGE_RECEIPT_UPDATE",
+                      "GROUP_JOIN_REQUEST",
+                      "GROUP_MEMBER_TAG_UPDATE",
+                      "BLOCKLIST_SET",
+                      "BLOCKLIST_UPDATE",
+                      "NEWSLETTER_REACTION",
+                      "NEWSLETTER_VIEW",
+                      "NEWSLETTER_PARTICIPANTS_UPDATE",
+                      "NEWSLETTER_SETTINGS_UPDATE",
+                      "MESSAGE_CAPPING_UPDATE",
+                      "CHATS_LOCK",
+                      "SETTINGS_UPDATE"
+                    ]
+                  }
+                }
+              }
+            },
+            "sqs": {
+              "properties": {
+                "events": {
+                  "type": "array",
+                  "minItems": 0,
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "APPLICATION_STARTUP",
+                      "QRCODE_UPDATED",
+                      "MESSAGES_SET",
+                      "MESSAGES_UPSERT",
+                      "MESSAGES_EDITED",
+                      "MESSAGES_UPDATE",
+                      "MESSAGES_DELETE",
+                      "SEND_MESSAGE",
+                      "SEND_MESSAGE_UPDATE",
+                      "CONTACTS_SET",
+                      "CONTACTS_UPSERT",
+                      "CONTACTS_UPDATE",
+                      "PRESENCE_UPDATE",
+                      "CHATS_SET",
+                      "CHATS_UPSERT",
+                      "CHATS_UPDATE",
+                      "CHATS_DELETE",
+                      "GROUPS_UPSERT",
+                      "GROUPS_UPDATE",
+                      "GROUP_PARTICIPANTS_UPDATE",
+                      "CONNECTION_UPDATE",
+                      "LABELS_EDIT",
+                      "LABELS_ASSOCIATION",
+                      "CALL",
+                      "TYPEBOT_START",
+                      "TYPEBOT_CHANGE_STATUS",
+                      "REMOVE_INSTANCE",
+                      "LOGOUT_INSTANCE",
+                      "INSTANCE_CREATE",
+                      "INSTANCE_DELETE",
+                      "STATUS_INSTANCE",
+                      "CREDS_UPDATE",
+                      "MESSAGING_HISTORY_SET",
+                      "MESSAGING_HISTORY_STATUS",
+                      "LID_MAPPING_UPDATE",
+                      "MESSAGES_MEDIA_UPDATE",
+                      "MESSAGES_REACTION",
+                      "MESSAGE_RECEIPT_UPDATE",
+                      "GROUP_JOIN_REQUEST",
+                      "GROUP_MEMBER_TAG_UPDATE",
+                      "BLOCKLIST_SET",
+                      "BLOCKLIST_UPDATE",
+                      "NEWSLETTER_REACTION",
+                      "NEWSLETTER_VIEW",
+                      "NEWSLETTER_PARTICIPANTS_UPDATE",
+                      "NEWSLETTER_SETTINGS_UPDATE",
+                      "MESSAGE_CAPPING_UPDATE",
+                      "CHATS_LOCK",
+                      "SETTINGS_UPDATE"
+                    ]
+                  }
+                }
+              }
+            },
+            "pusher": {
+              "properties": {
+                "events": {
+                  "type": "array",
+                  "minItems": 0,
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "APPLICATION_STARTUP",
+                      "QRCODE_UPDATED",
+                      "MESSAGES_SET",
+                      "MESSAGES_UPSERT",
+                      "MESSAGES_EDITED",
+                      "MESSAGES_UPDATE",
+                      "MESSAGES_DELETE",
+                      "SEND_MESSAGE",
+                      "SEND_MESSAGE_UPDATE",
+                      "CONTACTS_SET",
+                      "CONTACTS_UPSERT",
+                      "CONTACTS_UPDATE",
+                      "PRESENCE_UPDATE",
+                      "CHATS_SET",
+                      "CHATS_UPSERT",
+                      "CHATS_UPDATE",
+                      "CHATS_DELETE",
+                      "GROUPS_UPSERT",
+                      "GROUPS_UPDATE",
+                      "GROUP_PARTICIPANTS_UPDATE",
+                      "CONNECTION_UPDATE",
+                      "LABELS_EDIT",
+                      "LABELS_ASSOCIATION",
+                      "CALL",
+                      "TYPEBOT_START",
+                      "TYPEBOT_CHANGE_STATUS",
+                      "REMOVE_INSTANCE",
+                      "LOGOUT_INSTANCE",
+                      "INSTANCE_CREATE",
+                      "INSTANCE_DELETE",
+                      "STATUS_INSTANCE",
+                      "CREDS_UPDATE",
+                      "MESSAGING_HISTORY_SET",
+                      "MESSAGING_HISTORY_STATUS",
+                      "LID_MAPPING_UPDATE",
+                      "MESSAGES_MEDIA_UPDATE",
+                      "MESSAGES_REACTION",
+                      "MESSAGE_RECEIPT_UPDATE",
+                      "GROUP_JOIN_REQUEST",
+                      "GROUP_MEMBER_TAG_UPDATE",
+                      "BLOCKLIST_SET",
+                      "BLOCKLIST_UPDATE",
+                      "NEWSLETTER_REACTION",
+                      "NEWSLETTER_VIEW",
+                      "NEWSLETTER_PARTICIPANTS_UPDATE",
+                      "NEWSLETTER_SETTINGS_UPDATE",
+                      "MESSAGE_CAPPING_UPDATE",
+                      "CHATS_LOCK",
+                      "SETTINGS_UPDATE"
+                    ]
+                  }
+                }
+              }
+            },
+            "kafka": {
+              "properties": {
+                "events": {
+                  "type": "array",
+                  "minItems": 0,
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "APPLICATION_STARTUP",
+                      "QRCODE_UPDATED",
+                      "MESSAGES_SET",
+                      "MESSAGES_UPSERT",
+                      "MESSAGES_EDITED",
+                      "MESSAGES_UPDATE",
+                      "MESSAGES_DELETE",
+                      "SEND_MESSAGE",
+                      "SEND_MESSAGE_UPDATE",
+                      "CONTACTS_SET",
+                      "CONTACTS_UPSERT",
+                      "CONTACTS_UPDATE",
+                      "PRESENCE_UPDATE",
+                      "CHATS_SET",
+                      "CHATS_UPSERT",
+                      "CHATS_UPDATE",
+                      "CHATS_DELETE",
+                      "GROUPS_UPSERT",
+                      "GROUPS_UPDATE",
+                      "GROUP_PARTICIPANTS_UPDATE",
+                      "CONNECTION_UPDATE",
+                      "LABELS_EDIT",
+                      "LABELS_ASSOCIATION",
+                      "CALL",
+                      "TYPEBOT_START",
+                      "TYPEBOT_CHANGE_STATUS",
+                      "REMOVE_INSTANCE",
+                      "LOGOUT_INSTANCE",
+                      "INSTANCE_CREATE",
+                      "INSTANCE_DELETE",
+                      "STATUS_INSTANCE",
+                      "CREDS_UPDATE",
+                      "MESSAGING_HISTORY_SET",
+                      "MESSAGING_HISTORY_STATUS",
+                      "LID_MAPPING_UPDATE",
+                      "MESSAGES_MEDIA_UPDATE",
+                      "MESSAGES_REACTION",
+                      "MESSAGE_RECEIPT_UPDATE",
+                      "GROUP_JOIN_REQUEST",
+                      "GROUP_MEMBER_TAG_UPDATE",
+                      "BLOCKLIST_SET",
+                      "BLOCKLIST_UPDATE",
+                      "NEWSLETTER_REACTION",
+                      "NEWSLETTER_VIEW",
+                      "NEWSLETTER_PARTICIPANTS_UPDATE",
+                      "NEWSLETTER_SETTINGS_UPDATE",
+                      "MESSAGE_CAPPING_UPDATE",
+                      "CHATS_LOCK",
+                      "SETTINGS_UPDATE"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     "multipart": false,
     "runtimeStatus": "CREATED",
@@ -51357,14 +52013,37 @@
                       "CHATS_UPDATE",
                       "CHATS_DELETE",
                       "GROUPS_UPSERT",
-                      "GROUP_UPDATE",
+                      "GROUPS_UPDATE",
                       "GROUP_PARTICIPANTS_UPDATE",
                       "CONNECTION_UPDATE",
                       "LABELS_EDIT",
                       "LABELS_ASSOCIATION",
                       "CALL",
                       "TYPEBOT_START",
-                      "TYPEBOT_CHANGE_STATUS"
+                      "TYPEBOT_CHANGE_STATUS",
+                      "REMOVE_INSTANCE",
+                      "LOGOUT_INSTANCE",
+                      "INSTANCE_CREATE",
+                      "INSTANCE_DELETE",
+                      "STATUS_INSTANCE",
+                      "CREDS_UPDATE",
+                      "MESSAGING_HISTORY_SET",
+                      "MESSAGING_HISTORY_STATUS",
+                      "LID_MAPPING_UPDATE",
+                      "MESSAGES_MEDIA_UPDATE",
+                      "MESSAGES_REACTION",
+                      "MESSAGE_RECEIPT_UPDATE",
+                      "GROUP_JOIN_REQUEST",
+                      "GROUP_MEMBER_TAG_UPDATE",
+                      "BLOCKLIST_SET",
+                      "BLOCKLIST_UPDATE",
+                      "NEWSLETTER_REACTION",
+                      "NEWSLETTER_VIEW",
+                      "NEWSLETTER_PARTICIPANTS_UPDATE",
+                      "NEWSLETTER_SETTINGS_UPDATE",
+                      "MESSAGE_CAPPING_UPDATE",
+                      "CHATS_LOCK",
+                      "SETTINGS_UPDATE"
                     ]
                   }
                 },
@@ -51395,14 +52074,37 @@
                       "CHATS_UPDATE",
                       "CHATS_DELETE",
                       "GROUPS_UPSERT",
-                      "GROUP_UPDATE",
+                      "GROUPS_UPDATE",
                       "GROUP_PARTICIPANTS_UPDATE",
                       "CONNECTION_UPDATE",
                       "LABELS_EDIT",
                       "LABELS_ASSOCIATION",
                       "CALL",
                       "TYPEBOT_START",
-                      "TYPEBOT_CHANGE_STATUS"
+                      "TYPEBOT_CHANGE_STATUS",
+                      "REMOVE_INSTANCE",
+                      "LOGOUT_INSTANCE",
+                      "INSTANCE_CREATE",
+                      "INSTANCE_DELETE",
+                      "STATUS_INSTANCE",
+                      "CREDS_UPDATE",
+                      "MESSAGING_HISTORY_SET",
+                      "MESSAGING_HISTORY_STATUS",
+                      "LID_MAPPING_UPDATE",
+                      "MESSAGES_MEDIA_UPDATE",
+                      "MESSAGES_REACTION",
+                      "MESSAGE_RECEIPT_UPDATE",
+                      "GROUP_JOIN_REQUEST",
+                      "GROUP_MEMBER_TAG_UPDATE",
+                      "BLOCKLIST_SET",
+                      "BLOCKLIST_UPDATE",
+                      "NEWSLETTER_REACTION",
+                      "NEWSLETTER_VIEW",
+                      "NEWSLETTER_PARTICIPANTS_UPDATE",
+                      "NEWSLETTER_SETTINGS_UPDATE",
+                      "MESSAGE_CAPPING_UPDATE",
+                      "CHATS_LOCK",
+                      "SETTINGS_UPDATE"
                     ]
                   }
                 },
@@ -51433,14 +52135,37 @@
                       "CHATS_UPDATE",
                       "CHATS_DELETE",
                       "GROUPS_UPSERT",
-                      "GROUP_UPDATE",
+                      "GROUPS_UPDATE",
                       "GROUP_PARTICIPANTS_UPDATE",
                       "CONNECTION_UPDATE",
                       "LABELS_EDIT",
                       "LABELS_ASSOCIATION",
                       "CALL",
                       "TYPEBOT_START",
-                      "TYPEBOT_CHANGE_STATUS"
+                      "TYPEBOT_CHANGE_STATUS",
+                      "REMOVE_INSTANCE",
+                      "LOGOUT_INSTANCE",
+                      "INSTANCE_CREATE",
+                      "INSTANCE_DELETE",
+                      "STATUS_INSTANCE",
+                      "CREDS_UPDATE",
+                      "MESSAGING_HISTORY_SET",
+                      "MESSAGING_HISTORY_STATUS",
+                      "LID_MAPPING_UPDATE",
+                      "MESSAGES_MEDIA_UPDATE",
+                      "MESSAGES_REACTION",
+                      "MESSAGE_RECEIPT_UPDATE",
+                      "GROUP_JOIN_REQUEST",
+                      "GROUP_MEMBER_TAG_UPDATE",
+                      "BLOCKLIST_SET",
+                      "BLOCKLIST_UPDATE",
+                      "NEWSLETTER_REACTION",
+                      "NEWSLETTER_VIEW",
+                      "NEWSLETTER_PARTICIPANTS_UPDATE",
+                      "NEWSLETTER_SETTINGS_UPDATE",
+                      "MESSAGE_CAPPING_UPDATE",
+                      "CHATS_LOCK",
+                      "SETTINGS_UPDATE"
                     ]
                   }
                 },
@@ -51471,14 +52196,37 @@
                       "CHATS_UPDATE",
                       "CHATS_DELETE",
                       "GROUPS_UPSERT",
-                      "GROUP_UPDATE",
+                      "GROUPS_UPDATE",
                       "GROUP_PARTICIPANTS_UPDATE",
                       "CONNECTION_UPDATE",
                       "LABELS_EDIT",
                       "LABELS_ASSOCIATION",
                       "CALL",
                       "TYPEBOT_START",
-                      "TYPEBOT_CHANGE_STATUS"
+                      "TYPEBOT_CHANGE_STATUS",
+                      "REMOVE_INSTANCE",
+                      "LOGOUT_INSTANCE",
+                      "INSTANCE_CREATE",
+                      "INSTANCE_DELETE",
+                      "STATUS_INSTANCE",
+                      "CREDS_UPDATE",
+                      "MESSAGING_HISTORY_SET",
+                      "MESSAGING_HISTORY_STATUS",
+                      "LID_MAPPING_UPDATE",
+                      "MESSAGES_MEDIA_UPDATE",
+                      "MESSAGES_REACTION",
+                      "MESSAGE_RECEIPT_UPDATE",
+                      "GROUP_JOIN_REQUEST",
+                      "GROUP_MEMBER_TAG_UPDATE",
+                      "BLOCKLIST_SET",
+                      "BLOCKLIST_UPDATE",
+                      "NEWSLETTER_REACTION",
+                      "NEWSLETTER_VIEW",
+                      "NEWSLETTER_PARTICIPANTS_UPDATE",
+                      "NEWSLETTER_SETTINGS_UPDATE",
+                      "MESSAGE_CAPPING_UPDATE",
+                      "CHATS_LOCK",
+                      "SETTINGS_UPDATE"
                     ]
                   }
                 },
@@ -51530,7 +52278,447 @@
                     "description": "The \"instanceName\" cannot be empty"
                   }
                 }
-              }
+              },
+              "allOf": [
+                {
+                  "properties": {
+                    "webhook": {
+                      "properties": {
+                        "events": {
+                          "type": "array",
+                          "minItems": 0,
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "APPLICATION_STARTUP",
+                              "QRCODE_UPDATED",
+                              "MESSAGES_SET",
+                              "MESSAGES_UPSERT",
+                              "MESSAGES_EDITED",
+                              "MESSAGES_UPDATE",
+                              "MESSAGES_DELETE",
+                              "SEND_MESSAGE",
+                              "SEND_MESSAGE_UPDATE",
+                              "CONTACTS_SET",
+                              "CONTACTS_UPSERT",
+                              "CONTACTS_UPDATE",
+                              "PRESENCE_UPDATE",
+                              "CHATS_SET",
+                              "CHATS_UPSERT",
+                              "CHATS_UPDATE",
+                              "CHATS_DELETE",
+                              "GROUPS_UPSERT",
+                              "GROUPS_UPDATE",
+                              "GROUP_PARTICIPANTS_UPDATE",
+                              "CONNECTION_UPDATE",
+                              "LABELS_EDIT",
+                              "LABELS_ASSOCIATION",
+                              "CALL",
+                              "TYPEBOT_START",
+                              "TYPEBOT_CHANGE_STATUS",
+                              "REMOVE_INSTANCE",
+                              "LOGOUT_INSTANCE",
+                              "INSTANCE_CREATE",
+                              "INSTANCE_DELETE",
+                              "STATUS_INSTANCE",
+                              "CREDS_UPDATE",
+                              "MESSAGING_HISTORY_SET",
+                              "MESSAGING_HISTORY_STATUS",
+                              "LID_MAPPING_UPDATE",
+                              "MESSAGES_MEDIA_UPDATE",
+                              "MESSAGES_REACTION",
+                              "MESSAGE_RECEIPT_UPDATE",
+                              "GROUP_JOIN_REQUEST",
+                              "GROUP_MEMBER_TAG_UPDATE",
+                              "BLOCKLIST_SET",
+                              "BLOCKLIST_UPDATE",
+                              "NEWSLETTER_REACTION",
+                              "NEWSLETTER_VIEW",
+                              "NEWSLETTER_PARTICIPANTS_UPDATE",
+                              "NEWSLETTER_SETTINGS_UPDATE",
+                              "MESSAGE_CAPPING_UPDATE",
+                              "CHATS_LOCK",
+                              "SETTINGS_UPDATE"
+                            ]
+                          }
+                        }
+                      }
+                    },
+                    "websocket": {
+                      "properties": {
+                        "events": {
+                          "type": "array",
+                          "minItems": 0,
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "APPLICATION_STARTUP",
+                              "QRCODE_UPDATED",
+                              "MESSAGES_SET",
+                              "MESSAGES_UPSERT",
+                              "MESSAGES_EDITED",
+                              "MESSAGES_UPDATE",
+                              "MESSAGES_DELETE",
+                              "SEND_MESSAGE",
+                              "SEND_MESSAGE_UPDATE",
+                              "CONTACTS_SET",
+                              "CONTACTS_UPSERT",
+                              "CONTACTS_UPDATE",
+                              "PRESENCE_UPDATE",
+                              "CHATS_SET",
+                              "CHATS_UPSERT",
+                              "CHATS_UPDATE",
+                              "CHATS_DELETE",
+                              "GROUPS_UPSERT",
+                              "GROUPS_UPDATE",
+                              "GROUP_PARTICIPANTS_UPDATE",
+                              "CONNECTION_UPDATE",
+                              "LABELS_EDIT",
+                              "LABELS_ASSOCIATION",
+                              "CALL",
+                              "TYPEBOT_START",
+                              "TYPEBOT_CHANGE_STATUS",
+                              "REMOVE_INSTANCE",
+                              "LOGOUT_INSTANCE",
+                              "INSTANCE_CREATE",
+                              "INSTANCE_DELETE",
+                              "STATUS_INSTANCE",
+                              "CREDS_UPDATE",
+                              "MESSAGING_HISTORY_SET",
+                              "MESSAGING_HISTORY_STATUS",
+                              "LID_MAPPING_UPDATE",
+                              "MESSAGES_MEDIA_UPDATE",
+                              "MESSAGES_REACTION",
+                              "MESSAGE_RECEIPT_UPDATE",
+                              "GROUP_JOIN_REQUEST",
+                              "GROUP_MEMBER_TAG_UPDATE",
+                              "BLOCKLIST_SET",
+                              "BLOCKLIST_UPDATE",
+                              "NEWSLETTER_REACTION",
+                              "NEWSLETTER_VIEW",
+                              "NEWSLETTER_PARTICIPANTS_UPDATE",
+                              "NEWSLETTER_SETTINGS_UPDATE",
+                              "MESSAGE_CAPPING_UPDATE",
+                              "CHATS_LOCK",
+                              "SETTINGS_UPDATE"
+                            ]
+                          }
+                        }
+                      }
+                    },
+                    "rabbitmq": {
+                      "properties": {
+                        "events": {
+                          "type": "array",
+                          "minItems": 0,
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "APPLICATION_STARTUP",
+                              "QRCODE_UPDATED",
+                              "MESSAGES_SET",
+                              "MESSAGES_UPSERT",
+                              "MESSAGES_EDITED",
+                              "MESSAGES_UPDATE",
+                              "MESSAGES_DELETE",
+                              "SEND_MESSAGE",
+                              "SEND_MESSAGE_UPDATE",
+                              "CONTACTS_SET",
+                              "CONTACTS_UPSERT",
+                              "CONTACTS_UPDATE",
+                              "PRESENCE_UPDATE",
+                              "CHATS_SET",
+                              "CHATS_UPSERT",
+                              "CHATS_UPDATE",
+                              "CHATS_DELETE",
+                              "GROUPS_UPSERT",
+                              "GROUPS_UPDATE",
+                              "GROUP_PARTICIPANTS_UPDATE",
+                              "CONNECTION_UPDATE",
+                              "LABELS_EDIT",
+                              "LABELS_ASSOCIATION",
+                              "CALL",
+                              "TYPEBOT_START",
+                              "TYPEBOT_CHANGE_STATUS",
+                              "REMOVE_INSTANCE",
+                              "LOGOUT_INSTANCE",
+                              "INSTANCE_CREATE",
+                              "INSTANCE_DELETE",
+                              "STATUS_INSTANCE",
+                              "CREDS_UPDATE",
+                              "MESSAGING_HISTORY_SET",
+                              "MESSAGING_HISTORY_STATUS",
+                              "LID_MAPPING_UPDATE",
+                              "MESSAGES_MEDIA_UPDATE",
+                              "MESSAGES_REACTION",
+                              "MESSAGE_RECEIPT_UPDATE",
+                              "GROUP_JOIN_REQUEST",
+                              "GROUP_MEMBER_TAG_UPDATE",
+                              "BLOCKLIST_SET",
+                              "BLOCKLIST_UPDATE",
+                              "NEWSLETTER_REACTION",
+                              "NEWSLETTER_VIEW",
+                              "NEWSLETTER_PARTICIPANTS_UPDATE",
+                              "NEWSLETTER_SETTINGS_UPDATE",
+                              "MESSAGE_CAPPING_UPDATE",
+                              "CHATS_LOCK",
+                              "SETTINGS_UPDATE"
+                            ]
+                          }
+                        }
+                      }
+                    },
+                    "nats": {
+                      "properties": {
+                        "events": {
+                          "type": "array",
+                          "minItems": 0,
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "APPLICATION_STARTUP",
+                              "QRCODE_UPDATED",
+                              "MESSAGES_SET",
+                              "MESSAGES_UPSERT",
+                              "MESSAGES_EDITED",
+                              "MESSAGES_UPDATE",
+                              "MESSAGES_DELETE",
+                              "SEND_MESSAGE",
+                              "SEND_MESSAGE_UPDATE",
+                              "CONTACTS_SET",
+                              "CONTACTS_UPSERT",
+                              "CONTACTS_UPDATE",
+                              "PRESENCE_UPDATE",
+                              "CHATS_SET",
+                              "CHATS_UPSERT",
+                              "CHATS_UPDATE",
+                              "CHATS_DELETE",
+                              "GROUPS_UPSERT",
+                              "GROUPS_UPDATE",
+                              "GROUP_PARTICIPANTS_UPDATE",
+                              "CONNECTION_UPDATE",
+                              "LABELS_EDIT",
+                              "LABELS_ASSOCIATION",
+                              "CALL",
+                              "TYPEBOT_START",
+                              "TYPEBOT_CHANGE_STATUS",
+                              "REMOVE_INSTANCE",
+                              "LOGOUT_INSTANCE",
+                              "INSTANCE_CREATE",
+                              "INSTANCE_DELETE",
+                              "STATUS_INSTANCE",
+                              "CREDS_UPDATE",
+                              "MESSAGING_HISTORY_SET",
+                              "MESSAGING_HISTORY_STATUS",
+                              "LID_MAPPING_UPDATE",
+                              "MESSAGES_MEDIA_UPDATE",
+                              "MESSAGES_REACTION",
+                              "MESSAGE_RECEIPT_UPDATE",
+                              "GROUP_JOIN_REQUEST",
+                              "GROUP_MEMBER_TAG_UPDATE",
+                              "BLOCKLIST_SET",
+                              "BLOCKLIST_UPDATE",
+                              "NEWSLETTER_REACTION",
+                              "NEWSLETTER_VIEW",
+                              "NEWSLETTER_PARTICIPANTS_UPDATE",
+                              "NEWSLETTER_SETTINGS_UPDATE",
+                              "MESSAGE_CAPPING_UPDATE",
+                              "CHATS_LOCK",
+                              "SETTINGS_UPDATE"
+                            ]
+                          }
+                        }
+                      }
+                    },
+                    "sqs": {
+                      "properties": {
+                        "events": {
+                          "type": "array",
+                          "minItems": 0,
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "APPLICATION_STARTUP",
+                              "QRCODE_UPDATED",
+                              "MESSAGES_SET",
+                              "MESSAGES_UPSERT",
+                              "MESSAGES_EDITED",
+                              "MESSAGES_UPDATE",
+                              "MESSAGES_DELETE",
+                              "SEND_MESSAGE",
+                              "SEND_MESSAGE_UPDATE",
+                              "CONTACTS_SET",
+                              "CONTACTS_UPSERT",
+                              "CONTACTS_UPDATE",
+                              "PRESENCE_UPDATE",
+                              "CHATS_SET",
+                              "CHATS_UPSERT",
+                              "CHATS_UPDATE",
+                              "CHATS_DELETE",
+                              "GROUPS_UPSERT",
+                              "GROUPS_UPDATE",
+                              "GROUP_PARTICIPANTS_UPDATE",
+                              "CONNECTION_UPDATE",
+                              "LABELS_EDIT",
+                              "LABELS_ASSOCIATION",
+                              "CALL",
+                              "TYPEBOT_START",
+                              "TYPEBOT_CHANGE_STATUS",
+                              "REMOVE_INSTANCE",
+                              "LOGOUT_INSTANCE",
+                              "INSTANCE_CREATE",
+                              "INSTANCE_DELETE",
+                              "STATUS_INSTANCE",
+                              "CREDS_UPDATE",
+                              "MESSAGING_HISTORY_SET",
+                              "MESSAGING_HISTORY_STATUS",
+                              "LID_MAPPING_UPDATE",
+                              "MESSAGES_MEDIA_UPDATE",
+                              "MESSAGES_REACTION",
+                              "MESSAGE_RECEIPT_UPDATE",
+                              "GROUP_JOIN_REQUEST",
+                              "GROUP_MEMBER_TAG_UPDATE",
+                              "BLOCKLIST_SET",
+                              "BLOCKLIST_UPDATE",
+                              "NEWSLETTER_REACTION",
+                              "NEWSLETTER_VIEW",
+                              "NEWSLETTER_PARTICIPANTS_UPDATE",
+                              "NEWSLETTER_SETTINGS_UPDATE",
+                              "MESSAGE_CAPPING_UPDATE",
+                              "CHATS_LOCK",
+                              "SETTINGS_UPDATE"
+                            ]
+                          }
+                        }
+                      }
+                    },
+                    "pusher": {
+                      "properties": {
+                        "events": {
+                          "type": "array",
+                          "minItems": 0,
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "APPLICATION_STARTUP",
+                              "QRCODE_UPDATED",
+                              "MESSAGES_SET",
+                              "MESSAGES_UPSERT",
+                              "MESSAGES_EDITED",
+                              "MESSAGES_UPDATE",
+                              "MESSAGES_DELETE",
+                              "SEND_MESSAGE",
+                              "SEND_MESSAGE_UPDATE",
+                              "CONTACTS_SET",
+                              "CONTACTS_UPSERT",
+                              "CONTACTS_UPDATE",
+                              "PRESENCE_UPDATE",
+                              "CHATS_SET",
+                              "CHATS_UPSERT",
+                              "CHATS_UPDATE",
+                              "CHATS_DELETE",
+                              "GROUPS_UPSERT",
+                              "GROUPS_UPDATE",
+                              "GROUP_PARTICIPANTS_UPDATE",
+                              "CONNECTION_UPDATE",
+                              "LABELS_EDIT",
+                              "LABELS_ASSOCIATION",
+                              "CALL",
+                              "TYPEBOT_START",
+                              "TYPEBOT_CHANGE_STATUS",
+                              "REMOVE_INSTANCE",
+                              "LOGOUT_INSTANCE",
+                              "INSTANCE_CREATE",
+                              "INSTANCE_DELETE",
+                              "STATUS_INSTANCE",
+                              "CREDS_UPDATE",
+                              "MESSAGING_HISTORY_SET",
+                              "MESSAGING_HISTORY_STATUS",
+                              "LID_MAPPING_UPDATE",
+                              "MESSAGES_MEDIA_UPDATE",
+                              "MESSAGES_REACTION",
+                              "MESSAGE_RECEIPT_UPDATE",
+                              "GROUP_JOIN_REQUEST",
+                              "GROUP_MEMBER_TAG_UPDATE",
+                              "BLOCKLIST_SET",
+                              "BLOCKLIST_UPDATE",
+                              "NEWSLETTER_REACTION",
+                              "NEWSLETTER_VIEW",
+                              "NEWSLETTER_PARTICIPANTS_UPDATE",
+                              "NEWSLETTER_SETTINGS_UPDATE",
+                              "MESSAGE_CAPPING_UPDATE",
+                              "CHATS_LOCK",
+                              "SETTINGS_UPDATE"
+                            ]
+                          }
+                        }
+                      }
+                    },
+                    "kafka": {
+                      "properties": {
+                        "events": {
+                          "type": "array",
+                          "minItems": 0,
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "APPLICATION_STARTUP",
+                              "QRCODE_UPDATED",
+                              "MESSAGES_SET",
+                              "MESSAGES_UPSERT",
+                              "MESSAGES_EDITED",
+                              "MESSAGES_UPDATE",
+                              "MESSAGES_DELETE",
+                              "SEND_MESSAGE",
+                              "SEND_MESSAGE_UPDATE",
+                              "CONTACTS_SET",
+                              "CONTACTS_UPSERT",
+                              "CONTACTS_UPDATE",
+                              "PRESENCE_UPDATE",
+                              "CHATS_SET",
+                              "CHATS_UPSERT",
+                              "CHATS_UPDATE",
+                              "CHATS_DELETE",
+                              "GROUPS_UPSERT",
+                              "GROUPS_UPDATE",
+                              "GROUP_PARTICIPANTS_UPDATE",
+                              "CONNECTION_UPDATE",
+                              "LABELS_EDIT",
+                              "LABELS_ASSOCIATION",
+                              "CALL",
+                              "TYPEBOT_START",
+                              "TYPEBOT_CHANGE_STATUS",
+                              "REMOVE_INSTANCE",
+                              "LOGOUT_INSTANCE",
+                              "INSTANCE_CREATE",
+                              "INSTANCE_DELETE",
+                              "STATUS_INSTANCE",
+                              "CREDS_UPDATE",
+                              "MESSAGING_HISTORY_SET",
+                              "MESSAGING_HISTORY_STATUS",
+                              "LID_MAPPING_UPDATE",
+                              "MESSAGES_MEDIA_UPDATE",
+                              "MESSAGES_REACTION",
+                              "MESSAGE_RECEIPT_UPDATE",
+                              "GROUP_JOIN_REQUEST",
+                              "GROUP_MEMBER_TAG_UPDATE",
+                              "BLOCKLIST_SET",
+                              "BLOCKLIST_UPDATE",
+                              "NEWSLETTER_REACTION",
+                              "NEWSLETTER_VIEW",
+                              "NEWSLETTER_PARTICIPANTS_UPDATE",
+                              "NEWSLETTER_SETTINGS_UPDATE",
+                              "MESSAGE_CAPPING_UPDATE",
+                              "CHATS_LOCK",
+                              "SETTINGS_UPDATE"
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
             }
           },
           "application/json": {
@@ -51633,14 +52821,37 @@
                       "CHATS_UPDATE",
                       "CHATS_DELETE",
                       "GROUPS_UPSERT",
-                      "GROUP_UPDATE",
+                      "GROUPS_UPDATE",
                       "GROUP_PARTICIPANTS_UPDATE",
                       "CONNECTION_UPDATE",
                       "LABELS_EDIT",
                       "LABELS_ASSOCIATION",
                       "CALL",
                       "TYPEBOT_START",
-                      "TYPEBOT_CHANGE_STATUS"
+                      "TYPEBOT_CHANGE_STATUS",
+                      "REMOVE_INSTANCE",
+                      "LOGOUT_INSTANCE",
+                      "INSTANCE_CREATE",
+                      "INSTANCE_DELETE",
+                      "STATUS_INSTANCE",
+                      "CREDS_UPDATE",
+                      "MESSAGING_HISTORY_SET",
+                      "MESSAGING_HISTORY_STATUS",
+                      "LID_MAPPING_UPDATE",
+                      "MESSAGES_MEDIA_UPDATE",
+                      "MESSAGES_REACTION",
+                      "MESSAGE_RECEIPT_UPDATE",
+                      "GROUP_JOIN_REQUEST",
+                      "GROUP_MEMBER_TAG_UPDATE",
+                      "BLOCKLIST_SET",
+                      "BLOCKLIST_UPDATE",
+                      "NEWSLETTER_REACTION",
+                      "NEWSLETTER_VIEW",
+                      "NEWSLETTER_PARTICIPANTS_UPDATE",
+                      "NEWSLETTER_SETTINGS_UPDATE",
+                      "MESSAGE_CAPPING_UPDATE",
+                      "CHATS_LOCK",
+                      "SETTINGS_UPDATE"
                     ]
                   }
                 },
@@ -51671,14 +52882,37 @@
                       "CHATS_UPDATE",
                       "CHATS_DELETE",
                       "GROUPS_UPSERT",
-                      "GROUP_UPDATE",
+                      "GROUPS_UPDATE",
                       "GROUP_PARTICIPANTS_UPDATE",
                       "CONNECTION_UPDATE",
                       "LABELS_EDIT",
                       "LABELS_ASSOCIATION",
                       "CALL",
                       "TYPEBOT_START",
-                      "TYPEBOT_CHANGE_STATUS"
+                      "TYPEBOT_CHANGE_STATUS",
+                      "REMOVE_INSTANCE",
+                      "LOGOUT_INSTANCE",
+                      "INSTANCE_CREATE",
+                      "INSTANCE_DELETE",
+                      "STATUS_INSTANCE",
+                      "CREDS_UPDATE",
+                      "MESSAGING_HISTORY_SET",
+                      "MESSAGING_HISTORY_STATUS",
+                      "LID_MAPPING_UPDATE",
+                      "MESSAGES_MEDIA_UPDATE",
+                      "MESSAGES_REACTION",
+                      "MESSAGE_RECEIPT_UPDATE",
+                      "GROUP_JOIN_REQUEST",
+                      "GROUP_MEMBER_TAG_UPDATE",
+                      "BLOCKLIST_SET",
+                      "BLOCKLIST_UPDATE",
+                      "NEWSLETTER_REACTION",
+                      "NEWSLETTER_VIEW",
+                      "NEWSLETTER_PARTICIPANTS_UPDATE",
+                      "NEWSLETTER_SETTINGS_UPDATE",
+                      "MESSAGE_CAPPING_UPDATE",
+                      "CHATS_LOCK",
+                      "SETTINGS_UPDATE"
                     ]
                   }
                 },
@@ -51709,14 +52943,37 @@
                       "CHATS_UPDATE",
                       "CHATS_DELETE",
                       "GROUPS_UPSERT",
-                      "GROUP_UPDATE",
+                      "GROUPS_UPDATE",
                       "GROUP_PARTICIPANTS_UPDATE",
                       "CONNECTION_UPDATE",
                       "LABELS_EDIT",
                       "LABELS_ASSOCIATION",
                       "CALL",
                       "TYPEBOT_START",
-                      "TYPEBOT_CHANGE_STATUS"
+                      "TYPEBOT_CHANGE_STATUS",
+                      "REMOVE_INSTANCE",
+                      "LOGOUT_INSTANCE",
+                      "INSTANCE_CREATE",
+                      "INSTANCE_DELETE",
+                      "STATUS_INSTANCE",
+                      "CREDS_UPDATE",
+                      "MESSAGING_HISTORY_SET",
+                      "MESSAGING_HISTORY_STATUS",
+                      "LID_MAPPING_UPDATE",
+                      "MESSAGES_MEDIA_UPDATE",
+                      "MESSAGES_REACTION",
+                      "MESSAGE_RECEIPT_UPDATE",
+                      "GROUP_JOIN_REQUEST",
+                      "GROUP_MEMBER_TAG_UPDATE",
+                      "BLOCKLIST_SET",
+                      "BLOCKLIST_UPDATE",
+                      "NEWSLETTER_REACTION",
+                      "NEWSLETTER_VIEW",
+                      "NEWSLETTER_PARTICIPANTS_UPDATE",
+                      "NEWSLETTER_SETTINGS_UPDATE",
+                      "MESSAGE_CAPPING_UPDATE",
+                      "CHATS_LOCK",
+                      "SETTINGS_UPDATE"
                     ]
                   }
                 },
@@ -51747,14 +53004,37 @@
                       "CHATS_UPDATE",
                       "CHATS_DELETE",
                       "GROUPS_UPSERT",
-                      "GROUP_UPDATE",
+                      "GROUPS_UPDATE",
                       "GROUP_PARTICIPANTS_UPDATE",
                       "CONNECTION_UPDATE",
                       "LABELS_EDIT",
                       "LABELS_ASSOCIATION",
                       "CALL",
                       "TYPEBOT_START",
-                      "TYPEBOT_CHANGE_STATUS"
+                      "TYPEBOT_CHANGE_STATUS",
+                      "REMOVE_INSTANCE",
+                      "LOGOUT_INSTANCE",
+                      "INSTANCE_CREATE",
+                      "INSTANCE_DELETE",
+                      "STATUS_INSTANCE",
+                      "CREDS_UPDATE",
+                      "MESSAGING_HISTORY_SET",
+                      "MESSAGING_HISTORY_STATUS",
+                      "LID_MAPPING_UPDATE",
+                      "MESSAGES_MEDIA_UPDATE",
+                      "MESSAGES_REACTION",
+                      "MESSAGE_RECEIPT_UPDATE",
+                      "GROUP_JOIN_REQUEST",
+                      "GROUP_MEMBER_TAG_UPDATE",
+                      "BLOCKLIST_SET",
+                      "BLOCKLIST_UPDATE",
+                      "NEWSLETTER_REACTION",
+                      "NEWSLETTER_VIEW",
+                      "NEWSLETTER_PARTICIPANTS_UPDATE",
+                      "NEWSLETTER_SETTINGS_UPDATE",
+                      "MESSAGE_CAPPING_UPDATE",
+                      "CHATS_LOCK",
+                      "SETTINGS_UPDATE"
                     ]
                   }
                 },
@@ -51806,12 +53086,452 @@
                     "description": "The \"instanceName\" cannot be empty"
                   }
                 }
-              }
+              },
+              "allOf": [
+                {
+                  "properties": {
+                    "webhook": {
+                      "properties": {
+                        "events": {
+                          "type": "array",
+                          "minItems": 0,
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "APPLICATION_STARTUP",
+                              "QRCODE_UPDATED",
+                              "MESSAGES_SET",
+                              "MESSAGES_UPSERT",
+                              "MESSAGES_EDITED",
+                              "MESSAGES_UPDATE",
+                              "MESSAGES_DELETE",
+                              "SEND_MESSAGE",
+                              "SEND_MESSAGE_UPDATE",
+                              "CONTACTS_SET",
+                              "CONTACTS_UPSERT",
+                              "CONTACTS_UPDATE",
+                              "PRESENCE_UPDATE",
+                              "CHATS_SET",
+                              "CHATS_UPSERT",
+                              "CHATS_UPDATE",
+                              "CHATS_DELETE",
+                              "GROUPS_UPSERT",
+                              "GROUPS_UPDATE",
+                              "GROUP_PARTICIPANTS_UPDATE",
+                              "CONNECTION_UPDATE",
+                              "LABELS_EDIT",
+                              "LABELS_ASSOCIATION",
+                              "CALL",
+                              "TYPEBOT_START",
+                              "TYPEBOT_CHANGE_STATUS",
+                              "REMOVE_INSTANCE",
+                              "LOGOUT_INSTANCE",
+                              "INSTANCE_CREATE",
+                              "INSTANCE_DELETE",
+                              "STATUS_INSTANCE",
+                              "CREDS_UPDATE",
+                              "MESSAGING_HISTORY_SET",
+                              "MESSAGING_HISTORY_STATUS",
+                              "LID_MAPPING_UPDATE",
+                              "MESSAGES_MEDIA_UPDATE",
+                              "MESSAGES_REACTION",
+                              "MESSAGE_RECEIPT_UPDATE",
+                              "GROUP_JOIN_REQUEST",
+                              "GROUP_MEMBER_TAG_UPDATE",
+                              "BLOCKLIST_SET",
+                              "BLOCKLIST_UPDATE",
+                              "NEWSLETTER_REACTION",
+                              "NEWSLETTER_VIEW",
+                              "NEWSLETTER_PARTICIPANTS_UPDATE",
+                              "NEWSLETTER_SETTINGS_UPDATE",
+                              "MESSAGE_CAPPING_UPDATE",
+                              "CHATS_LOCK",
+                              "SETTINGS_UPDATE"
+                            ]
+                          }
+                        }
+                      }
+                    },
+                    "websocket": {
+                      "properties": {
+                        "events": {
+                          "type": "array",
+                          "minItems": 0,
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "APPLICATION_STARTUP",
+                              "QRCODE_UPDATED",
+                              "MESSAGES_SET",
+                              "MESSAGES_UPSERT",
+                              "MESSAGES_EDITED",
+                              "MESSAGES_UPDATE",
+                              "MESSAGES_DELETE",
+                              "SEND_MESSAGE",
+                              "SEND_MESSAGE_UPDATE",
+                              "CONTACTS_SET",
+                              "CONTACTS_UPSERT",
+                              "CONTACTS_UPDATE",
+                              "PRESENCE_UPDATE",
+                              "CHATS_SET",
+                              "CHATS_UPSERT",
+                              "CHATS_UPDATE",
+                              "CHATS_DELETE",
+                              "GROUPS_UPSERT",
+                              "GROUPS_UPDATE",
+                              "GROUP_PARTICIPANTS_UPDATE",
+                              "CONNECTION_UPDATE",
+                              "LABELS_EDIT",
+                              "LABELS_ASSOCIATION",
+                              "CALL",
+                              "TYPEBOT_START",
+                              "TYPEBOT_CHANGE_STATUS",
+                              "REMOVE_INSTANCE",
+                              "LOGOUT_INSTANCE",
+                              "INSTANCE_CREATE",
+                              "INSTANCE_DELETE",
+                              "STATUS_INSTANCE",
+                              "CREDS_UPDATE",
+                              "MESSAGING_HISTORY_SET",
+                              "MESSAGING_HISTORY_STATUS",
+                              "LID_MAPPING_UPDATE",
+                              "MESSAGES_MEDIA_UPDATE",
+                              "MESSAGES_REACTION",
+                              "MESSAGE_RECEIPT_UPDATE",
+                              "GROUP_JOIN_REQUEST",
+                              "GROUP_MEMBER_TAG_UPDATE",
+                              "BLOCKLIST_SET",
+                              "BLOCKLIST_UPDATE",
+                              "NEWSLETTER_REACTION",
+                              "NEWSLETTER_VIEW",
+                              "NEWSLETTER_PARTICIPANTS_UPDATE",
+                              "NEWSLETTER_SETTINGS_UPDATE",
+                              "MESSAGE_CAPPING_UPDATE",
+                              "CHATS_LOCK",
+                              "SETTINGS_UPDATE"
+                            ]
+                          }
+                        }
+                      }
+                    },
+                    "rabbitmq": {
+                      "properties": {
+                        "events": {
+                          "type": "array",
+                          "minItems": 0,
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "APPLICATION_STARTUP",
+                              "QRCODE_UPDATED",
+                              "MESSAGES_SET",
+                              "MESSAGES_UPSERT",
+                              "MESSAGES_EDITED",
+                              "MESSAGES_UPDATE",
+                              "MESSAGES_DELETE",
+                              "SEND_MESSAGE",
+                              "SEND_MESSAGE_UPDATE",
+                              "CONTACTS_SET",
+                              "CONTACTS_UPSERT",
+                              "CONTACTS_UPDATE",
+                              "PRESENCE_UPDATE",
+                              "CHATS_SET",
+                              "CHATS_UPSERT",
+                              "CHATS_UPDATE",
+                              "CHATS_DELETE",
+                              "GROUPS_UPSERT",
+                              "GROUPS_UPDATE",
+                              "GROUP_PARTICIPANTS_UPDATE",
+                              "CONNECTION_UPDATE",
+                              "LABELS_EDIT",
+                              "LABELS_ASSOCIATION",
+                              "CALL",
+                              "TYPEBOT_START",
+                              "TYPEBOT_CHANGE_STATUS",
+                              "REMOVE_INSTANCE",
+                              "LOGOUT_INSTANCE",
+                              "INSTANCE_CREATE",
+                              "INSTANCE_DELETE",
+                              "STATUS_INSTANCE",
+                              "CREDS_UPDATE",
+                              "MESSAGING_HISTORY_SET",
+                              "MESSAGING_HISTORY_STATUS",
+                              "LID_MAPPING_UPDATE",
+                              "MESSAGES_MEDIA_UPDATE",
+                              "MESSAGES_REACTION",
+                              "MESSAGE_RECEIPT_UPDATE",
+                              "GROUP_JOIN_REQUEST",
+                              "GROUP_MEMBER_TAG_UPDATE",
+                              "BLOCKLIST_SET",
+                              "BLOCKLIST_UPDATE",
+                              "NEWSLETTER_REACTION",
+                              "NEWSLETTER_VIEW",
+                              "NEWSLETTER_PARTICIPANTS_UPDATE",
+                              "NEWSLETTER_SETTINGS_UPDATE",
+                              "MESSAGE_CAPPING_UPDATE",
+                              "CHATS_LOCK",
+                              "SETTINGS_UPDATE"
+                            ]
+                          }
+                        }
+                      }
+                    },
+                    "nats": {
+                      "properties": {
+                        "events": {
+                          "type": "array",
+                          "minItems": 0,
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "APPLICATION_STARTUP",
+                              "QRCODE_UPDATED",
+                              "MESSAGES_SET",
+                              "MESSAGES_UPSERT",
+                              "MESSAGES_EDITED",
+                              "MESSAGES_UPDATE",
+                              "MESSAGES_DELETE",
+                              "SEND_MESSAGE",
+                              "SEND_MESSAGE_UPDATE",
+                              "CONTACTS_SET",
+                              "CONTACTS_UPSERT",
+                              "CONTACTS_UPDATE",
+                              "PRESENCE_UPDATE",
+                              "CHATS_SET",
+                              "CHATS_UPSERT",
+                              "CHATS_UPDATE",
+                              "CHATS_DELETE",
+                              "GROUPS_UPSERT",
+                              "GROUPS_UPDATE",
+                              "GROUP_PARTICIPANTS_UPDATE",
+                              "CONNECTION_UPDATE",
+                              "LABELS_EDIT",
+                              "LABELS_ASSOCIATION",
+                              "CALL",
+                              "TYPEBOT_START",
+                              "TYPEBOT_CHANGE_STATUS",
+                              "REMOVE_INSTANCE",
+                              "LOGOUT_INSTANCE",
+                              "INSTANCE_CREATE",
+                              "INSTANCE_DELETE",
+                              "STATUS_INSTANCE",
+                              "CREDS_UPDATE",
+                              "MESSAGING_HISTORY_SET",
+                              "MESSAGING_HISTORY_STATUS",
+                              "LID_MAPPING_UPDATE",
+                              "MESSAGES_MEDIA_UPDATE",
+                              "MESSAGES_REACTION",
+                              "MESSAGE_RECEIPT_UPDATE",
+                              "GROUP_JOIN_REQUEST",
+                              "GROUP_MEMBER_TAG_UPDATE",
+                              "BLOCKLIST_SET",
+                              "BLOCKLIST_UPDATE",
+                              "NEWSLETTER_REACTION",
+                              "NEWSLETTER_VIEW",
+                              "NEWSLETTER_PARTICIPANTS_UPDATE",
+                              "NEWSLETTER_SETTINGS_UPDATE",
+                              "MESSAGE_CAPPING_UPDATE",
+                              "CHATS_LOCK",
+                              "SETTINGS_UPDATE"
+                            ]
+                          }
+                        }
+                      }
+                    },
+                    "sqs": {
+                      "properties": {
+                        "events": {
+                          "type": "array",
+                          "minItems": 0,
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "APPLICATION_STARTUP",
+                              "QRCODE_UPDATED",
+                              "MESSAGES_SET",
+                              "MESSAGES_UPSERT",
+                              "MESSAGES_EDITED",
+                              "MESSAGES_UPDATE",
+                              "MESSAGES_DELETE",
+                              "SEND_MESSAGE",
+                              "SEND_MESSAGE_UPDATE",
+                              "CONTACTS_SET",
+                              "CONTACTS_UPSERT",
+                              "CONTACTS_UPDATE",
+                              "PRESENCE_UPDATE",
+                              "CHATS_SET",
+                              "CHATS_UPSERT",
+                              "CHATS_UPDATE",
+                              "CHATS_DELETE",
+                              "GROUPS_UPSERT",
+                              "GROUPS_UPDATE",
+                              "GROUP_PARTICIPANTS_UPDATE",
+                              "CONNECTION_UPDATE",
+                              "LABELS_EDIT",
+                              "LABELS_ASSOCIATION",
+                              "CALL",
+                              "TYPEBOT_START",
+                              "TYPEBOT_CHANGE_STATUS",
+                              "REMOVE_INSTANCE",
+                              "LOGOUT_INSTANCE",
+                              "INSTANCE_CREATE",
+                              "INSTANCE_DELETE",
+                              "STATUS_INSTANCE",
+                              "CREDS_UPDATE",
+                              "MESSAGING_HISTORY_SET",
+                              "MESSAGING_HISTORY_STATUS",
+                              "LID_MAPPING_UPDATE",
+                              "MESSAGES_MEDIA_UPDATE",
+                              "MESSAGES_REACTION",
+                              "MESSAGE_RECEIPT_UPDATE",
+                              "GROUP_JOIN_REQUEST",
+                              "GROUP_MEMBER_TAG_UPDATE",
+                              "BLOCKLIST_SET",
+                              "BLOCKLIST_UPDATE",
+                              "NEWSLETTER_REACTION",
+                              "NEWSLETTER_VIEW",
+                              "NEWSLETTER_PARTICIPANTS_UPDATE",
+                              "NEWSLETTER_SETTINGS_UPDATE",
+                              "MESSAGE_CAPPING_UPDATE",
+                              "CHATS_LOCK",
+                              "SETTINGS_UPDATE"
+                            ]
+                          }
+                        }
+                      }
+                    },
+                    "pusher": {
+                      "properties": {
+                        "events": {
+                          "type": "array",
+                          "minItems": 0,
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "APPLICATION_STARTUP",
+                              "QRCODE_UPDATED",
+                              "MESSAGES_SET",
+                              "MESSAGES_UPSERT",
+                              "MESSAGES_EDITED",
+                              "MESSAGES_UPDATE",
+                              "MESSAGES_DELETE",
+                              "SEND_MESSAGE",
+                              "SEND_MESSAGE_UPDATE",
+                              "CONTACTS_SET",
+                              "CONTACTS_UPSERT",
+                              "CONTACTS_UPDATE",
+                              "PRESENCE_UPDATE",
+                              "CHATS_SET",
+                              "CHATS_UPSERT",
+                              "CHATS_UPDATE",
+                              "CHATS_DELETE",
+                              "GROUPS_UPSERT",
+                              "GROUPS_UPDATE",
+                              "GROUP_PARTICIPANTS_UPDATE",
+                              "CONNECTION_UPDATE",
+                              "LABELS_EDIT",
+                              "LABELS_ASSOCIATION",
+                              "CALL",
+                              "TYPEBOT_START",
+                              "TYPEBOT_CHANGE_STATUS",
+                              "REMOVE_INSTANCE",
+                              "LOGOUT_INSTANCE",
+                              "INSTANCE_CREATE",
+                              "INSTANCE_DELETE",
+                              "STATUS_INSTANCE",
+                              "CREDS_UPDATE",
+                              "MESSAGING_HISTORY_SET",
+                              "MESSAGING_HISTORY_STATUS",
+                              "LID_MAPPING_UPDATE",
+                              "MESSAGES_MEDIA_UPDATE",
+                              "MESSAGES_REACTION",
+                              "MESSAGE_RECEIPT_UPDATE",
+                              "GROUP_JOIN_REQUEST",
+                              "GROUP_MEMBER_TAG_UPDATE",
+                              "BLOCKLIST_SET",
+                              "BLOCKLIST_UPDATE",
+                              "NEWSLETTER_REACTION",
+                              "NEWSLETTER_VIEW",
+                              "NEWSLETTER_PARTICIPANTS_UPDATE",
+                              "NEWSLETTER_SETTINGS_UPDATE",
+                              "MESSAGE_CAPPING_UPDATE",
+                              "CHATS_LOCK",
+                              "SETTINGS_UPDATE"
+                            ]
+                          }
+                        }
+                      }
+                    },
+                    "kafka": {
+                      "properties": {
+                        "events": {
+                          "type": "array",
+                          "minItems": 0,
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "APPLICATION_STARTUP",
+                              "QRCODE_UPDATED",
+                              "MESSAGES_SET",
+                              "MESSAGES_UPSERT",
+                              "MESSAGES_EDITED",
+                              "MESSAGES_UPDATE",
+                              "MESSAGES_DELETE",
+                              "SEND_MESSAGE",
+                              "SEND_MESSAGE_UPDATE",
+                              "CONTACTS_SET",
+                              "CONTACTS_UPSERT",
+                              "CONTACTS_UPDATE",
+                              "PRESENCE_UPDATE",
+                              "CHATS_SET",
+                              "CHATS_UPSERT",
+                              "CHATS_UPDATE",
+                              "CHATS_DELETE",
+                              "GROUPS_UPSERT",
+                              "GROUPS_UPDATE",
+                              "GROUP_PARTICIPANTS_UPDATE",
+                              "CONNECTION_UPDATE",
+                              "LABELS_EDIT",
+                              "LABELS_ASSOCIATION",
+                              "CALL",
+                              "TYPEBOT_START",
+                              "TYPEBOT_CHANGE_STATUS",
+                              "REMOVE_INSTANCE",
+                              "LOGOUT_INSTANCE",
+                              "INSTANCE_CREATE",
+                              "INSTANCE_DELETE",
+                              "STATUS_INSTANCE",
+                              "CREDS_UPDATE",
+                              "MESSAGING_HISTORY_SET",
+                              "MESSAGING_HISTORY_STATUS",
+                              "LID_MAPPING_UPDATE",
+                              "MESSAGES_MEDIA_UPDATE",
+                              "MESSAGES_REACTION",
+                              "MESSAGE_RECEIPT_UPDATE",
+                              "GROUP_JOIN_REQUEST",
+                              "GROUP_MEMBER_TAG_UPDATE",
+                              "BLOCKLIST_SET",
+                              "BLOCKLIST_UPDATE",
+                              "NEWSLETTER_REACTION",
+                              "NEWSLETTER_VIEW",
+                              "NEWSLETTER_PARTICIPANTS_UPDATE",
+                              "NEWSLETTER_SETTINGS_UPDATE",
+                              "MESSAGE_CAPPING_UPDATE",
+                              "CHATS_LOCK",
+                              "SETTINGS_UPDATE"
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
             }
           }
         }
       },
-      "x-validation-schema": "instanceSchema",
+      "x-validation-schema": "instanceCreateSchema",
       "x-source": "src/api/routes/instance.router.ts"
     }
   },
@@ -56037,6 +57757,996 @@
   },
   {
     "method": "post",
+    "path": "/message/requestLocation/{instanceName}",
+    "source": "src/api/routes/sendMessage.router.ts",
+    "schemaName": "requestLocationMessageSchema",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "messageId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,128}$",
+          "not": {
+            "pattern": "\\s"
+          },
+          "description": "Exact Evolution archived Message.id of an eligible current incoming direct message; not a provider key or recipient address."
+        },
+        "confirmRequest": {
+          "type": "boolean",
+          "enum": [
+            true
+          ],
+          "description": "Explicit operator confirmation of a request to share location; never a native message flag or automatic consent."
+        }
+      },
+      "required": [
+        "messageId",
+        "confirmRequest"
+      ],
+      "additionalProperties": false
+    },
+    "multipart": false,
+    "runtimeStatus": "CREATED",
+    "operation": {
+      "tags": [
+        "Messages"
+      ],
+      "summary": "Request voluntary location sharing in one verified current direct conversation",
+      "description": "JSON-only closed explicit individual request with no query parameters. Supply the exact Evolution archived incoming Message.id primary key and confirmRequest:true (operator intent, not recipient consent). Only verified actual current native incoming PN evidence, same current physical account/socket/generation/instance, exact retained parent and current eligible engaged recipient are admitted. No caller JID, number, aliases, group/LID, history or old owner, text, coordinates, tracking, quotes, raw fields, settings override, cold or campaign queue. The native content is the exact supported location request, not a location pin or location read. The new lane uses existing hard outbound safety, current parent/recipient recheck and exact synchronous native-owner fence, with dedicated non-text semantic duplicate protection and no automatic retry of uncertain submission. A matching native message ID is submission proof only, not a provider ACK, recipient display, location sharing or independent delivery. Existing sendLocation pin and legacy generic requestLocation behavior are unchanged.",
+      "operationId": "post_message_requestLocation",
+      "parameters": [
+        {
+          "name": "instanceName",
+          "in": "path",
+          "required": true,
+          "description": "Evolution API instance name.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "201": {
+          "description": "Exact matching native location request submission ID only. No provider/recipient delivery, location or consent evidence.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "nativeMessageId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100,
+                    "not": {
+                      "pattern": "[\\s\\u0000-\\u001f\\u007f-\\u009f]"
+                    },
+                    "description": "Actual matching native submitted location-request key ID, distinct from the original message. Not delivery or a shared location."
+                  },
+                  "submitted": {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
+                  },
+                  "deliveryVerified": {
+                    "type": "boolean",
+                    "enum": [
+                      false
+                    ]
+                  }
+                },
+                "required": [
+                  "nativeMessageId",
+                  "submitted",
+                  "deliveryVerified"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "400": {
+          "description": "Invalid/unavailable before invocation, or unknown outcome after possible native invocation. Do not retry unknown outcomes automatically.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "status",
+                  "error",
+                  "response"
+                ],
+                "properties": {
+                  "status": {
+                    "const": 400
+                  },
+                  "error": {
+                    "const": "Bad Request"
+                  },
+                  "response": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "message"
+                    ],
+                    "properties": {
+                      "message": {
+                        "oneOf": [
+                          {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 1,
+                            "items": {
+                              "oneOf": [
+                                {
+                                  "type": "object",
+                                  "additionalProperties": false,
+                                  "required": [
+                                    "code",
+                                    "message",
+                                    "retryable"
+                                  ],
+                                  "properties": {
+                                    "code": {
+                                      "const": "stored_location_request_invalid_request"
+                                    },
+                                    "message": {
+                                      "const": "Supply only one archived messageId and confirmRequest: true."
+                                    },
+                                    "retryable": {
+                                      "const": false
+                                    }
+                                  }
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": false,
+                                  "required": [
+                                    "code",
+                                    "message",
+                                    "retryable"
+                                  ],
+                                  "properties": {
+                                    "code": {
+                                      "const": "stored_location_request_unavailable"
+                                    },
+                                    "message": {
+                                      "const": "Current location request unavailable. No request was sent."
+                                    },
+                                    "retryable": {
+                                      "const": false
+                                    }
+                                  }
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": false,
+                                  "required": [
+                                    "code",
+                                    "message",
+                                    "retryable"
+                                  ],
+                                  "properties": {
+                                    "code": {
+                                      "const": "stored_location_request_outcome_unknown"
+                                    },
+                                    "message": {
+                                      "const": "The location request outcome is unknown. Reconcile before any retry."
+                                    },
+                                    "retryable": {
+                                      "const": false
+                                    }
+                                  }
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "401": {
+          "description": "Missing or invalid existing instance API authorization.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "status",
+                  "error",
+                  "response"
+                ],
+                "properties": {
+                  "status": {
+                    "type": "integer"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "response": {
+                    "type": "object",
+                    "required": [
+                      "message"
+                    ],
+                    "properties": {
+                      "message": {
+                        "oneOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "oneOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": true
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": true
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "404": {
+          "description": "Neutral missing, deleted, other-instance, wrong-direction, or unverifiable target. Existing instance guard also applies.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "status",
+                  "error",
+                  "response"
+                ],
+                "properties": {
+                  "status": {
+                    "const": 404
+                  },
+                  "error": {
+                    "const": "Not Found"
+                  },
+                  "response": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "message"
+                    ],
+                    "properties": {
+                      "message": {
+                        "oneOf": [
+                          {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 1,
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "code",
+                                "message",
+                                "retryable"
+                              ],
+                              "properties": {
+                                "code": {
+                                  "const": "stored_location_request_target_unverified"
+                                },
+                                "message": {
+                                  "const": "The selected incoming message or its exact recipient could not be verified."
+                                },
+                                "retryable": {
+                                  "const": false
+                                }
+                              }
+                            }
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "409": {
+          "description": "Current incoming owner, parent or eligible warm engagement could not be established, or an earlier request remains unresolved. No alternate recipient or automatic retry.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "status",
+                  "error",
+                  "response"
+                ],
+                "properties": {
+                  "status": {
+                    "const": 409
+                  },
+                  "error": {
+                    "const": "Conflict"
+                  },
+                  "response": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "message"
+                    ],
+                    "properties": {
+                      "message": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 1,
+                        "items": {
+                          "oneOf": [
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "code",
+                                "message",
+                                "retryable"
+                              ],
+                              "properties": {
+                                "code": {
+                                  "const": "stored_owner_unproven"
+                                },
+                                "message": {
+                                  "const": "The selected incoming message was not verified from the current connected account and connection generation. No request was sent."
+                                },
+                                "retryable": {
+                                  "const": false
+                                }
+                              }
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "code",
+                                "message",
+                                "retryable"
+                              ],
+                              "properties": {
+                                "code": {
+                                  "const": "stored_location_request_parent_changed"
+                                },
+                                "message": {
+                                  "const": "The selected incoming message or its current owner proof changed. No request was sent."
+                                },
+                                "retryable": {
+                                  "const": false
+                                }
+                              }
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "code",
+                                "message",
+                                "retryable"
+                              ],
+                              "properties": {
+                                "code": {
+                                  "const": "stored_location_request_engagement_unproven"
+                                },
+                                "message": {
+                                  "const": "Current eligible inbound engagement could not be verified. No request was sent."
+                                },
+                                "retryable": {
+                                  "const": false
+                                }
+                              }
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "code",
+                                "message",
+                                "retryable"
+                              ],
+                              "properties": {
+                                "code": {
+                                  "const": "stored_location_request_reconciliation_required"
+                                },
+                                "message": {
+                                  "const": "An earlier location request has an unresolved outcome. Reconcile it before another request."
+                                },
+                                "retryable": {
+                                  "const": false
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Request validation failed.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "status",
+                  "error",
+                  "response"
+                ],
+                "properties": {
+                  "status": {
+                    "type": "integer"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "response": {
+                    "type": "object",
+                    "required": [
+                      "message"
+                    ],
+                    "properties": {
+                      "message": {
+                        "oneOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "oneOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": true
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": true
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "429": {
+          "description": "Existing approved hard outbound or semantic duplicate gate refused the request before submission. No setting or hard limit bypass.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "status",
+                  "error",
+                  "response"
+                ],
+                "properties": {
+                  "status": {
+                    "const": 429
+                  },
+                  "error": {
+                    "const": "Too Many Requests"
+                  },
+                  "response": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "message"
+                    ],
+                    "properties": {
+                      "message": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 1,
+                        "items": {
+                          "oneOf": [
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "code",
+                                "message",
+                                "retryable"
+                              ],
+                              "properties": {
+                                "code": {
+                                  "const": "recipient_suppressed"
+                                },
+                                "message": {
+                                  "const": "Outbound message blocked by the instance automation safety policy."
+                                },
+                                "retryable": {
+                                  "const": false
+                                },
+                                "retryAfterSeconds": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              }
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "code",
+                                "message",
+                                "retryable"
+                              ],
+                              "properties": {
+                                "code": {
+                                  "const": "recipient_not_allowed"
+                                },
+                                "message": {
+                                  "const": "Outbound message blocked by the instance automation safety policy."
+                                },
+                                "retryable": {
+                                  "const": false
+                                },
+                                "retryAfterSeconds": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              }
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "code",
+                                "message",
+                                "retryable"
+                              ],
+                              "properties": {
+                                "code": {
+                                  "const": "quiet_hours"
+                                },
+                                "message": {
+                                  "const": "Outbound message blocked by the instance automation safety policy."
+                                },
+                                "retryable": {
+                                  "const": false
+                                },
+                                "retryAfterSeconds": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              }
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "code",
+                                "message",
+                                "retryable"
+                              ],
+                              "properties": {
+                                "code": {
+                                  "const": "sender_protection_hold"
+                                },
+                                "message": {
+                                  "const": "Outbound message blocked by the instance automation safety policy."
+                                },
+                                "retryable": {
+                                  "const": false
+                                },
+                                "retryAfterSeconds": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              }
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "code",
+                                "message",
+                                "retryable"
+                              ],
+                              "properties": {
+                                "code": {
+                                  "const": "concurrency_limit"
+                                },
+                                "message": {
+                                  "const": "Outbound message blocked by the instance automation safety policy."
+                                },
+                                "retryable": {
+                                  "const": false
+                                },
+                                "retryAfterSeconds": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              }
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "code",
+                                "message",
+                                "retryable"
+                              ],
+                              "properties": {
+                                "code": {
+                                  "const": "failure_circuit_open"
+                                },
+                                "message": {
+                                  "const": "Outbound message blocked by the instance automation safety policy."
+                                },
+                                "retryable": {
+                                  "const": false
+                                },
+                                "retryAfterSeconds": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              }
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "code",
+                                "message",
+                                "retryable"
+                              ],
+                              "properties": {
+                                "code": {
+                                  "const": "instance_rate_limit"
+                                },
+                                "message": {
+                                  "const": "Outbound message blocked by the instance automation safety policy."
+                                },
+                                "retryable": {
+                                  "const": false
+                                },
+                                "retryAfterSeconds": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              }
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "code",
+                                "message",
+                                "retryable"
+                              ],
+                              "properties": {
+                                "code": {
+                                  "const": "instance_hourly_limit"
+                                },
+                                "message": {
+                                  "const": "Outbound message blocked by the instance automation safety policy."
+                                },
+                                "retryable": {
+                                  "const": false
+                                },
+                                "retryAfterSeconds": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              }
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "code",
+                                "message",
+                                "retryable"
+                              ],
+                              "properties": {
+                                "code": {
+                                  "const": "instance_daily_limit"
+                                },
+                                "message": {
+                                  "const": "Outbound message blocked by the instance automation safety policy."
+                                },
+                                "retryable": {
+                                  "const": false
+                                },
+                                "retryAfterSeconds": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              }
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "code",
+                                "message",
+                                "retryable"
+                              ],
+                              "properties": {
+                                "code": {
+                                  "const": "recipient_rate_limit"
+                                },
+                                "message": {
+                                  "const": "Outbound message blocked by the instance automation safety policy."
+                                },
+                                "retryable": {
+                                  "const": false
+                                },
+                                "retryAfterSeconds": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              }
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "code",
+                                "message",
+                                "retryable"
+                              ],
+                              "properties": {
+                                "code": {
+                                  "const": "recipient_daily_limit"
+                                },
+                                "message": {
+                                  "const": "Outbound message blocked by the instance automation safety policy."
+                                },
+                                "retryable": {
+                                  "const": false
+                                },
+                                "retryAfterSeconds": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              }
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "code",
+                                "message",
+                                "retryable"
+                              ],
+                              "properties": {
+                                "code": {
+                                  "const": "minimum_interval"
+                                },
+                                "message": {
+                                  "const": "Outbound message blocked by the instance automation safety policy."
+                                },
+                                "retryable": {
+                                  "const": false
+                                },
+                                "retryAfterSeconds": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              }
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "code",
+                                "message",
+                                "retryable"
+                              ],
+                              "properties": {
+                                "code": {
+                                  "const": "duplicate_message"
+                                },
+                                "message": {
+                                  "const": "Outbound message blocked by the instance automation safety policy."
+                                },
+                                "retryable": {
+                                  "const": false
+                                },
+                                "retryAfterSeconds": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              }
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "code",
+                                "message",
+                                "retryable"
+                              ],
+                              "properties": {
+                                "code": {
+                                  "const": "outreach_recipient_limit"
+                                },
+                                "message": {
+                                  "const": "Outbound message blocked by the instance automation safety policy."
+                                },
+                                "retryable": {
+                                  "const": false
+                                },
+                                "retryAfterSeconds": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "500": {
+          "description": "Unexpected server failure; reconcile prior outcome before retrying.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "status",
+                  "error",
+                  "response"
+                ],
+                "properties": {
+                  "status": {
+                    "type": "integer"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "response": {
+                    "type": "object",
+                    "required": [
+                      "message"
+                    ],
+                    "properties": {
+                      "message": {
+                        "oneOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "oneOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": true
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": true
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "requestBody": {
+        "required": true,
+        "description": "Closed JSON-only stored incoming message and explicit operator confirmation.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "messageId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_-]{1,128}$",
+                  "not": {
+                    "pattern": "\\s"
+                  },
+                  "description": "Exact Evolution archived Message.id of an eligible current incoming direct message; not a provider key or recipient address."
+                },
+                "confirmRequest": {
+                  "type": "boolean",
+                  "enum": [
+                    true
+                  ],
+                  "description": "Explicit operator confirmation of a request to share location; never a native message flag or automatic consent."
+                }
+              },
+              "required": [
+                "messageId",
+                "confirmRequest"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "x-validation-schema": "requestLocationMessageSchema",
+      "x-source": "src/api/routes/sendMessage.router.ts"
+    }
+  },
+  {
+    "method": "post",
     "path": "/message/sendButtons/{instanceName}",
     "source": "src/api/routes/sendMessage.router.ts",
     "schemaName": "buttonsMessageSchema",
@@ -57383,6 +60093,597 @@
         }
       },
       "x-validation-schema": "contactMessageSchema",
+      "x-source": "src/api/routes/sendMessage.router.ts"
+    }
+  },
+  {
+    "method": "post",
+    "path": "/message/sendEvent/{instanceName}",
+    "source": "src/api/routes/sendMessage.router.ts",
+    "schemaName": "eventMessageSchema",
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "number": {
+          "type": "string",
+          "maxLength": 100,
+          "pattern": "^(?:[1-9][0-9]{1,14}@s\\.whatsapp\\.net|[0-9]+(?:-[0-9]+)?@g\\.us)$",
+          "description": "Exact ordinary PN/group JID; no LID, unresolved number, newsletter or status target"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Nonblank event name, at most 100 characters"
+        },
+        "startDate": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.0{1,3})?(?:Z|[+-]\\d{2}:\\d{2})$",
+          "description": "Real RFC3339 date with explicit Z or numeric offset, whole-second instant; no unknown offset"
+        },
+        "endDate": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.0{1,3})?(?:Z|[+-]\\d{2}:\\d{2})$",
+          "description": "Real RFC3339 whole-second instant at or after startDate"
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 2048
+        },
+        "extraGuestsAllowed": {
+          "type": "boolean"
+        },
+        "reminderOffsetSec": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "delay": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 40000,
+          "description": "Enter a value in milliseconds"
+        },
+        "settingsTemplateId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "number",
+        "name",
+        "startDate"
+      ]
+    },
+    "multipart": false,
+    "runtimeStatus": "CREATED",
+    "operation": {
+      "tags": [
+        "Messages"
+      ],
+      "summary": "Create one individual native event message",
+      "description": "JSON-only closed typed request for one full canonical PN JID or ordinary group JID, not a LID or unresolved number. Supply explicit offset-aware RFC3339 start and optional end date (whole seconds, valid calendar, known offset up to 14 hours; unknown -00:00 and implicit timezone are rejected). End must not precede start. New group publication requires fresh exact current self-membership in an explicitly ordinary group, never community/announcement or unknown group type. Optional reminder duration is seconds before the event; no location, call link, cancel/edit, caller message key/secret or campaign queue. Existing hard outbound safety applies. Native acceptance does not prove recipient delivery, reminder delivery or attendance.",
+      "operationId": "post_message_sendEvent",
+      "parameters": [
+        {
+          "name": "instanceName",
+          "in": "path",
+          "required": true,
+          "description": "Evolution API instance name.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "201": {
+          "description": "Exact safe native receipt of one event creation. No independent recipient delivery, reminder delivery or attendance verification.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "key",
+                  "accepted",
+                  "deliveryVerified"
+                ],
+                "properties": {
+                  "key": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256,
+                        "pattern": "\\S",
+                        "not": {
+                          "pattern": "[\\u0000-\\u001f\\u007f]"
+                        }
+                      },
+                      "remoteJid": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256,
+                        "pattern": "\\S",
+                        "not": {
+                          "pattern": "[\\u0000-\\u001f\\u007f]"
+                        },
+                        "description": "Exact requested recipient as observed in the returned native outgoing key; not echoed or reconstructed."
+                      },
+                      "fromMe": {
+                        "type": "boolean",
+                        "const": true
+                      },
+                      "participant": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256,
+                        "pattern": "\\S",
+                        "not": {
+                          "pattern": "[\\u0000-\\u001f\\u007f]"
+                        }
+                      },
+                      "remoteJidAlt": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256,
+                        "pattern": "\\S",
+                        "not": {
+                          "pattern": "[\\u0000-\\u001f\\u007f]"
+                        }
+                      },
+                      "participantAlt": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256,
+                        "pattern": "\\S",
+                        "not": {
+                          "pattern": "[\\u0000-\\u001f\\u007f]"
+                        }
+                      },
+                      "addressingMode": {
+                        "enum": [
+                          "pn",
+                          "lid"
+                        ]
+                      },
+                      "device": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "remoteJid",
+                      "fromMe"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "accepted": {
+                    "type": "boolean",
+                    "const": true,
+                    "description": "The guarded native operation completed with a verified outgoing key."
+                  },
+                  "deliveryVerified": {
+                    "type": "boolean",
+                    "const": false,
+                    "description": "No independent recipient delivery, display, reminder, or attendance verification."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "400": {
+          "description": "Invalid typed event request; unsupported instance/feature; baileys_connection_unavailable, typed_recipient_unverified or typed_group_unverified (known pre-transport refusals); baileys_operation_failed or nonretryable delivery_unknown/post_acceptance_failed. Never automatically retry a possibly accepted operation.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "status",
+                  "error",
+                  "response"
+                ],
+                "properties": {
+                  "status": {
+                    "type": "integer"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "response": {
+                    "type": "object",
+                    "required": [
+                      "message"
+                    ],
+                    "properties": {
+                      "message": {
+                        "oneOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "oneOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": true
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": true
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "401": {
+          "description": "Missing or invalid existing instance API authorization.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "status",
+                  "error",
+                  "response"
+                ],
+                "properties": {
+                  "status": {
+                    "type": "integer"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "response": {
+                    "type": "object",
+                    "required": [
+                      "message"
+                    ],
+                    "properties": {
+                      "message": {
+                        "oneOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "oneOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": true
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": true
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "404": {
+          "description": "Existing instance or target resource not found.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "status",
+                  "error",
+                  "response"
+                ],
+                "properties": {
+                  "status": {
+                    "type": "integer"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "response": {
+                    "type": "object",
+                    "required": [
+                      "message"
+                    ],
+                    "properties": {
+                      "message": {
+                        "oneOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "oneOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": true
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": true
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Request validation failed.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "status",
+                  "error",
+                  "response"
+                ],
+                "properties": {
+                  "status": {
+                    "type": "integer"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "response": {
+                    "type": "object",
+                    "required": [
+                      "message"
+                    ],
+                    "properties": {
+                      "message": {
+                        "oneOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "oneOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": true
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": true
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "429": {
+          "description": "Existing per-instance Automation Safety or send-concurrency decision; no hard limit may be overridden by these fields.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "status",
+                  "error",
+                  "response"
+                ],
+                "properties": {
+                  "status": {
+                    "type": "integer"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "response": {
+                    "type": "object",
+                    "required": [
+                      "message"
+                    ],
+                    "properties": {
+                      "message": {
+                        "oneOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "oneOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": true
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": true
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "500": {
+          "description": "Unexpected server failure; inspect prior outcome before retrying.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "status",
+                  "error",
+                  "response"
+                ],
+                "properties": {
+                  "status": {
+                    "type": "integer"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "response": {
+                    "type": "object",
+                    "required": [
+                      "message"
+                    ],
+                    "properties": {
+                      "message": {
+                        "oneOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "oneOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": true
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": true
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "requestBody": {
+        "required": true,
+        "description": "Closed JSON-only typed event request.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "number": {
+                  "type": "string",
+                  "maxLength": 100,
+                  "pattern": "^(?:[1-9][0-9]{1,14}@s\\.whatsapp\\.net|[0-9]+(?:-[0-9]+)?@g\\.us)$",
+                  "description": "Exact ordinary PN/group JID; no LID, unresolved number, newsletter or status target"
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100,
+                  "description": "Nonblank event name, at most 100 characters"
+                },
+                "startDate": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.0{1,3})?(?:Z|[+-]\\d{2}:\\d{2})$",
+                  "description": "Real RFC3339 date with explicit Z or numeric offset, whole-second instant; no unknown offset"
+                },
+                "endDate": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.0{1,3})?(?:Z|[+-]\\d{2}:\\d{2})$",
+                  "description": "Real RFC3339 whole-second instant at or after startDate"
+                },
+                "description": {
+                  "type": "string",
+                  "maxLength": 2048
+                },
+                "extraGuestsAllowed": {
+                  "type": "boolean"
+                },
+                "reminderOffsetSec": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "delay": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 40000,
+                  "description": "Enter a value in milliseconds"
+                },
+                "settingsTemplateId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                }
+              },
+              "required": [
+                "number",
+                "name",
+                "startDate"
+              ]
+            }
+          }
+        }
+      },
+      "x-validation-schema": "eventMessageSchema",
       "x-source": "src/api/routes/sendMessage.router.ts"
     }
   },
@@ -59733,7 +63034,10 @@
           "minLength": 1
         },
         "name": {
-          "type": "string"
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255,
+          "description": "Nonblank poll question, at most 255 characters"
         },
         "messageId": {
           "type": "string",
@@ -59760,7 +63064,18 @@
         "selectableCount": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 10
+          "maximum": 10,
+          "description": "0 (any number) through the exact option count; a quiz requires 1"
+        },
+        "allowAddOption": {
+          "type": "boolean",
+          "description": "Explicit true enables a text-only poll in an exact ordinary PN/group JID. Omitted or false preserves legacy behavior; incompatible with quiz or image poll."
+        },
+        "correctAnswer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Exact option for a text-only channel quiz (full @newsletter JID, selectableCount 1, no add-option). Existing default-off channel permission and safety checks apply."
         },
         "values": {
           "type": "array",
@@ -59768,7 +63083,9 @@
           "maxItems": 10,
           "uniqueItems": true,
           "items": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
           }
         },
         "delay": {
@@ -59867,8 +63184,8 @@
       "tags": [
         "Messages"
       ],
-      "summary": "Create send Poll",
-      "description": "Create send Poll for Messages.",
+      "summary": "Send an individual poll or explicitly guarded channel quiz",
+      "description": "Valid legacy ordinary/image poll paths and responses remain; malformed question/choice/count data is rejected before transport. The new JSON-only advanced options are explicit: allowAddOption:true for a text poll to a full canonical PN JID or ordinary group JID (no new LID target), or correctAnswer for a canonical channel quiz (exact option text, selectableCount 1, no option addition). New advanced options cannot be combined with linked/image, quotes, arbitrary message IDs, raw content or other metadata. Channel quiz publication uses the existing off-by-default native channel feature gate, verified owner/admin and hard outbound safety. New ordinary group publication requires fresh exact self-membership in an explicitly ordinary (not community/announcement) group. Existing legacy LID polls are unaffected. A native accepted message key is not a recipient delivery or display claim. Do not retry unknown outcomes automatically.",
       "operationId": "post_message_sendPoll",
       "parameters": [
         {
@@ -59883,14 +63200,108 @@
       ],
       "responses": {
         "201": {
-          "description": "Resource created. See the domain documentation for the operation-specific response fields.",
+          "description": "Legacy poll result (including existing admitted linked-image queue acceptance), or exact safe native receipt for an explicitly advanced text/quiz poll. Neither certifies recipient delivery.",
           "content": {
             "application/json": {
               "schema": {
-                "oneOf": [
+                "anyOf": [
                   {
                     "type": "object",
-                    "additionalProperties": true
+                    "additionalProperties": false,
+                    "required": [
+                      "key",
+                      "accepted",
+                      "deliveryVerified"
+                    ],
+                    "properties": {
+                      "key": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 256,
+                            "pattern": "\\S",
+                            "not": {
+                              "pattern": "[\\u0000-\\u001f\\u007f]"
+                            }
+                          },
+                          "remoteJid": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 256,
+                            "pattern": "\\S",
+                            "not": {
+                              "pattern": "[\\u0000-\\u001f\\u007f]"
+                            },
+                            "description": "Exact requested recipient as observed in the returned native outgoing key; not echoed or reconstructed."
+                          },
+                          "fromMe": {
+                            "type": "boolean",
+                            "const": true
+                          },
+                          "participant": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 256,
+                            "pattern": "\\S",
+                            "not": {
+                              "pattern": "[\\u0000-\\u001f\\u007f]"
+                            }
+                          },
+                          "remoteJidAlt": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 256,
+                            "pattern": "\\S",
+                            "not": {
+                              "pattern": "[\\u0000-\\u001f\\u007f]"
+                            }
+                          },
+                          "participantAlt": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 256,
+                            "pattern": "\\S",
+                            "not": {
+                              "pattern": "[\\u0000-\\u001f\\u007f]"
+                            }
+                          },
+                          "addressingMode": {
+                            "enum": [
+                              "pn",
+                              "lid"
+                            ]
+                          },
+                          "device": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "remoteJid",
+                          "fromMe"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "accepted": {
+                        "type": "boolean",
+                        "const": true,
+                        "description": "The guarded native operation completed with a verified outgoing key."
+                      },
+                      "deliveryVerified": {
+                        "type": "boolean",
+                        "const": false,
+                        "description": "No independent recipient delivery, display, reminder, or attendance verification."
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": true,
+                    "description": "Existing legacy poll response shape; unchanged for ordinary/image polls without advanced options."
                   },
                   {
                     "type": "array",
@@ -59908,12 +63319,16 @@
           }
         },
         "400": {
-          "description": "Invalid request.",
+          "description": "Invalid typed poll request; unsupported instance/feature; baileys_connection_unavailable, typed_recipient_unverified or typed_group_unverified (known pre-transport refusals); baileys_operation_failed or nonretryable delivery_unknown/post_acceptance_failed. Never automatically retry a possibly accepted operation.",
           "content": {
             "application/json": {
               "schema": {
                 "type": "object",
-                "additionalProperties": true,
+                "required": [
+                  "status",
+                  "error",
+                  "response"
+                ],
                 "properties": {
                   "status": {
                     "type": "integer"
@@ -59921,25 +63336,40 @@
                   "error": {
                     "type": "string"
                   },
-                  "message": {
-                    "oneOf": [
-                      {
-                        "type": "string"
-                      },
-                      {
-                        "type": "array",
-                        "items": {
-                          "type": "string"
-                        }
+                  "response": {
+                    "type": "object",
+                    "required": [
+                      "message"
+                    ],
+                    "properties": {
+                      "message": {
+                        "oneOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "oneOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": true
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": true
+                          }
+                        ]
                       }
-                    ]
+                    }
                   }
                 }
-              },
-              "example": {
-                "status": 400,
-                "error": "Bad Request",
-                "message": "Invalid request."
               }
             }
           }
@@ -60058,12 +63488,16 @@
           }
         },
         "429": {
-          "description": "Request rate limit exceeded.",
+          "description": "Existing per-instance Automation Safety or send-concurrency decision; no hard limit may be overridden by these fields.",
           "content": {
             "application/json": {
               "schema": {
                 "type": "object",
-                "additionalProperties": true,
+                "required": [
+                  "status",
+                  "error",
+                  "response"
+                ],
                 "properties": {
                   "status": {
                     "type": "integer"
@@ -60071,25 +63505,40 @@
                   "error": {
                     "type": "string"
                   },
-                  "message": {
-                    "oneOf": [
-                      {
-                        "type": "string"
-                      },
-                      {
-                        "type": "array",
-                        "items": {
-                          "type": "string"
-                        }
+                  "response": {
+                    "type": "object",
+                    "required": [
+                      "message"
+                    ],
+                    "properties": {
+                      "message": {
+                        "oneOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "oneOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": true
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": true
+                          }
+                        ]
                       }
-                    ]
+                    }
                   }
                 }
-              },
-              "example": {
-                "status": 429,
-                "error": "Too Many Requests",
-                "message": "Request rate limit exceeded."
               }
             }
           }
@@ -60134,9 +63583,9 @@
       },
       "requestBody": {
         "required": true,
-        "description": "Use the guided form fields, or select application/json for the raw JSON editor.",
+        "description": "Use JSON for any allowAddOption or correctAnswer field, even an explicit false. Existing legacy form fields remain supported; advanced cross-field/recipient checks are enforced at runtime.",
         "content": {
-          "application/x-www-form-urlencoded": {
+          "application/json": {
             "schema": {
               "type": "object",
               "properties": {
@@ -60150,7 +63599,10 @@
                   "minLength": 1
                 },
                 "name": {
-                  "type": "string"
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255,
+                  "description": "Nonblank poll question, at most 255 characters"
                 },
                 "messageId": {
                   "type": "string",
@@ -60177,7 +63629,18 @@
                 "selectableCount": {
                   "type": "integer",
                   "minimum": 0,
-                  "maximum": 10
+                  "maximum": 10,
+                  "description": "0 (any number) through the exact option count; a quiz requires 1"
+                },
+                "allowAddOption": {
+                  "type": "boolean",
+                  "description": "Explicit true enables a text-only poll in an exact ordinary PN/group JID. Omitted or false preserves legacy behavior; incompatible with quiz or image poll."
+                },
+                "correctAnswer": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100,
+                  "description": "Exact option for a text-only channel quiz (full @newsletter JID, selectableCount 1, no add-option). Existing default-off channel permission and safety checks apply."
                 },
                 "values": {
                   "type": "array",
@@ -60185,7 +63648,9 @@
                   "maxItems": 10,
                   "uniqueItems": true,
                   "items": {
-                    "type": "string"
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
                   }
                 },
                 "delay": {
@@ -60279,7 +63744,7 @@
               ]
             }
           },
-          "application/json": {
+          "application/x-www-form-urlencoded": {
             "schema": {
               "type": "object",
               "properties": {
@@ -60293,7 +63758,10 @@
                   "minLength": 1
                 },
                 "name": {
-                  "type": "string"
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255,
+                  "description": "Nonblank poll question, at most 255 characters"
                 },
                 "messageId": {
                   "type": "string",
@@ -60320,7 +63788,8 @@
                 "selectableCount": {
                   "type": "integer",
                   "minimum": 0,
-                  "maximum": 10
+                  "maximum": 10,
+                  "description": "0 (any number) through the exact option count; a quiz requires 1"
                 },
                 "values": {
                   "type": "array",
@@ -60328,7 +63797,9 @@
                   "maxItems": 10,
                   "uniqueItems": true,
                   "items": {
-                    "type": "string"
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
                   }
                 },
                 "delay": {
@@ -60419,6 +63890,24 @@
                 "name",
                 "selectableCount",
                 "values"
+              ],
+              "allOf": [
+                {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "allowAddOption"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "correctAnswer"
+                        ]
+                      }
+                    ]
+                  }
+                }
               ]
             }
           }
@@ -63355,6 +66844,604 @@
         }
       },
       "x-validation-schema": "textMessageSchema",
+      "x-source": "src/api/routes/sendMessage.router.ts"
+    }
+  },
+  {
+    "method": "post",
+    "path": "/message/sendTypedPoll/{instanceName}",
+    "source": "src/api/routes/sendMessage.router.ts",
+    "schemaName": "typedPollMessageSchema",
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "number": {
+          "type": "string",
+          "maxLength": 100,
+          "pattern": "^(?:[1-9][0-9]{1,14}@s\\.whatsapp\\.net|[0-9]+(?:-[0-9]+)?@g\\.us)$",
+          "not": {
+            "pattern": "\\s"
+          },
+          "description": "Exact ordinary PN/group JID; no unresolved number, LID, newsletter or status target"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255,
+          "description": "Nonblank poll question, at most 255 characters"
+        },
+        "selectableCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10,
+          "description": "0 (any number) through the exact option count"
+        },
+        "values": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 10,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "description": "2 to 10 distinct nonblank exact option labels"
+        },
+        "allowAddOption": {
+          "type": "boolean",
+          "default": false,
+          "description": "Explicit true enables native add-option on a checked text poll; omitted or false creates a standard checked poll."
+        },
+        "delay": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 40000,
+          "description": "Enter a value in milliseconds"
+        },
+        "settingsTemplateId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "number",
+        "name",
+        "selectableCount",
+        "values"
+      ]
+    },
+    "multipart": false,
+    "runtimeStatus": "CREATED",
+    "operation": {
+      "tags": [
+        "Messages"
+      ],
+      "summary": "Send one checked individual text poll",
+      "description": "JSON-only closed typed request with no query parameters for one full canonical PN JID or exact ordinary group JID (no new LID, newsletter or unresolved number). Supply the exact question, distinct option labels and explicit selectableCount; omitted or false allowAddOption is the standard text poll, and only explicit true enables native option addition. No quiz, linked/image poll, quoted/caller message key, message secret, arbitrary metadata or campaign queue. Fresh exact target, current sending account/socket and group self-membership where applicable, existing hard outbound safety, pacing and synchronous native-owner fence are required. The safe receipt is native acceptance with a matching key, not provider or recipient delivery. Existing legacy sendPoll is unchanged.",
+      "operationId": "post_message_sendTypedPoll",
+      "parameters": [
+        {
+          "name": "instanceName",
+          "in": "path",
+          "required": true,
+          "description": "Evolution API instance name.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "201": {
+          "description": "Exact safe native receipt of one checked text poll. No independent recipient delivery, display, vote or aggregate verification.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "key",
+                  "accepted",
+                  "deliveryVerified"
+                ],
+                "properties": {
+                  "key": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 100,
+                        "pattern": "\\S",
+                        "not": {
+                          "pattern": "[\\s\\u0000-\\u001f\\u007f]"
+                        },
+                        "description": "Actual native outgoing message ID without whitespace or control characters. Runtime also enforces at most 100 UTF-16 code units (stricter than JSON Schema code-point length)."
+                      },
+                      "remoteJid": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256,
+                        "pattern": "\\S",
+                        "not": {
+                          "pattern": "[\\u0000-\\u001f\\u007f]"
+                        },
+                        "description": "Exact requested recipient as observed in the returned native outgoing key; not echoed or reconstructed."
+                      },
+                      "fromMe": {
+                        "type": "boolean",
+                        "const": true
+                      },
+                      "participant": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256,
+                        "pattern": "\\S",
+                        "not": {
+                          "pattern": "[\\u0000-\\u001f\\u007f]"
+                        }
+                      },
+                      "remoteJidAlt": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256,
+                        "pattern": "\\S",
+                        "not": {
+                          "pattern": "[\\u0000-\\u001f\\u007f]"
+                        }
+                      },
+                      "participantAlt": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256,
+                        "pattern": "\\S",
+                        "not": {
+                          "pattern": "[\\u0000-\\u001f\\u007f]"
+                        }
+                      },
+                      "addressingMode": {
+                        "enum": [
+                          "pn",
+                          "lid"
+                        ]
+                      },
+                      "device": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "remoteJid",
+                      "fromMe"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "accepted": {
+                    "type": "boolean",
+                    "const": true,
+                    "description": "The guarded native operation completed with a verified outgoing key."
+                  },
+                  "deliveryVerified": {
+                    "type": "boolean",
+                    "const": false,
+                    "description": "No independent recipient delivery, display, reminder, or attendance verification."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "400": {
+          "description": "Invalid typed text poll request; unsupported instance/feature; baileys_connection_unavailable, typed_recipient_unverified or typed_group_unverified (known pre-transport refusals); baileys_operation_failed or nonretryable delivery_unknown/post_acceptance_failed. Never automatically retry a possibly accepted operation.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "status",
+                  "error",
+                  "response"
+                ],
+                "properties": {
+                  "status": {
+                    "type": "integer"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "response": {
+                    "type": "object",
+                    "required": [
+                      "message"
+                    ],
+                    "properties": {
+                      "message": {
+                        "oneOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "oneOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": true
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": true
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "401": {
+          "description": "Missing or invalid existing instance API authorization.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "status",
+                  "error",
+                  "response"
+                ],
+                "properties": {
+                  "status": {
+                    "type": "integer"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "response": {
+                    "type": "object",
+                    "required": [
+                      "message"
+                    ],
+                    "properties": {
+                      "message": {
+                        "oneOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "oneOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": true
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": true
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "404": {
+          "description": "Existing instance or target resource not found.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "status",
+                  "error",
+                  "response"
+                ],
+                "properties": {
+                  "status": {
+                    "type": "integer"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "response": {
+                    "type": "object",
+                    "required": [
+                      "message"
+                    ],
+                    "properties": {
+                      "message": {
+                        "oneOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "oneOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": true
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": true
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Request validation failed.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "status",
+                  "error",
+                  "response"
+                ],
+                "properties": {
+                  "status": {
+                    "type": "integer"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "response": {
+                    "type": "object",
+                    "required": [
+                      "message"
+                    ],
+                    "properties": {
+                      "message": {
+                        "oneOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "oneOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": true
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": true
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "429": {
+          "description": "Existing per-instance Automation Safety or send-concurrency decision; no hard limit may be overridden by these fields.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "status",
+                  "error",
+                  "response"
+                ],
+                "properties": {
+                  "status": {
+                    "type": "integer"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "response": {
+                    "type": "object",
+                    "required": [
+                      "message"
+                    ],
+                    "properties": {
+                      "message": {
+                        "oneOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "oneOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": true
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": true
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "500": {
+          "description": "Unexpected server failure; inspect prior outcome before retrying.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "status",
+                  "error",
+                  "response"
+                ],
+                "properties": {
+                  "status": {
+                    "type": "integer"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "response": {
+                    "type": "object",
+                    "required": [
+                      "message"
+                    ],
+                    "properties": {
+                      "message": {
+                        "oneOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "oneOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": true
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": true
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "requestBody": {
+        "required": true,
+        "description": "Closed JSON-only checked text poll request.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "number": {
+                  "type": "string",
+                  "maxLength": 100,
+                  "pattern": "^(?:[1-9][0-9]{1,14}@s\\.whatsapp\\.net|[0-9]+(?:-[0-9]+)?@g\\.us)$",
+                  "not": {
+                    "pattern": "\\s"
+                  },
+                  "description": "Exact ordinary PN/group JID; no unresolved number, LID, newsletter or status target"
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255,
+                  "description": "Nonblank poll question, at most 255 characters"
+                },
+                "selectableCount": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 10,
+                  "description": "0 (any number) through the exact option count"
+                },
+                "values": {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 10,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "description": "2 to 10 distinct nonblank exact option labels"
+                },
+                "allowAddOption": {
+                  "type": "boolean",
+                  "default": false,
+                  "description": "Explicit true enables native add-option on a checked text poll; omitted or false creates a standard checked poll."
+                },
+                "delay": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 40000,
+                  "description": "Enter a value in milliseconds"
+                },
+                "settingsTemplateId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                }
+              },
+              "required": [
+                "number",
+                "name",
+                "selectableCount",
+                "values"
+              ]
+            }
+          }
+        }
+      },
+      "x-validation-schema": "typedPollMessageSchema",
       "x-source": "src/api/routes/sendMessage.router.ts"
     }
   },

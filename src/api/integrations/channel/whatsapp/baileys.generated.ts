@@ -101,6 +101,14 @@ export const BAILEYS_METHOD_METADATA = {
           type: 'string',
           description: 'Parent community JID when this group is a community subgroup.',
         },
+        linkedParentSubject: {
+          type: 'string',
+          description: 'string',
+        },
+        joinRequestPending: {
+          type: 'boolean',
+          description: 'boolean',
+        },
         restrict: {
           type: 'boolean',
           description: 'boolean',
@@ -117,6 +125,67 @@ export const BAILEYS_METHOD_METADATA = {
           type: 'boolean',
           description: 'boolean',
         },
+        memberLinkMode: {
+          type: 'string',
+          enum: ['all_member_link', 'admin_link'],
+          description: 'GroupMemberLinkMode',
+        },
+        noFrequentlyForwarded: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        allowNonAdminSubGroupCreation: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        hiddenGroup: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        groupSafetyCheck: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        isGeneralChat: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        autoAddDisabled: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        growthLock: {
+          type: 'object',
+          properties: {
+            type: {
+              type: 'string',
+              description: 'string',
+            },
+            expiration: {
+              type: 'number',
+              description: 'number',
+            },
+          },
+          required: ['type', 'expiration'],
+          additionalProperties: false,
+          description: '{ type: string; expiration: number; }',
+        },
+        restrictThreshold: {
+          type: 'string',
+          description: 'string',
+        },
+        ephemeralTrigger: {
+          type: 'number',
+          description: 'number',
+        },
+        propertyUpdateTime: {
+          type: 'number',
+          description: 'number',
+        },
+        joinApprovalTrigger: {
+          type: 'string',
+          description: 'string',
+        },
         joinApprovalMode: {
           type: 'boolean',
           description: 'boolean',
@@ -127,6 +196,22 @@ export const BAILEYS_METHOD_METADATA = {
           description: 'GroupMemberShareHistoryMode',
         },
         suspended: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        subgroupCount: {
+          type: 'number',
+          description: 'number',
+        },
+        defaultJoinApproval: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        missingParticipantIdentification: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        groupJoinContext: {
           type: 'boolean',
           description: 'boolean',
         },
@@ -283,6 +368,14 @@ export const BAILEYS_METHOD_METADATA = {
           type: 'string',
           description: 'Parent community JID when this group is a community subgroup.',
         },
+        linkedParentSubject: {
+          type: 'string',
+          description: 'string',
+        },
+        joinRequestPending: {
+          type: 'boolean',
+          description: 'boolean',
+        },
         restrict: {
           type: 'boolean',
           description: 'boolean',
@@ -299,6 +392,67 @@ export const BAILEYS_METHOD_METADATA = {
           type: 'boolean',
           description: 'boolean',
         },
+        memberLinkMode: {
+          type: 'string',
+          enum: ['all_member_link', 'admin_link'],
+          description: 'GroupMemberLinkMode',
+        },
+        noFrequentlyForwarded: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        allowNonAdminSubGroupCreation: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        hiddenGroup: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        groupSafetyCheck: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        isGeneralChat: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        autoAddDisabled: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        growthLock: {
+          type: 'object',
+          properties: {
+            type: {
+              type: 'string',
+              description: 'string',
+            },
+            expiration: {
+              type: 'number',
+              description: 'number',
+            },
+          },
+          required: ['type', 'expiration'],
+          additionalProperties: false,
+          description: '{ type: string; expiration: number; }',
+        },
+        restrictThreshold: {
+          type: 'string',
+          description: 'string',
+        },
+        ephemeralTrigger: {
+          type: 'number',
+          description: 'number',
+        },
+        propertyUpdateTime: {
+          type: 'number',
+          description: 'number',
+        },
+        joinApprovalTrigger: {
+          type: 'string',
+          description: 'string',
+        },
         joinApprovalMode: {
           type: 'boolean',
           description: 'boolean',
@@ -309,6 +463,22 @@ export const BAILEYS_METHOD_METADATA = {
           description: 'GroupMemberShareHistoryMode',
         },
         suspended: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        subgroupCount: {
+          type: 'number',
+          description: 'number',
+        },
+        defaultJoinApproval: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        missingParticipantIdentification: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        groupJoinContext: {
           type: 'boolean',
           description: 'boolean',
         },
@@ -479,6 +649,14 @@ export const BAILEYS_METHOD_METADATA = {
           type: 'string',
           description: 'Parent community JID when this group is a community subgroup.',
         },
+        linkedParentSubject: {
+          type: 'string',
+          description: 'string',
+        },
+        joinRequestPending: {
+          type: 'boolean',
+          description: 'boolean',
+        },
         restrict: {
           type: 'boolean',
           description: 'boolean',
@@ -495,6 +673,67 @@ export const BAILEYS_METHOD_METADATA = {
           type: 'boolean',
           description: 'boolean',
         },
+        memberLinkMode: {
+          type: 'string',
+          enum: ['all_member_link', 'admin_link'],
+          description: 'GroupMemberLinkMode',
+        },
+        noFrequentlyForwarded: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        allowNonAdminSubGroupCreation: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        hiddenGroup: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        groupSafetyCheck: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        isGeneralChat: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        autoAddDisabled: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        growthLock: {
+          type: 'object',
+          properties: {
+            type: {
+              type: 'string',
+              description: 'string',
+            },
+            expiration: {
+              type: 'number',
+              description: 'number',
+            },
+          },
+          required: ['type', 'expiration'],
+          additionalProperties: false,
+          description: '{ type: string; expiration: number; }',
+        },
+        restrictThreshold: {
+          type: 'string',
+          description: 'string',
+        },
+        ephemeralTrigger: {
+          type: 'number',
+          description: 'number',
+        },
+        propertyUpdateTime: {
+          type: 'number',
+          description: 'number',
+        },
+        joinApprovalTrigger: {
+          type: 'string',
+          description: 'string',
+        },
         joinApprovalMode: {
           type: 'boolean',
           description: 'boolean',
@@ -505,6 +744,22 @@ export const BAILEYS_METHOD_METADATA = {
           description: 'GroupMemberShareHistoryMode',
         },
         suspended: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        subgroupCount: {
+          type: 'number',
+          description: 'number',
+        },
+        defaultJoinApproval: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        missingParticipantIdentification: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        groupJoinContext: {
           type: 'boolean',
           description: 'boolean',
         },
@@ -719,15 +974,14 @@ export const BAILEYS_METHOD_METADATA = {
             },
             required: ['id', 'subject', 'creation', 'owner', 'size'],
             additionalProperties: false,
-            description: '{ id: string; subject: string; creation: number; owner: string; size: number; }',
+            description: 'LinkedGroup',
           },
-          description: '{ id: string; subject: string; creation: number; owner: string; size: number; }[]',
+          description: 'LinkedGroup[]',
         },
       },
       required: ['communityJid', 'isCommunity', 'linkedGroups'],
       additionalProperties: false,
-      description:
-        '{ communityJid: string; isCommunity: boolean; linkedGroups: { id: string; subject: string; creation: number; owner: string; size: number; }[]; }',
+      description: 'CommunityLinkedGroups',
     },
   },
   communityRequestParticipantsList: {
@@ -752,9 +1006,9 @@ export const BAILEYS_METHOD_METADATA = {
       items: {
         type: 'object',
         additionalProperties: true,
-        description: '{ [key: string]: string; }',
+        description: 'JoinRequest',
       },
-      description: '{ [key: string]: string; }[]',
+      description: 'JoinRequest[]',
     },
   },
   communityRequestParticipantsUpdate: {
@@ -812,9 +1066,9 @@ export const BAILEYS_METHOD_METADATA = {
         },
         required: ['status', 'jid'],
         additionalProperties: false,
-        description: '{ status: string; jid: string; }',
+        description: 'JoinRequestResult',
       },
-      description: '{ status: string; jid: string; }[]',
+      description: 'JoinRequestResult[]',
     },
   },
   communityParticipantsUpdate: {
@@ -869,6 +1123,19 @@ export const BAILEYS_METHOD_METADATA = {
             type: 'string',
             description: 'Full WhatsApp address including its @s.whatsapp.net, @lid, @g.us, or @newsletter suffix.',
           },
+          phoneNumber: {
+            type: 'string',
+            description: 'Full PN JID ending in @s.whatsapp.net, despite the historical field name.',
+          },
+          addOutcome: {
+            type: 'string',
+            enum: ['invite_required', 'pending'],
+            description: '"invite_required" | "pending"',
+          },
+          requestError: {
+            type: 'string',
+            description: 'string',
+          },
           content: {
             type: 'object',
             properties: {
@@ -882,20 +1149,38 @@ export const BAILEYS_METHOD_METADATA = {
                 description: '{ [key: string]: string; }',
               },
               content: {
-                oneOf: [
+                anyOf: [
                   {
                     type: 'string',
+                    description: 'string',
                   },
                   {
-                    type: 'object',
-                    properties: {
-                      $base64: {
-                        type: 'string',
-                        format: 'byte',
-                      },
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      additionalProperties: true,
+                      description: 'BinaryNode',
                     },
-                    required: ['$base64'],
-                    additionalProperties: false,
+                    description: 'BinaryNode[]',
+                  },
+                  {
+                    oneOf: [
+                      {
+                        type: 'string',
+                      },
+                      {
+                        type: 'object',
+                        properties: {
+                          $base64: {
+                            type: 'string',
+                            format: 'byte',
+                          },
+                        },
+                        required: ['$base64'],
+                        additionalProperties: false,
+                      },
+                    ],
+                    description: 'Uint8Array<ArrayBufferLike>',
                   },
                 ],
                 description: 'string | BinaryNode[] | Uint8Array<ArrayBufferLike>',
@@ -908,9 +1193,9 @@ export const BAILEYS_METHOD_METADATA = {
         },
         required: ['status', 'jid', 'content'],
         additionalProperties: false,
-        description: '{ status: string; jid: string; content: BinaryNode; }',
+        description: 'ParticipantUpdateResult',
       },
-      description: '{ status: string; jid: string; content: BinaryNode; }[]',
+      description: 'ParticipantUpdateResult[]',
     },
   },
   communityUpdateDescription: {
@@ -1129,7 +1414,8 @@ export const BAILEYS_METHOD_METADATA = {
       },
     ],
     response: {
-      description: 'any',
+      type: 'string',
+      description: 'string',
     },
   },
   communityGetInviteInfo: {
@@ -1231,6 +1517,14 @@ export const BAILEYS_METHOD_METADATA = {
           type: 'string',
           description: 'Parent community JID when this group is a community subgroup.',
         },
+        linkedParentSubject: {
+          type: 'string',
+          description: 'string',
+        },
+        joinRequestPending: {
+          type: 'boolean',
+          description: 'boolean',
+        },
         restrict: {
           type: 'boolean',
           description: 'boolean',
@@ -1247,6 +1541,67 @@ export const BAILEYS_METHOD_METADATA = {
           type: 'boolean',
           description: 'boolean',
         },
+        memberLinkMode: {
+          type: 'string',
+          enum: ['all_member_link', 'admin_link'],
+          description: 'GroupMemberLinkMode',
+        },
+        noFrequentlyForwarded: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        allowNonAdminSubGroupCreation: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        hiddenGroup: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        groupSafetyCheck: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        isGeneralChat: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        autoAddDisabled: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        growthLock: {
+          type: 'object',
+          properties: {
+            type: {
+              type: 'string',
+              description: 'string',
+            },
+            expiration: {
+              type: 'number',
+              description: 'number',
+            },
+          },
+          required: ['type', 'expiration'],
+          additionalProperties: false,
+          description: '{ type: string; expiration: number; }',
+        },
+        restrictThreshold: {
+          type: 'string',
+          description: 'string',
+        },
+        ephemeralTrigger: {
+          type: 'number',
+          description: 'number',
+        },
+        propertyUpdateTime: {
+          type: 'number',
+          description: 'number',
+        },
+        joinApprovalTrigger: {
+          type: 'string',
+          description: 'string',
+        },
         joinApprovalMode: {
           type: 'boolean',
           description: 'boolean',
@@ -1257,6 +1612,22 @@ export const BAILEYS_METHOD_METADATA = {
           description: 'GroupMemberShareHistoryMode',
         },
         suspended: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        subgroupCount: {
+          type: 'number',
+          description: 'number',
+        },
+        defaultJoinApproval: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        missingParticipantIdentification: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        groupJoinContext: {
           type: 'boolean',
           description: 'boolean',
         },
@@ -1432,7 +1803,7 @@ export const BAILEYS_METHOD_METADATA = {
     response: {
       type: 'object',
       additionalProperties: true,
-      description: '{ [_: string]: GroupMetadata; }',
+      description: '{ [jid: string]: GroupMetadata; }',
     },
   },
   getOrderDetails: {
@@ -1462,12 +1833,20 @@ export const BAILEYS_METHOD_METADATA = {
     response: {
       type: 'object',
       properties: {
+        createdAt: {
+          type: 'number',
+          description: 'number',
+        },
         price: {
           type: 'object',
           properties: {
             currency: {
               type: 'string',
               description: 'Currency code supplied by the catalog.',
+            },
+            subtotal: {
+              type: 'number',
+              description: 'number',
             },
             total: {
               type: 'number',
@@ -1486,6 +1865,19 @@ export const BAILEYS_METHOD_METADATA = {
               id: {
                 type: 'string',
                 description: 'Stable identifier in the namespace implied by its surrounding object.',
+              },
+              properties: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  additionalProperties: true,
+                  description: 'ProductVariantProperty',
+                },
+                description: 'ProductVariantProperty[]',
+              },
+              thumbnailId: {
+                type: 'string',
+                description: 'string',
               },
               imageUrl: {
                 type: 'string',
@@ -2217,7 +2609,58 @@ export const BAILEYS_METHOD_METADATA = {
       },
     ],
     response: {
-      description: 'any',
+      type: 'object',
+      properties: {
+        tag: {
+          type: 'string',
+          description: 'string',
+        },
+        attrs: {
+          type: 'object',
+          additionalProperties: true,
+          description: '{ [key: string]: string; }',
+        },
+        content: {
+          anyOf: [
+            {
+              type: 'string',
+              description: 'string',
+            },
+            {
+              type: 'array',
+              items: {
+                type: 'object',
+                additionalProperties: true,
+                description: 'BinaryNode',
+              },
+              description: 'BinaryNode[]',
+            },
+            {
+              oneOf: [
+                {
+                  type: 'string',
+                },
+                {
+                  type: 'object',
+                  properties: {
+                    $base64: {
+                      type: 'string',
+                      format: 'byte',
+                    },
+                  },
+                  required: ['$base64'],
+                  additionalProperties: false,
+                },
+              ],
+              description: 'Uint8Array<ArrayBufferLike>',
+            },
+          ],
+          description: 'string | BinaryNode[] | Uint8Array<ArrayBufferLike>',
+        },
+      },
+      required: ['tag', 'attrs'],
+      additionalProperties: false,
+      description: 'BinaryNode',
     },
   },
   updateCoverPhoto: {
@@ -2275,7 +2718,58 @@ export const BAILEYS_METHOD_METADATA = {
       },
     ],
     response: {
-      description: 'any',
+      type: 'object',
+      properties: {
+        tag: {
+          type: 'string',
+          description: 'string',
+        },
+        attrs: {
+          type: 'object',
+          additionalProperties: true,
+          description: '{ [key: string]: string; }',
+        },
+        content: {
+          anyOf: [
+            {
+              type: 'string',
+              description: 'string',
+            },
+            {
+              type: 'array',
+              items: {
+                type: 'object',
+                additionalProperties: true,
+                description: 'BinaryNode',
+              },
+              description: 'BinaryNode[]',
+            },
+            {
+              oneOf: [
+                {
+                  type: 'string',
+                },
+                {
+                  type: 'object',
+                  properties: {
+                    $base64: {
+                      type: 'string',
+                      format: 'byte',
+                    },
+                  },
+                  required: ['$base64'],
+                  additionalProperties: false,
+                },
+              ],
+              description: 'Uint8Array<ArrayBufferLike>',
+            },
+          ],
+          description: 'string | BinaryNode[] | Uint8Array<ArrayBufferLike>',
+        },
+      },
+      required: ['tag', 'attrs'],
+      additionalProperties: false,
+      description: 'BinaryNode',
     },
   },
   sendMessageAck: {
@@ -2541,7 +3035,58 @@ export const BAILEYS_METHOD_METADATA = {
       },
     ],
     response: {
-      description: 'any',
+      type: 'object',
+      properties: {
+        tag: {
+          type: 'string',
+          description: 'string',
+        },
+        attrs: {
+          type: 'object',
+          additionalProperties: true,
+          description: '{ [key: string]: string; }',
+        },
+        content: {
+          anyOf: [
+            {
+              type: 'string',
+              description: 'string',
+            },
+            {
+              type: 'array',
+              items: {
+                type: 'object',
+                additionalProperties: true,
+                description: 'BinaryNode',
+              },
+              description: 'BinaryNode[]',
+            },
+            {
+              oneOf: [
+                {
+                  type: 'string',
+                },
+                {
+                  type: 'object',
+                  properties: {
+                    $base64: {
+                      type: 'string',
+                      format: 'byte',
+                    },
+                  },
+                  required: ['$base64'],
+                  additionalProperties: false,
+                },
+              ],
+              description: 'Uint8Array<ArrayBufferLike>',
+            },
+          ],
+          description: 'string | BinaryNode[] | Uint8Array<ArrayBufferLike>',
+        },
+      },
+      required: ['tag', 'attrs'],
+      additionalProperties: false,
+      description: 'BinaryNode',
     },
   },
   relayMessage: {
@@ -3053,7 +3598,7 @@ export const BAILEYS_METHOD_METADATA = {
     response: {
       type: 'object',
       additionalProperties: true,
-      description: '{ [_: string]: string; }',
+      description: '{ [setting: string]: string; }',
     },
   },
   sendPeerDataOperationMessage: {
@@ -4834,7 +5379,58 @@ export const BAILEYS_METHOD_METADATA = {
       },
     ],
     response: {
-      description: 'any',
+      type: 'object',
+      properties: {
+        tag: {
+          type: 'string',
+          description: 'string',
+        },
+        attrs: {
+          type: 'object',
+          additionalProperties: true,
+          description: '{ [key: string]: string; }',
+        },
+        content: {
+          anyOf: [
+            {
+              type: 'string',
+              description: 'string',
+            },
+            {
+              type: 'array',
+              items: {
+                type: 'object',
+                additionalProperties: true,
+                description: 'BinaryNode',
+              },
+              description: 'BinaryNode[]',
+            },
+            {
+              oneOf: [
+                {
+                  type: 'string',
+                },
+                {
+                  type: 'object',
+                  properties: {
+                    $base64: {
+                      type: 'string',
+                      format: 'byte',
+                    },
+                  },
+                  required: ['$base64'],
+                  additionalProperties: false,
+                },
+              ],
+              description: 'Uint8Array<ArrayBufferLike>',
+            },
+          ],
+          description: 'string | BinaryNode[] | Uint8Array<ArrayBufferLike>',
+        },
+      },
+      required: ['tag', 'attrs'],
+      additionalProperties: false,
+      description: 'BinaryNode',
     },
   },
   subscribeNewsletterUpdates: {
@@ -5059,6 +5655,14 @@ export const BAILEYS_METHOD_METADATA = {
           type: 'string',
           description: 'Parent community JID when this group is a community subgroup.',
         },
+        linkedParentSubject: {
+          type: 'string',
+          description: 'string',
+        },
+        joinRequestPending: {
+          type: 'boolean',
+          description: 'boolean',
+        },
         restrict: {
           type: 'boolean',
           description: 'boolean',
@@ -5075,6 +5679,67 @@ export const BAILEYS_METHOD_METADATA = {
           type: 'boolean',
           description: 'boolean',
         },
+        memberLinkMode: {
+          type: 'string',
+          enum: ['all_member_link', 'admin_link'],
+          description: 'GroupMemberLinkMode',
+        },
+        noFrequentlyForwarded: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        allowNonAdminSubGroupCreation: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        hiddenGroup: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        groupSafetyCheck: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        isGeneralChat: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        autoAddDisabled: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        growthLock: {
+          type: 'object',
+          properties: {
+            type: {
+              type: 'string',
+              description: 'string',
+            },
+            expiration: {
+              type: 'number',
+              description: 'number',
+            },
+          },
+          required: ['type', 'expiration'],
+          additionalProperties: false,
+          description: '{ type: string; expiration: number; }',
+        },
+        restrictThreshold: {
+          type: 'string',
+          description: 'string',
+        },
+        ephemeralTrigger: {
+          type: 'number',
+          description: 'number',
+        },
+        propertyUpdateTime: {
+          type: 'number',
+          description: 'number',
+        },
+        joinApprovalTrigger: {
+          type: 'string',
+          description: 'string',
+        },
         joinApprovalMode: {
           type: 'boolean',
           description: 'boolean',
@@ -5085,6 +5750,22 @@ export const BAILEYS_METHOD_METADATA = {
           description: 'GroupMemberShareHistoryMode',
         },
         suspended: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        subgroupCount: {
+          type: 'number',
+          description: 'number',
+        },
+        defaultJoinApproval: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        missingParticipantIdentification: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        groupJoinContext: {
           type: 'boolean',
           description: 'boolean',
         },
@@ -5262,6 +5943,14 @@ export const BAILEYS_METHOD_METADATA = {
           type: 'string',
           description: 'Parent community JID when this group is a community subgroup.',
         },
+        linkedParentSubject: {
+          type: 'string',
+          description: 'string',
+        },
+        joinRequestPending: {
+          type: 'boolean',
+          description: 'boolean',
+        },
         restrict: {
           type: 'boolean',
           description: 'boolean',
@@ -5278,6 +5967,67 @@ export const BAILEYS_METHOD_METADATA = {
           type: 'boolean',
           description: 'boolean',
         },
+        memberLinkMode: {
+          type: 'string',
+          enum: ['all_member_link', 'admin_link'],
+          description: 'GroupMemberLinkMode',
+        },
+        noFrequentlyForwarded: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        allowNonAdminSubGroupCreation: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        hiddenGroup: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        groupSafetyCheck: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        isGeneralChat: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        autoAddDisabled: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        growthLock: {
+          type: 'object',
+          properties: {
+            type: {
+              type: 'string',
+              description: 'string',
+            },
+            expiration: {
+              type: 'number',
+              description: 'number',
+            },
+          },
+          required: ['type', 'expiration'],
+          additionalProperties: false,
+          description: '{ type: string; expiration: number; }',
+        },
+        restrictThreshold: {
+          type: 'string',
+          description: 'string',
+        },
+        ephemeralTrigger: {
+          type: 'number',
+          description: 'number',
+        },
+        propertyUpdateTime: {
+          type: 'number',
+          description: 'number',
+        },
+        joinApprovalTrigger: {
+          type: 'string',
+          description: 'string',
+        },
         joinApprovalMode: {
           type: 'boolean',
           description: 'boolean',
@@ -5288,6 +6038,22 @@ export const BAILEYS_METHOD_METADATA = {
           description: 'GroupMemberShareHistoryMode',
         },
         suspended: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        subgroupCount: {
+          type: 'number',
+          description: 'number',
+        },
+        defaultJoinApproval: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        missingParticipantIdentification: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        groupJoinContext: {
           type: 'boolean',
           description: 'boolean',
         },
@@ -5404,9 +6170,9 @@ export const BAILEYS_METHOD_METADATA = {
       items: {
         type: 'object',
         additionalProperties: true,
-        description: '{ [key: string]: string; }',
+        description: 'JoinRequest',
       },
-      description: '{ [key: string]: string; }[]',
+      description: 'JoinRequest[]',
     },
   },
   groupRequestParticipantsUpdate: {
@@ -5464,9 +6230,9 @@ export const BAILEYS_METHOD_METADATA = {
         },
         required: ['status', 'jid'],
         additionalProperties: false,
-        description: '{ status: string; jid: string; }',
+        description: 'JoinRequestResult',
       },
-      description: '{ status: string; jid: string; }[]',
+      description: 'JoinRequestResult[]',
     },
   },
   groupParticipantsUpdate: {
@@ -5512,6 +6278,27 @@ export const BAILEYS_METHOD_METADATA = {
       items: {
         type: 'object',
         properties: {
+          status: {
+            type: 'string',
+            description: 'WhatsApp operation, delivery, membership, catalog, or account state for this record.',
+          },
+          jid: {
+            type: 'string',
+            description: 'Full WhatsApp address including its @s.whatsapp.net, @lid, @g.us, or @newsletter suffix.',
+          },
+          phoneNumber: {
+            type: 'string',
+            description: 'Full PN JID ending in @s.whatsapp.net, despite the historical field name.',
+          },
+          addOutcome: {
+            type: 'string',
+            enum: ['invite_required', 'pending'],
+            description: '"invite_required" | "pending"',
+          },
+          requestError: {
+            type: 'string',
+            description: 'string',
+          },
           content: {
             type: 'object',
             properties: {
@@ -5525,20 +6312,38 @@ export const BAILEYS_METHOD_METADATA = {
                 description: '{ [key: string]: string; }',
               },
               content: {
-                oneOf: [
+                anyOf: [
                   {
                     type: 'string',
+                    description: 'string',
                   },
                   {
-                    type: 'object',
-                    properties: {
-                      $base64: {
-                        type: 'string',
-                        format: 'byte',
-                      },
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      additionalProperties: true,
+                      description: 'BinaryNode',
                     },
-                    required: ['$base64'],
-                    additionalProperties: false,
+                    description: 'BinaryNode[]',
+                  },
+                  {
+                    oneOf: [
+                      {
+                        type: 'string',
+                      },
+                      {
+                        type: 'object',
+                        properties: {
+                          $base64: {
+                            type: 'string',
+                            format: 'byte',
+                          },
+                        },
+                        required: ['$base64'],
+                        additionalProperties: false,
+                      },
+                    ],
+                    description: 'Uint8Array<ArrayBufferLike>',
                   },
                 ],
                 description: 'string | BinaryNode[] | Uint8Array<ArrayBufferLike>',
@@ -5548,24 +6353,12 @@ export const BAILEYS_METHOD_METADATA = {
             additionalProperties: false,
             description: 'BinaryNode',
           },
-          phoneNumber: {
-            type: 'string',
-            description: 'Full PN JID ending in @s.whatsapp.net, despite the historical field name.',
-          },
-          status: {
-            type: 'string',
-            description: 'WhatsApp operation, delivery, membership, catalog, or account state for this record.',
-          },
-          jid: {
-            type: 'string',
-            description: 'Full WhatsApp address including its @s.whatsapp.net, @lid, @g.us, or @newsletter suffix.',
-          },
         },
-        required: ['content', 'status', 'jid'],
+        required: ['status', 'jid', 'content'],
         additionalProperties: false,
-        description: '{ content: BinaryNode; phoneNumber?: string; status: string; jid: string; }',
+        description: 'ParticipantUpdateResult',
       },
-      description: '{ content: BinaryNode; phoneNumber?: string; status: string; jid: string; }[]',
+      description: 'ParticipantUpdateResult[]',
     },
   },
   groupUpdateDescription: {
@@ -5780,7 +6573,8 @@ export const BAILEYS_METHOD_METADATA = {
       },
     ],
     response: {
-      description: 'any',
+      type: 'string',
+      description: 'string',
     },
   },
   groupGetInviteInfo: {
@@ -5882,6 +6676,14 @@ export const BAILEYS_METHOD_METADATA = {
           type: 'string',
           description: 'Parent community JID when this group is a community subgroup.',
         },
+        linkedParentSubject: {
+          type: 'string',
+          description: 'string',
+        },
+        joinRequestPending: {
+          type: 'boolean',
+          description: 'boolean',
+        },
         restrict: {
           type: 'boolean',
           description: 'boolean',
@@ -5898,6 +6700,67 @@ export const BAILEYS_METHOD_METADATA = {
           type: 'boolean',
           description: 'boolean',
         },
+        memberLinkMode: {
+          type: 'string',
+          enum: ['all_member_link', 'admin_link'],
+          description: 'GroupMemberLinkMode',
+        },
+        noFrequentlyForwarded: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        allowNonAdminSubGroupCreation: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        hiddenGroup: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        groupSafetyCheck: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        isGeneralChat: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        autoAddDisabled: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        growthLock: {
+          type: 'object',
+          properties: {
+            type: {
+              type: 'string',
+              description: 'string',
+            },
+            expiration: {
+              type: 'number',
+              description: 'number',
+            },
+          },
+          required: ['type', 'expiration'],
+          additionalProperties: false,
+          description: '{ type: string; expiration: number; }',
+        },
+        restrictThreshold: {
+          type: 'string',
+          description: 'string',
+        },
+        ephemeralTrigger: {
+          type: 'number',
+          description: 'number',
+        },
+        propertyUpdateTime: {
+          type: 'number',
+          description: 'number',
+        },
+        joinApprovalTrigger: {
+          type: 'string',
+          description: 'string',
+        },
         joinApprovalMode: {
           type: 'boolean',
           description: 'boolean',
@@ -5908,6 +6771,22 @@ export const BAILEYS_METHOD_METADATA = {
           description: 'GroupMemberShareHistoryMode',
         },
         suspended: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        subgroupCount: {
+          type: 'number',
+          description: 'number',
+        },
+        defaultJoinApproval: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        missingParticipantIdentification: {
+          type: 'boolean',
+          description: 'boolean',
+        },
+        groupJoinContext: {
           type: 'boolean',
           description: 'boolean',
         },
@@ -6092,7 +6971,7 @@ export const BAILEYS_METHOD_METADATA = {
     response: {
       type: 'object',
       additionalProperties: true,
-      description: '{ [_: string]: GroupMetadata; }',
+      description: '{ [jid: string]: GroupMetadata; }',
     },
   },
   createCallLink: {
@@ -6250,7 +7129,7 @@ export const BAILEYS_METHOD_METADATA = {
       },
     ],
     response: {
-      type: 'array',
+      type: ['array', 'null'],
       items: {
         type: 'object',
         properties: {
@@ -6258,12 +7137,45 @@ export const BAILEYS_METHOD_METADATA = {
             type: 'string',
             description: 'Stable identifier in the namespace implied by its surrounding object.',
           },
+          pn: {
+            type: 'string',
+            description: 'string',
+          },
+          status: {
+            type: ['object', 'null'],
+            additionalProperties: false,
+            description:
+              'Optional observed About record. Missing or null does not establish a visible status, audience, online state or expiry.',
+            properties: {
+              status: {
+                type: ['string', 'null'],
+                description: 'About text; empty string or null when absent or hidden.',
+              },
+              setAt: {
+                type: 'string',
+                format: 'date-time',
+                description:
+                  'Native Date serialized to ISO. Unix epoch sentinel is not proof of an observed About update time.',
+              },
+              emoji: {
+                type: 'string',
+                description: 'Optional emoji actually returned by the provider.',
+              },
+              duration: {
+                type: 'number',
+                exclusiveMinimum: 0,
+                description:
+                  'Reported duration in seconds after setAt; not seconds remaining or proof of expiry. Omitted if unknown or nonexpiring.',
+              },
+            },
+          },
         },
         required: ['id'],
         additionalProperties: false,
         description: 'USyncQueryResultList',
       },
-      description: 'USyncQueryResultList[]',
+      description:
+        'Provider About-text results (not status posts or audience). Null means the provider returned no result. Existing local snapshots may omit newer optional fields.',
     },
   },
   fetchDisappearingDuration: {
@@ -6293,6 +7205,10 @@ export const BAILEYS_METHOD_METADATA = {
           id: {
             type: 'string',
             description: 'Stable identifier in the namespace implied by its surrounding object.',
+          },
+          pn: {
+            type: 'string',
+            description: 'string',
           },
         },
         required: ['id'],
@@ -6678,6 +7594,70 @@ export const BAILEYS_METHOD_METADATA = {
         {
           type: 'object',
           properties: {
+            categories: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  id: {
+                    type: 'string',
+                    description: 'Stable identifier in the namespace implied by its surrounding object.',
+                  },
+                  name: {
+                    type: 'string',
+                    description: 'Human-visible name returned by WhatsApp.',
+                  },
+                },
+                required: ['id', 'name'],
+                additionalProperties: false,
+                description: '{ id: string; name: string; }',
+              },
+              description: '{ id: string; name: string; }[]',
+            },
+            latitude: {
+              type: 'number',
+              description: 'number',
+            },
+            longitude: {
+              type: 'number',
+              description: 'number',
+            },
+            serviceAreas: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  areaDescription: {
+                    type: 'string',
+                    description: 'string',
+                  },
+                  radius: {
+                    type: 'number',
+                    description: 'number',
+                  },
+                  latitude: {
+                    type: 'number',
+                    description: 'number',
+                  },
+                  longitude: {
+                    type: 'number',
+                    description: 'number',
+                  },
+                },
+                required: ['areaDescription', 'radius', 'latitude', 'longitude'],
+                additionalProperties: false,
+                description: 'BusinessServiceArea',
+              },
+              description: 'BusinessServiceArea[]',
+            },
+            priceTier: {
+              type: 'string',
+              description: 'string',
+            },
+            cartEnabled: {
+              type: 'boolean',
+              description: 'boolean',
+            },
             description: {
               type: 'string',
               description: 'string',
@@ -6689,6 +7669,10 @@ export const BAILEYS_METHOD_METADATA = {
             business_hours: {
               type: 'object',
               properties: {
+                note: {
+                  type: 'string',
+                  description: 'string',
+                },
                 timezone: {
                   type: 'string',
                   description: 'string',
@@ -6714,7 +7698,7 @@ export const BAILEYS_METHOD_METADATA = {
               },
               additionalProperties: false,
               description:
-                '{ timezone?: string; config?: WABusinessHoursConfig[]; business_config?: WABusinessHoursConfig[]; }',
+                '{ note?: string; timezone?: string; config?: WABusinessHoursConfig[]; business_config?: WABusinessHoursConfig[]; }',
             },
             website: {
               type: 'array',
@@ -7673,7 +8657,58 @@ export const BAILEYS_METHOD_METADATA = {
       },
     ],
     response: {
-      description: 'any',
+      type: 'object',
+      properties: {
+        tag: {
+          type: 'string',
+          description: 'string',
+        },
+        attrs: {
+          type: 'object',
+          additionalProperties: true,
+          description: '{ [key: string]: string; }',
+        },
+        content: {
+          anyOf: [
+            {
+              type: 'string',
+              description: 'string',
+            },
+            {
+              type: 'array',
+              items: {
+                type: 'object',
+                additionalProperties: true,
+                description: 'BinaryNode',
+              },
+              description: 'BinaryNode[]',
+            },
+            {
+              oneOf: [
+                {
+                  type: 'string',
+                },
+                {
+                  type: 'object',
+                  properties: {
+                    $base64: {
+                      type: 'string',
+                      format: 'byte',
+                    },
+                  },
+                  required: ['$base64'],
+                  additionalProperties: false,
+                },
+              ],
+              description: 'Uint8Array<ArrayBufferLike>',
+            },
+          ],
+          description: 'string | BinaryNode[] | Uint8Array<ArrayBufferLike>',
+        },
+      },
+      required: ['tag', 'attrs'],
+      additionalProperties: false,
+      description: 'BinaryNode',
     },
   },
   sendRawMessage: {
@@ -7825,7 +8860,58 @@ export const BAILEYS_METHOD_METADATA = {
       },
     ],
     response: {
-      description: 'any',
+      type: 'object',
+      properties: {
+        tag: {
+          type: 'string',
+          description: 'string',
+        },
+        attrs: {
+          type: 'object',
+          additionalProperties: true,
+          description: '{ [key: string]: string; }',
+        },
+        content: {
+          anyOf: [
+            {
+              type: 'string',
+              description: 'string',
+            },
+            {
+              type: 'array',
+              items: {
+                type: 'object',
+                additionalProperties: true,
+                description: 'BinaryNode',
+              },
+              description: 'BinaryNode[]',
+            },
+            {
+              oneOf: [
+                {
+                  type: 'string',
+                },
+                {
+                  type: 'object',
+                  properties: {
+                    $base64: {
+                      type: 'string',
+                      format: 'byte',
+                    },
+                  },
+                  required: ['$base64'],
+                  additionalProperties: false,
+                },
+              ],
+              description: 'Uint8Array<ArrayBufferLike>',
+            },
+          ],
+          description: 'string | BinaryNode[] | Uint8Array<ArrayBufferLike>',
+        },
+      },
+      required: ['tag', 'attrs'],
+      additionalProperties: false,
+      description: 'BinaryNode',
     },
   },
 } as const;

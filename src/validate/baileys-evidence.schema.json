@@ -1,0 +1,1073 @@
+{
+  "storedMessageRead": {
+    "type": "object",
+    "properties": {
+      "messageId": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{1,128}$",
+        "description": "Exact Evolution archived Message.id, not the WhatsApp key.id."
+      }
+    },
+    "required": [
+      "messageId"
+    ],
+    "additionalProperties": false
+  },
+  "readStoredMessages": {
+    "type": "object",
+    "properties": {
+      "messageIds": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 100,
+        "uniqueItems": true,
+        "items": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,128}$",
+          "description": "Exact Evolution archived Message.id, not the WhatsApp key.id."
+        }
+      },
+      "perChat": {
+        "type": "boolean",
+        "description": "Explicit true may request chat-specific receipts, including group-visible read receipts. Omit to keep the native default."
+      }
+    },
+    "required": [
+      "messageIds"
+    ],
+    "additionalProperties": false
+  },
+  "interactiveResult": {
+    "type": "object",
+    "properties": {
+      "messageId": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{1,128}$",
+        "description": "Exact Evolution archived Message.id, not the WhatsApp key.id."
+      },
+      "response": {
+        "oneOf": [
+          {
+            "type": "null"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "enum": [
+                  "buttons",
+                  "template",
+                  "list"
+                ]
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256,
+                "pattern": "\\S",
+                "not": {
+                  "pattern": "[\\u0000-\\u001f\\u007f]"
+                }
+              }
+            },
+            "required": [
+              "type",
+              "id"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "enum": [
+                  "native_flow"
+                ]
+              },
+              "name": {
+                "enum": [
+                  "quick_reply",
+                  "single_select"
+                ]
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256,
+                "pattern": "\\S",
+                "not": {
+                  "pattern": "[\\u0000-\\u001f\\u007f]"
+                }
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "type",
+              "name",
+              "id"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "enum": [
+                  "native_flow"
+                ]
+              },
+              "name": {
+                "enum": [
+                  "form_message",
+                  "galaxy_message"
+                ]
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "hasParsedResponse": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "type",
+              "name",
+              "hasParsedResponse"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "parentMessageId": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{1,128}$",
+        "not": {
+          "pattern": "\\s"
+        },
+        "description": "Optional distinct outgoing archive primary row ID matched to the actual stored selected-choice quote in the same direct conversation (parent recorded no later than reply). Omission means unverified; not a native quote ID, choice membership, delivery, campaign outcome or current-account attribution."
+      }
+    },
+    "required": [
+      "messageId",
+      "response"
+    ],
+    "additionalProperties": false,
+    "if": {
+      "required": [
+        "parentMessageId"
+      ]
+    },
+    "then": {
+      "properties": {
+        "response": {
+          "type": "object",
+          "required": [
+            "id"
+          ]
+        }
+      }
+    }
+  },
+  "messageEvidence": {
+    "type": "object",
+    "properties": {
+      "messageId": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{1,128}$",
+        "description": "Exact Evolution archived Message.id, not the WhatsApp key.id."
+      },
+      "key": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "pattern": "\\S",
+            "not": {
+              "pattern": "[\\u0000-\\u001f\\u007f]"
+            }
+          },
+          "remoteJid": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "pattern": "\\S",
+            "not": {
+              "pattern": "[\\u0000-\\u001f\\u007f]"
+            }
+          },
+          "fromMe": {
+            "type": "boolean"
+          },
+          "participant": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "pattern": "\\S",
+            "not": {
+              "pattern": "[\\u0000-\\u001f\\u007f]"
+            }
+          },
+          "remoteJidAlt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "pattern": "\\S",
+            "not": {
+              "pattern": "[\\u0000-\\u001f\\u007f]"
+            }
+          },
+          "participantAlt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "pattern": "\\S",
+            "not": {
+              "pattern": "[\\u0000-\\u001f\\u007f]"
+            }
+          },
+          "addressingMode": {
+            "enum": [
+              "pn",
+              "lid"
+            ]
+          },
+          "device": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "id",
+          "remoteJid",
+          "fromMe"
+        ],
+        "additionalProperties": false
+      },
+      "playedAt": {
+        "oneOf": [
+          {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "status": {
+        "enum": [
+          "ERROR",
+          "PENDING",
+          "SERVER_ACK",
+          "DELIVERY_ACK",
+          "READ",
+          "PLAYED",
+          "FAILED",
+          "EDITED",
+          null
+        ]
+      },
+      "archiveState": {
+        "enum": [
+          "PROVISIONAL",
+          "SERVER_ACCEPTED",
+          "AUTHORITATIVE",
+          "DELIVERED",
+          "READ",
+          "PLAYED",
+          "FAILED",
+          null
+        ]
+      }
+    },
+    "required": [
+      "messageId",
+      "key",
+      "playedAt",
+      "status",
+      "archiveState"
+    ],
+    "additionalProperties": false
+  },
+  "connectionEvidence": {
+    "type": "object",
+    "properties": {
+      "version": {
+        "type": "string",
+        "maxLength": 32,
+        "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:-[A-Za-z0-9.-]+)?$"
+      },
+      "nativeSocketStatus": {
+        "enum": [
+          "idle",
+          "connecting",
+          "open",
+          "closing",
+          "reconnecting",
+          "closed",
+          "destroyed",
+          null
+        ]
+      },
+      "sendReady": {
+        "type": "boolean"
+      },
+      "authStore": {
+        "enum": [
+          "provider-files",
+          "redis",
+          "database",
+          null
+        ]
+      },
+      "nativeLifecycleEnabled": {
+        "type": [
+          "boolean",
+          "null"
+        ]
+      },
+      "loginFailure": {
+        "oneOf": [
+          {
+            "type": "null"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "logged-out",
+                  "temporarily-banned",
+                  "locked",
+                  "banned",
+                  "client-outdated",
+                  "bad-client",
+                  "server-error",
+                  "unknown"
+                ]
+              },
+              "reason": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "expiresAt": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+              }
+            },
+            "required": [
+              "kind",
+              "reason"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "passkeyRequired": {
+        "enum": [
+          true,
+          null
+        ]
+      }
+    },
+    "required": [
+      "version",
+      "nativeSocketStatus",
+      "sendReady",
+      "authStore",
+      "nativeLifecycleEnabled",
+      "loginFailure",
+      "passkeyRequired"
+    ],
+    "additionalProperties": false
+  },
+  "publicationCapabilities": {
+    "type": "object",
+    "description": "Reviewed checked publication route support on this Baileys instance, independent of current send readiness or recipient eligibility. Omitted on unknown or unsupported providers.",
+    "properties": {
+      "checkedTextPoll": {
+        "type": "boolean",
+        "description": "The checked individual POST /message/sendTypedPoll route and its reviewed provider method are supported."
+      },
+      "checkedEvent": {
+        "type": "boolean",
+        "description": "The checked individual POST /message/sendEvent route and its reviewed provider method are supported."
+      },
+      "pollAddOption": {
+        "type": "boolean",
+        "description": "The checked text poll creation route supports explicitly enabling add-option. Requires checkedTextPoll. This does not authorize an archived poll mutation."
+      }
+    },
+    "required": [
+      "checkedTextPoll",
+      "checkedEvent",
+      "pollAddOption"
+    ],
+    "additionalProperties": false
+  },
+  "groupMetadataBatchRequest": {
+    "type": "object",
+    "properties": {
+      "jids": {
+        "type": "array",
+        "maxItems": 20,
+        "items": {
+          "type": "string",
+          "maxLength": 100,
+          "pattern": "^[0-9]+(?:-[0-9]+)?@g\\.us$",
+          "not": {
+            "pattern": "\\s"
+          },
+          "description": "Exact full WhatsApp group JID; no suffix inference or invite token."
+        },
+        "minItems": 1,
+        "uniqueItems": true
+      }
+    },
+    "required": [
+      "jids"
+    ],
+    "additionalProperties": false
+  },
+  "groupMetadataBatchResponse": {
+    "type": "object",
+    "properties": {
+      "method": {
+        "enum": [
+          "groupMetadataBatch"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "groups": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "maxLength": 100,
+                  "pattern": "^[0-9]+(?:-[0-9]+)?@g\\.us$",
+                  "not": {
+                    "pattern": "\\s"
+                  },
+                  "description": "Exact full WhatsApp group JID; no suffix inference or invite token."
+                },
+                "subject": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512,
+                  "pattern": "\\S",
+                  "not": {
+                    "pattern": "[\\u0000-\\u001f\\u007f]"
+                  }
+                },
+                "size": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "announce": {
+                  "type": "boolean"
+                },
+                "restrict": {
+                  "type": "boolean"
+                },
+                "isCommunity": {
+                  "type": "boolean"
+                },
+                "isCommunityAnnounce": {
+                  "type": "boolean"
+                },
+                "joinApprovalMode": {
+                  "type": "boolean"
+                },
+                "addressingMode": {
+                  "enum": [
+                    "lid"
+                  ]
+                },
+                "ephemeralDuration": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "id"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "errors": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "object",
+              "properties": {
+                "jid": {
+                  "type": "string",
+                  "maxLength": 100,
+                  "pattern": "^[0-9]+(?:-[0-9]+)?@g\\.us$",
+                  "not": {
+                    "pattern": "\\s"
+                  },
+                  "description": "Exact full WhatsApp group JID; no suffix inference or invite token."
+                }
+              },
+              "required": [
+                "jid"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "truncated": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "object",
+              "properties": {
+                "jid": {
+                  "type": "string",
+                  "maxLength": 100,
+                  "pattern": "^[0-9]+(?:-[0-9]+)?@g\\.us$",
+                  "not": {
+                    "pattern": "\\s"
+                  },
+                  "description": "Exact full WhatsApp group JID; no suffix inference or invite token."
+                }
+              },
+              "required": [
+                "jid"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "missing": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "string",
+              "maxLength": 100,
+              "pattern": "^[0-9]+(?:-[0-9]+)?@g\\.us$",
+              "not": {
+                "pattern": "\\s"
+              },
+              "description": "Exact full WhatsApp group JID; no suffix inference or invite token."
+            }
+          }
+        },
+        "required": [
+          "groups",
+          "errors",
+          "truncated",
+          "missing"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "method",
+      "result"
+    ],
+    "additionalProperties": false
+  },
+  "pollVoteStoredRequest": {
+    "type": "object",
+    "properties": {
+      "messageId": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{1,128}$",
+        "not": {
+          "pattern": "\\s"
+        },
+        "description": "Exact Evolution archived Message.id of a current eligible incoming poll, not a caller WhatsApp key."
+      },
+      "selectedOptions": {
+        "type": "array",
+        "minItems": 0,
+        "maxItems": 12,
+        "uniqueItems": true,
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "\\S",
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          }
+        },
+        "description": "Exact distinct option labels from the verified stored original. Explicit [] clears the vote; no omission or inferred answer."
+      }
+    },
+    "required": [
+      "messageId",
+      "selectedOptions"
+    ],
+    "additionalProperties": false
+  },
+  "pollVoteStoredResponse": {
+    "type": "object",
+    "properties": {
+      "method": {
+        "enum": [
+          "pollVoteStored"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "nativeMessageId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "not": {
+              "pattern": "[\\s\\u0000-\\u001f\\u007f]"
+            },
+            "description": "Actual matching native submitted vote key ID; not the stored original ID or a delivery receipt."
+          },
+          "submitted": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "deliveryVerified": {
+            "type": "boolean",
+            "enum": [
+              false
+            ]
+          }
+        },
+        "required": [
+          "nativeMessageId",
+          "submitted",
+          "deliveryVerified"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "method",
+      "result"
+    ],
+    "additionalProperties": false
+  },
+  "accountSelfDiagnosticRequest": {
+    "type": "object",
+    "properties": {},
+    "maxProperties": 0,
+    "additionalProperties": false
+  },
+  "defaultDisappearingModeResponse": {
+    "type": "object",
+    "properties": {
+      "method": {
+        "enum": [
+          "fetchDefaultDisappearingMode"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "duration": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Actual reported default new-chat timer in seconds; observed 0 is off."
+          },
+          "timestamp": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Actual reported setting timestamp in Unix seconds; observed 0 is preserved."
+          }
+        },
+        "required": [
+          "duration",
+          "timestamp"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "method",
+      "result"
+    ],
+    "additionalProperties": false
+  },
+  "newChatThreadCapResponse": {
+    "type": "object",
+    "properties": {
+      "method": {
+        "enum": [
+          "fetchNewChatThreadCap"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "total_quota": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "Actual reported thread quota; signed native value unchanged, not an inferred permission or remaining amount."
+          },
+          "used_quota": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "Actual reported thread usage; signed native value unchanged."
+          },
+          "cycle_start_timestamp": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20,
+            "pattern": "^[0-9]{1,20}$",
+            "not": {
+              "pattern": "\\s"
+            },
+            "description": "Exact observed decimal Unix seconds; no conversion or inferred timestamp."
+          },
+          "cycle_end_timestamp": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20,
+            "pattern": "^[0-9]{1,20}$",
+            "not": {
+              "pattern": "\\s"
+            },
+            "description": "Exact observed decimal Unix seconds; no conversion or inferred timestamp."
+          },
+          "server_sent_timestamp": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20,
+            "pattern": "^[0-9]{1,20}$",
+            "not": {
+              "pattern": "\\s"
+            },
+            "description": "Exact observed decimal Unix seconds; no conversion or inferred timestamp."
+          },
+          "capping_status": {
+            "enum": [
+              "NONE",
+              "FIRST_WARNING",
+              "SECOND_WARNING",
+              "CAPPED"
+            ],
+            "description": "Observed known native status, not an independent authorization to start a chat."
+          },
+          "ote_status": {
+            "enum": [
+              "NOT_ELIGIBLE",
+              "ELIGIBLE",
+              "ACTIVE_IN_CURRENT_CYCLE",
+              "EXHAUSTED"
+            ],
+            "description": "Observed known native OTE status; no derived eligibility."
+          },
+          "mv_status": {
+            "enum": [
+              "NOT_ELIGIBLE",
+              "NOT_ACTIVE",
+              "ACTIVE",
+              "ACTIVE_UPGRADE_AVAILABLE"
+            ],
+            "description": "Observed known native MV status; no inferred upgrade or subscription."
+          }
+        },
+        "minProperties": 1,
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "method",
+      "result"
+    ],
+    "additionalProperties": false
+  },
+  "communitySubgroupCountsRequest": {
+    "type": "object",
+    "properties": {
+      "parentJid": {
+        "type": "string",
+        "maxLength": 100,
+        "pattern": "^[0-9]+(?:-[0-9]+)?@g\\.us$",
+        "not": {
+          "pattern": "\\s"
+        },
+        "description": "Exact already-authorized community parent group JID; no suffix inference, hint, invite code or child selection."
+      }
+    },
+    "required": [
+      "parentJid"
+    ],
+    "additionalProperties": false
+  },
+  "communitySubgroupCountsResponse": {
+    "type": "object",
+    "properties": {
+      "method": {
+        "enum": [
+          "communitySubgroupCounts"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "parentJid": {
+            "type": "string",
+            "maxLength": 100,
+            "pattern": "^[0-9]+(?:-[0-9]+)?@g\\.us$",
+            "not": {
+              "pattern": "\\s"
+            },
+            "description": "Exact selected parent request context for the current authorized native read, not an independent provider membership assertion."
+          },
+          "counts": {
+            "type": "array",
+            "minItems": 0,
+            "maxItems": 100,
+            "uniqueItems": true,
+            "description": "Only the actual reported count rows for this query. An empty list, omitted groups or zero row count is not a complete directory or community-wide total.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "maxLength": 100,
+                  "pattern": "^[0-9]+(?:-[0-9]+)?@g\\.us$",
+                  "not": {
+                    "pattern": "\\s"
+                  },
+                  "description": "Exact reported subgroup JID; not proof this account belongs to it."
+                },
+                "participantCount": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991,
+                  "description": "Actual reported row count including observed zero; no aggregate or inferred membership."
+                }
+              },
+              "required": [
+                "id",
+                "participantCount"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "parentJid",
+          "counts"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "method",
+      "result"
+    ],
+    "additionalProperties": false
+  },
+  "privacyExceptionsRequest": {
+    "type": "object",
+    "properties": {
+      "category": {
+        "enum": [
+          "last",
+          "profile",
+          "status",
+          "groupadd"
+        ],
+        "description": "Exact selected own-account privacy exception category; status is the About privacy setting, not the Story audience."
+      }
+    },
+    "required": [
+      "category"
+    ],
+    "additionalProperties": false
+  },
+  "privacyExceptionsResponse": {
+    "type": "object",
+    "properties": {
+      "method": {
+        "enum": [
+          "fetchPrivacyExceptions"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "enum": [
+              "last",
+              "profile",
+              "status",
+              "groupadd"
+            ],
+            "description": "Exact selected request context for the current authorized native read; not an independent provider assertion that the setting is active."
+          },
+          "observedExceptionIds": {
+            "type": "array",
+            "minItems": 0,
+            "maxItems": 100,
+            "uniqueItems": true,
+            "description": "Only exact parsed, version-backed observed primary exception IDs for this category. No alias, raw version, completeness or active-setting assertion; empty means no returned observed rows, not proof nobody is excluded.",
+            "items": {
+              "type": "string",
+              "maxLength": 100,
+              "pattern": "^(?:[1-9][0-9]{1,14}@s\\.whatsapp\\.net|[1-9][0-9]{0,79}@lid)$",
+              "not": {
+                "pattern": "\\s"
+              },
+              "description": "Exact observed standard PN or LID primary JID; no suffix inference, device or hosted address."
+            }
+          }
+        },
+        "required": [
+          "category",
+          "observedExceptionIds"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "method",
+      "result"
+    ],
+    "additionalProperties": false
+  },
+  "observedStatusMutesRequest": {
+    "type": "object",
+    "properties": {},
+    "maxProperties": 0,
+    "additionalProperties": false
+  },
+  "observedStatusMutesResponse": {
+    "type": "object",
+    "properties": {
+      "method": {
+        "enum": [
+          "getObservedStatusMutes"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "observations": {
+            "type": "array",
+            "minItems": 0,
+            "maxItems": 100,
+            "uniqueItems": true,
+            "description": "Bounded retained actual native event observations for the current local owner scope. Empty means no recorded observations, not no muted statuses; omitted or evicted posters are unknown.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "maxLength": 100,
+                  "pattern": "^(?:[1-9][0-9]{1,14}@s\\.whatsapp\\.net|[1-9][0-9]{0,79}@lid|[0-9]+(?:-[0-9]+)?@g\\.us)$",
+                  "not": {
+                    "pattern": "\\s"
+                  },
+                  "description": "Exact observed primary person or group poster JID; no alias inference or normalization."
+                },
+                "muted": {
+                  "type": "boolean",
+                  "description": "Literal mute value received in an actual native event; not a current authoritative remote setting."
+                }
+              },
+              "required": [
+                "id",
+                "muted"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "observations"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "method",
+      "result"
+    ],
+    "additionalProperties": false
+  },
+  "storedLocationRequest": {
+    "type": "object",
+    "properties": {
+      "messageId": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{1,128}$",
+        "not": {
+          "pattern": "\\s"
+        },
+        "description": "Exact Evolution archived Message.id of an eligible current incoming direct message; not a provider key or recipient address."
+      },
+      "confirmRequest": {
+        "type": "boolean",
+        "enum": [
+          true
+        ],
+        "description": "Explicit operator confirmation of a request to share location; never a native message flag or automatic consent."
+      }
+    },
+    "required": [
+      "messageId",
+      "confirmRequest"
+    ],
+    "additionalProperties": false
+  },
+  "storedLocationRequestAcceptance": {
+    "type": "object",
+    "properties": {
+      "nativeMessageId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100,
+        "not": {
+          "pattern": "[\\s\\u0000-\\u001f\\u007f-\\u009f]"
+        },
+        "description": "Actual matching native submitted location-request key ID, distinct from the original message. Not delivery or a shared location."
+      },
+      "submitted": {
+        "type": "boolean",
+        "enum": [
+          true
+        ]
+      },
+      "deliveryVerified": {
+        "type": "boolean",
+        "enum": [
+          false
+        ]
+      }
+    },
+    "required": [
+      "nativeMessageId",
+      "submitted",
+      "deliveryVerified"
+    ],
+    "additionalProperties": false
+  }
+}

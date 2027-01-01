@@ -1,3 +1,4 @@
+import { BaileysConnectionEvidence, BaileysPublicationCapabilities } from '@api/dto/baileys.dto';
 import { InstanceDto, SetPresenceDto } from '@api/dto/instance.dto';
 import { ChatwootService } from '@api/integrations/chatbot/chatwoot/services/chatwoot.service';
 import { ProviderFiles } from '@api/provider/sessions';
@@ -10,6 +11,7 @@ import { Events, Integration, wa } from '@api/types/wa.types';
 import { Auth, Chatwoot, ConfigService, HttpServer, WaBusiness } from '@config/env.config';
 import { Logger } from '@config/logger.config';
 import { BadRequestException, InternalServerErrorException, UnauthorizedException } from '@exceptions';
+import { checkedBaileysConnectionEvidence, checkedBaileysPublicationCapabilities } from '@validate/baileys.schema';
 import { delay } from 'baileys';
 import { isArray, isURL } from 'class-validator';
 import EventEmitter2 from 'eventemitter2';
@@ -423,10 +425,40 @@ export class InstanceController {
   }
 
   public async connectionState({ instanceName }: InstanceDto) {
+    const service = this.waMonitor.waInstances[instanceName];
+    let baileys: BaileysConnectionEvidence | undefined;
+    try {
+      if (typeof service?.getProviderConnectionEvidence === 'function')
+        baileys = checkedBaileysConnectionEvidence(service.getProviderConnectionEvidence());
+    } catch {
+      // Preserve the established connection-state response if current provider evidence is unavailable.
+    }
+    let baileysPublications: BaileysPublicationCapabilities | undefined;
+    try {
+      if (
+        service?.integration === Integration.WHATSAPP_BAILEYS &&
+        typeof service.getBaileysPublicationCapabilities === 'function'
+      ) {
+        // MessageRouter is mounted with the same existing instance guards.
+        // Require an explicit reviewed provider signal AND the real callable
+        // typed methods; a version/connection alone is never authorization.
+        const capability = checkedBaileysPublicationCapabilities(service.getBaileysPublicationCapabilities());
+        if (
+          capability &&
+          (!capability.checkedTextPoll || typeof service.typedPollMessage === 'function') &&
+          (!capability.checkedEvent || typeof service.eventMessage === 'function')
+        )
+          baileysPublications = capability;
+      }
+    } catch {
+      // Preserve connection and prior provider evidence independently.
+    }
     return {
       instance: {
         instanceName: instanceName,
-        state: this.waMonitor.waInstances[instanceName]?.connectionStatus?.state,
+        state: service?.connectionStatus?.state,
+        ...(baileys ? { baileys } : {}),
+        ...(baileysPublications ? { baileysPublications } : {}),
       },
     };
   }

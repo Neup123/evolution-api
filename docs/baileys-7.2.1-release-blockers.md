@@ -1,5 +1,7 @@
 # Baileys 7.2.1 remaining acceptance
 
+> **Historical integration and rollback ledger (7.2.1 / Evolution 5.6.0).** The issue dispositions and exact evidence below belong to that integrated version, not the current 7.4 candidate. Preserve them for provenance and rollback review; do not reuse historical PASS results as current acceptance. See the [Baileys 7.4 security-core draft](baileys-740-security-core.md) and [cleanup proof ledger](baileys-740-cleanup-audit.md).
+
 This is the integration and remaining-acceptance ledger for Evolution 5.6.0 with Baileys 7.2.1, merged in #144 at `3c1a9e5128b61fc08ea7125c455fb258f4bda3cb`. The engineering scope of 14 issues, including the corrected revoke ACK and n8n group-ID handling in #22, has been closed with evidence. #88 remains the single consolidated connected-account and promotion acceptance issue. The integrated code is not a certified connected-account release. No production auth may be copied, and production promotion remains separate.
 
 ## Verified baseline for this ledger

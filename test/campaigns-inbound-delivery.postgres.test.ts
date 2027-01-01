@@ -142,13 +142,15 @@ test('inbound STOP pauses only its sender and holds a claimed campaign queue ite
           }
           return [{ exists: true, jid: jid(phone.startsWith('+') ? phone : '+' + phone) }];
         },
-        client: { sendMessage: async (recipient: string, content: { text: string }) => {
+        client: { getStatus: () => 'open', sendMessage: async (recipient: string, content: { text: string }) => {
           sent.push({ instanceId: instance.id, recipient });
           return { key: { id: 'synthetic-ack-' + instance.id }, message: { conversation: content.text }, messageTimestamp: 1 };
         } },
         prepareMessage: (message: unknown) => message, sendDataWebhook: () => {},
         startOutboundQueueWorker: () => {}, scheduleNextOutboundQueueRun: () => {},
       });
+      // The isolated transport fixture starts after observed offline catch-up.
+      Object.assign(service,{sendReadinessGeneration:1,pendingNotificationsSocket:service.client});
       return { service, safety };
     }
 

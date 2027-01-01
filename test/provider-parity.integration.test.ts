@@ -5,10 +5,12 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { EventEmitter } from 'node:events';
-import { proto, getAggregateVotesInPollMessage, jidNormalizedUser, decryptPollVote } from 'baileys';
+import { proto, getAggregateVotesInPollMessage, jidNormalizedUser, decryptPollVote, getInteractiveResponse } from 'baileys';
 import Long from 'long';
 import { contactDelta } from '../src/utils/app-state-cache-delta';
 import { status } from '../src/utils/renderStatus';
+import { projectObservedMessageKey, legacyInteractiveResponse, projectInteractiveResponse } from '../src/utils/native-message-evidence';
+import { CurrentStoredReceiptEvidence, executeStoredMessageReceipt, sameStoredReceiptScope, storedReceiptPublicError } from '../src/api/services/stored-message-receipt.service';
 import { inboundEventReplayKey, inboundReplayKey, RecentInboundReplayGuard } from '../src/utils/inbound-replay-guard';
 import { CallOfferDeduplicator } from '../src/utils/call-event-context';
 
@@ -162,8 +164,10 @@ async function main() {
     await receipt({...directKey,fromMe:false},{readTimestamp:sent+40});
     assert.equal((await repository.message.findUniqueOrThrow({where:{id:reverse.id}})).readAt?.getTime(),(sent+40)*1000);
     assert.equal((await repository.message.findUniqueOrThrow({where:{id:sameIdOther.id}})).readAt,null);
-    await receipt({id:keyId,remoteJid:'room@g.us',participant:'1@lid',fromMe:false},{readTimestamp:sent+70});
-    assert.equal((await repository.message.findUniqueOrThrow({where:{id:inbound.id}})).readAt,null);
+    await receipt({id:keyId,remoteJid:'room@g.us',participant:'1@lid',fromMe:false},{playedTimestamp:sent+70});
+    const groupReceiptRow=await repository.message.findUniqueOrThrow({where:{id:inbound.id}});
+    assert.equal(groupReceiptRow.readAt,null);
+    assert.equal(groupReceiptRow.playedAt,null);
     assert.equal((await repository.message.findUniqueOrThrow({where:{id:direct.id}})).readAt?.getTime(),(sent+20)*1000);
     // Older rows can predate the native secret store; its addon resolver
     // must use the exact same scoped archive lookup as the production socket.
@@ -217,9 +221,33 @@ async function main() {
     assert.equal(event.ok,true);
     assert.equal(event.kind,'eventResponse');
     assert.equal(event.message.response,1);
-    // Wrong direction, wrong chat and wrong tenant must not reveal the parent.
-    assert.equal(await receiptService.getMessage({...target,fromMe:true},false,true),undefined);
-    assert.equal(await receiptService.getMessage({...target,remoteJid:'other@g.us'},false,true),undefined);
+    // A freshly constructed protocol adapter reads the durable archive without
+    // trusting a prior socket/session cache. Exact stored participant aliases
+    // work; missing actor, same digits in a different namespace, caller-supplied
+    // alternates, wrong direction and wrong chat do not reveal the parent.
+    const restartedReceiptService=Object.assign(new ReceiptService(),{
+      instanceId:a.id,prismaRepository:repository,
+      configService:receiptService.configService,logger:receiptService.logger,
+    });
+    const exactParent=await restartedReceiptService.getMessage(target,false,true);
+    assert.deepEqual(Buffer.from(exactParent.messageContextInfo.messageSecret),secret);
+    assert.equal(await restartedReceiptService.getMessage({...target,participant:undefined},false,true),undefined);
+    assert.equal(await restartedReceiptService.getMessage({
+      ...target,participant:creator.split('@')[0]+'@lid',participantAlt:creator,
+    },false,true),undefined);
+    assert.equal(await restartedReceiptService.getMessage({...target,participant:voterLid},false,true),undefined);
+    assert.equal(await restartedReceiptService.getMessage({...target,fromMe:true},false,true),undefined);
+    assert.equal(await restartedReceiptService.getMessage({...target,remoteJid:'other@g.us'},false,true),undefined);
+    // Legacy non-strict lookup is unchanged; own group direction is still
+    // authoritative even if the native caller omits its own participant.
+    assert.ok(await restartedReceiptService.getMessage({...target,participant:undefined},false,false));
+    const ownKey={id:'legacy-addon-own-parent',remoteJid:group,fromMe:true,participant:'999@lid'};
+    await repository.message.create({data:{...base,instanceId:a.id,key:ownKey,waMessageId:ownKey.id,
+      remoteJid:group,participant:ownKey.participant,message:{conversation:'own group parent'}}});
+    assert.equal((await restartedReceiptService.getMessage({
+      id:ownKey.id,remoteJid:group,fromMe:true,
+    },false,true)).conversation,'own group parent');
+    assert.equal(await restartedReceiptService.getMessage({...ownKey,fromMe:false},false,true),undefined);
     const foreignService = Object.assign(new ReceiptService(), {
       instanceId:b.id, prismaRepository:repository,
       configService:receiptService.configService, logger:receiptService.logger,
@@ -236,19 +264,23 @@ async function main() {
       MESSAGES_UPDATE:'messages.update', MESSAGES_EDITED:'messages.edited',
       MESSAGES_DELETE:'messages.delete', MESSAGES_REACTION:'messages.reaction',
       CHATS_UPSERT:'chats.upsert', CONTACTS_UPDATE:'contacts.update', CONTACTS_UPSERT:'contacts.upsert', MESSAGES_UPSERT:'messages.upsert', CALL:'call',
+      CHATS_SET:'chats.set', MESSAGES_SET:'messages.set', MESSAGING_HISTORY_SET:'messaging-history.set',
       LABELS_ASSOCIATION:'labels.association', LABELS_EDIT:'labels.edit',
     };
     const ArchiveService = fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts',
-      'BaileysStartupService', ['getMessage','persistArchivedMessage','pollCreationForProjection','isPollVoter','pollAuthorCandidates','pollChatMatches','projectIncomingPollVote','projectPollAggregate','messageHandle','eventHandler'], {
+      'BaileysStartupService', ['getMessage','persistArchivedMessage','pollCreationForProjection','isPollVoter','pollAuthorCandidates','pollChatMatches','projectIncomingPollVote','projectPollAggregate','messageHandle','eventHandler','storedReceiptEvidence','storedReceiptScope','storedReceiptAction','baileysMarkPlayedStored','baileysReadStoredMessages'], {
         directReceiptEvidence, isArchivedMessageDeleted, selectArchivedMessage, hydrateArchivedMessageSecret, reconcileArchivedKey, revokeArchiveLookup,
         acknowledgementTimestamps, alternateJid, messageArchiveStateFromStatus, mergeMessageArchiveState,
         messageUpdateIdentity, inboundEventReplayKey, inboundReplayKey, getAggregateVotesInPollMessage, mergeNewsletterAckKey, createHash, jidNormalizedUser, decryptPollVote,
-        status, proto, Events, Long, saveOnWhatsappCache:async()=>{},
+        status, proto, Events, Long, BAILEYS_VERSION:'7.4.0', saveOnWhatsappCache:async()=>{},
         statusKind, statusReadEnabled:()=>false, sendTelemetry:()=>{},
-        getInteractiveResponse:()=>undefined, chatbotController:{emit:async()=>{}},
+        getInteractiveResponse, projectObservedMessageKey, legacyInteractiveResponse, projectInteractiveResponse,
+        CurrentStoredReceiptEvidence, executeStoredMessageReceipt, sameStoredReceiptScope, storedReceiptPublicError,
+        chatbotController:{emit:async()=>{}},
+        chatwootImport:{getRepositoryMessagesCache:()=>null,setRepositoryMessagesCache:()=>{},isIgnorePhoneNumber:()=>false},
       });
     const makeArchive = (instanceId:string) => {
-      const events:any[] = [], warnings:string[] = [], cache = new Map<string,any>();
+      const events:any[] = [], warnings:string[] = [], receiptCalls:any[] = [], cache = new Map<string,any>();
       let receiver:any;
       const service = Object.assign(new ArchiveService(),{
         instanceId, instance:{id:instanceId,name:'fixture',authState:{},wuid:'222@s.whatsapp.net'}, prismaRepository:repository,
@@ -261,14 +293,44 @@ async function main() {
         sendDataWebhook:async(event:string,payload:any)=>{events.push({event,payload});},
         logger:{warn:(msg:string)=>warnings.push(msg),verbose(){},info(){},log(){},error:(error:any)=>{throw error;}},
         updateChatUnreadMessages:async()=>{},updateMessagesReadedByTimestamp:async()=>{},
-        eventProcessingQueue:Promise.resolve(),endSession:false,findSettings:async()=>({}),
-        client:{ev:{process:(fn:any)=>{receiver=fn;}}},
+        eventProcessingQueue:Promise.resolve(),endSession:false,nativeStopping:false,findSettings:async()=>({}),
+        sendReadinessGeneration:1,isSendReady:()=>true,
+        client:{
+          ev:{process:(fn:any)=>{receiver=fn;}}, user:{id:'222:1@s.whatsapp.net'},getStatus:()=> 'open',
+          signalRepository:{lidMapping:{getPNForLID:async()=>null}},
+          markPlayed:async(key:any)=>{receiptCalls.push({method:'markPlayed',key});},
+          readMessages:async(keys:any[],options:any)=>{receiptCalls.push({method:'readMessages',keys,options});},
+        },
         callOffers:new CallOfferDeduplicator(),
       });
       service.eventHandler();
-      return {service,events,warnings,receive:async(payload:any)=>{await receiver(payload);await service.eventProcessingQueue;}};
+      return {service,events,warnings,receiptCalls,receive:async(payload:any)=>{await receiver(payload);await service.eventProcessingQueue;}};
     };
     const ar=makeArchive(a.id), otherArchive=makeArchive(b.id);
+    // A resumed 7.4 history chunk may contain chat/contact metadata only.
+    // The global Chatwoot history age guard must not drop this valid partial
+    // chunk, but the prior cutoff for nonempty old message batches remains.
+    const partialHistory=makeArchive(a.id), partialContacts:any[]=[];
+    partialHistory.service.configService={get:(name:string)=>name==='DATABASE'?{
+      PROVIDER:process.env.DATABASE_PROVIDER,SAVE_DATA:{HISTORIC:true,NEW_MESSAGE:true,MESSAGE_UPDATE:true},
+    }:name==='CHATWOOT'?{ENABLED:true}:{ENABLED:false}};
+    partialHistory.service.contactHandle={'contacts.upsert':async(items:any[])=>{partialContacts.push(...items);}};
+    const partialJid='15550000031@s.whatsapp.net', oldJid='15550000032@s.whatsapp.net';
+    await partialHistory.receive({'messaging-history.set':{
+      chats:[{id:partialJid,name:'Synthetic resumed chat'}],
+      contacts:[{id:partialJid,name:'Synthetic resumed contact'}],messages:[],isLatest:false,progress:40,
+    }});
+    assert.equal(await repository.chat.count({where:{instanceId:a.id,remoteJid:partialJid}}),1);
+    assert.deepEqual(partialContacts,[{id:partialJid,name:'Synthetic resumed contact'}]);
+    assert.equal(partialHistory.events.filter(e=>e.event==='chats.set').length,1);
+    await partialHistory.receive({'messaging-history.set':{
+      chats:[{id:oldJid,name:'Synthetic old chat'}],contacts:[{id:oldJid,name:'Synthetic old contact'}],
+      messages:[{key:{id:'old-history-fixture',remoteJid:oldJid,fromMe:false},message:{conversation:'Old fixture'},messageTimestamp:1}],
+      isLatest:false,
+    }});
+    assert.equal(await repository.chat.count({where:{instanceId:a.id,remoteJid:oldJid}}),0);
+    assert.equal(partialContacts.length,1);
+    assert.equal(partialHistory.events.filter(e=>e.event==='chats.set').length,1);
     const raw=(key:any,message:any,timestamp=sent)=>({...base,instanceId:a.id,key,message,messageTimestamp:timestamp,status:'SERVER_ACK'});
     const canonical={id:'canonical-replay',remoteJid:'15550000001@s.whatsapp.net',fromMe:false};
     const original=await ar.service.persistArchivedMessage(raw(canonical,{conversation:'initial'}),'WHATSAPP_EVENT');
@@ -290,20 +352,51 @@ async function main() {
     assert.equal(race.filter(x=>x.status==='fulfilled').length,1);
     assert.equal(race.filter(x=>x.status==='rejected').length,1);
     assert.equal(await repository.message.count({where:{instanceId:a.id,waMessageId:'race-id'}}),1);
-    const editKey={...canonical,id:'edit-parent',fromMe:true};
+    const editKey={...canonical,id:'edit-parent',fromMe:true,device:0};
     const editParent=await ar.service.persistArchivedMessage(raw(editKey,{conversation:'before',messageContextInfo:{messageSecret:secret.toString('base64')}}),'WHATSAPP_EVENT');
     const foreignParent=await otherArchive.service.persistArchivedMessage({...raw(editKey,{conversation:'foreign'}),instanceId:b.id},'WHATSAPP_EVENT');
-    const edit=(text:string)=>({key:editKey,update:{message:{editedMessage:{message:{conversation:text}}},messageTimestamp:sent+60}});
-    const firstEdit=edit('one'), secondEdit=edit('two');
-    const rawProtocol={key:{...editKey,id:'edit-stanza'},messageTimestamp:sent+60,message:{protocolMessage:{key:editKey,type:proto.Message.ProtocolMessage.Type.MESSAGE_EDIT,editedMessage:{conversation:'one'},timestampMs:(sent+60)*1000}}};
-    await ar.receive({'messages.upsert':{messages:[rawProtocol],type:'notify'},'messages.update':[firstEdit,firstEdit,secondEdit,secondEdit]});
+    const edit=(text:string, timestamp:number, editTimestampMs?:number)=>({
+      key:editKey,update:{message:{editedMessage:{message:{conversation:text}}},messageTimestamp:timestamp,
+        ...(editTimestampMs===undefined ? {} : {editTimestampMs})},
+    });
+    const firstMs=(sent+60)*1000+100, secondMs=firstMs+100, thirdMs=secondMs+100;
+    const firstEdit=edit('one',sent+60,firstMs);
+    const sameBodyDifferentEdit=edit('one',sent+60,secondMs);
+    const thirdEdit=edit('two',sent+60,thirdMs);
+    const rawProtocol={key:{...editKey,id:'edit-stanza'},messageTimestamp:sent+60,message:{protocolMessage:{
+      key:editKey,type:proto.Message.ProtocolMessage.Type.MESSAGE_EDIT,editedMessage:{conversation:'one'},timestampMs:firstMs,
+    }}};
+    // The raw and native observations of a single 7.4 edit deduplicate.
+    // Two physical edits with identical content in the same second do not.
+    await ar.receive({'messages.upsert':{messages:[rawProtocol],type:'notify'},
+      'messages.update':[firstEdit,firstEdit,sameBodyDifferentEdit,sameBodyDifferentEdit,thirdEdit,thirdEdit]});
     const editedRow=await repository.message.findUniqueOrThrow({where:{id:editParent.id}});
     assert.equal((editedRow.message as any).conversation,'two');
     assert.equal((editedRow.message as any).messageContextInfo.messageSecret,secret.toString('base64'));
     assert.equal(editedRow.messageTimestamp,sent);
-    assert.equal(ar.events.filter(e=>e.event==='messages.edited').length,2);
-    assert.equal(ar.events.filter(e=>e.event==='messages.update').length,2);
-    assert.equal(await repository.messageUpdate.count({where:{messageId:editParent.id,status:'EDITED'}}),2);
+    assert.deepEqual(ar.events.filter(e=>e.event==='messages.edited').map(e=>Number(e.payload.timestampMs)),
+      [firstMs,secondMs,thirdMs]);
+    assert.equal(ar.events.filter(e=>e.event==='messages.update').length,3);
+    assert.deepEqual(ar.events.filter(e=>e.event==='messages.update').map(e=>e.payload.editTimestampMs),[firstMs,secondMs,thirdMs]);
+    assert.deepEqual(ar.events.filter(e=>e.event==='messages.update')[0].payload.messageKeyEvidence,editKey);
+    assert.equal(await repository.messageUpdate.count({where:{messageId:editParent.id,status:'EDITED'}}),3);
+    // A legacy seconds-only observation still shares the old replay identity
+    // with an equivalent raw protocol edit that has no exact timestamp.
+    const legacyEdit=edit('legacy',sent+61);
+    await ar.receive({'messages.update':[legacyEdit,legacyEdit]});
+    const legacyRaw={key:{...editKey,id:'legacy-edit-stanza'},messageTimestamp:sent+61,message:{protocolMessage:{
+      key:editKey,type:proto.Message.ProtocolMessage.Type.MESSAGE_EDIT,editedMessage:{conversation:'legacy'},
+    }}};
+    await ar.receive({'messages.upsert':{messages:[legacyRaw],type:'notify'}});
+    assert.deepEqual(ar.events.filter(e=>e.event==='messages.edited').map(e=>Number(e.payload.timestampMs)),
+      [firstMs,secondMs,thirdMs,(sent+61)*1000]);
+    assert.equal(ar.events.filter(e=>e.event==='messages.update').length,4);
+    assert.equal(Object.hasOwn(ar.events.filter(e=>e.event==='messages.update').at(-1).payload,'editTimestampMs'),false);
+    assert.equal(await repository.messageUpdate.count({where:{messageId:editParent.id,status:'EDITED'}}),4);
+    const legacyRow=await repository.message.findUniqueOrThrow({where:{id:editParent.id}});
+    assert.equal((legacyRow.message as any).conversation,'legacy');
+    assert.equal(legacyRow.messageTimestamp,sent);
+    assert.equal((legacyRow.message as any).messageContextInfo.messageSecret,secret.toString('base64'));
     assert.equal((await repository.message.findUniqueOrThrow({where:{id:foreignParent.id}})).message && ((await repository.message.findUniqueOrThrow({where:{id:foreignParent.id}})).message as any).conversation,'foreign');
     const response=(id:string)=>({key:editKey,update:{eventResponses:[{eventResponseMessageKey:{...editKey,id},response:{response:1},senderTimestampMs:sent*1000}]}});
     await ar.receive({'messages.update':[response('response-a'),response('response-b'),response('response-b')]});
@@ -359,6 +452,54 @@ async function main() {
     assert.deepEqual(ar.events.filter(e=>e.event==='messages.upsert').map(e=>e.payload.key.id),[...ids,'backlog-live']);
     assert.equal(await repository.message.count({where:{instanceId:b.id,waMessageId:{in:ids}}}),0);
     console.log('ARCHIVE_BACKLOG_PROVIDER_OK '+JSON.stringify({provider:process.env.DATABASE_PROVIDER,skippedVideo:true,missingMedia:true,decryptionFailure:true,subsequentMessage:true,replayDedup:true,liveAfterBacklog:true,tenantIsolation:true}));
+
+    // #198 actual persisted notify observation; only synthetic native receipt
+    // spies are installed. LID and device-zero survive in typed evidence,
+    // the historical webhook still projects its prior PN alternate, and new
+    // native form answers never enlarge that normalized legacy field surface.
+    const form=backlog('native-form-receipt-fixture',{
+      interactiveResponseMessage:{body:{text:'private fixture form'},nativeFlowResponseMessage:{
+        name:'form_message',version:3,paramsJson:JSON.stringify({field:'private fixture answer'}),
+      }},
+    });
+    const formKey={...form.key,remoteJid:'111@lid',remoteJidAlt:form.key.remoteJid,addressingMode:'lid',device:0};
+    await ar.receive({'messages.upsert':{messages:[{...form,key:formKey}],type:'notify'}});
+    const formHook=ar.events.filter(e=>e.event==='messages.upsert').at(-1).payload;
+    assert.deepEqual(formHook.messageKeyEvidence,formKey);
+    assert.equal(formHook.key.remoteJid,formKey.remoteJidAlt);
+    assert.equal(formHook.key.device,0);
+    assert.deepEqual(formHook.interactiveResponseEvidence,{type:'native_flow',name:'form_message',hasParsedResponse:true,version:3});
+    assert.equal(Object.hasOwn(formHook.interactiveResponse,'answers'),false);
+    assert.equal(Object.hasOwn(formHook.interactiveResponse,'flowResponse'),false);
+    const formRow=await repository.message.findFirstOrThrow({where:{instanceId:a.id,waMessageId:formKey.id}});
+    const nativeReceiptKey={id:formKey.id,remoteJid:formKey.remoteJid,fromMe:false};
+    assert.deepEqual(await ar.service.baileysMarkPlayedStored({messageId:formRow.id}),{method:'markPlayed',result:null});
+    assert.deepEqual(await ar.service.baileysReadStoredMessages({messageIds:[formRow.id],perChat:true}),{method:'readMessages',result:null});
+    assert.deepEqual(ar.receiptCalls,[{method:'markPlayed',key:nativeReceiptKey},{method:'readMessages',keys:[nativeReceiptKey],options:{perChat:true}}]);
+    // The test-spies' success is not a local playback/read receipt.
+    const afterReceipt=await repository.message.findUniqueOrThrow({where:{id:formRow.id}});
+    assert.deepEqual(afterReceipt.playedAt,formRow.playedAt);
+    assert.deepEqual(afterReceipt.readAt,formRow.readAt);
+    const oldAppend=archived.find(row=>row.waMessageId==='backlog-text');
+    assert.ok(oldAppend);
+    await assert.rejects(ar.service.baileysMarkPlayedStored({messageId:oldAppend.id}),(error:any)=>error.status===409);
+    await assert.rejects(otherArchive.service.baileysMarkPlayedStored({messageId:formRow.id}),(error:any)=>error.status===404);
+    ar.service.sendReadinessGeneration++;
+    await assert.rejects(ar.service.baileysMarkPlayedStored({messageId:formRow.id}),(error:any)=>error.status===409);
+    assert.equal(ar.receiptCalls.length,2);
+    assert.equal(otherArchive.receiptCalls.length,0);
+    // An awaited handler can mutate a shared native key before persistence.
+    // The row may still exist in the legacy archive, but this must not mint
+    // current-owner receipt authority for the changed identity.
+    const mutable=backlog('native-mutated-key-fixture',{conversation:'fixture'});
+    const originalRecordActivity=ar.service.outboundSafety.recordActivity;
+    ar.service.outboundSafety.recordActivity=async()=>{mutable.key.remoteJid='15550000009@s.whatsapp.net';};
+    await ar.receive({'messages.upsert':{messages:[mutable],type:'notify'}});
+    ar.service.outboundSafety.recordActivity=originalRecordActivity;
+    const mutatedRow=await repository.message.findFirstOrThrow({where:{instanceId:a.id,waMessageId:mutable.key.id}});
+    assert.equal((mutatedRow.key as any).remoteJid,'15550000009@s.whatsapp.net');
+    await assert.rejects(ar.service.baileysMarkPlayedStored({messageId:mutatedRow.id}),(error:any)=>error.status===409);
+    assert.equal(ar.receiptCalls.length,2);
     // Exercise the new poll projections through the actual provider-backed
     // service methods; hidden parents must not generate derived voter lists.
     const pollChat='15550000008@s.whatsapp.net';
@@ -383,6 +524,34 @@ async function main() {
       assert.ok(projected);
       assert.deepEqual(projected.payload.pollUpdates,expected);
     }
+    // Baileys 7.4's option-only event is not a delivery/acceptance observation.
+    // A separately supplied real provider status still reaches the old path.
+    const pendingPollKey={id:'provider-poll-add-option',remoteJid:pollChat,fromMe:true};
+    const pendingPoll=await ar.service.persistArchivedMessage({
+      ...raw(pendingPollKey,{pollCreationMessageV6:{options:[{optionName:'A'},{optionName:'B'}]}}),
+      messageType:'pollCreationMessageV6',status:'PENDING',
+    },'LOCAL_OUTBOUND');
+    const optionOnly={key:pendingPollKey,update:{pollAddOption:{
+      pollCreationMessageKey:pendingPollKey,addOption:{optionName:'C',optionDatetime:sent*1000},
+    }}};
+    const beforeOptionEvents=ar.events.length;
+    await ar.receive({'messages.update':[optionOnly,optionOnly,
+      {...optionOnly,update:{...optionOnly.update,status:null}},
+      {...optionOnly,update:{...optionOnly.update,status:999}},
+    ]});
+    const afterOption=await repository.message.findUniqueOrThrow({where:{id:pendingPoll.id}});
+    assert.equal(afterOption.status,'PENDING');
+    assert.equal(afterOption.archiveState,'PROVISIONAL');
+    assert.equal(afterOption.serverAcceptedAt,null);
+    assert.equal(await repository.messageUpdate.count({where:{messageId:pendingPoll.id}}),0);
+    assert.equal(ar.events.length,beforeOptionEvents);
+    await ar.receive({'messages.update':[{...optionOnly,update:{...optionOnly.update,status:proto.WebMessageInfo.Status.SERVER_ACK}}]});
+    const acknowledgedPoll=await repository.message.findUniqueOrThrow({where:{id:pendingPoll.id}});
+    assert.equal(acknowledgedPoll.status,'SERVER_ACK');
+    assert.equal(acknowledgedPoll.archiveState,'SERVER_ACCEPTED');
+    assert.ok(acknowledgedPoll.serverAcceptedAt);
+    assert.equal(await repository.messageUpdate.count({where:{messageId:pendingPoll.id,status:'SERVER_ACK'}}),1);
+    assert.equal(ar.events.filter(e=>e.event==='messages.update'&&e.payload.keyId===pendingPollKey.id).length,1);
     const statusKey={id:'status-classification-fixture',remoteJid:'120363000000000001@g.us',fromMe:false,participant:'333@lid'};
     const statusRow=await ar.service.persistArchivedMessage({...raw(statusKey,{reactionMessage:{text:'ok'}}),statusKind:'group'},'WHATSAPP_EVENT');
     await ar.service.persistArchivedMessage(raw(statusKey,{reactionMessage:{text:'ok'}}),'WHATSAPP_EVENT');

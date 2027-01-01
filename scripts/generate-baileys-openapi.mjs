@@ -5,6 +5,9 @@ import ts from 'typescript';
 import YAML from 'yaml';
 import prettier from 'prettier';
 
+import { applyReviewedRequests, assertReviewedResponseShapes, readReviewedRequestPolicy } from './baileys-request-compat.mjs';
+import { baileys74AboutStatusResponse, baileysEvidenceOperations, baileysGroupBatchOperations, baileysStoredPollVoteOperations, baileysAccountSelfDiagnosticOperations, baileysCommunitySubgroupCountsOperations, baileysPrivacyExceptionOperations, baileysObservedStatusMutesOperations, loadBaileysEvidenceSchemas } from './baileys-evidence-docs.mjs';
+
 const root = process.cwd();
 const checkOnly = process.argv.includes('--check');
 function writeGenerated(target, value) {
@@ -252,8 +255,16 @@ const fieldDescriptions = {
   currency: 'Currency code supplied by the catalog.',
 };
 
-function schemaForType(type, depth = 0, seen = new Set()) {
+function schemaForType(type, depth = 0, seen = new Set(), response = false) {
   const typeName = checker.typeToString(type, undefined, ts.TypeFormatFlags.NoTruncation);
+  const reviewed74Response = response && installed.version === '7.4.0';
+  // 7.4 explicitly declares BinaryNode content as string | bytes | child
+  // nodes. Preserve that response union instead of collapsing it at the
+  // broad Buffer-name test. Public input shapes are unchanged.
+  if (reviewed74Response && type.isUnion() && /\bBinaryNode\[\]/.test(typeName) && /\b(?:Buffer|Uint8Array)\b/.test(typeName)) {
+    const members = type.types.filter(member => !(member.flags & ts.TypeFlags.Undefined));
+    return { anyOf: members.map(member => schemaForType(member, depth, new Set(seen), true)), description: typeName };
+  }
   if (/\bWAMediaUpload\b/.test(typeName)) {
     return {
       anyOf: [
@@ -292,7 +303,7 @@ function schemaForType(type, depth = 0, seen = new Set()) {
       const kind = literals.every((value) => typeof value === 'number') ? 'number' : 'string';
       return { type: kind, enum: literals, description: typeName };
     }
-    const schemas = members.map((member) => schemaForType(member, depth, new Set(seen)));
+    const schemas = members.map((member) => schemaForType(member, depth, new Set(seen), response));
     const primitiveTypes = [...new Set(schemas.map((schema) => schema.type).filter(Boolean))];
     if (primitiveTypes.length === 1 && schemas.every((schema) => schema.type === primitiveTypes[0])) {
       return { type: primitiveTypes[0], description: typeName };
@@ -307,7 +318,7 @@ function schemaForType(type, depth = 0, seen = new Set()) {
     const arguments_ = checker.getTypeArguments(type);
     return {
       type: 'array',
-      items: arguments_.length === 1 ? schemaForType(arguments_[0], depth + 1, new Set(seen)) : {},
+      items: arguments_.length === 1 ? schemaForType(arguments_[0], depth + 1, new Set(seen), response) : {},
       description: typeName,
     };
   }
@@ -316,7 +327,9 @@ function schemaForType(type, depth = 0, seen = new Set()) {
     return { description: typeName };
   }
 
-  if (type.flags & ts.TypeFlags.Object) {
+  // The new explicit ParticipantUpdateResult is a reviewed object
+  // intersection, not an unknown/generic result. Read its native properties.
+  if (type.flags & ts.TypeFlags.Object || (reviewed74Response && type.isIntersection() && typeName === 'ParticipantUpdateResult')) {
     if (seen.has(type) || depth >= 3) return { type: 'object', additionalProperties: true, description: typeName };
     seen.add(type);
     const properties = checker.getPropertiesOfType(type).filter((property) => !property.getName().startsWith('__'));
@@ -329,7 +342,7 @@ function schemaForType(type, depth = 0, seen = new Set()) {
     for (const property of properties) {
       const declaration = property.valueDeclaration ?? property.declarations?.[0] ?? sourceFile;
       const propertyType = checker.getTypeOfSymbolAtLocation(property, declaration);
-      const propertySchema = schemaForType(propertyType, depth + 1, new Set(seen));
+      const propertySchema = schemaForType(propertyType, depth + 1, new Set(seen), response);
       const meaning = Object.prototype.hasOwnProperty.call(fieldDescriptions, property.getName())
         ? fieldDescriptions[property.getName()]
         : undefined;
@@ -376,7 +389,7 @@ function registerSignature(method, callableType, node) {
     const resolvedReturn = checker.getPromisedTypeOfPromise(returnType) ?? returnType;
     signatures[method] = {
       parameters,
-      response: schemaForType(resolvedReturn),
+      response: schemaForType(resolvedReturn, 0, new Set(), true),
     };
 }
 
@@ -441,6 +454,12 @@ signatures.productUpdate.response = catalogProduct;
 signatures.getCatalog.parameters[0].schema.properties.limit = { type: 'integer', minimum: 1, description: 'Positive page size.' };
 signatures.getCatalog.parameters[0].schema.properties.jid = { type: 'string', pattern: '^$|^\\d+(?::\\d+)?@(s\\.whatsapp\\.net|lid)$|^\\d+$', description: 'Full PN/LID JID or digits-only phone number; omit or leave empty for self.' };
 signatures.getCollections.parameters[0].schema = {...signatures.getCatalog.parameters[0].schema.properties.jid};
+
+// The generic response walker cannot see the selected native USync StatusData.
+// The public request, local-read behavior and provider invocation are unchanged.
+if (installed.version === '7.4.0') {
+  signatures.fetchStatus.response = baileys74AboutStatusResponse(signatures.fetchStatus.response);
+}
 
 // API-only presentation option handled before invoking the upstream socket.
 signatures.groupFetchAllParticipating.parameters.push({
@@ -511,6 +530,11 @@ const metadata = Object.fromEntries(
     },
   ]),
 );
+if (installed.version === '7.4.0') {
+  const review = readReviewedRequestPolicy(root);
+  applyReviewedRequests(metadata, review, installed.version);
+  assertReviewedResponseShapes(metadata, review);
+}
 const generated =
   `// Generated by scripts/generate-baileys-openapi.mjs. Do not edit manually.\n` +
   `export const BAILEYS_METHOD_METADATA = ${JSON.stringify(metadata, null, 2)} as const;\n`;
@@ -542,6 +566,18 @@ const paths = {
     },
   },
 };
+
+// Dedicated archived-message evidence/actions deliberately stay outside the
+// reviewed 135 native method metadata and its request compatibility digest.
+const evidenceSchemas = loadBaileysEvidenceSchemas(root);
+const dedicatedEvidencePaths = baileysEvidenceOperations(evidenceSchemas, instanceParameter);
+const dedicatedGroupBatchPaths = baileysGroupBatchOperations(evidenceSchemas, instanceParameter);
+const dedicatedStoredPollVotePaths = baileysStoredPollVoteOperations(evidenceSchemas, instanceParameter);
+const dedicatedAccountSelfDiagnosticPaths = baileysAccountSelfDiagnosticOperations(evidenceSchemas, instanceParameter);
+const dedicatedCommunitySubgroupCountsPaths = baileysCommunitySubgroupCountsOperations(evidenceSchemas, instanceParameter);
+const dedicatedPrivacyExceptionPaths = baileysPrivacyExceptionOperations(evidenceSchemas, instanceParameter);
+const dedicatedObservedStatusMutesPaths = baileysObservedStatusMutesOperations(evidenceSchemas, instanceParameter);
+Object.assign(paths, dedicatedEvidencePaths, dedicatedGroupBatchPaths, dedicatedStoredPollVotePaths, dedicatedAccountSelfDiagnosticPaths, dedicatedCommunitySubgroupCountsPaths, dedicatedPrivacyExceptionPaths, dedicatedObservedStatusMutesPaths);
 
 const localFirstMethods = new Set([
   'communityMetadata',
@@ -1140,6 +1176,76 @@ for (const [group, groupMethods] of Object.entries(groups)) {
       lines.push('');
     } else lines.push('Request body: `{}`.', '');
     lines.push('Response `result` structure:', '', renderSchema(definition.response), '');
+  }
+  if (group === 'messages') {
+    lines.push('## Dedicated archived-message evidence and receipts', '',
+      'These four instance-authorized routes use Evolution archive primary IDs and the shared runtime schema, not the generic native method registry.', '');
+    for (const [route, definition] of Object.entries(dedicatedEvidencePaths)) {
+      const operation = definition.post;
+      lines.push(`### ${operation.summary}`, '', `\`POST ${route}\``, '', operation.description, '',
+        'Request body:', '', renderSchema(operation.requestBody.content['application/json'].schema), '',
+        'Success response:', '', renderSchema(operation.responses[200].content['application/json'].schema), '');
+    }
+  }
+  if (group === 'messages') {
+    lines.push('## Dedicated archived poll vote', '',
+      'Explicit instance-authorized submission to the one verified current incoming archived standard text poll; no generic native arguments.', '');
+    for (const [route, definition] of Object.entries(dedicatedStoredPollVotePaths)) {
+      const operation = definition.post;
+      lines.push(`### ${operation.summary}`, '', `\`POST ${route}\``, '', operation.description, '',
+        'Request body:', '', renderSchema(operation.requestBody.content['application/json'].schema), '',
+        'Success response:', '', renderSchema(operation.responses[200].content['application/json'].schema), '');
+    }
+  }
+  if (group === 'account') {
+    lines.push('## Dedicated current-account self diagnostics', '',
+      'These two instance-authorized live reads use closed shared contracts and are not part of the generic native method registry. They expose observed facts only, never sending permission or an account-setting mutation.', '');
+    for (const [route, definition] of Object.entries(dedicatedAccountSelfDiagnosticPaths)) {
+      const operation = definition.post;
+      lines.push(`### ${operation.summary}`, '', `\`POST ${route}\``, '', operation.description, '',
+        'Request body:', '', renderSchema(operation.requestBody.content['application/json'].schema), '',
+        'Success response:', '', renderSchema(operation.responses[200].content['application/json'].schema), '');
+    }
+  }
+  if (group === 'account') {
+    lines.push('## Dedicated own privacy-exception observations', '',
+      'This bounded self-account read exposes exact observed parsed primary IDs for one category only. It is not a complete or active exception set, status-post audience or generic native method.', '');
+    for (const [route, definition] of Object.entries(dedicatedPrivacyExceptionPaths)) {
+      const operation = definition.post;
+      lines.push(`### ${operation.summary}`, '', `\`POST ${route}\``, '', operation.description, '',
+        'Request body:', '', renderSchema(operation.requestBody.content['application/json'].schema), '',
+        'Success response:', '', renderSchema(operation.responses[200].content['application/json'].schema), '');
+    }
+  }
+  if (group === 'account') {
+    lines.push('## Dedicated current local status-mute observations', '',
+      'This bounded instance-authorized local observation read reports latest recorded native status-mute event arrivals in the verified current scope only. It is not a provider getter, complete remote mute list, setter, webhook event or generic native method.', '');
+    for (const [route, definition] of Object.entries(dedicatedObservedStatusMutesPaths)) {
+      const operation = definition.post;
+      lines.push(`### ${operation.summary}`, '', `\`POST ${route}\``, '', operation.description, '',
+        'Request body:', '', renderSchema(operation.requestBody.content['application/json'].schema), '',
+        'Success response:', '', renderSchema(operation.responses[200].content['application/json'].schema), '');
+    }
+  }
+  if (group === 'communities') {
+    lines.push('## Dedicated current community subgroup counts', '',
+      'This bounded instance-authorized administrator read reports actual counts only for a currently verified known community parent. It is not a directory, membership grant, roster or generic native method.', '');
+    for (const [route, definition] of Object.entries(dedicatedCommunitySubgroupCountsPaths)) {
+      const operation = definition.post;
+      lines.push(`### ${operation.summary}`, '', `\`POST ${route}\``, '', operation.description, '',
+        'Request body:', '', renderSchema(operation.requestBody.content['application/json'].schema), '',
+        'Success response:', '', renderSchema(operation.responses[200].content['application/json'].schema), '');
+    }
+  }
+  if (group === 'groups') {
+    lines.push('## Dedicated bounded group metadata batch', '',
+      'This explicitly instance-authorized provider read uses a closed shared request/response contract and is not part of the generic native method registry.', '');
+    for (const [route, definition] of Object.entries(dedicatedGroupBatchPaths)) {
+      const operation = definition.post;
+      lines.push(`### ${operation.summary}`, '', `\`POST ${route}\``, '', operation.description, '',
+        'Request body:', '', renderSchema(operation.requestBody.content['application/json'].schema), '',
+        'Success response:', '', renderSchema(operation.responses[200].content['application/json'].schema), '');
+    }
   }
   writeGenerated(path.join(docsDirectory, `${group}.md`), lines.join('\n'));
 }

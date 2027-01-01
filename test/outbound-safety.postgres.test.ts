@@ -123,6 +123,34 @@ async function main() {
       where: { instanceId: instance.id, reason: 'outreach_recipient_limit' },
     });
     assert.equal(outreachBlock?.recipientCategory, 'NEW');
+
+    // Both branches keep their special reconciliation evidence when media
+    // provenance exists: old unresolved location requests and recently sent
+    // location requests survive, while an ordinary expired audit is pruned.
+    const retentionInstance = await prisma.instance.create({ data: { name: name + '-retention' } });
+    try {
+      const old = new Date(Date.now() - 3 * 86400_000);
+      const recent = new Date(Date.now() - 60000);
+      const seed = async (messageType: string, status: string, sentAt: Date | null) =>
+        prisma.outboundMessageAudit.create({ data: { instanceId: retentionInstance.id,
+          recipient: '15550000123@s.whatsapp.net', messageType, status, requestedAt: old, sentAt } });
+      const pendingLocation = await seed('request_location', 'PENDING', null);
+      const recentLocation = await seed('request_location', 'SENT', recent);
+      const expiredText = await seed('text', 'SENT', old);
+      const result = await service.begin(retentionInstance.id, '15550000999@s.whatsapp.net',
+        { conversation: 'Synthetic retention check' }, {
+          typing: { enabled: false }, rateLimit: { minimumIntervalMs: 0 },
+          audit: { retentionDays: 1 }, duplicate: { enabled: false },
+          outreach: { enabled: false }, failurePause: { enabled: false },
+        });
+      assert.equal(result.allowed, true);
+      if (result.allowed) await service.failed(retentionInstance.id, result.auditId, undefined, true);
+      assert.ok(await prisma.outboundMessageAudit.findUnique({ where: { id: pendingLocation.id } }));
+      assert.ok(await prisma.outboundMessageAudit.findUnique({ where: { id: recentLocation.id } }));
+      assert.equal(await prisma.outboundMessageAudit.findUnique({ where: { id: expiredText.id } }), null);
+    } finally {
+      await prisma.instance.delete({ where: { id: retentionInstance.id } });
+    }
   } finally {
     await prisma.instance.delete({ where: { id: instance.id } });
     const remaining = await prisma.outboundMessageAudit.count({ where: { instanceId: instance.id } });

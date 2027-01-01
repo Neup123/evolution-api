@@ -1,5 +1,7 @@
 import { proto, WAPresence } from 'baileys';
 
+import type { BaileysObservedMessageKey } from './baileys.dto';
+
 export class Quoted {
   key: proto.IMessageKey;
   message: proto.IMessage;
@@ -76,8 +78,45 @@ export class SendPollDto extends Metadata {
   name: string;
   selectableCount: number;
   values: string[];
+  /** Explicitly opt into the ordinary text poll's native add-option capability. */
+  allowAddOption?: boolean;
+  /** Exact selected option for a channel quiz; no generated or inferred answer. */
+  correctAnswer?: string;
   messageSecret?: Uint8Array;
 }
+
+/** Dedicated checked ordinary-chat text poll, including standard creation.
+ * No linked/quiz/raw metadata is admitted by this contract.
+ */
+export class SendTypedPollDto {
+  number: string;
+  name: string;
+  selectableCount: number;
+  values: string[];
+  allowAddOption?: boolean;
+  delay?: number;
+  settingsTemplateId?: string;
+}
+
+/** Dedicated bounded ordinary-chat event creation, not raw native content. */
+export class SendEventDto {
+  number: string;
+  name: string;
+  startDate: string;
+  endDate?: string;
+  description?: string;
+  extraGuestsAllowed?: boolean;
+  reminderOffsetSec?: number;
+  delay?: number;
+  settingsTemplateId?: string;
+}
+
+/** A native accepted message key, not delivery, readback or a participant RSVP. */
+export type TypedMessageAcceptance = {
+  key: BaileysObservedMessageKey;
+  accepted: true;
+  deliveryVerified: false;
+};
 
 export type MediaType = 'image' | 'document' | 'video' | 'audio' | 'ptv';
 
@@ -186,3 +225,18 @@ export class SendReactionDto {
   key: proto.IMessageKey;
   reaction: string;
 }
+
+/** Explicit location-sharing request bound to a verified current incoming archived message.
+ * The service derives the recipient; no caller address or native payload is accepted.
+ */
+export class SendRequestLocationDto {
+  messageId: string;
+  confirmRequest: true;
+}
+
+/** Actual native submission ID only; not delivery or receipt of a location. */
+export type StoredLocationRequestAcceptance = {
+  nativeMessageId: string;
+  submitted: true;
+  deliveryVerified: false;
+};

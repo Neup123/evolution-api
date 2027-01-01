@@ -3,8 +3,26 @@ import { BaileysNamedInvokeDto } from '@api/dto/baileys.dto';
 import { InstanceDto } from '@api/dto/instance.dto';
 import { HttpStatus } from '@api/routes/index.router';
 import { baileysController } from '@api/server.module';
+import { BadRequestException } from '@exceptions';
+import {
+  baileysAccountSelfDiagnosticErrorDetail,
+  baileysCommunityAdminReadErrorDetail,
+  baileysGroupBatchErrorDetail,
+  baileysPrivacyExceptionReadErrorDetail,
+  baileysStatusMuteObservationErrorDetail,
+  baileysStoredPollVoteErrorDetail,
+  parseBaileysAccountSelfDiagnostic,
+  parseBaileysCommunitySubgroupCounts,
+  parseBaileysGroupMetadataBatch,
+  parseBaileysMarkPlayed,
+  parseBaileysObservedStatusMutes,
+  parseBaileysPollVoteStored,
+  parseBaileysPrivacyExceptions,
+  parseBaileysReadStoredMessages,
+  parseBaileysStoredMessageRead,
+} from '@validate/baileys.schema';
 import { instanceSchema } from '@validate/instance.schema';
-import { RequestHandler, Response, Router } from 'express';
+import { Request, RequestHandler, Response, Router } from 'express';
 
 import { getBaileysNamedBodySchema, mapBaileysNamedBodyToArgs, mapBaileysNamedQueryToBody } from './baileys.metadata';
 import { BAILEYS_METHOD_GROUPS } from './baileys.methods';
@@ -110,6 +128,15 @@ export class BaileysRouter extends RouterBroker {
         res.status(HttpStatus.OK).json(response);
       });
 
+    this.router.post('/groups/groupMetadataBatch/:instanceName', ...guards, async (req, res) => {
+      if (Object.keys(req.query).length !== 0)
+        throw new BadRequestException(baileysGroupBatchErrorDetail('group_batch_invalid_request'));
+      const data = parseBaileysGroupMetadataBatch(req.body);
+      const response = await baileysController.groupMetadataBatch({ instanceName: req.params.instanceName }, data);
+      res.setHeader('X-Evolution-Data-Source', 'live');
+      res.status(HttpStatus.OK).json(response);
+    });
+
     this.router.post('/groups/shareSelectedHistory/:instanceName', ...guards, async (req, res) => {
       const response = await this.dataValidate<InstanceDto>({
         request: req,
@@ -140,6 +167,97 @@ export class BaileysRouter extends RouterBroker {
       res.status(HttpStatus.OK).json(response);
     });
 
+    // Dedicated stored-message routes never accept generic native arguments, caller keys,
+    // a live refresh switch, or an alternate instance supplied by the request body/query.
+    this.router.post('/messages/getInteractiveResponse/:instanceName', ...guards, async (req, res) => {
+      this.rejectStoredMessageQuery(req);
+      const data = parseBaileysStoredMessageRead(req.body);
+      const response = await baileysController.getInteractiveResponse({ instanceName: req.params.instanceName }, data);
+      res.setHeader('X-Evolution-Data-Source', 'local');
+      res.status(HttpStatus.OK).json(response);
+    });
+
+    this.router.post('/messages/getMessageEvidence/:instanceName', ...guards, async (req, res) => {
+      this.rejectStoredMessageQuery(req);
+      const data = parseBaileysStoredMessageRead(req.body);
+      const response = await baileysController.getMessageEvidence({ instanceName: req.params.instanceName }, data);
+      res.setHeader('X-Evolution-Data-Source', 'local');
+      res.status(HttpStatus.OK).json(response);
+    });
+
+    this.router.post('/messages/markPlayed/:instanceName', ...guards, async (req, res) => {
+      this.rejectStoredMessageQuery(req, true);
+      const data = parseBaileysMarkPlayed(req.body);
+      const response = await baileysController.markPlayed({ instanceName: req.params.instanceName }, data);
+      res.status(HttpStatus.OK).json(response);
+    });
+
+    this.router.post('/messages/readStoredMessages/:instanceName', ...guards, async (req, res) => {
+      this.rejectStoredMessageQuery(req, true);
+      const data = parseBaileysReadStoredMessages(req.body);
+      const response = await baileysController.readStoredMessages({ instanceName: req.params.instanceName }, data);
+      res.status(HttpStatus.OK).json(response);
+    });
+
+    this.router.post('/messages/pollVoteStored/:instanceName', ...guards, async (req, res) => {
+      if (!req.is('application/json') || Object.keys(req.query).length !== 0)
+        throw new BadRequestException(baileysStoredPollVoteErrorDetail('stored_poll_vote_invalid_request'));
+      const data = parseBaileysPollVoteStored(req.body);
+      const response = await baileysController.pollVoteStored({ instanceName: req.params.instanceName }, data);
+      res.status(HttpStatus.OK).json(response);
+    });
+
+    this.router.post('/account/fetchDefaultDisappearingMode/:instanceName', ...guards, async (req, res) => {
+      if (!req.is('application/json') || Object.keys(req.query).length !== 0)
+        throw new BadRequestException(
+          baileysAccountSelfDiagnosticErrorDetail('account_self_diagnostic_invalid_request'),
+        );
+      parseBaileysAccountSelfDiagnostic(req.body);
+      const response = await baileysController.fetchDefaultDisappearingMode({ instanceName: req.params.instanceName });
+      res.setHeader('X-Evolution-Data-Source', 'live');
+      res.status(HttpStatus.OK).json(response);
+    });
+
+    this.router.post('/account/fetchNewChatThreadCap/:instanceName', ...guards, async (req, res) => {
+      if (!req.is('application/json') || Object.keys(req.query).length !== 0)
+        throw new BadRequestException(
+          baileysAccountSelfDiagnosticErrorDetail('account_self_diagnostic_invalid_request'),
+        );
+      parseBaileysAccountSelfDiagnostic(req.body);
+      const response = await baileysController.fetchNewChatThreadCap({ instanceName: req.params.instanceName });
+      res.setHeader('X-Evolution-Data-Source', 'live');
+      res.status(HttpStatus.OK).json(response);
+    });
+
+    this.router.post('/communities/communitySubgroupCounts/:instanceName', ...guards, async (req, res) => {
+      if (!req.is('application/json') || Object.keys(req.query).length !== 0)
+        throw new BadRequestException(baileysCommunityAdminReadErrorDetail('community_admin_read_invalid_request'));
+      const data = parseBaileysCommunitySubgroupCounts(req.body);
+      const response = await baileysController.communitySubgroupCounts({ instanceName: req.params.instanceName }, data);
+      res.setHeader('X-Evolution-Data-Source', 'live');
+      res.status(HttpStatus.OK).json(response);
+    });
+
+    this.router.post('/account/fetchPrivacyExceptions/:instanceName', ...guards, async (req, res) => {
+      if (!req.is('application/json') || Object.keys(req.query).length !== 0)
+        throw new BadRequestException(baileysPrivacyExceptionReadErrorDetail('privacy_exception_read_invalid_request'));
+      const data = parseBaileysPrivacyExceptions(req.body);
+      const response = await baileysController.fetchPrivacyExceptions({ instanceName: req.params.instanceName }, data);
+      res.setHeader('X-Evolution-Data-Source', 'live');
+      res.status(HttpStatus.OK).json(response);
+    });
+
+    this.router.post('/account/getObservedStatusMutes/:instanceName', ...guards, async (req, res) => {
+      if (!req.is('application/json') || Object.keys(req.query).length !== 0)
+        throw new BadRequestException(
+          baileysStatusMuteObservationErrorDetail('status_mute_observation_invalid_request'),
+        );
+      const data = parseBaileysObservedStatusMutes(req.body);
+      const response = baileysController.getObservedStatusMutes({ instanceName: req.params.instanceName }, data);
+      res.setHeader('X-Evolution-Data-Source', 'local');
+      res.status(HttpStatus.OK).json(response);
+    });
+
     this.router.get(this.routerPath('methods'), ...guards, async (_req, res) => {
       res.status(HttpStatus.OK).json(baileysController.listMethods());
     });
@@ -166,6 +284,12 @@ export class BaileysRouter extends RouterBroker {
   }
 
   public readonly router: Router = Router();
+
+  private rejectStoredMessageQuery(req: Request, receipt = false) {
+    if (Object.keys(req.query).length === 0) return;
+    if (receipt) throw new BadRequestException({ code: 'baileys_receipt_invalid_request', retryable: false });
+    throw new BadRequestException('Stored message routes accept only the documented JSON body.');
+  }
 
   private setReadHeaders(res: Response, invocation: { source: string; ageSeconds?: number; cacheWarning?: string }) {
     res.setHeader('X-Evolution-Data-Source', invocation.source);

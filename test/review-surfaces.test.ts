@@ -10,7 +10,9 @@ assert(!js.includes('label:"Concurrent sends"'), 'Manager must not expose the fi
 assert(js.includes('The server allows one send at a time per instance.'), 'Manager explains fixed concurrency');
 assert(!js.includes('maxConcurrentSends:4'), 'Manager must not default to legacy concurrency');
 const routes = JSON.parse(fs.readFileSync('docs/runtime-routes.json', 'utf8'));
-assert.equal(routes.length, 206);
+assert.equal(routes.length, 209);
+for (const path of ['/message/requestLocation/{instanceName}', '/message/sendEvent/{instanceName}', '/message/sendTypedPoll/{instanceName}'])
+  assert(routes.some((route: any) => route.path === path && route.method === 'post'), `documented Baileys 7.4 route ${path}`);
 for (const path of ['/call/native/{instanceName}', '/call/nativeReceive/{instanceName}'])
   assert(routes.some((route: any) => route.path === path && route.method === 'post'), `documented native call route ${path}`);
 const sendText = routes.find((route: any) => route.path === '/message/sendText/{instanceName}');
