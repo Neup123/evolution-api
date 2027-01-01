@@ -1133,3 +1133,104 @@ Success response:
   }
 }
 ```
+
+## Dedicated archived poll vote
+
+Explicit instance-authorized submission to the one verified current incoming archived standard text poll; no generic native arguments.
+
+### Submit a vote on one verified current stored incoming poll
+
+`POST /baileys/messages/pollVoteStored/{instanceName}`
+
+Explicit existing instance-authorized JSON-only mutation; no query options or raw native arguments. Use the exact Evolution archived Message.id primary row (not WhatsApp key.id) and 0–12 distinct exact option names. Empty selectedOptions explicitly requests removing the account’s previous vote. Only a verified standard incoming text V1/V3 poll with matching current live-notify observation and persisted original content is eligible. Direct LID, historical/import/old-owner or ambiguous parents, hidden/dynamic/quiz/image/disappearing polls are not admitted. Exact option list and original selectable count still apply. The selected PN/group and original author key come from the current verified parent; no caller recipient, key, alias, secret or option hash. Current account/socket/readiness scope, exact original parent and current group self/author membership must remain verified before common safety admission and final native submission. Native encryption uses only the internally verified archive secret, never caller input or a stale alternate-parent cache. Existing hard outbound safety, pacing and native gate remain in force. No queue, automatic retry, plaintext fallback or inferred local tally. A matched outgoing native submission ID is not a server ACK, delivery, confirmed vote/clear or recipient-app visibility claim.
+
+Request body:
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "messageId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,128}$",
+      "not": {
+        "pattern": "\\s"
+      },
+      "description": "Exact Evolution archived Message.id of a current eligible incoming poll, not a caller WhatsApp key."
+    },
+    "selectedOptions": {
+      "type": "array",
+      "minItems": 0,
+      "maxItems": 12,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100,
+        "pattern": "\\S",
+        "not": {
+          "pattern": "[\\u0000-\\u001f\\u007f]"
+        }
+      },
+      "description": "Exact distinct option labels from the verified stored original. Explicit [] clears the vote; no omission or inferred answer."
+    }
+  },
+  "required": [
+    "messageId",
+    "selectedOptions"
+  ],
+  "additionalProperties": false
+}
+```
+
+Success response:
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "method": {
+      "enum": [
+        "pollVoteStored"
+      ]
+    },
+    "result": {
+      "type": "object",
+      "properties": {
+        "nativeMessageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "not": {
+            "pattern": "[\\s\\u0000-\\u001f\\u007f]"
+          },
+          "description": "Actual matching native submitted vote key ID; not the stored original ID or a delivery receipt."
+        },
+        "submitted": {
+          "type": "boolean",
+          "enum": [
+            true
+          ]
+        },
+        "deliveryVerified": {
+          "type": "boolean",
+          "enum": [
+            false
+          ]
+        }
+      },
+      "required": [
+        "nativeMessageId",
+        "submitted",
+        "deliveryVerified"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "method",
+    "result"
+  ],
+  "additionalProperties": false
+}
+```

@@ -538,5 +538,86 @@
       "result"
     ],
     "additionalProperties": false
+  },
+  "pollVoteStoredRequest": {
+    "type": "object",
+    "properties": {
+      "messageId": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{1,128}$",
+        "not": {
+          "pattern": "\\s"
+        },
+        "description": "Exact Evolution archived Message.id of a current eligible incoming poll, not a caller WhatsApp key."
+      },
+      "selectedOptions": {
+        "type": "array",
+        "minItems": 0,
+        "maxItems": 12,
+        "uniqueItems": true,
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "\\S",
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          }
+        },
+        "description": "Exact distinct option labels from the verified stored original. Explicit [] clears the vote; no omission or inferred answer."
+      }
+    },
+    "required": [
+      "messageId",
+      "selectedOptions"
+    ],
+    "additionalProperties": false
+  },
+  "pollVoteStoredResponse": {
+    "type": "object",
+    "properties": {
+      "method": {
+        "enum": [
+          "pollVoteStored"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "nativeMessageId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "not": {
+              "pattern": "[\\s\\u0000-\\u001f\\u007f]"
+            },
+            "description": "Actual matching native submitted vote key ID; not the stored original ID or a delivery receipt."
+          },
+          "submitted": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "deliveryVerified": {
+            "type": "boolean",
+            "enum": [
+              false
+            ]
+          }
+        },
+        "required": [
+          "nativeMessageId",
+          "submitted",
+          "deliveryVerified"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "method",
+      "result"
+    ],
+    "additionalProperties": false
   }
 }

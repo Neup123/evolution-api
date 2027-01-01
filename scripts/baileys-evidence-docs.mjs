@@ -6,7 +6,7 @@ import path from 'node:path';
 // the native provider or a controller/server module from a docs generator.
 export function loadBaileysEvidenceSchemas(root = process.cwd()) {
   const schemas = JSON.parse(fs.readFileSync(path.join(root, 'src/validate/baileys-evidence.schema.json'), 'utf8'));
-  for (const name of ['storedMessageRead', 'readStoredMessages', 'interactiveResult', 'messageEvidence', 'connectionEvidence', 'groupMetadataBatchRequest', 'groupMetadataBatchResponse']) {
+  for (const name of ['storedMessageRead', 'readStoredMessages', 'interactiveResult', 'messageEvidence', 'connectionEvidence', 'groupMetadataBatchRequest', 'groupMetadataBatchResponse', 'pollVoteStoredRequest', 'pollVoteStoredResponse']) {
     if (schemas[name]?.type !== 'object' || schemas[name]?.additionalProperties !== false)
       throw new Error('Missing closed Baileys evidence contract: ' + name);
   }
@@ -230,6 +230,40 @@ export function baileysGroupBatchOperations(schemas, instanceParameter) {
         404: error('Existing instance guard could not identify an authorized instance.'),
         409: groupBatchError(409, 'Conflict', { group_membership_unproven: 'Current group membership could not be verified.' },
           'Current instance/owner membership proof missing before native invocation; no query or group details returned.'),
+      },
+    } },
+  };
+}
+
+// A single reviewed stored-parent operation, not a generic native argument
+// adapter. Request/receipt schemas come from the same closed runtime JSON.
+export function baileysStoredPollVoteOperations(schemas, instanceParameter) {
+  return {
+    '/baileys/messages/pollVoteStored/{instanceName}': { post: {
+      tags: ['Calls & messages'], operationId: 'pollVoteStored', summary: 'Submit a vote on one verified current stored incoming poll',
+      description: 'Explicit existing instance-authorized JSON-only mutation; no query options or raw native arguments. Use the exact Evolution archived Message.id primary row (not WhatsApp key.id) and 0–12 distinct exact option names. Empty selectedOptions explicitly requests removing the account’s previous vote. Only a verified standard incoming text V1/V3 poll with matching current live-notify observation and persisted original content is eligible. Direct LID, historical/import/old-owner or ambiguous parents, hidden/dynamic/quiz/image/disappearing polls are not admitted. Exact option list and original selectable count still apply. The selected PN/group and original author key come from the current verified parent; no caller recipient, key, alias, secret or option hash. Current account/socket/readiness scope, exact original parent and current group self/author membership must remain verified before common safety admission and final native submission. Native encryption uses only the internally verified archive secret, never caller input or a stale alternate-parent cache. Existing hard outbound safety, pacing and native gate remain in force. No queue, automatic retry, plaintext fallback or inferred local tally. A matched outgoing native submission ID is not a server ACK, delivery, confirmed vote/clear or recipient-app visibility claim.',
+      parameters: [instanceParameter], requestBody: { required: true, content: { 'application/json': { schema: structuredClone(schemas.pollVoteStoredRequest) } } },
+      responses: {
+        ...commonErrors(),
+        200: {
+          description: 'The exact guarded native vote submission returned a matching outgoing key. Not a server ACK, recipient delivery, confirmed vote state or tally.',
+          content: { 'application/json': { schema: structuredClone(schemas.pollVoteStoredResponse) } },
+        },
+        400: groupBatchError(400, 'Bad Request', {
+          stored_poll_vote_invalid_request: 'Supply only a valid archived messageId and 0 to 12 distinct exact option labels.',
+          stored_poll_vote_unavailable: 'Stored poll voting is unavailable before submission.',
+          stored_poll_vote_outcome_unknown: 'The vote submission outcome is unknown. Reconcile before any retry.',
+        }, 'Invalid request or unavailable before native submission; an unknown outcome after possible invocation is nonretryable and must be reconciled.', true),
+        404: groupBatchError(404, 'Not Found', {
+          stored_poll_vote_target_unverified: 'Stored poll unavailable.',
+        }, 'Neutral unavailable or ineligible stored target; missing, other-instance, deleted or unsupported parents not distinguished.', true),
+        409: groupBatchError(409, 'Conflict', {
+          stored_owner_unproven: 'Current account ownership of the stored poll is unproven.',
+          stored_poll_vote_parent_changed: 'The stored poll changed before submission. Review current state.',
+        }, 'Current incoming owner proof unavailable or verified original changed before submission; no vote attempted, review current state.'),
+        429: groupBatchError(429, 'Too Many Requests', {
+          stored_poll_vote_safety_blocked: 'Existing outbound safety policy blocked this vote before submission.',
+        }, 'Existing hard outbound safety blocked the vote before native submission; no automatic retry or override.'),
       },
     } },
   };

@@ -6,8 +6,10 @@ import { baileysController } from '@api/server.module';
 import { BadRequestException } from '@exceptions';
 import {
   baileysGroupBatchErrorDetail,
+  baileysStoredPollVoteErrorDetail,
   parseBaileysGroupMetadataBatch,
   parseBaileysMarkPlayed,
+  parseBaileysPollVoteStored,
   parseBaileysReadStoredMessages,
   parseBaileysStoredMessageRead,
 } from '@validate/baileys.schema';
@@ -186,6 +188,14 @@ export class BaileysRouter extends RouterBroker {
       this.rejectStoredMessageQuery(req, true);
       const data = parseBaileysReadStoredMessages(req.body);
       const response = await baileysController.readStoredMessages({ instanceName: req.params.instanceName }, data);
+      res.status(HttpStatus.OK).json(response);
+    });
+
+    this.router.post('/messages/pollVoteStored/:instanceName', ...guards, async (req, res) => {
+      if (!req.is('application/json') || Object.keys(req.query).length !== 0)
+        throw new BadRequestException(baileysStoredPollVoteErrorDetail('stored_poll_vote_invalid_request'));
+      const data = parseBaileysPollVoteStored(req.body);
+      const response = await baileysController.pollVoteStored({ instanceName: req.params.instanceName }, data);
       res.status(HttpStatus.OK).json(response);
     });
 

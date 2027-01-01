@@ -220,7 +220,10 @@ const keyDigest = (key: StoredReceiptKey) =>
  */
 export class CurrentStoredReceiptEvidence {
   private scope?: StoredReceiptScope;
-  private readonly rows = new Map<string, string>();
+  private readonly rows = new Map<
+    string,
+    { keyDigest: string; pollContentDigest?: string; pollContentConflict?: boolean }
+  >();
 
   constructor(private readonly capacity = maxCurrentStoredReceiptEvidence) {
     if (!Number.isSafeInteger(capacity) || capacity < 1 || capacity > maxCurrentStoredReceiptEvidence)
@@ -232,7 +235,12 @@ export class CurrentStoredReceiptEvidence {
     this.rows.clear();
   }
 
-  remember(scope: StoredReceiptScope, row: StoredReceiptRow, observedKey: unknown): boolean {
+  remember(
+    scope: StoredReceiptScope,
+    row: StoredReceiptRow,
+    observedKey: unknown,
+    pollContentDigest?: string,
+  ): boolean {
     if (!validScope(scope)) return false;
     const archived = archivedReceiptKey(row, scope.instanceId);
     const observed = nativeReceiptKey(observedKey);
@@ -244,8 +252,29 @@ export class CurrentStoredReceiptEvidence {
       this.clear();
       this.scope = { ...scope };
     }
+    const digest = keyDigest(archived);
+    const previous = this.rows.get(row.id);
+    // Receipt identity remains unchanged. A poll-parent grant is stricter:
+    // only the content digest independently observed at physical notify
+    // entry and matched to the actual persisted row may be supplied. Once
+    // conflicting content is observed under the same row, do not reauthorize
+    // a vote by replacing the earlier observation within this generation.
+    const normalizedPollDigest =
+      typeof pollContentDigest === 'string' &&
+      pollContentDigest.length === 64 &&
+      /^[a-f0-9]{64}$/.test(pollContentDigest)
+        ? pollContentDigest
+        : undefined;
+    const pollContentConflict =
+      previous?.pollContentConflict === true ||
+      (previous !== undefined && previous.keyDigest !== digest) ||
+      (previous?.pollContentDigest !== undefined && previous.pollContentDigest !== normalizedPollDigest);
     this.rows.delete(row.id);
-    this.rows.set(row.id, keyDigest(archived));
+    this.rows.set(row.id, {
+      keyDigest: digest,
+      ...(normalizedPollDigest && !pollContentConflict ? { pollContentDigest: normalizedPollDigest } : {}),
+      ...(pollContentConflict ? { pollContentConflict: true } : {}),
+    });
     if (this.rows.size > this.capacity) {
       const oldest = this.rows.keys().next().value;
       if (typeof oldest === 'string') this.rows.delete(oldest);
@@ -256,7 +285,18 @@ export class CurrentStoredReceiptEvidence {
   has(scope: StoredReceiptScope, row: StoredReceiptRow): boolean {
     if (!sameStoredReceiptScope(this.scope, scope)) return false;
     const archived = archivedReceiptKey(row, scope.instanceId);
-    return !!archived && this.rows.get(row.id) === keyDigest(archived);
+    return !!archived && this.rows.get(row.id)?.keyDigest === keyDigest(archived);
+  }
+
+  hasPollContentDigest(scope: StoredReceiptScope, row: StoredReceiptRow, digest: string): boolean {
+    const entry = this.rows.get(row.id);
+    return (
+      typeof digest === 'string' &&
+      digest.length === 64 &&
+      !entry?.pollContentConflict &&
+      entry?.pollContentDigest === digest &&
+      this.has(scope, row)
+    );
   }
 }
 

@@ -6,7 +6,7 @@ import YAML from 'yaml';
 import prettier from 'prettier';
 
 import { applyReviewedRequests, assertReviewedResponseShapes, readReviewedRequestPolicy } from './baileys-request-compat.mjs';
-import { baileys74AboutStatusResponse, baileysEvidenceOperations, baileysGroupBatchOperations, loadBaileysEvidenceSchemas } from './baileys-evidence-docs.mjs';
+import { baileys74AboutStatusResponse, baileysEvidenceOperations, baileysGroupBatchOperations, baileysStoredPollVoteOperations, loadBaileysEvidenceSchemas } from './baileys-evidence-docs.mjs';
 
 const root = process.cwd();
 const checkOnly = process.argv.includes('--check');
@@ -572,7 +572,8 @@ const paths = {
 const evidenceSchemas = loadBaileysEvidenceSchemas(root);
 const dedicatedEvidencePaths = baileysEvidenceOperations(evidenceSchemas, instanceParameter);
 const dedicatedGroupBatchPaths = baileysGroupBatchOperations(evidenceSchemas, instanceParameter);
-Object.assign(paths, dedicatedEvidencePaths, dedicatedGroupBatchPaths);
+const dedicatedStoredPollVotePaths = baileysStoredPollVoteOperations(evidenceSchemas, instanceParameter);
+Object.assign(paths, dedicatedEvidencePaths, dedicatedGroupBatchPaths, dedicatedStoredPollVotePaths);
 
 const localFirstMethods = new Set([
   'communityMetadata',
@@ -1176,6 +1177,16 @@ for (const [group, groupMethods] of Object.entries(groups)) {
     lines.push('## Dedicated archived-message evidence and receipts', '',
       'These four instance-authorized routes use Evolution archive primary IDs and the shared runtime schema, not the generic native method registry.', '');
     for (const [route, definition] of Object.entries(dedicatedEvidencePaths)) {
+      const operation = definition.post;
+      lines.push(`### ${operation.summary}`, '', `\`POST ${route}\``, '', operation.description, '',
+        'Request body:', '', renderSchema(operation.requestBody.content['application/json'].schema), '',
+        'Success response:', '', renderSchema(operation.responses[200].content['application/json'].schema), '');
+    }
+  }
+  if (group === 'messages') {
+    lines.push('## Dedicated archived poll vote', '',
+      'Explicit instance-authorized submission to the one verified current incoming archived standard text poll; no generic native arguments.', '');
+    for (const [route, definition] of Object.entries(dedicatedStoredPollVotePaths)) {
       const operation = definition.post;
       lines.push(`### ${operation.summary}`, '', `\`POST ${route}\``, '', operation.description, '',
         'Request body:', '', renderSchema(operation.requestBody.content['application/json'].schema), '',

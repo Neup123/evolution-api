@@ -4,6 +4,8 @@ import {
   BaileysGroupMetadataBatchResponse,
   BaileysMarkPlayedDto,
   BaileysMessageEvidence,
+  BaileysPollVoteStoredDto,
+  BaileysPollVoteStoredResponse,
   BaileysReadStoredMessagesDto,
   BaileysStoredInteractiveResult,
   BaileysStoredMessageReadDto,
@@ -35,6 +37,8 @@ export const baileysMessageEvidenceSchema = evidenceSchemas.messageEvidence as J
 export const baileysConnectionEvidenceSchema = evidenceSchemas.connectionEvidence as JSONSchema7;
 export const baileysGroupMetadataBatchRequestSchema = evidenceSchemas.groupMetadataBatchRequest as JSONSchema7;
 export const baileysGroupMetadataBatchResponseSchema = evidenceSchemas.groupMetadataBatchResponse as JSONSchema7;
+export const baileysPollVoteStoredRequestSchema = evidenceSchemas.pollVoteStoredRequest as JSONSchema7;
+export const baileysPollVoteStoredResponseSchema = evidenceSchemas.pollVoteStoredResponse as JSONSchema7;
 
 // Snapshot only ordinary JSON data. Do not let an accessor, inherited property,
 // toJSON hook, unexpected raw payload or oversized nested structure reach the response.
@@ -176,4 +180,48 @@ export function checkedBaileysGroupMetadataBatchResponse(
   if (seen.size !== requestedJids.length || positions.size !== requestedJids.length)
     throw new BadRequestException(baileysGroupBatchErrorDetail('group_batch_unverified'));
   return response;
+}
+
+const STORED_POLL_VOTE_ERROR_MESSAGES = {
+  stored_poll_vote_invalid_request: 'Supply only a valid archived messageId and 0 to 12 distinct exact option labels.',
+  stored_poll_vote_unavailable: 'Stored poll voting is unavailable before submission.',
+  stored_poll_vote_outcome_unknown: 'The vote submission outcome is unknown. Reconcile before any retry.',
+  stored_poll_vote_target_unverified: 'Stored poll unavailable.',
+  stored_owner_unproven: 'Current account ownership of the stored poll is unproven.',
+  stored_poll_vote_parent_changed: 'The stored poll changed before submission. Review current state.',
+  stored_poll_vote_safety_blocked: 'Existing outbound safety policy blocked this vote before submission.',
+} as const;
+
+export type BaileysStoredPollVoteErrorCode = keyof typeof STORED_POLL_VOTE_ERROR_MESSAGES;
+
+export function baileysStoredPollVoteErrorDetail(code: BaileysStoredPollVoteErrorCode) {
+  return { code, retryable: false, message: STORED_POLL_VOTE_ERROR_MESSAGES[code] };
+}
+
+/** A dense, plain, exact request snapshot. The stored parent and current account
+ * are independently verified by the service; a valid shape is not permission
+ * or proof that these selected labels exist on an eligible poll.
+ */
+export function parseBaileysPollVoteStored(value: unknown): BaileysPollVoteStoredDto {
+  const result = checkedJson(value, baileysPollVoteStoredRequestSchema) as BaileysPollVoteStoredDto | undefined;
+  if (
+    !result ||
+    !/^[A-Za-z0-9_-]{1,128}$/.test(result.messageId) ||
+    /\s/.test(result.messageId) ||
+    result.selectedOptions.some((label) => label.length > 100 || !label.trim()) ||
+    new Set(result.selectedOptions).size !== result.selectedOptions.length
+  )
+    throw new BadRequestException(baileysStoredPollVoteErrorDetail('stored_poll_vote_invalid_request'));
+  Object.freeze(result.selectedOptions);
+  return Object.freeze(result);
+}
+
+/** Closed accepted-submission proof only. Do not repair a partial or unexpected
+ * native result, attach the original key/secret, or infer delivery from it.
+ */
+export function checkedBaileysPollVoteStoredResponse(value: unknown): BaileysPollVoteStoredResponse {
+  const result = checkedJson(value, baileysPollVoteStoredResponseSchema) as BaileysPollVoteStoredResponse | undefined;
+  if (!result || result.result.nativeMessageId.length > 100)
+    throw new BadRequestException(baileysStoredPollVoteErrorDetail('stored_poll_vote_outcome_unknown'));
+  return result;
 }
