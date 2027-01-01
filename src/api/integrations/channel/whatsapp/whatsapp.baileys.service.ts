@@ -384,6 +384,7 @@ import { PassThrough, Readable } from 'stream';
 import { v4 } from 'uuid';
 
 import { campaignFooterAtRevision } from '../../../../campaigns/content-edit';
+import { validCampaignQuickReplies } from '../../../../campaigns/interactive-template';
 import { resolveCampaignLinkPreview } from '../../../../campaigns/link-preview';
 import {
   campaignMediaDispatchEnabled,
@@ -5247,6 +5248,8 @@ export class BaileysStartupService extends ChannelStartupService {
   ) {
     if (!template.optOutLine || !template.text.endsWith(template.optOutLine))
       throw new CampaignQueueWindowError({ kind: 'hold' });
+    if (template.list !== undefined && !validCampaignQuickReplies(template))
+      throw new CampaignQueueWindowError({ kind: 'hold' });
     if (template.media !== undefined || (template.type !== undefined && template.type !== 'text')) {
       // The first media slice is explicitly not enabled for real dispatch.
       // Neither a malformed/stored draft nor a missing worker fence falls back
@@ -5309,6 +5312,27 @@ export class BaileysStartupService extends ChannelStartupService {
         throw new CampaignQueueWindowError({ kind: 'hold' });
       }
     };
+    if (template.list) {
+      const result = await this.listMessage(
+        {
+          number: phone.slice(1),
+          title: template.list.title,
+          buttonText: template.list.buttonText,
+          description: template.text,
+          sections: template.list.sections.map((section) => ({
+            ...section,
+            rows: section.rows.map((row) => ({ rowId: row.id, title: row.title, description: row.description })),
+          })),
+        },
+        campaignDailyCap,
+        beforeTransport,
+        template.optOutLine,
+        campaignHourlyCap,
+      );
+      const messageId = result?.key?.id;
+      if (!messageId) throw new Error('Campaign list acknowledgement missing');
+      return { messageId };
+    }
     if (template.buttons?.length) {
       const result = await this.buttonMessage(
         {
@@ -7412,15 +7436,31 @@ export class BaileysStartupService extends ChannelStartupService {
     );
   }
 
-  public async listMessage(data: SendListDto) {
-    return this.sendMessageWithTyping(data.number, nativeList(data) as any, {
-      delay: data.delay,
-      presence: 'composing',
-      quoted: data.quoted,
-      mentioned: data.mentioned,
-      mentionsEveryOne: data.mentionsEveryOne,
-      settingsTemplateId: data.settingsTemplateId,
-    });
+  public async listMessage(
+    data: SendListDto,
+    campaignDailyCap?: number,
+    beforeTransport?: (signal: AbortSignal) => Promise<void>,
+    protectedSuffix?: string,
+    campaignHourlyCap?: number,
+  ) {
+    return this.sendMessageWithTyping(
+      data.number,
+      nativeList(data) as any,
+      {
+        delay: data.delay,
+        presence: 'composing',
+        quoted: data.quoted,
+        mentioned: data.mentioned,
+        mentionsEveryOne: data.mentionsEveryOne,
+        settingsTemplateId: data.settingsTemplateId,
+      },
+      false,
+      data.settingsTemplateId,
+      campaignDailyCap,
+      beforeTransport,
+      protectedSuffix,
+      campaignHourlyCap,
+    );
   }
 
   public async contactMessage(data: SendContactDto) {

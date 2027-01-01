@@ -158,3 +158,9 @@ Campaigns may optionally set `hourlyCap` (per sender, rolling hour, all outbound
 ### Quick-reply validation
 
 Campaign quick replies use the existing native interactive builder. Invalid IDs, duplicate choices, overly long labels or too many choices are rejected during draft validation. Planning validates the rendered recipient text and labels again, after variables and the opt-out line are applied; an invalid result is excluded with `invalid_quick_replies` before reservation. Empty or absent choices keep the plain-text behavior. This is only the quick-reply validation slice of #193; list, poll, response-to-status mapping, and provider fallback remain open.
+
+### Per-language choice lists (draft)
+
+A text template may contain one configured single-select list for its language. Its title, open-button text, section headings and choice labels/descriptions can use approved campaign variables; choice IDs stay literal and unique. Lists cannot be combined with media, quick-reply buttons or URL preview. Blank or invalid rendered values block admission. The ordinary opt-out line appears once in the list body; list sends use the existing individual list adapter, campaign/number caps and final safety recheck.
+
+This draft does not claim that every recipient app renders native lists. Provider/recipient display and a preflight plain-text fallback remain open; a timeout or uncertain provider result must never trigger an automatic second send. List choices currently appear as reply text only when native evidence is available. Automatic choice-to-status mapping and poll support remain separate unfinished work.

@@ -198,6 +198,7 @@ export function assignRecipient(
           a.id.localeCompare(b.id),
       )[0];
   if (!selected) return { excluded: context.previousInstanceId ? 'sticky_sender_unavailable' : 'no_eligible_sender' };
+  if (!validCampaignQuickReplies(campaign.templates[language])) return { excluded: 'invalid_quick_replies' };
   const template = renderCampaignTemplate(campaign, recipient, language);
   if (template.media && !validRenderedCampaignMediaCaption(template.text)) return { excluded: 'invalid_media_caption' };
   if (!validCampaignQuickReplies(template)) return { excluded: 'invalid_quick_replies' };
@@ -239,6 +240,24 @@ export function renderCampaignTemplate(
     ...(template.linkPreview === undefined ? {} : { linkPreview: template.linkPreview }),
     ...(template.buttons
       ? { buttons: template.buttons.map((button) => ({ ...button, label: render(button.label) })) }
+      : {}),
+    ...(template.list
+      ? {
+          list: {
+            ...template.list,
+            title: render(template.list.title),
+            buttonText: render(template.list.buttonText),
+            sections: template.list.sections.map((section) => ({
+              ...section,
+              title: render(section.title),
+              rows: section.rows.map((row) => ({
+                ...row,
+                title: render(row.title),
+                ...(row.description === undefined ? {} : { description: render(row.description) }),
+              })),
+            })),
+          },
+        }
       : {}),
   };
 }

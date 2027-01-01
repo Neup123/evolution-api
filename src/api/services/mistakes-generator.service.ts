@@ -141,6 +141,15 @@ export function applyCumulativeMistakes<T>(
         eligible: eligibleCharacters(copy.interactive.body, protectedSuffix),
       });
     }
+    if (protectedSuffix && copy.list && typeof copy.list === 'object' && typeof copy.list.body === 'string') {
+      copy.list = { ...copy.list };
+      fields.push({
+        parent: copy.list,
+        key: 'body',
+        text: copy.list.body,
+        eligible: eligibleCharacters(copy.list.body, protectedSuffix),
+      });
+    }
     if (copy.interactiveMessage?.body && typeof copy.interactiveMessage.body.text === 'string') {
       copy.interactiveMessage = { ...copy.interactiveMessage, body: clone(copy.interactiveMessage.body) };
     }
@@ -178,6 +187,9 @@ export function applyMistakesToMessage<T>(
   for (const key of ['extendedTextMessage', 'imageMessage', 'videoMessage', 'documentMessage']) {
     if (copy[key] && typeof copy[key] === 'object')
       copy[key] = applyMistakesToMessage(copy[key], settings, protectedSuffix);
+  }
+  if (protectedSuffix && copy.list && typeof copy.list === 'object' && typeof copy.list.body === 'string') {
+    copy.list = { ...copy.list, body: generateNaturalMistakes(copy.list.body, settings, Math.random, protectedSuffix) };
   }
   if (copy.status?.content && typeof copy.status.content === 'object') {
     copy.status = { ...copy.status, content: applyMistakesToMessage(copy.status.content, settings, protectedSuffix) };

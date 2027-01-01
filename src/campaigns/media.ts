@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 
 import sharp from 'sharp';
 
+import { validCampaignQuickReplies } from './interactive-template';
 import type {
   CampaignDefinition,
   CampaignMediaAsset,
@@ -143,6 +144,7 @@ export function validCampaignTemplateMedia(value: unknown): value is CampaignTem
     value.media.type === value.type &&
     (!own(value, 'linkPreview') || value.linkPreview === false) &&
     (!own(value, 'buttons') || (Array.isArray(value.buttons) && value.buttons.length === 0)) &&
+    !own(value, 'list') &&
     (!own(value, 'optOutLine') || validRenderedCampaignMediaCaption(value.optOutLine)) &&
     Object.keys(value).every((key) => ['type', 'media', 'text', 'linkPreview', 'buttons', 'optOutLine'].includes(key))
   );
@@ -256,7 +258,10 @@ export function campaignTemplateForSend(
     // Existing legacy text behavior is unchanged outside media campaigns. In a
     // mixed definition, a malformed persisted template isn't text authority.
     if (
-      Object.keys(template).some((key) => !['type', 'text', 'linkPreview', 'buttons', 'optOutLine'].includes(key)) ||
+      Object.keys(template).some(
+        (key) => !['type', 'text', 'linkPreview', 'buttons', 'list', 'optOutLine'].includes(key),
+      ) ||
+      !validCampaignQuickReplies(template) ||
       (own(template, 'linkPreview') && typeof template.linkPreview !== 'boolean') ||
       (own(template, 'optOutLine') && !validRenderedCampaignMediaCaption(template.optOutLine)) ||
       (own(template, 'buttons') &&
@@ -313,6 +318,7 @@ export function campaignQueuedTextEligible(
     !!template &&
     !template.media &&
     !template.buttons?.length &&
+    !template.list &&
     send.campaignId === campaign.id &&
     send.mediaReferenceId === undefined &&
     send.mediaSha256 === undefined &&

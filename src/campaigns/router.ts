@@ -15,7 +15,7 @@ import {
   SenderSnapshot,
 } from './distribution';
 import { forecastCampaignDuration } from './duration';
-import { validCampaignQuickReplies } from './interactive-template';
+import { campaignInteractiveTexts, validCampaignQuickReplies } from './interactive-template';
 import { CampaignCommand, CampaignState, nextCampaignState } from './lifecycle';
 import {
   campaignHasMedia,
@@ -41,6 +41,7 @@ import {
   CampaignRecipient,
   CampaignReply,
   CampaignSendRecord,
+  CampaignTemplate,
   changedUsedOutcomeStatusIds,
   effectiveCampaignOutcome,
   effectiveOutcomeStatuses,
@@ -163,6 +164,7 @@ function publicCampaignTemplates(templates: CampaignDefinition['templates']) {
             ...(template.type === 'text' ? { type: 'text' } : {}),
             ...(typeof template.linkPreview === 'boolean' ? { linkPreview: template.linkPreview } : {}),
             ...(typeof template.optOutLine === 'string' ? { optOutLine: template.optOutLine } : {}),
+            ...(template.list !== undefined && validCampaignQuickReplies(template) ? { list: template.list } : {}),
             ...(Array.isArray(template.buttons) &&
             template.buttons.every((b) => object(b) && typeof b.id === 'string' && typeof b.label === 'string')
               ? { buttons: template.buttons.map(({ id, label }) => ({ id, label })) }
@@ -310,10 +312,10 @@ export function validDefinition(value: unknown): value is Omit<CampaignDefinitio
   )
     return false;
   if (!dictionary(variableDefaults) || !Object.keys(variableDefaults).every(isAllowedCampaignVariable)) return false;
-  const typedTemplates = templates as Record<string, { text: string; buttons?: { label: string }[] }>;
+  const typedTemplates = templates as Record<string, CampaignTemplate>;
   if (
     Object.values(typedTemplates).some((template) =>
-      [template.text, ...(template.buttons ?? []).map((button) => button.label)].some((text) =>
+      [template.text, ...campaignInteractiveTexts(template)].some((text) =>
         [...text.matchAll(/\{\{\s*([\w.-]+)\s*\}\}/g)].some((match) => !isAllowedCampaignVariable(match[1])),
       ),
     )

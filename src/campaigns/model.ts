@@ -21,6 +21,13 @@ export interface CampaignButton {
   label: string;
 }
 
+/** Per-language single-select list; IDs remain stable across translations. */
+export interface CampaignList {
+  title: string;
+  buttonText: string;
+  sections: readonly { title: string; rows: readonly { id: string; title: string; description?: string }[] }[];
+}
+
 export type CampaignMediaKind = 'image' | 'video' | 'document';
 
 /** Immutable server-owned metadata. Campaign definitions never contain binary content or URLs. */
@@ -46,6 +53,7 @@ export interface CampaignTemplate {
   linkPreview?: boolean;
   optOutLine?: string;
   buttons?: readonly CampaignButton[];
+  list?: CampaignList;
 }
 
 /** Stable IDs are persisted in markings; labels and colors are display configuration. */
