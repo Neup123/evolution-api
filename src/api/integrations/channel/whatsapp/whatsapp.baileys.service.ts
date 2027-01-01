@@ -4587,7 +4587,7 @@ export class BaileysStartupService extends ChannelStartupService {
               typedInstanceId ?? this.instanceId,
               safety.auditId,
               typedAcceptance?.key.id ?? messageSent?.key?.id,
-              ...(campaignMediaAdmission ? [campaignMediaAdmission] as const : []),
+              ...(campaignMediaAdmission ? ([campaignMediaAdmission] as const) : []),
             );
           } catch (auditError) {
             mediaAuditSettlementFailed = Boolean(campaignMediaAdmission);
@@ -4783,7 +4783,7 @@ export class BaileysStartupService extends ChannelStartupService {
             await this.outboundSafety.uncertain(
               typedInstanceId ?? this.instanceId,
               safety.auditId,
-              ...(campaignMediaAdmission ? [campaignMediaAdmission] as const : []),
+              ...(campaignMediaAdmission ? ([campaignMediaAdmission] as const) : []),
             );
           else
             await this.outboundSafety.failed(
