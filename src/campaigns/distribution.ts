@@ -1,5 +1,6 @@
 import { classifyOutreachRecipient } from '../utils/outreach-classification';
 import { numberCapWithWarmup, OutreachWarmup, warmupCap } from '../utils/outreach-warmup';
+import { validCampaignQuickReplies } from './interactive-template';
 import { validCampaignTemplateMedia, validRenderedCampaignMediaCaption } from './media';
 import { CampaignDefinition, CampaignRecipient, CampaignSendRecord, CampaignTemplate } from './model';
 import {
@@ -199,6 +200,7 @@ export function assignRecipient(
   if (!selected) return { excluded: context.previousInstanceId ? 'sticky_sender_unavailable' : 'no_eligible_sender' };
   const template = renderCampaignTemplate(campaign, recipient, language);
   if (template.media && !validRenderedCampaignMediaCaption(template.text)) return { excluded: 'invalid_media_caption' };
+  if (!validCampaignQuickReplies(template)) return { excluded: 'invalid_quick_replies' };
   return { instanceId: selected.id, language, template };
 }
 
@@ -317,7 +319,15 @@ export function planCampaignWithQuota(
     if ('excluded' in assignment) {
       const { excluded } = assignment;
       if (excluded === 'opted_out') blockers = [{ tier: 'global', reason: excluded }];
-      else if (['cooldown', 'missing_template', 'invalid_media_reference', 'invalid_media_caption'].includes(excluded))
+      else if (
+        [
+          'cooldown',
+          'missing_template',
+          'invalid_media_reference',
+          'invalid_media_caption',
+          'invalid_quick_replies',
+        ].includes(excluded)
+      )
         blockers = [{ tier: 'campaign', reason: excluded }];
       else {
         const candidates = context.previousInstanceId

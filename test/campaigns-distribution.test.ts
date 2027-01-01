@@ -53,6 +53,21 @@ test('language fallback, default variables and author-selected buttons', () => {
     { instanceId: 'b', language: 'el', template: { text: 'Hi\nΓια εξαίρεση, απαντήστε παύση.', optOutLine: 'Για εξαίρεση, απαντήστε παύση.', buttons: [{ id: 'yes', label: 'Yes' }] } });
 });
 
+test('quick replies use native validation before dispatch and after variables are rendered', async () => {
+  const { validCampaignQuickReplies } = await import('../src/campaigns/interactive-template');
+  const text = 'Synthetic message';
+  assert.equal(validCampaignQuickReplies({ text }), true);
+  assert.equal(validCampaignQuickReplies({ text, buttons: [] }), true);
+  assert.equal(validCampaignQuickReplies({ text, buttons: [{ id: 'one', label: 'Yes' }] }), true);
+  assert.equal(validCampaignQuickReplies({ text, buttons: [{ id: 'one', label: 'Yes' }, { id: 'one', label: 'No' }] }), false);
+  assert.equal(validCampaignQuickReplies({ text, buttons: Array.from({ length: 11 }, (_, i) => ({ id: String(i), label: 'Yes' })) }), false);
+  assert.equal(validCampaignQuickReplies({ text, buttons: [{ id: 'one', label: 'x'.repeat(257) }] }), false);
+  const definition = { ...campaign, templates: { en: { text, buttons: [{ id: 'one', label: '{{name}}' }] } }, variableDefaults: {} };
+  assert.deepEqual(route(definition, { region: '+1' }, [b]), { excluded: 'invalid_quick_replies' });
+  const valid = route(definition, { region: '+1' }, [b], { ...recipient, variables: { name: 'Yes' } });
+  assert.ok('instanceId' in valid);
+});
+
 test('rendering retains an explicit link-preview choice in plain-text templates', () => {
   for (const linkPreview of [true, false]) {
     const definition = { ...campaign, templates: { en: { text: 'See https://example.com', linkPreview } } };
