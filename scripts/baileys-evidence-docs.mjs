@@ -6,7 +6,7 @@ import path from 'node:path';
 // the native provider or a controller/server module from a docs generator.
 export function loadBaileysEvidenceSchemas(root = process.cwd()) {
   const schemas = JSON.parse(fs.readFileSync(path.join(root, 'src/validate/baileys-evidence.schema.json'), 'utf8'));
-  for (const name of ['storedMessageRead', 'readStoredMessages', 'interactiveResult', 'messageEvidence', 'connectionEvidence', 'groupMetadataBatchRequest', 'groupMetadataBatchResponse', 'pollVoteStoredRequest', 'pollVoteStoredResponse', 'publicationCapabilities', 'accountSelfDiagnosticRequest', 'defaultDisappearingModeResponse', 'newChatThreadCapResponse', 'communitySubgroupCountsRequest', 'communitySubgroupCountsResponse', 'privacyExceptionsRequest', 'privacyExceptionsResponse', 'observedStatusMutesRequest', 'observedStatusMutesResponse']) {
+  for (const name of ['storedMessageRead', 'readStoredMessages', 'interactiveResult', 'messageEvidence', 'connectionEvidence', 'groupMetadataBatchRequest', 'groupMetadataBatchResponse', 'pollVoteStoredRequest', 'pollVoteStoredResponse', 'publicationCapabilities', 'accountSelfDiagnosticRequest', 'defaultDisappearingModeResponse', 'newChatThreadCapResponse', 'communitySubgroupCountsRequest', 'communitySubgroupCountsResponse', 'privacyExceptionsRequest', 'privacyExceptionsResponse', 'observedStatusMutesRequest', 'observedStatusMutesResponse', 'storedLocationRequest', 'storedLocationRequestAcceptance']) {
     if (schemas[name]?.type !== 'object' || schemas[name]?.additionalProperties !== false)
       throw new Error('Missing closed Baileys evidence contract: ' + name);
   }

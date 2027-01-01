@@ -21,6 +21,7 @@ import {
   BaileysStoredInteractiveResult,
   BaileysStoredMessageReadDto,
 } from '@api/dto/baileys.dto';
+import type { SendRequestLocationDto, StoredLocationRequestAcceptance } from '@api/dto/sendMessage.dto';
 import { BadRequestException, InternalServerErrorException } from '@exceptions';
 import { JSONSchema7 } from 'json-schema';
 import { validate } from 'jsonschema';
@@ -63,6 +64,9 @@ export const baileysPrivacyExceptionsRequestSchema = evidenceSchemas.privacyExce
 export const baileysPrivacyExceptionsResponseSchema = evidenceSchemas.privacyExceptionsResponse as JSONSchema7;
 export const baileysObservedStatusMutesRequestSchema = evidenceSchemas.observedStatusMutesRequest as JSONSchema7;
 export const baileysObservedStatusMutesResponseSchema = evidenceSchemas.observedStatusMutesResponse as JSONSchema7;
+export const baileysStoredLocationRequestSchema = evidenceSchemas.storedLocationRequest as JSONSchema7;
+export const baileysStoredLocationRequestAcceptanceSchema =
+  evidenceSchemas.storedLocationRequestAcceptance as JSONSchema7;
 
 // Snapshot only ordinary JSON data. Do not let an accessor, inherited property,
 // toJSON hook, unexpected raw payload or oversized nested structure reach the response.
@@ -422,4 +426,49 @@ export function checkedBaileysObservedStatusMutesResponse(value: unknown): Baile
     seen.add(id);
   }
   return response;
+}
+
+const STORED_LOCATION_REQUEST_ERROR_MESSAGES = {
+  stored_location_request_invalid_request: 'Supply only one archived messageId and confirmRequest: true.',
+  stored_location_request_unavailable: 'Current location request unavailable. No request was sent.',
+  stored_location_request_outcome_unknown: 'The location request outcome is unknown. Reconcile before any retry.',
+  stored_location_request_target_unverified:
+    'The selected incoming message or its exact recipient could not be verified.',
+  stored_owner_unproven:
+    'The selected incoming message was not verified from the current connected account and connection generation. No request was sent.',
+  stored_location_request_parent_changed:
+    'The selected incoming message or its current owner proof changed. No request was sent.',
+  stored_location_request_engagement_unproven:
+    'Current eligible inbound engagement could not be verified. No request was sent.',
+  stored_location_request_reconciliation_required:
+    'An earlier location request has an unresolved outcome. Reconcile it before another request.',
+} as const;
+
+export type BaileysStoredLocationRequestErrorCode = keyof typeof STORED_LOCATION_REQUEST_ERROR_MESSAGES;
+
+export function baileysStoredLocationRequestErrorDetail(code: BaileysStoredLocationRequestErrorCode) {
+  return { code, retryable: false, message: STORED_LOCATION_REQUEST_ERROR_MESSAGES[code] };
+}
+
+export function parseBaileysStoredLocationRequest(value: unknown): Readonly<SendRequestLocationDto> {
+  const result = checkedJson(value, baileysStoredLocationRequestSchema) as SendRequestLocationDto | undefined;
+  if (!result)
+    throw new BadRequestException(baileysStoredLocationRequestErrorDetail('stored_location_request_invalid_request'));
+  return Object.freeze(result);
+}
+
+/** Native owner/recipient/parent/type checks happen before the service
+ * accounts for acceptance. This outer boundary only admits the closed
+ * minimized actual submission ID; no delivery or location data. */
+export function checkedBaileysStoredLocationRequestResponse(value: unknown): StoredLocationRequestAcceptance {
+  const result = checkedJson(value, baileysStoredLocationRequestAcceptanceSchema) as
+    | StoredLocationRequestAcceptance
+    | undefined;
+  if (
+    !result ||
+    result.nativeMessageId.length > 100 ||
+    Buffer.from(result.nativeMessageId, 'utf8').toString('utf8') !== result.nativeMessageId
+  )
+    throw new BadRequestException(baileysStoredLocationRequestErrorDetail('stored_location_request_outcome_unknown'));
+  return result;
 }

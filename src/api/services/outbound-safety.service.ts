@@ -37,8 +37,96 @@ export type NormalizedAutomationSafety = typeof DEFAULT_AUTOMATION_SAFETY;
 /** Internal capability issued only by the checked campaign manual-reply adapter. Never a DTO field. */
 export const CHECKED_MANUAL_CAMPAIGN_REPLY = Symbol('checked-manual-campaign-reply');
 
+/** Internal capability only, issued after exact current inbound parent proof.
+ * It cannot be supplied by a message DTO or generic provider payload. */
+export const CHECKED_STORED_LOCATION_REQUEST = Symbol('checked-stored-location-request');
+export type StoredLocationRequestAdmission = {
+  readonly marker: typeof CHECKED_STORED_LOCATION_REQUEST;
+  readonly inboundTimestamp: number;
+};
+
+const STORED_LOCATION_REQUEST_TYPE = 'request_location';
+// A non-UTF-8 prefix gives this semantic type a different preimage domain
+// from ordinary visible outbound text, even when the parent message changes.
+const STORED_LOCATION_REQUEST_HASH = createHash('sha256')
+  .update(Buffer.from([0xff, 0x00]))
+  .update('evolution:outbound:stored-location-request:v1')
+  .digest('hex');
+
+type NumberSafetySettings = {
+  automationSafety?: AutomationSafetySettings;
+  campaigns?: { dailyCap?: number; warmup?: unknown };
+};
+
+function exactStoredLocationAdmission(admission: StoredLocationRequestAdmission | undefined, recipient: string) {
+  return (
+    admission?.marker === CHECKED_STORED_LOCATION_REQUEST &&
+    /^[1-9][0-9]{1,14}@s\.whatsapp\.net$/.test(recipient) &&
+    Number.isSafeInteger(admission.inboundTimestamp) &&
+    admission.inboundTimestamp > 0 &&
+    Number.isSafeInteger(admission.inboundTimestamp * 1000)
+  );
+}
+
+/** Exact bounded provider identifier for the checked location receipt. */
+export function isStoredLocationNativeMessageId(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length > 0 &&
+    value.length <= 100 &&
+    !/\s/.test(value) &&
+    Buffer.from(value, 'utf8').toString('utf8') === value &&
+    [...value].every((character) => {
+      const code = character.charCodeAt(0);
+      return code >= 32 && (code < 127 || code > 159);
+    })
+  );
+}
+
+function exactStoredLocationContent(message: unknown) {
+  if (!message || typeof message !== 'object' || Array.isArray(message)) return false;
+  const descriptor = Object.getOwnPropertyDescriptor(message, 'requestLocation');
+  return (
+    Reflect.ownKeys(message).length === 1 &&
+    descriptor?.enumerable === true &&
+    'value' in descriptor &&
+    descriptor.value === true
+  );
+}
+
+function storedLocationEngagementDeadline(
+  admission: StoredLocationRequestAdmission,
+  lastInboundAt: unknown,
+  policy: NormalizedAutomationSafety,
+  now: Date,
+): number | undefined {
+  const parentAt = admission.inboundTimestamp * 1000;
+  const observedAt = lastInboundAt instanceof Date ? lastInboundAt.getTime() : Number.NaN;
+  const nowMs = now.getTime();
+  const deadline = parentAt + policy.outreach.dormantAfterDays * 86_400_000;
+  if (
+    !Number.isSafeInteger(parentAt) ||
+    parentAt <= 0 ||
+    parentAt > nowMs ||
+    !Number.isFinite(observedAt) ||
+    observedAt > nowMs ||
+    observedAt < parentAt ||
+    !Number.isSafeInteger(deadline) ||
+    deadline < nowMs ||
+    classifyOutreachRecipient(true, lastInboundAt as Date, now, policy.outreach.dormantAfterDays) !== 'ENGAGED'
+  )
+    return undefined;
+  return deadline;
+}
+
 export type OutboundSafetyDecision =
-  | { allowed: true; auditId: string; delayMs: number; presence: 'composing' | 'recording' }
+  | {
+      allowed: true;
+      auditId: string;
+      delayMs: number;
+      presence: 'composing' | 'recording';
+      storedLocationEngagementDeadline?: number;
+    }
   | { allowed: false; code: string; retryAfterSeconds?: number };
 
 const inFlightByInstance = new Map<string, number>();
@@ -329,6 +417,51 @@ export class OutboundSafetyService {
     return null;
   }
 
+  private async readNumberSettings(instanceId: string): Promise<NumberSafetySettings | null | undefined> {
+    const binding =
+      typeof this.repository.settingsTemplateBinding?.findUnique === 'function'
+        ? await this.repository.settingsTemplateBinding.findUnique({
+            where: { instanceId_scope_target: { instanceId, scope: 'instance', target: '' } },
+            include: { Template: true },
+          })
+        : undefined;
+    return binding?.Template?.settings as NumberSafetySettings | null | undefined;
+  }
+
+  /** Recheck this sensitive request's current effective hard/scoped dormant
+   * policy and actual tracker immediately after pacing. The earlier admitted
+   * provider timestamp deadline may only be tightened, never extended. */
+  public async verifyStoredLocationRequestEngagement(
+    instanceId: string,
+    recipient: string,
+    admission: StoredLocationRequestAdmission,
+    initialDeadline: number,
+    rawPolicy?: AutomationSafetySettings | null,
+  ): Promise<number | undefined> {
+    if (
+      !exactStoredLocationAdmission(admission, recipient) ||
+      !Number.isSafeInteger(initialDeadline) ||
+      (process.env.DATABASE_PROVIDER ?? 'postgresql') !== 'postgresql' ||
+      typeof this.repository.$transaction !== 'function'
+    )
+      return undefined;
+    const numberSettings = await this.readNumberSettings(instanceId);
+    const effective = normalizeAutomationSafety(
+      applyNumberOutreachLimit(
+        rawPolicy,
+        numberSettings?.automationSafety,
+        numberCapWithWarmup(numberSettings?.campaigns?.dailyCap, numberSettings?.campaigns?.warmup, new Date()),
+      ),
+    );
+    const engagement = await this.repository.recipientEngagement.findUnique({
+      where: { instanceId_recipient: { instanceId, recipient } },
+    });
+    const now = new Date();
+    const currentDeadline = storedLocationEngagementDeadline(admission, engagement?.lastInboundAt, effective, now);
+    if (currentDeadline === undefined || initialDeadline < now.getTime()) return undefined;
+    return Math.min(initialDeadline, currentDeadline);
+  }
+
   public async begin(
     instanceId: string,
     recipient: string,
@@ -337,7 +470,19 @@ export class OutboundSafetyService {
     campaignCap?: number,
     campaignHourlyCap?: number,
     manualCampaignReply?: typeof CHECKED_MANUAL_CAMPAIGN_REPLY,
+    storedLocationRequest?: StoredLocationRequestAdmission,
   ): Promise<OutboundSafetyDecision> {
+    if (
+      storedLocationRequest !== undefined &&
+      (!exactStoredLocationAdmission(storedLocationRequest, recipient) ||
+        !exactStoredLocationContent(message) ||
+        campaignCap !== undefined ||
+        campaignHourlyCap !== undefined ||
+        manualCampaignReply !== undefined ||
+        (process.env.DATABASE_PROVIDER ?? 'postgresql') !== 'postgresql' ||
+        typeof this.repository.$transaction !== 'function')
+    )
+      return { allowed: false, code: 'stored_location_request_unavailable' };
     // This exception belongs to a verified direct/manual reply, not to an ordinary
     // send, a campaign dispatch or any queued delivery. It changes only the
     // campaign sender-protection gate; all number/recipient policies and audit locks remain.
@@ -354,20 +499,7 @@ export class OutboundSafetyService {
     beginLocksByInstance.set(instanceId, queued);
     await previous;
     try {
-      const binding =
-        typeof this.repository.settingsTemplateBinding?.findUnique === 'function'
-          ? await this.repository.settingsTemplateBinding.findUnique({
-              where: { instanceId_scope_target: { instanceId, scope: 'instance', target: '' } },
-              include: { Template: true },
-            })
-          : undefined;
-      const numberSettings = binding?.Template?.settings as
-        | {
-            automationSafety?: AutomationSafetySettings;
-            campaigns?: { dailyCap?: number; warmup?: unknown };
-          }
-        | null
-        | undefined;
+      const numberSettings = await this.readNumberSettings(instanceId);
       // Campaign accounting depends on the number-level tracker being active.
       // Do not let a campaign cap bypass explicitly disabled outreach tracking.
       if (campaignCap !== undefined) {
@@ -388,6 +520,7 @@ export class OutboundSafetyService {
         (process.env.DATABASE_PROVIDER ?? 'postgresql') !== 'postgresql' ||
         typeof this.repository.$transaction !== 'function'
       ) {
+        if (storedLocationRequest) return { allowed: false, code: 'stored_location_request_unavailable' };
         if (enforceSenderProtection && this.senderProtection && (await this.senderProtection(instanceId)) !== 'allowed')
           return { allowed: false, code: 'sender_protection_hold' };
         return await this.evaluate(instanceId, recipient, message, effectivePolicy, numberSettings?.automationSafety);
@@ -396,6 +529,10 @@ export class OutboundSafetyService {
       try {
         return await this.repository.$transaction(
           async (tx) => {
+            // The new sensitive lane never relies on a process-local admission
+            // when the existing cross-process transaction lock is unavailable.
+            if (storedLocationRequest && typeof tx.$queryRawUnsafe !== 'function')
+              return { allowed: false as const, code: 'stored_location_request_unavailable' };
             // Serialize core and campaign admissions for this instance across processes.
             await tx.$queryRawUnsafe('SELECT pg_advisory_xact_lock(hashtextextended($1, 1689002))::text', instanceId);
             if (
@@ -410,6 +547,7 @@ export class OutboundSafetyService {
               message,
               effectivePolicy,
               numberSettings?.automationSafety,
+              storedLocationRequest,
             );
             pendingAudit = decision.allowed && Boolean(decision.auditId);
             return decision;
@@ -464,13 +602,24 @@ export class OutboundSafetyService {
     message: unknown,
     rawPolicy?: AutomationSafetySettings | null,
     numberPolicy?: AutomationSafetySettings | null,
+    storedLocationRequest?: StoredLocationRequestAdmission,
   ): Promise<OutboundSafetyDecision> {
     const policy = normalizeAutomationSafety(rawPolicy);
     const normalizedRecipient = normalizeRecipient(recipient);
     const text = extractOutboundText(message, policy.typing.applyToMediaCaptions);
-    const messageHash = text ? createHash('sha256').update(text).digest('hex') : null;
-    const messageFingerprint = text ? createSimilarityFingerprint(text) : null;
-    const messageType = messageHasMedia(message) ? 'media' : text ? 'text' : 'other';
+    const messageHash = storedLocationRequest
+      ? STORED_LOCATION_REQUEST_HASH
+      : text
+        ? createHash('sha256').update(text).digest('hex')
+        : null;
+    const messageFingerprint = storedLocationRequest ? null : text ? createSimilarityFingerprint(text) : null;
+    const messageType = storedLocationRequest
+      ? STORED_LOCATION_REQUEST_TYPE
+      : messageHasMedia(message)
+        ? 'media'
+        : text
+          ? 'text'
+          : 'other';
 
     await this.cleanup(instanceId, policy);
 
@@ -479,6 +628,33 @@ export class OutboundSafetyService {
       this.preflightBlockCode(normalizedRecipient, numberPolicy);
     if (preflightBlockCode) {
       return this.block(instanceId, normalizedRecipient, messageHash, messageType, preflightBlockCode);
+    }
+
+    // Keep an earlier unresolved request reserved, irrespective of optional
+    // ordinary duplicate settings or which inbound message was selected.
+    const semanticWhere = storedLocationRequest
+      ? { instanceId, recipient: normalizedRecipient, messageType, messageHash }
+      : undefined;
+    if (semanticWhere) {
+      const unresolved = await this.repository.outboundMessageAudit.findFirst({
+        where: {
+          ...semanticWhere,
+          OR: [
+            { status: { notIn: ['SENT', 'BLOCKED', 'FAILED'] } },
+            { status: 'FAILED', OR: [{ reason: null }, { reason: { not: 'send_failed' } }] },
+            { status: 'SENT', sentAt: null },
+          ],
+        },
+        select: { id: true },
+      });
+      if (unresolved)
+        return this.block(
+          instanceId,
+          normalizedRecipient,
+          messageHash,
+          messageType,
+          'stored_location_request_reconciliation_required',
+        );
     }
 
     const active = inFlightByInstance.get(instanceId) ?? 0;
@@ -508,6 +684,60 @@ export class OutboundSafetyService {
       policy.outreach.dormantAfterDays,
     );
 
+    let locationDeadline: number | undefined;
+    if (storedLocationRequest) {
+      locationDeadline = storedLocationEngagementDeadline(
+        storedLocationRequest,
+        engagement?.lastInboundAt,
+        policy,
+        now,
+      );
+      if (recipientCategory !== 'ENGAGED' || locationDeadline === undefined)
+        return this.block(
+          instanceId,
+          normalizedRecipient,
+          messageHash,
+          messageType,
+          'stored_location_request_engagement_unproven',
+          undefined,
+          recipientCategory,
+        );
+
+      // This sensitive request keeps at least the existing complete safe
+      // duplicate default, even if ordinary duplicate settings are disabled.
+      if (
+        !Number.isSafeInteger(policy.duplicate.windowSeconds) ||
+        policy.duplicate.windowSeconds < 1 ||
+        policy.duplicate.windowSeconds > 86_400
+      )
+        return this.block(
+          instanceId,
+          normalizedRecipient,
+          messageHash,
+          messageType,
+          'stored_location_request_unavailable',
+        );
+      const windowSeconds = Math.max(DEFAULT_AUTOMATION_SAFETY.duplicate.windowSeconds, policy.duplicate.windowSeconds);
+      const duplicate = await this.repository.outboundMessageAudit.findFirst({
+        where: {
+          ...semanticWhere,
+          status: 'SENT',
+          sentAt: { gte: new Date(now.getTime() - windowSeconds * 1000) },
+        },
+        select: { id: true },
+      });
+      if (duplicate)
+        return this.block(
+          instanceId,
+          normalizedRecipient,
+          messageHash,
+          messageType,
+          'duplicate_message',
+          windowSeconds,
+          recipientCategory,
+        );
+    }
+
     const [instanceMinute, instanceDay, recipientMinute, recipientDay, lastSent, duplicateCandidates, recentFailures] =
       await Promise.all([
         this.repository.outboundMessageAudit.count({
@@ -526,7 +756,7 @@ export class OutboundSafetyService {
           where: { instanceId, recipient: normalizedRecipient, status: 'SENT' },
           orderBy: { sentAt: 'desc' },
         }),
-        messageHash && policy.duplicate.enabled
+        !storedLocationRequest && messageHash && policy.duplicate.enabled
           ? this.repository.outboundMessageAudit.findMany({
               where: {
                 instanceId,
@@ -765,7 +995,65 @@ export class OutboundSafetyService {
       );
     }
     inFlightByInstance.set(instanceId, active + 1);
-    return { allowed: true, auditId: audit.id, delayMs, presence: policy.typing.presence };
+    return {
+      allowed: true,
+      auditId: audit.id,
+      delayMs,
+      presence: policy.typing.presence,
+      ...(locationDeadline === undefined ? {} : { storedLocationEngagementDeadline: locationDeadline }),
+    };
+  }
+
+  /** New location requests keep the cross-process reservation PENDING
+   * until the current verified native acceptance and awaited local work
+   * complete. A failed transaction leaves only unresolved evidence. */
+  public async finalizeStoredLocationRequest(
+    instanceId: string,
+    recipient: string,
+    auditId: string,
+    providerMessageId: string,
+    assertCurrent: () => void,
+  ): Promise<void> {
+    try {
+      if (
+        !auditId ||
+        !/^[1-9][0-9]{1,14}@s\.whatsapp\.net$/.test(recipient) ||
+        !isStoredLocationNativeMessageId(providerMessageId) ||
+        (process.env.DATABASE_PROVIDER ?? 'postgresql') !== 'postgresql' ||
+        typeof this.repository.$transaction !== 'function'
+      )
+        throw new Error('Stored location request finalization unavailable');
+      assertCurrent();
+      await this.repository.$transaction(
+        async (tx) => {
+          if (typeof tx.$queryRawUnsafe !== 'function')
+            throw new Error('Stored location request transaction lock unavailable');
+          await tx.$queryRawUnsafe('SELECT pg_advisory_xact_lock(hashtextextended($1, 1689002))::text', instanceId);
+          assertCurrent();
+          const audit = await tx.outboundMessageAudit.findUnique({ where: { id: auditId } });
+          assertCurrent();
+          if (
+            !audit ||
+            audit.instanceId !== instanceId ||
+            audit.recipient !== recipient ||
+            audit.messageType !== STORED_LOCATION_REQUEST_TYPE ||
+            audit.messageHash !== STORED_LOCATION_REQUEST_HASH ||
+            audit.status !== 'PENDING'
+          )
+            throw new Error('Stored location request reservation unavailable');
+          await tx.outboundMessageAudit.update({
+            where: { id: auditId },
+            data: { status: 'SENT', sentAt: new Date(), providerMessageId },
+          });
+          // A synchronous changed-scope failure before commit rolls back SENT
+          // to the existing durable unresolved reservation.
+          assertCurrent();
+        },
+        { timeout: 15000 },
+      );
+    } finally {
+      if (auditId) this.release(instanceId);
+    }
   }
 
   public async sent(instanceId: string, auditId: string, providerMessageId?: string | null): Promise<void> {
@@ -920,8 +1208,23 @@ export class OutboundSafetyService {
     const now = Date.now();
     if (now - (lastCleanupByInstance.get(instanceId) ?? 0) < 3_600_000) return;
     lastCleanupByInstance.set(instanceId, now);
+    const cutoff = new Date(now - policy.audit.retentionDays * 86_400_000);
+    // The existing settings schema permits duplicate windows up to one day.
+    const locationSentCutoff = new Date(Math.min(cutoff.getTime(), now - 86_400_000));
     await this.repository.outboundMessageAudit.deleteMany({
-      where: { instanceId, requestedAt: { lt: new Date(now - policy.audit.retentionDays * 86_400_000) } },
+      where: {
+        instanceId,
+        requestedAt: { lt: cutoff },
+        // Only the new semantic request retains an unresolved reservation
+        // until reconciliation. Keep actual accepted sends through the same
+        // retention interval from sentAt, not merely requestedAt.
+        OR: [
+          { messageType: { not: STORED_LOCATION_REQUEST_TYPE } },
+          { messageType: STORED_LOCATION_REQUEST_TYPE, status: 'BLOCKED' },
+          { messageType: STORED_LOCATION_REQUEST_TYPE, status: 'FAILED', reason: 'send_failed' },
+          { messageType: STORED_LOCATION_REQUEST_TYPE, status: 'SENT', sentAt: { lt: locationSentCutoff } },
+        ],
+      },
     });
   }
 }

@@ -989,5 +989,62 @@
       "result"
     ],
     "additionalProperties": false
+  },
+  "storedLocationRequest": {
+    "type": "object",
+    "properties": {
+      "messageId": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{1,128}$",
+        "not": {
+          "pattern": "\\s"
+        },
+        "description": "Exact Evolution archived Message.id of an eligible current incoming direct message; not a provider key or recipient address."
+      },
+      "confirmRequest": {
+        "type": "boolean",
+        "enum": [
+          true
+        ],
+        "description": "Explicit operator confirmation of a request to share location; never a native message flag or automatic consent."
+      }
+    },
+    "required": [
+      "messageId",
+      "confirmRequest"
+    ],
+    "additionalProperties": false
+  },
+  "storedLocationRequestAcceptance": {
+    "type": "object",
+    "properties": {
+      "nativeMessageId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100,
+        "not": {
+          "pattern": "[\\s\\u0000-\\u001f\\u007f-\\u009f]"
+        },
+        "description": "Actual matching native submitted location-request key ID, distinct from the original message. Not delivery or a shared location."
+      },
+      "submitted": {
+        "type": "boolean",
+        "enum": [
+          true
+        ]
+      },
+      "deliveryVerified": {
+        "type": "boolean",
+        "enum": [
+          false
+        ]
+      }
+    },
+    "required": [
+      "nativeMessageId",
+      "submitted",
+      "deliveryVerified"
+    ],
+    "additionalProperties": false
   }
 }

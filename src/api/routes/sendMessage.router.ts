@@ -11,6 +11,7 @@ import {
   SendPollDto,
   SendPtvDto,
   SendReactionDto,
+  SendRequestLocationDto,
   SendStatusDto,
   SendStickerDto,
   SendTemplateDto,
@@ -25,6 +26,7 @@ import {
   parseTypedTextPollRequest,
   validateTypedPollRequest,
 } from '@utils/typed-poll-event';
+import { baileysStoredLocationRequestErrorDetail, parseBaileysStoredLocationRequest } from '@validate/baileys.schema';
 import {
   audioMessageSchema,
   buttonsMessageSchema,
@@ -36,6 +38,7 @@ import {
   pollMessageSchema,
   ptvMessageSchema,
   reactionMessageSchema,
+  requestLocationMessageSchema,
   statusMessageSchema,
   stickerMessageSchema,
   templateMessageSchema,
@@ -150,6 +153,21 @@ export class MessageRouter extends RouterBroker {
           schema: stickerMessageSchema,
           ClassRef: SendStickerDto,
           execute: (instance) => sendMessageController.sendSticker(instance, bodyData, req.file as any),
+        });
+
+        return res.status(HttpStatus.CREATED).json(response);
+      })
+      .post(this.routerPath('requestLocation'), ...guards, async (req, res) => {
+        if (!req.is('application/json') || Object.keys(req.query).length !== 0)
+          throw new BadRequestException(
+            baileysStoredLocationRequestErrorDetail('stored_location_request_invalid_request'),
+          );
+        const input = parseBaileysStoredLocationRequest(req.body);
+        const response = await this.dataValidate<SendRequestLocationDto>({
+          request: req,
+          schema: requestLocationMessageSchema,
+          ClassRef: SendRequestLocationDto,
+          execute: (instance) => sendMessageController.requestLocation(instance, input),
         });
 
         return res.status(HttpStatus.CREATED).json(response);
