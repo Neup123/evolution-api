@@ -1,4 +1,5 @@
 import type {
+  BaileysCommunitySubgroupCountsResponse,
   BaileysConnectionEvidence,
   BaileysDefaultDisappearingModeResponse,
   BaileysMessageEvidence,
@@ -107,6 +108,8 @@ import {
 import { CHECKED_MANUAL_CAMPAIGN_REPLY, OutboundSafetyService } from '@api/services/outbound-safety.service';
 import {
   executeScopedGroupMetadataBatch,
+  hasCurrentCommunityAdmin,
+  hasScopedCachedCommunityAdmin,
   scopedGroupBatchPublicError,
 } from '@api/services/scoped-group-metadata-batch.service';
 import { SettingsTemplateService } from '@api/services/settings-template.service';
@@ -151,7 +154,11 @@ import {
   NotFoundException,
   TooManyRequestsException,
 } from '@exceptions';
-import { baileysAccountSelfDiagnosticErrorDetail } from '@validate/baileys.schema';
+import {
+  baileysAccountSelfDiagnosticErrorDetail,
+  baileysCommunityAdminReadErrorDetail,
+  parseBaileysCommunitySubgroupCounts,
+} from '@validate/baileys.schema';
 import ffmpegPath from '@ffmpeg-installer/ffmpeg';
 import { Boom } from '@hapi/boom';
 import { createId as cuid } from '@paralleldrive/cuid2';
@@ -162,6 +169,7 @@ import {
   projectBaileysDefaultDisappearingMode,
   projectBaileysNewChatThreadCap,
 } from '@utils/baileys-account-diagnostics';
+import { projectBaileysCommunitySubgroupCounts } from '@utils/baileys-community-subgroup-counts';
 import { retryCacheOptions, retryCounterCacheOptions } from '@utils/baileys-retry-cache';
 import {
   canonicalGroupStatusTarget,
@@ -439,6 +447,9 @@ class ManualCampaignReplyIdentityError extends CampaignQueueWindowError {
 
 export class BaileysStartupService extends ChannelStartupService {
   private readonly authoritativeLids = new AuthoritativeLidRegistry();
+  // Additive cache provenance for the new restricted community admin read.
+  // A fresh service lifetime cannot reuse a prior process's generation.
+  private readonly groupCacheAuthorityNonce = cuid();
   private messageProcessor = new BaileysMessageProcessor();
   private readonly outboundSafety: OutboundSafetyService;
   private readonly outboundMessageQueue: OutboundMessageQueueService;
@@ -7478,17 +7489,54 @@ export class BaileysStartupService extends ChannelStartupService {
     try {
       const socket = this.client;
       const owner = socket?.user?.id ? jidNormalizedUser(socket.user.id) : '';
+      const generation = this.sendReadinessGeneration;
+      const instanceId = this.instanceId;
+      const lid = (socket?.user as { lid?: string } | undefined)?.lid;
+      const reviewed = BAILEYS_VERSION === TARGET_NATIVE_BAILEYS_VERSION;
+      const scope = reviewed ? this.storedReceiptScope(socket, generation) : undefined;
+      const current = () =>
+        socket === this.client &&
+        !this.endSession &&
+        !this.nativeStopping &&
+        (!reviewed ||
+          (generation === this.sendReadinessGeneration &&
+            instanceId === this.instanceId &&
+            (socket?.user?.id ? jidNormalizedUser(socket.user.id) : '') === owner &&
+            (socket?.user as { lid?: string } | undefined)?.lid === lid));
       const meta = await socket.groupMetadata(groupJid);
-      if (socket !== this.client || this.endSession || this.nativeStopping) return null;
+      if (!current()) return null;
 
       const cacheConf = this.configService.get<CacheConf>('CACHE');
 
       if ((cacheConf?.REDIS?.ENABLED && cacheConf?.REDIS?.URI !== '') || cacheConf?.LOCAL?.ENABLED) {
+        // Only a physically current reviewed owner observation may mint the
+        // new marker. Older/unproven cache entries keep their existing data
+        // shape but cannot authorize a community-counts parent query.
+        if (!current()) return null;
         this.logger.verbose(`Updating cache for group: ${groupJid}`);
+        if (!current()) return null;
+        const verified =
+          reviewed &&
+          scope?.ownerJid === owner &&
+          meta?.id === groupJid &&
+          sameStoredReceiptScope(scope, this.storedReceiptScope(socket, generation)) &&
+          typeof this.groupCacheAuthorityNonce === 'string' &&
+          this.groupCacheAuthorityNonce.length > 0;
         await groupMetadataCache.set(scopedGroupCacheKey(this.instanceId, groupJid), {
           timestamp: Date.now(),
           owner,
           data: meta,
+          ...(verified
+            ? {
+                nativeOwnerScope: {
+                  nonce: this.groupCacheAuthorityNonce,
+                  generation,
+                  instanceId,
+                  ownerJid: owner,
+                  selfLid: typeof lid === 'string' ? lid : null,
+                },
+              }
+            : {}),
         });
       }
 
@@ -8740,6 +8788,129 @@ export class BaileysStartupService extends ChannelStartupService {
 
   public async baileysFetchNewChatThreadCap(): Promise<BaileysNewChatThreadCapResponse> {
     return this.readBaileysAccountDiagnostic('fetchNewChatThreadCap', projectBaileysNewChatThreadCap);
+  }
+
+  private failBaileysCommunityAdminRead(
+    code: 'community_admin_read_unavailable' | 'community_admin_read_unverified' | 'community_admin_authority_unproven',
+  ): never {
+    const status = code === 'community_admin_authority_unproven' ? 409 : 400;
+    throw {
+      status,
+      error: status === 409 ? 'Conflict' : 'Bad Request',
+      message: [baileysCommunityAdminReadErrorDetail(code)],
+    };
+  }
+
+  /** Only a previously observed current community parent/admin may be
+   * queried. The cache is a preadmission boundary, never sufficient authority
+   * or a source of returned counts. Fresh native admin proof before and after
+   * the single count operation is required, without any hint or fallback.
+   */
+  public async baileysCommunitySubgroupCounts(data: unknown): Promise<BaileysCommunitySubgroupCountsResponse> {
+    const { parentJid } = parseBaileysCommunitySubgroupCounts(data);
+    const socket = this.client;
+    const generation = this.sendReadinessGeneration;
+    const scope = this.storedReceiptScope(socket, generation);
+    const lid = (socket?.user as { lid?: string } | undefined)?.lid;
+    if (
+      BAILEYS_VERSION !== TARGET_NATIVE_BAILEYS_VERSION ||
+      !scope ||
+      /\s/.test(scope.ownerJid) ||
+      !/^\d+@(s\.whatsapp\.net|lid)$/.test(scope.ownerJid) ||
+      typeof socket?.communityMetadata !== 'function' ||
+      typeof socket?.communitySubgroupCounts !== 'function'
+    )
+      return this.failBaileysCommunityAdminRead('community_admin_read_unavailable');
+
+    const owner = scope.ownerJid;
+    const selfIds = [
+      owner,
+      ...(typeof lid === 'string' && !/\s/.test(lid) && /^\d+(?::\d+)?@lid$/.test(lid) ? [lid] : []),
+    ];
+    const expected = {
+      nonce: this.groupCacheAuthorityNonce,
+      generation,
+      instanceId: scope.instanceId,
+      ownerJid: owner,
+      selfLid: typeof lid === 'string' ? lid : null,
+    };
+    const current = () => {
+      try {
+        return (
+          sameStoredReceiptScope(scope, this.storedReceiptScope(socket, generation)) &&
+          (socket?.user as { lid?: string } | undefined)?.lid === lid &&
+          this.groupCacheAuthorityNonce === expected.nonce
+        );
+      } catch {
+        return false;
+      }
+    };
+    let authorityFailed = false;
+    let resultInvalid = false;
+    const requireCurrent = (signal?: AbortSignal) => {
+      signal?.throwIfAborted();
+      if (!current()) {
+        authorityFailed = true;
+        throw new Error('Current community admin scope unavailable');
+      }
+    };
+    const requireAdmin = (metadata: unknown) => {
+      if (!hasCurrentCommunityAdmin(metadata, parentJid, selfIds)) {
+        authorityFailed = true;
+        throw new Error('Current community admin authority unavailable');
+      }
+    };
+
+    let result: BaileysCommunitySubgroupCountsResponse['result'];
+    try {
+      const readMetadata = socket.communityMetadata;
+      const readCounts = socket.communitySubgroupCounts;
+      result = await boundedRead(
+        async (signal) => {
+          requireCurrent(signal);
+          const cached = await groupMetadataCache?.get(scopedGroupCacheKey(scope.instanceId, parentJid));
+          requireCurrent(signal);
+          if (!hasScopedCachedCommunityAdmin(cached, parentJid, owner, selfIds, expected)) {
+            authorityFailed = true;
+            throw new Error('Verified previous community admin observation unavailable');
+          }
+
+          const before = await readMetadata.call(socket, parentJid);
+          requireCurrent(signal);
+          requireAdmin(before);
+          requireCurrent(signal);
+          const observed = await readCounts.call(socket, parentJid);
+          requireCurrent(signal);
+          const projected = projectBaileysCommunitySubgroupCounts(parentJid, observed);
+          if (!projected) {
+            resultInvalid = true;
+            throw new Error('Current community count response unavailable');
+          }
+          // Only reported subgroup IDs/counts are returned, never individual
+          // participant/owner identities or names. A second parent metadata
+          // observation prevents release after an observed loss of admin.
+          requireCurrent(signal);
+          const after = await readMetadata.call(socket, parentJid);
+          requireCurrent(signal);
+          requireAdmin(after);
+          return projected;
+        },
+        60_000,
+        'Current community subgroup counts read deadline exceeded',
+      );
+      requireCurrent();
+    } catch (error) {
+      if (authorityFailed || !current())
+        return this.failBaileysCommunityAdminRead('community_admin_authority_unproven');
+      const nativeError = error as { message?: unknown; output?: { statusCode?: number } } | undefined;
+      if (
+        resultInvalid ||
+        (nativeError?.output?.statusCode === 502 && nativeError.message === 'Invalid community response')
+      )
+        return this.failBaileysCommunityAdminRead('community_admin_read_unverified');
+      return this.failBaileysCommunityAdminRead('community_admin_read_unavailable');
+    }
+    return { method: 'communitySubgroupCounts', result };
   }
 
   public async baileysGroupMetadataBatch(data: unknown) {

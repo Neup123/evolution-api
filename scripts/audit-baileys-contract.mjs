@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from 'node:util';
 import YAML from 'yaml';
 
 import { assertReviewedResponseShapes, readGeneratedMethodMetadata, readReviewedRequestPolicy, requestFingerprint } from './baileys-request-compat.mjs';
-import { baileysEvidenceOperations, baileysGroupBatchOperations, baileysStoredPollVoteOperations, baileysAccountSelfDiagnosticOperations, loadBaileysEvidenceSchemas } from './baileys-evidence-docs.mjs';
+import { baileysEvidenceOperations, baileysGroupBatchOperations, baileysStoredPollVoteOperations, baileysAccountSelfDiagnosticOperations, baileysCommunitySubgroupCountsOperations, loadBaileysEvidenceSchemas } from './baileys-evidence-docs.mjs';
 
 const generated = fs.readFileSync('src/api/integrations/channel/whatsapp/baileys.generated.ts', 'utf8');
 const metadata = readGeneratedMethodMetadata(generated);
@@ -103,6 +103,19 @@ for (const [route, definition] of Object.entries(baileysAccountSelfDiagnosticOpe
   if (!isDeepStrictEqual(operation?.requestBody, definition.post.requestBody) ||
       !isDeepStrictEqual(operation?.responses, definition.post.responses))
     failures.push(name + ': dedicated account self diagnostic request/response differs from the shared contract');
+  const guide = fs.readFileSync(`docs/baileys/${group}.md`, 'utf8');
+  if (!guide.includes(`POST ${route}`)) failures.push(name + ': generated guide section missing');
+}
+// The bounded community counts read is a dedicated current-admin operation,
+// never a directory, roster, invite hint or generic registry expansion.
+for (const [route, definition] of Object.entries(baileysCommunitySubgroupCountsOperations(loadBaileysEvidenceSchemas(), {}))) {
+  const [, , group, name] = route.split('/');
+  const operation = openapi.paths[route]?.post;
+  if (!router.includes("'/" + group + "/" + name + "/:instanceName'") || methods.includes(name))
+    failures.push(name + ': dedicated instance route missing or incorrectly generic');
+  if (!isDeepStrictEqual(operation?.requestBody, definition.post.requestBody) ||
+      !isDeepStrictEqual(operation?.responses, definition.post.responses))
+    failures.push(name + ': dedicated community count request/response differs from the shared contract');
   const guide = fs.readFileSync(`docs/baileys/${group}.md`, 'utf8');
   if (!guide.includes(`POST ${route}`)) failures.push(name + ': generated guide section missing');
 }

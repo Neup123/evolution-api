@@ -6,7 +6,7 @@ import path from 'node:path';
 // the native provider or a controller/server module from a docs generator.
 export function loadBaileysEvidenceSchemas(root = process.cwd()) {
   const schemas = JSON.parse(fs.readFileSync(path.join(root, 'src/validate/baileys-evidence.schema.json'), 'utf8'));
-  for (const name of ['storedMessageRead', 'readStoredMessages', 'interactiveResult', 'messageEvidence', 'connectionEvidence', 'groupMetadataBatchRequest', 'groupMetadataBatchResponse', 'pollVoteStoredRequest', 'pollVoteStoredResponse', 'publicationCapabilities', 'accountSelfDiagnosticRequest', 'defaultDisappearingModeResponse', 'newChatThreadCapResponse']) {
+  for (const name of ['storedMessageRead', 'readStoredMessages', 'interactiveResult', 'messageEvidence', 'connectionEvidence', 'groupMetadataBatchRequest', 'groupMetadataBatchResponse', 'pollVoteStoredRequest', 'pollVoteStoredResponse', 'publicationCapabilities', 'accountSelfDiagnosticRequest', 'defaultDisappearingModeResponse', 'newChatThreadCapResponse', 'communitySubgroupCountsRequest', 'communitySubgroupCountsResponse']) {
     if (schemas[name]?.type !== 'object' || schemas[name]?.additionalProperties !== false)
       throw new Error('Missing closed Baileys evidence contract: ' + name);
   }
@@ -310,5 +310,35 @@ export function baileysAccountSelfDiagnosticOperations(schemas, instanceParamete
       schemas.newChatThreadCapResponse,
       'Minimized observed thread-cap facts, not permission to send, inferred quota capacity or a subscription change.',
     ),
+  };
+}
+
+// One reviewed current-community administrator counts read. The separate
+// directory method reconstructs parent/flags and is not exposed here.
+export function baileysCommunitySubgroupCountsOperations(schemas, instanceParameter) {
+  return {
+    '/baileys/communities/communitySubgroupCounts/{instanceName}': { post: {
+      tags: ['Communities'], operationId: 'communitySubgroupCounts', summary: 'Read verified current community subgroup count observations',
+      description: 'Explicit existing instance-authorized JSON-only read for one already known exact canonical parentJid. No query options, caller hint, arbitrary child, invite link, cache selector, global directory or raw arguments. Prior actual parent/community and admitted current self administrator evidence (exact owner-scoped cache, at most one hour old) is a prerequisite, never a result or fallback. Fresh exact communityMetadata must prove that same parent and current nonpending admin/superadmin before and after the one native parent-scoped communitySubgroupCounts call, with same current socket/account/readiness generation/instance and observed owner identity; three native GETs share one bounded 60-second API wait, not proof late provider query cancellation. Outbound sendReady is independent. No broader lookup or membership inference if proof is absent. Only actual returned count rows (at most 100 unique canonical subgroup JIDs distinct from the parent, nonnegative safe integer counts including observed zero). The parentJid is exact current request context, not independent child membership/relationship proof; empty native count rows are not an exhaustive directory, overall zero or community total. No member/owner identities, names, flags, invite metadata, derived sums, hidden counts or partial fallback. No joining, role mutation, directory admission, send permission or automatic retry.',
+      parameters: [instanceParameter],
+      requestBody: { required: true, content: { 'application/json': { schema: structuredClone(schemas.communitySubgroupCountsRequest) } } },
+      responses: {
+        ...commonErrors(),
+        200: {
+          description: 'Bounded actual current community subgroup count observations under verified administrator authority, not a complete directory, total, roster or membership grant.',
+          headers: { 'X-Evolution-Data-Source': { description: 'Actual verified current native subgroup-counts read, never a local/cache result.', schema: { type: 'string', const: 'live' } } },
+          content: { 'application/json': { schema: structuredClone(schemas.communitySubgroupCountsResponse) } },
+        },
+        400: groupBatchError(400, 'Bad Request', {
+          community_admin_read_invalid_request: 'Supply only one valid full community parentJid.',
+          community_admin_read_unavailable: 'Current community subgroup counts unavailable.',
+          community_admin_read_unverified: 'Current community subgroup counts could not be verified.',
+        }, 'Invalid closed body/query, unavailable operation or unverifiable native count observation. No raw data, partial result or fallback.', true),
+        404: error('Existing instance guard could not identify an authorized instance.'),
+        409: groupBatchError(409, 'Conflict', {
+          community_admin_authority_unproven: 'Current community admin authority could not be verified.',
+        }, 'Prior or fresh exact current community administrator/owner authority is unproven, changed or no longer current. No count result is returned.'),
+      },
+    } },
   };
 }

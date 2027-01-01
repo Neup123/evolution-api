@@ -1,5 +1,7 @@
 import {
   BaileysAccountSelfDiagnosticDto,
+  BaileysCommunitySubgroupCountsDto,
+  BaileysCommunitySubgroupCountsResponse,
   BaileysConnectionEvidence,
   BaileysDefaultDisappearingModeResponse,
   BaileysGroupMetadataBatchDto,
@@ -48,6 +50,10 @@ export const baileysAccountSelfDiagnosticRequestSchema = evidenceSchemas.account
 export const baileysDefaultDisappearingModeResponseSchema =
   evidenceSchemas.defaultDisappearingModeResponse as JSONSchema7;
 export const baileysNewChatThreadCapResponseSchema = evidenceSchemas.newChatThreadCapResponse as JSONSchema7;
+export const baileysCommunitySubgroupCountsRequestSchema =
+  evidenceSchemas.communitySubgroupCountsRequest as JSONSchema7;
+export const baileysCommunitySubgroupCountsResponseSchema =
+  evidenceSchemas.communitySubgroupCountsResponse as JSONSchema7;
 
 // Snapshot only ordinary JSON data. Do not let an accessor, inherited property,
 // toJSON hook, unexpected raw payload or oversized nested structure reach the response.
@@ -282,5 +288,49 @@ export function checkedBaileysNewChatThreadCapResponse(value: unknown): BaileysN
     | undefined;
   if (!response || Object.keys(response.result).length === 0)
     throw new BadRequestException(baileysAccountSelfDiagnosticErrorDetail('account_self_diagnostic_unverified'));
+  return response;
+}
+
+const COMMUNITY_ADMIN_READ_ERROR_MESSAGES = {
+  community_admin_read_invalid_request: 'Supply only one valid full community parentJid.',
+  community_admin_read_unavailable: 'Current community subgroup counts unavailable.',
+  community_admin_read_unverified: 'Current community subgroup counts could not be verified.',
+  community_admin_authority_unproven: 'Current community admin authority could not be verified.',
+} as const;
+
+export type BaileysCommunityAdminReadErrorCode = keyof typeof COMMUNITY_ADMIN_READ_ERROR_MESSAGES;
+
+export function baileysCommunityAdminReadErrorDetail(code: BaileysCommunityAdminReadErrorCode) {
+  return { code, retryable: false, message: COMMUNITY_ADMIN_READ_ERROR_MESSAGES[code] };
+}
+
+export function parseBaileysCommunitySubgroupCounts(value: unknown): BaileysCommunitySubgroupCountsDto {
+  const result = checkedJson(value, baileysCommunitySubgroupCountsRequestSchema) as
+    | BaileysCommunitySubgroupCountsDto
+    | undefined;
+  if (!result)
+    throw new BadRequestException(baileysCommunityAdminReadErrorDetail('community_admin_read_invalid_request'));
+  return Object.freeze(result);
+}
+
+/** This response is tied to the exact authorized physical query for the
+ * selected parent. Never aggregate, infer membership or fill missing rows.
+ */
+export function checkedBaileysCommunitySubgroupCountsResponse(
+  value: unknown,
+  parentJid: string,
+): BaileysCommunitySubgroupCountsResponse {
+  const response = checkedJson(value, baileysCommunitySubgroupCountsResponseSchema) as
+    | BaileysCommunitySubgroupCountsResponse
+    | undefined;
+  if (!response || response.result.parentJid !== parentJid)
+    throw new BadRequestException(baileysCommunityAdminReadErrorDetail('community_admin_read_unverified'));
+
+  const seen = new Set<string>();
+  for (const { id } of response.result.counts) {
+    if (id === parentJid || seen.has(id))
+      throw new BadRequestException(baileysCommunityAdminReadErrorDetail('community_admin_read_unverified'));
+    seen.add(id);
+  }
   return response;
 }

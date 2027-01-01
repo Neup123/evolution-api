@@ -1,4 +1,5 @@
 import {
+  BaileysCommunitySubgroupCountsDto,
   BaileysGroupMetadataBatchDto,
   BaileysMarkPlayedDto,
   BaileysPollVoteStoredDto,
@@ -23,14 +24,17 @@ import {
 } from '@exceptions';
 import {
   baileysAccountSelfDiagnosticErrorDetail,
+  baileysCommunityAdminReadErrorDetail,
   baileysGroupBatchErrorDetail,
   baileysStoredPollVoteErrorDetail,
+  checkedBaileysCommunitySubgroupCountsResponse,
   checkedBaileysDefaultDisappearingModeResponse,
   checkedBaileysGroupMetadataBatchResponse,
   checkedBaileysMessageEvidence,
   checkedBaileysNewChatThreadCapResponse,
   checkedBaileysPollVoteStoredResponse,
   checkedBaileysStoredInteractiveResult,
+  parseBaileysCommunitySubgroupCounts,
   parseBaileysPollVoteStored,
 } from '@validate/baileys.schema';
 
@@ -251,6 +255,43 @@ export class BaileysController {
     return this.accountSelfDiagnostic(instanceName, 'fetchNewChatThreadCap');
   }
 
+  public async communitySubgroupCounts({ instanceName }: InstanceDto, data: BaileysCommunitySubgroupCountsDto) {
+    const input = parseBaileysCommunitySubgroupCounts(data);
+    const instance = this.storedMessageInstance(instanceName);
+    if (
+      instance?.integration !== Integration.WHATSAPP_BAILEYS ||
+      typeof instance.baileysCommunitySubgroupCounts !== 'function'
+    )
+      throw new BadRequestException(baileysCommunityAdminReadErrorDetail('community_admin_read_unavailable'));
+
+    const isCurrent = () =>
+      this.storedMessageInstance(instanceName) === instance && instance.integration === Integration.WHATSAPP_BAILEYS;
+    const authorityUnproven = () => ({
+      status: 409,
+      error: 'Conflict',
+      message: [baileysCommunityAdminReadErrorDetail('community_admin_authority_unproven')],
+    });
+    try {
+      // The service independently proves current exact parent admin authority
+      // before and after the bound native count read. No local or raw fallback.
+      const response = await instance.baileysCommunitySubgroupCounts(input);
+      if (!isCurrent()) throw authorityUnproven();
+      return checkedBaileysCommunitySubgroupCountsResponse(response, input.parentJid);
+    } catch (error) {
+      const code = error?.message?.[0]?.code;
+      if (!isCurrent() || (error?.status === 409 && code === 'community_admin_authority_unproven'))
+        throw authorityUnproven();
+      if (
+        error?.status === 400 &&
+        (code === 'community_admin_read_invalid_request' ||
+          code === 'community_admin_read_unavailable' ||
+          code === 'community_admin_read_unverified')
+      )
+        throw new BadRequestException(baileysCommunityAdminReadErrorDetail(code));
+      throw new BadRequestException(baileysCommunityAdminReadErrorDetail('community_admin_read_unavailable'));
+    }
+  }
+
   public async onWhatsapp({ instanceName }: InstanceDto, body: any, live = false) {
     const read = await this.localReadService.execute({
       instanceName,
@@ -340,6 +381,7 @@ export class BaileysController {
         readStoredMessages: '/baileys/messages/readStoredMessages/:instanceName',
         pollVoteStored: '/baileys/messages/pollVoteStored/:instanceName',
         groupMetadataBatch: '/baileys/groups/groupMetadataBatch/:instanceName',
+        communitySubgroupCounts: '/baileys/communities/communitySubgroupCounts/:instanceName',
         fetchDefaultDisappearingMode: '/baileys/account/fetchDefaultDisappearingMode/:instanceName',
         fetchNewChatThreadCap: '/baileys/account/fetchNewChatThreadCap/:instanceName',
         onWhatsapp: '/baileys/account/onWhatsapp/:instanceName',

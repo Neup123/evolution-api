@@ -88,6 +88,10 @@ const validGroupJid = (value: unknown): value is string =>
 const nonnegativeInteger = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 
+// The already-reviewed canonical group identity is shared by the dedicated
+// community count read; no bare ID, suffix inference or alternate identity.
+export const isScopedGroupMetadataJid = validGroupJid;
+
 function groupBatchRequest(data: unknown): string[] {
   if (
     !record(data) ||
@@ -150,6 +154,157 @@ function cachedMembership(
   )
     return false;
   return hasSelfMembership(cached.data, selfIds);
+}
+
+/** Additional private cache provenance for administrator-scoped community
+ * reads. The older member-scoped group batch continues to use its existing
+ * cache contract. A per-service nonce prevents restart/generation reuse. */
+export type ScopedCommunityAdminCacheOwner = Readonly<{
+  nonce: string;
+  generation: number;
+  instanceId: string;
+  ownerJid: string;
+  selfLid: string | null;
+}>;
+
+function normalizedSelfMember(value: unknown): string | undefined {
+  return typeof value === 'string' && value.length <= 100 && !/\s/.test(value) && observedMemberJid.test(value)
+    ? value.replace(/:\d+@/, '@')
+    : undefined;
+}
+
+function exactSelfMembers(values: readonly string[]): Set<string> | undefined {
+  if (!Array.isArray(values) || values.length < 1 || values.length > 2) return undefined;
+  const self = new Set<string>();
+  for (const value of values) {
+    const member = normalizedSelfMember(value);
+    if (!member) return undefined;
+    self.add(member);
+  }
+  return self;
+}
+
+const absentOrFalse = (value: unknown) => value == null || value === false;
+const maxCommunityAdminProofMembers = 50000; // Exact native group batch participant bound.
+
+/** A positive administrator/creator role on an exact current self identity,
+ * not group ownership inferred from an owner field or an invitation preview.
+ * The reviewed group metadata parser carries the participant-completeness
+ * marker and pending/error fields. The separate native <community> parser
+ * omits those markers, so its ambiguous shape cannot prove this authority.
+ */
+export function hasCurrentCommunityAdmin(metadata: unknown, parentJid: string, selfIds: readonly string[]): boolean {
+  try {
+    const self = exactSelfMembers(selfIds);
+    if (
+      !self ||
+      !validGroupJid(parentJid) ||
+      !record(metadata) ||
+      !['id', 'isCommunity', 'isCommunityAnnounce', 'missingParticipantIdentification', 'participants'].every((key) =>
+        Object.hasOwn(metadata, key),
+      ) ||
+      metadata.id !== parentJid ||
+      metadata.isCommunity !== true ||
+      metadata.isCommunityAnnounce !== false ||
+      metadata.linkedParent != null ||
+      metadata.missingParticipantIdentification !== false ||
+      !absentOrFalse(metadata.joinRequestPending) ||
+      !absentOrFalse(metadata.groupJoinContext) ||
+      !Array.isArray(metadata.participants) ||
+      metadata.participants.length > maxCommunityAdminProofMembers
+    )
+      return false;
+    const matched: { id: string; admin: 'admin' | 'superadmin' }[] = [];
+    const seen = new Set<string>();
+    for (const participant of metadata.participants) {
+      if (!record(participant)) continue;
+      const member = normalizedSelfMember(participant.id);
+      if (!member || !self.has(member)) continue;
+      // Do not let a conflicting same-account row or a pending/failed add
+      // resolve as a current admin merely because some other row says so.
+      if (
+        seen.has(member) ||
+        !Object.hasOwn(participant, 'id') ||
+        !Object.hasOwn(participant, 'admin') ||
+        !admittedMember(participant) ||
+        participant.error != null ||
+        !absentOrFalse(participant.joinRequestPending) ||
+        (participant.admin !== 'admin' && participant.admin !== 'superadmin')
+      )
+        return false;
+      seen.add(member);
+      matched.push({ id: member, admin: participant.admin });
+    }
+    requireHistoryMembership(matched, [...self], true);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function sameAdminCacheOwner(value: unknown, expected: ScopedCommunityAdminCacheOwner): boolean {
+  if (
+    !record(value) ||
+    typeof expected?.nonce !== 'string' ||
+    !expected.nonce ||
+    expected.nonce.length > 128 ||
+    /\s/.test(expected.nonce) ||
+    !nonnegativeInteger(expected.generation) ||
+    typeof expected.instanceId !== 'string' ||
+    !expected.instanceId ||
+    expected.instanceId.length > 128 ||
+    /\s/.test(expected.instanceId) ||
+    typeof expected.ownerJid !== 'string' ||
+    expected.ownerJid.length > 100 ||
+    /\s/.test(expected.ownerJid) ||
+    !currentOwnerJid.test(expected.ownerJid) ||
+    (expected.selfLid !== null && (!normalizedSelfMember(expected.selfLid) || !expected.selfLid.endsWith('@lid')))
+  )
+    return false;
+  const keys = ['nonce', 'generation', 'instanceId', 'ownerJid', 'selfLid'] as const;
+  if (Reflect.ownKeys(value).length !== keys.length) return false;
+  return keys.every((key) => {
+    const field = Object.getOwnPropertyDescriptor(value, key);
+    return field?.enumerable === true && 'value' in field && field.value === expected[key];
+  });
+}
+
+/** Existing owner/time/scoped membership checks plus a positive cached
+ * current admin and exact physical provider owner/generation marker. Older
+ * unmarked cache entries remain usable by the old batch, not by this read. */
+export function hasScopedCachedCommunityAdmin(
+  cached: unknown,
+  parentJid: string,
+  ownerJid: string,
+  selfIds: readonly string[],
+  expected: ScopedCommunityAdminCacheOwner,
+  now = Date.now(),
+): boolean {
+  try {
+    if (
+      !nonnegativeInteger(now) ||
+      now === 0 ||
+      !record(cached) ||
+      !Object.hasOwn(cached, 'nativeOwnerScope') ||
+      !expected ||
+      expected.ownerJid !== ownerJid ||
+      !sameAdminCacheOwner(cached.nativeOwnerScope, expected)
+    )
+      return false;
+    const self = exactSelfMembers(selfIds);
+    const expectedSelf = exactSelfMembers([
+      expected.ownerJid,
+      ...(expected.selfLid === null ? [] : [expected.selfLid]),
+    ]);
+    if (!self || !expectedSelf || self.size !== expectedSelf.size || [...self].some((id) => !expectedSelf.has(id)))
+      return false;
+    return (
+      cachedMembership(cached, parentJid, ownerJid, selfIds, now) &&
+      hasCurrentCommunityAdmin(cached.data, parentJid, selfIds)
+    );
+  } catch {
+    return false;
+  }
 }
 
 function safeSubject(value: unknown): value is string {
