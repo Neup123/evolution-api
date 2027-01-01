@@ -1,3 +1,4 @@
+import { EventController } from '@api/integrations/event/event.controller';
 import { Integration } from '@api/types/wa.types';
 import { JSONSchema7 } from 'json-schema';
 import { v4 } from 'uuid';
@@ -214,6 +215,62 @@ export const instanceSchema: JSONSchema7 = {
     chatwootDaysLimitImportMessages: { type: 'number' },
   },
   ...isNotEmpty('instanceName'),
+};
+
+const instanceCreateEventList: JSONSchema7 = {
+  type: 'array',
+  minItems: 0,
+  items: {
+    type: 'string',
+    enum: EventController.events,
+  },
+};
+
+// Validate only the optional events list inside each existing integration.
+// Other nested fields, omitted lists and the controller's default behavior
+// keep their existing instance-create semantics.
+const nestedInstanceCreateEvents: JSONSchema7 = {
+  properties: { events: instanceCreateEventList },
+};
+
+const flatInstanceCreateEventProperties = {
+  webhookEvents: instanceCreateEventList,
+  rabbitmqEvents: instanceCreateEventList,
+  natsEvents: instanceCreateEventList,
+  sqsEvents: instanceCreateEventList,
+};
+
+const nestedInstanceCreateEventProperties = {
+  webhook: nestedInstanceCreateEvents,
+  websocket: nestedInstanceCreateEvents,
+  rabbitmq: nestedInstanceCreateEvents,
+  nats: nestedInstanceCreateEvents,
+  sqs: nestedInstanceCreateEvents,
+  pusher: nestedInstanceCreateEvents,
+  kafka: nestedInstanceCreateEvents,
+};
+
+export const instanceCreateEventSelectionSchema: JSONSchema7 = {
+  type: 'object',
+  properties: {
+    ...flatInstanceCreateEventProperties,
+    ...nestedInstanceCreateEventProperties,
+  },
+};
+
+// Only /instance/create uses this schema. The original shared instanceSchema
+// is also used by unrelated routes, whose validation contract is unchanged.
+export const instanceCreateSchema: JSONSchema7 = {
+  ...instanceSchema,
+  $id: v4(),
+  properties: {
+    ...instanceSchema.properties,
+    ...flatInstanceCreateEventProperties,
+  },
+  // Keep the existing top-level form-coercion keys. Adding nested integration
+  // names there would introduce undefined body properties that override query
+  // selections; allOf validates the actual nested lists without that change.
+  allOf: [{ properties: nestedInstanceCreateEventProperties }],
 };
 
 export const presenceOnlySchema: JSONSchema7 = {
