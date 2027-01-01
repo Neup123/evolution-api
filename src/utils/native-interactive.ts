@@ -107,11 +107,59 @@ const OUTBOUND_CONTENT_WRAPPERS = [
   'forward',
 ] as const;
 
-function removedOutgoingFields(value: unknown): { buttons: boolean; list: boolean } {
+// These native 7.4 high-level additions were not in the reviewed generic
+// 7.3.1 PollMessageOptions/AnyRegularMessageContent request. Also stop their
+// identifiable raw equivalents so the new closed individual route cannot
+// be bypassed with a raw V6/quiz or an event-parent replacement.
+const ADVANCED_POLL_FIELDS = ['allowAddOption', 'correctAnswer', 'hideParticipantName'] as const;
+const RAW_POLL_VARIANTS = [
+  'pollCreationMessage',
+  'pollCreationMessageV2',
+  'pollCreationMessageV3',
+  'pollCreationMessageV5',
+  'pollCreationMessageV6',
+] as const;
+
+function hasUnadmittedTypedPublication(content: Record<string, any>): boolean {
+  const hasAdvancedPoll = (poll: unknown) =>
+    !!poll && typeof poll === 'object' && ADVANCED_POLL_FIELDS.some((field) => Object.hasOwn(poll, field));
+  if (
+    hasAdvancedPoll(content.poll) ||
+    ['eventEdit', 'editCaption', 'comment'].some((field) => Object.hasOwn(content, field))
+  )
+    return true;
+  for (const variant of RAW_POLL_VARIANTS) {
+    const poll = content[variant];
+    if (
+      poll &&
+      typeof poll === 'object' &&
+      (poll.correctAnswer != null ||
+        (poll.allowAddOption != null && poll.allowAddOption !== false) ||
+        (poll.hideParticipantName != null && poll.hideParticipantName !== false) ||
+        poll.pollType === 1 ||
+        poll.pollType === 'QUIZ' ||
+        poll.pollType === '1')
+    )
+      return true;
+  }
+  // Exact native buildEventEditMessage wraps an encrypted EVENT_EDIT (enum
+  // value 1). Do not decode it or accept a plaintext parent-event replacement.
+  const type = content.secretEncryptedMessage?.secretEncType;
+  return (
+    type === 1 ||
+    type === '1' ||
+    type === 'EVENT_EDIT' ||
+    content.protocolMessage?.editedMessage?.eventMessage != null ||
+    content.editedMessage?.message?.eventMessage != null
+  );
+}
+
+function removedOutgoingFields(value: unknown): { buttons: boolean; list: boolean; typedPublication: boolean } {
   const pending = [value];
   const seen = new Set<object>();
   let buttons = false;
   let list = false;
+  let typedPublication = false;
   while (pending.length) {
     const item = pending.pop();
     if (!item || typeof item !== 'object' || seen.has(item)) continue;
@@ -119,13 +167,14 @@ function removedOutgoingFields(value: unknown): { buttons: boolean; list: boolea
     const content = item as Record<string, any>;
     buttons ||= content.buttonsMessage != null;
     list ||= content.listMessage != null;
-    if (buttons && list) break;
+    typedPublication ||= hasUnadmittedTypedPublication(content);
+    if (buttons && list && typedPublication) break;
     for (const wrapper of OUTBOUND_CONTENT_WRAPPERS) pending.push(content[wrapper]?.message);
     // Native edit relays carry replacement content directly at this path, not
     // in the quote or an arbitrary nested object.
     pending.push(content.protocolMessage?.editedMessage);
   }
-  return { buttons, list };
+  return { buttons, list, typedPublication };
 }
 
 /** Inspect outbound protocol content, not quoted historical messages. */
@@ -140,9 +189,11 @@ export function outgoingInteractiveError(method: 'sendMessage' | 'relayMessage',
   // new option explicitly rather than accidentally expanding our public API.
   if (method === 'sendMessage' && value && typeof value === 'object' && Object.hasOwn(value, 'raw'))
     return 'raw is not an approved sendMessage option; use typed content such as replyButtons, interactive or list';
-  const { buttons, list } = removedOutgoingFields(value);
+  const { buttons, list, typedPublication } = removedOutgoingFields(value);
   if (buttons) return 'buttonsMessage is no longer sent; use replyButtons or interactive';
   if (list)
     return 'Raw listMessage is not accepted; use typed list or interactive, or the existing /message/sendList route';
+  if (typedPublication)
+    return 'New typed poll or parent-publication options are not admitted on generic sendMessage/relayMessage; use the reviewed individual routes';
   return undefined;
 }

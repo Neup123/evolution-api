@@ -45,6 +45,7 @@ import {
   SendAudioDto,
   SendButtonsDto,
   SendContactDto,
+  SendEventDto,
   SendListDto,
   SendLocationDto,
   SendMediaDto,
@@ -56,6 +57,7 @@ import {
   SendTextDto,
   StatusMessage,
   TypeButton,
+  TypedMessageAcceptance,
 } from '@api/dto/sendMessage.dto';
 import { SettingsDto } from '@api/dto/settings.dto';
 import { BAILEYS_METHOD_METADATA } from '@api/integrations/channel/whatsapp/baileys.generated';
@@ -225,6 +227,14 @@ import { PendingLinkedParentAcks } from '@utils/pending-linked-parent-ack';
 import { status } from '@utils/renderStatus';
 import { observeRevokeAck, RevokeAckOutcome } from '@utils/revoke-ack';
 import { sendTelemetry } from '@utils/sendTelemetry';
+import {
+  buildTypedEventContent,
+  buildTypedPollContent,
+  hasTypedPollOptions,
+  isTypedOrdinaryRecipient,
+  parseTypedEventRequest,
+  validateTypedPollRequest,
+} from '@utils/typed-poll-event';
 import useMultiFileAuthStatePrisma from '@utils/use-multi-file-auth-state-prisma';
 import { AuthStateProvider } from '@utils/use-multi-file-auth-state-provider-files';
 import { useMultiFileAuthStateRedisDb } from '@utils/use-multi-file-auth-state-redis-db';
@@ -275,6 +285,8 @@ import makeWASocket, {
   Product,
   proto,
   UserFacingSocketConfig,
+  validateEvent,
+  validatePoll,
   WABrowserDescription,
   WAMediaUpload,
   WAMessage,
@@ -3452,6 +3464,18 @@ export class BaileysStartupService extends ChannelStartupService {
     // Do not generate messageId here. Use it only when supplied by the caller; generating it here prevents WhatsApp from identifying the source.
     if (messageId) option.messageId = messageId;
 
+    if (message.event) {
+      // A high-level event is native content, not a received protobuf to
+      // forward. It reaches the same final transport guard as other messages.
+      if (BAILEYS_VERSION !== TARGET_NATIVE_BAILEYS_VERSION)
+        throw new BadRequestException('Native event requires the reviewed Baileys version');
+      return this.sendBaileysMessageAfterCheck(
+        beforeTransport,
+        sender,
+        message as AnyMessageContent,
+        option as MiscMessageGenerationOptions,
+      );
+    }
     if (message.interactive || message.list) {
       if (BAILEYS_VERSION !== TARGET_NATIVE_BAILEYS_VERSION)
         throw new BadRequestException('Native interactive requires the reviewed Baileys version');
@@ -3618,6 +3642,62 @@ export class BaileysStartupService extends ChannelStartupService {
     campaignHourlyCap?: number,
     manualCampaignReply?: typeof CHECKED_MANUAL_CAMPAIGN_REPLY,
   ) {
+    const content = message as { event?: unknown; poll?: { allowAddOption?: boolean } };
+    const exactTypedRecipient = !!content?.event || content?.poll?.allowAddOption === true;
+    const typedSocket = exactTypedRecipient ? this.client : undefined;
+    const typedGeneration = this.sendReadinessGeneration;
+    const typedScope = exactTypedRecipient ? this.storedReceiptScope(typedSocket, typedGeneration) : undefined;
+    const typedSelfLid = exactTypedRecipient ? (typedSocket?.user as { lid?: string } | undefined)?.lid : undefined;
+    const assertTypedScope = () => {
+      this.assertSendReady(typedSocket, typedGeneration);
+      if (
+        !sameStoredReceiptScope(typedScope, this.storedReceiptScope(typedSocket, typedGeneration)) ||
+        (typedSocket?.user as { lid?: string } | undefined)?.lid !== typedSelfLid
+      )
+        throw new CampaignQueueWindowError({ kind: 'hold' });
+    };
+    const readTypedGroup = async (target: string) => {
+      try {
+        return await boundedRead(
+          async (signal) => {
+            assertTypedScope();
+            signal.throwIfAborted();
+            const group = await typedSocket.groupMetadata(target);
+            signal.throwIfAborted();
+            assertTypedScope();
+            if (
+              group?.id !== target ||
+              group.isCommunity !== false ||
+              group.isCommunityAnnounce !== false ||
+              group.joinRequestPending === true ||
+              group.groupJoinContext === true
+            )
+              throw new Error('Ordinary group required');
+            const self = [typedScope.ownerJid, typedSelfLid].filter(Boolean);
+            const admitted = (group.participants ?? []).filter(
+              (participant) => participant?.id && !participant.error && participant.joinRequestPending !== true,
+            );
+            requireHistoryMembership(admitted, self, false);
+            return group;
+          },
+          60_000,
+          'Typed group membership read deadline exceeded',
+        );
+      } catch (error) {
+        if (error instanceof CampaignQueueWindowError) throw error;
+        throw new BadRequestException({
+          code: 'typed_group_unverified',
+          message: 'Current ordinary group membership could not be verified. No message was sent.',
+          retryable: false,
+        });
+      }
+    };
+    if (exactTypedRecipient && !isTypedOrdinaryRecipient(number))
+      throw new BadRequestException({
+        code: 'typed_recipient_unverified',
+        message: 'A new typed poll/event requires a full canonical ordinary recipient JID.',
+        retryable: false,
+      });
     const identifierValidation = validateOutboundIdentifier(number);
     if (identifierValidation.valid === false) {
       throw new BadRequestException({
@@ -3630,11 +3710,14 @@ export class BaileysStartupService extends ChannelStartupService {
       const socket = this.client;
       const generation = this.sendReadinessGeneration;
       this.assertSendReady(socket, generation);
+      if (exactTypedRecipient) assertTypedScope();
       const existingGuard = beforeTransport;
       beforeTransport = async (signal) => {
         this.assertSendReady(socket, generation);
+        if (exactTypedRecipient) assertTypedScope();
         await existingGuard?.(signal);
         this.assertSendReady(socket, generation);
+        if (exactTypedRecipient) assertTypedScope();
       };
     }
     const checkedManual = manualCampaignReply === CHECKED_MANUAL_CAMPAIGN_REPLY;
@@ -3649,6 +3732,7 @@ export class BaileysStartupService extends ChannelStartupService {
     );
     const effectiveSafety = templateSettings?.automationSafety ?? this.localSettings.automationSafety;
     const effectiveMistakes = templateSettings?.mistakesGenerator ?? this.localSettings.mistakesGenerator;
+    if (exactTypedRecipient) assertTypedScope();
     const preflightBlockCode = this.outboundSafety.preflightBlockCode(requestedRecipient, effectiveSafety);
     if (preflightBlockCode) {
       const preflight = await this.outboundSafety.begin(
@@ -3676,14 +3760,55 @@ export class BaileysStartupService extends ChannelStartupService {
 
     const resolutionSocket = checkedManual ? this.client : undefined;
     let isWA: OnWhatsAppDto | undefined;
-    try {
-      const verified = await this.whatsappNumber({ numbers: [checkedManual ? requestedRecipient : number] });
-      if (checkedManual && (!Array.isArray(verified) || verified.length !== 1))
-        throw new ManualCampaignReplyIdentityError();
-      isWA = verified?.shift();
-    } catch (error) {
-      if (checkedManual) throw new ManualCampaignReplyIdentityError();
-      throw error;
+    if (exactTypedRecipient) {
+      // No legacy contact cache or inferred LID/PN remapping in this lane.
+      // LID creation is deliberately not admitted until a current-owner
+      // authoritative mapping read is available.
+      assertTypedScope();
+      if (isJidGroup(requestedRecipient)) {
+        await readTypedGroup(requestedRecipient);
+        isWA = { exists: true, jid: requestedRecipient } as OnWhatsAppDto;
+      } else {
+        try {
+          isWA = await boundedRead(
+            async (signal) => {
+              assertTypedScope();
+              signal.throwIfAborted();
+              const verified = await typedSocket.onWhatsApp(requestedRecipient);
+              signal.throwIfAborted();
+              assertTypedScope();
+              if (
+                !Array.isArray(verified) ||
+                verified.length !== 1 ||
+                verified[0].exists !== true ||
+                verified[0].jid !== requestedRecipient
+              )
+                throw new Error('Exact PN proof unavailable');
+              return { exists: true, jid: verified[0].jid } as OnWhatsAppDto;
+            },
+            60_000,
+            'Typed recipient proof deadline exceeded',
+          );
+        } catch (error) {
+          if (error instanceof CampaignQueueWindowError) throw error;
+          throw new BadRequestException({
+            code: 'typed_recipient_unverified',
+            message: 'The exact selected recipient could not be verified. No message was sent.',
+            retryable: false,
+          });
+        }
+      }
+      assertTypedScope();
+    } else {
+      try {
+        const verified = await this.whatsappNumber({ numbers: [checkedManual ? requestedRecipient : number] });
+        if (checkedManual && (!Array.isArray(verified) || verified.length !== 1))
+          throw new ManualCampaignReplyIdentityError();
+        isWA = verified?.shift();
+      } catch (error) {
+        if (checkedManual) throw new ManualCampaignReplyIdentityError();
+        throw error;
+      }
     }
 
     if (!checkedManual && !isWA.exists && !isJidGroup(isWA.jid) && !isWA.jid.includes('@broadcast')) {
@@ -3706,6 +3831,7 @@ export class BaileysStartupService extends ChannelStartupService {
       };
     }
 
+    if (exactTypedRecipient) assertTypedScope();
     const safety = await this.outboundSafety.begin(
       this.instanceId,
       sender,
@@ -3734,7 +3860,7 @@ export class BaileysStartupService extends ChannelStartupService {
     let mistakeReservation: { token: string } | undefined;
     const cumulativeMistakes = new CumulativeMistakesService(this.prismaRepository as any);
 
-    this.logger.verbose(`Sending message to ${sender}`);
+    this.logger.verbose(exactTypedRecipient ? 'Sending typed native publication' : `Sending message to ${sender}`);
 
     try {
       if (effectiveMistakes?.enabled && effectiveMistakes.mode === 'cumulative') {
@@ -3752,7 +3878,12 @@ export class BaileysStartupService extends ChannelStartupService {
       } else {
         message = applyMistakesToMessage(message, effectiveMistakes, protectedSuffix);
       }
-      await this.applyOutboundPresence(sender, pacingDelay, pacingPresence as WAPresence);
+      await this.applyOutboundPresence(
+        sender,
+        pacingDelay,
+        pacingPresence as WAPresence,
+        exactTypedRecipient ? { socket: typedSocket, assertCurrent: assertTypedScope } : undefined,
+      );
 
       const linkPreview = protectedSuffix
         ? await resolveCampaignLinkPreview(String((message as any)?.conversation ?? ''), options?.linkPreview !== false)
@@ -3779,18 +3910,21 @@ export class BaileysStartupService extends ChannelStartupService {
 
       if (isJidGroup(sender)) {
         let group;
-        try {
-          const cache = this.configService.get<CacheConf>('CACHE');
-          if (!cache.REDIS.ENABLED && !cache.LOCAL.ENABLED) group = await this.findGroup({ groupJid: sender }, 'inner');
-          else group = await this.getGroupMetadataCache(sender);
-          // group = await this.findGroup({ groupJid: sender }, 'inner');
-        } catch {
-          throw new NotFoundException('Group not found');
+        // Reconfirm the same current-owner group after pacing. Ordinary
+        // legacy sends keep their established cache path.
+        if (exactTypedRecipient) group = await readTypedGroup(sender);
+        else {
+          try {
+            const cache = this.configService.get<CacheConf>('CACHE');
+            if (!cache.REDIS.ENABLED && !cache.LOCAL.ENABLED)
+              group = await this.findGroup({ groupJid: sender }, 'inner');
+            else group = await this.getGroupMetadataCache(sender);
+          } catch {
+            throw new NotFoundException('Group not found');
+          }
         }
 
-        if (!group) {
-          throw new NotFoundException('Group not found');
-        }
+        if (!group) throw new NotFoundException('Group not found');
 
         if (options?.mentionsEveryOne) {
           mentions = group.participants.map((participant) => participant.id);
@@ -3851,7 +3985,8 @@ export class BaileysStartupService extends ChannelStartupService {
         try {
           await this.outboundSafety.sent(this.instanceId, safety.auditId, messageSent?.key?.id);
         } catch (auditError) {
-          this.logger.warn(['Could not update outbound delivery audit', auditError?.message]);
+          if (exactTypedRecipient) this.logger.warn('Could not update typed native publication audit');
+          else this.logger.warn(['Could not update outbound delivery audit', auditError?.message]);
         }
       }
 
@@ -3978,7 +4113,7 @@ export class BaileysStartupService extends ChannelStartupService {
         }
       }
 
-      this.logger.verbose(messageSent);
+      this.logger.verbose(exactTypedRecipient ? 'Typed native publication accepted' : messageSent);
 
       this.sendDataWebhook(Events.SEND_MESSAGE, messageRaw);
 
@@ -4013,11 +4148,14 @@ export class BaileysStartupService extends ChannelStartupService {
             await this.outboundSafety.failed(
               this.instanceId,
               safety.auditId,
-              error?.message ?? error?.toString(),
+              exactTypedRecipient
+                ? 'Typed native publication stopped before transport'
+                : (error?.message ?? error?.toString()),
               true,
             );
         } catch (auditError) {
-          this.logger.warn(['Could not update failed outbound delivery audit', auditError?.message]);
+          if (exactTypedRecipient) this.logger.warn('Could not update failed typed native publication audit');
+          else this.logger.warn(['Could not update failed outbound delivery audit', auditError?.message]);
         }
       }
       if (deliveryRecorded) {
@@ -4037,22 +4175,38 @@ export class BaileysStartupService extends ChannelStartupService {
       if (error instanceof CampaignQueueWindowError) throw error;
       if (error instanceof SendBusyError)
         throw new TooManyRequestsException({ code: error.code, retryAfterSeconds: 1, message: error.message });
+      if (exactTypedRecipient && error?.status === 400 && error?.message?.[0]?.code === 'typed_group_unverified')
+        throw error; // failed audit above, known stopped before transport
+      if (exactTypedRecipient) {
+        this.logger.warn('Typed native publication refused before transport');
+        throw new BadRequestException('Typed native publication refused');
+      }
       this.logger.error(error);
       throw new BadRequestException(error.toString());
     }
   }
 
-  private async applyOutboundPresence(sender: string, durationMs: number, presence: WAPresence) {
+  private async applyOutboundPresence(
+    sender: string,
+    durationMs: number,
+    presence: WAPresence,
+    typed?: { socket: WASocket; assertCurrent: () => void },
+  ) {
     if (!durationMs) return;
-    this.logger.verbose(`Applying outbound pacing for ${durationMs}ms to ${sender}`);
+    this.logger.verbose(
+      typed ? 'Applying typed native publication pacing' : `Applying outbound pacing for ${durationMs}ms to ${sender}`,
+    );
     let remaining = boundedTypingDuration(durationMs);
     const silentRemainder = Math.max(0, durationMs - remaining);
     while (remaining > 0) {
       const segment = Math.min(remaining, 20000);
-      await this.client.presenceSubscribe(sender);
-      await this.client.sendPresenceUpdate(presence, sender);
+      typed?.assertCurrent();
+      await (typed?.socket ?? this.client).presenceSubscribe(sender);
+      typed?.assertCurrent();
+      await (typed?.socket ?? this.client).sendPresenceUpdate(presence, sender);
       await delay(segment);
-      await this.client.sendPresenceUpdate('paused', sender);
+      typed?.assertCurrent();
+      await (typed?.socket ?? this.client).sendPresenceUpdate('paused', sender);
       remaining -= segment;
     }
     if (silentRemainder > 0) await delay(silentRemainder);
@@ -4062,7 +4216,13 @@ export class BaileysStartupService extends ChannelStartupService {
     sender: string,
     message: AnyMessageContent,
     options?: any,
-    legacyRequest?: { settingsTemplateId?: string; delay?: number; queueLinked?: boolean; expectedOwner?: string },
+    legacyRequest?: {
+      settingsTemplateId?: string;
+      delay?: number;
+      queueLinked?: boolean;
+      expectedOwner?: string;
+      typedPublication?: boolean;
+    },
     beforeTransport?: (signal: AbortSignal) => Promise<void>,
   ) {
     if (typeof sender !== 'string' || sender.length === 0) throw new BadRequestException('A recipient JID is required');
@@ -4285,7 +4445,8 @@ export class BaileysStartupService extends ChannelStartupService {
       try {
         await this.outboundSafety.sent(this.instanceId, safety.auditId, result?.key?.id);
       } catch (auditError) {
-        this.logger.warn(['Could not update raw Baileys delivery audit', auditError?.message]);
+        if (legacyRequest?.typedPublication) this.logger.warn('Could not update typed native publication audit');
+        else this.logger.warn(['Could not update raw Baileys delivery audit', auditError?.message]);
       }
       let legacyProjection: any;
       if (
@@ -4349,11 +4510,15 @@ export class BaileysStartupService extends ChannelStartupService {
             await this.outboundSafety.failed(
               this.instanceId,
               safety.auditId,
-              failure?.message ?? failure?.toString(),
+              legacyRequest?.typedPublication
+                ? 'Typed native publication stopped before transport'
+                : (failure?.message ?? failure?.toString()),
               true,
             );
         } catch (auditError) {
-          this.logger.warn(['Could not update failed raw Baileys delivery audit', auditError?.message]);
+          if (legacyRequest?.typedPublication)
+            this.logger.warn('Could not update failed typed native publication audit');
+          else this.logger.warn(['Could not update failed raw Baileys delivery audit', auditError?.message]);
         }
       }
       if (!delivered && transportStarted && !(failure instanceof DeliveryUnknownError))
@@ -5001,7 +5166,165 @@ export class BaileysStartupService extends ChannelStartupService {
     }
   }
 
+  /** A typed operation reports only the exact returned native key. It is
+   * not a delivery/read receipt, and never returns a generated event/poll
+   * message secret or a guessed archive primary ID.
+   */
+  private typedPublicationReceipt(result: unknown, recipient: string): TypedMessageAcceptance {
+    const key = projectObservedMessageKey((result as { key?: unknown } | undefined)?.key);
+    if (!key || key.fromMe !== true || key.remoteJid !== recipient)
+      throw new BadRequestException({
+        code: 'post_acceptance_failed',
+        message: 'Native publication returned without a verifiable selected message key. Reconcile before any retry.',
+        retryable: false,
+      });
+    return { key, accepted: true as const, deliveryVerified: false as const };
+  }
+
+  private rejectTypedPublication(error: unknown): never {
+    if (error instanceof DeliveryUnknownError)
+      throw new BadRequestException({ code: DELIVERY_UNKNOWN, message: error.message, retryable: false });
+    if (error instanceof SendBusyError)
+      throw new TooManyRequestsException({ code: error.code, retryAfterSeconds: 1, message: error.message });
+    if (error instanceof CampaignQueueWindowError)
+      throw new BadRequestException({
+        code: 'baileys_connection_unavailable',
+        message: 'The current connection is not eligible for native publication. No message was sent.',
+        retryable: false,
+      });
+    const http = error as { status?: number; error?: string; message?: unknown[] } | null;
+    const detail = Array.isArray(http?.message)
+      ? (http.message[0] as { code?: string; retryAfterSeconds?: number } | undefined)
+      : undefined;
+    // Keep established hard-policy codes and retry delay without echoing
+    // arbitrary provider messages or raw response payloads.
+    if (
+      http?.status === 429 &&
+      http.error === 'Too Many Requests' &&
+      typeof detail?.code === 'string' &&
+      /^[a-z0-9_]{1,80}$/.test(detail.code)
+    )
+      throw new TooManyRequestsException({
+        code: detail.code,
+        ...(Number.isFinite(detail.retryAfterSeconds) && detail.retryAfterSeconds >= 0
+          ? { retryAfterSeconds: detail.retryAfterSeconds }
+          : {}),
+        message: 'Outbound message blocked by the instance automation safety policy.',
+      });
+    if (http?.status === 400 && http.error === 'Bad Request') {
+      if (detail?.code === DELIVERY_UNKNOWN)
+        throw new BadRequestException({
+          code: DELIVERY_UNKNOWN,
+          message: new DeliveryUnknownError().message,
+          retryable: false,
+        });
+      if (detail?.code === 'post_acceptance_failed')
+        throw new BadRequestException({
+          code: detail.code,
+          message: 'Native publication returned without a verifiable selected result. Reconcile before any retry.',
+          retryable: false,
+        });
+      if (detail?.code === 'typed_recipient_unverified' || detail?.code === 'typed_group_unverified')
+        throw new BadRequestException({
+          code: detail.code,
+          message:
+            'The exact selected recipient or ordinary group membership could not be verified. No message was sent.',
+          retryable: false,
+        });
+    }
+    throw new BadRequestException({
+      code: 'baileys_operation_failed',
+      message:
+        'Typed publication refused or unavailable. Verify the selected recipient, account and policy before any retry.',
+      retryable: false,
+    });
+  }
+
+  public async eventMessage(data: SendEventDto): Promise<TypedMessageAcceptance> {
+    if (BAILEYS_VERSION !== TARGET_NATIVE_BAILEYS_VERSION)
+      throw new BadRequestException('Native event requires the reviewed Baileys version');
+    let request;
+    let message;
+    try {
+      request = parseTypedEventRequest(data);
+      message = buildTypedEventContent(request);
+      if (validateEvent(message.event).length) throw new Error('Unsupported native event content');
+    } catch {
+      throw new BadRequestException('Invalid typed event. Use a canonical ordinary recipient and explicit-zone dates.');
+    }
+    try {
+      const result = await this.sendMessageWithTyping(request.number, message, {
+        delay: request.delay,
+        presence: 'composing',
+        settingsTemplateId: request.settingsTemplateId,
+      });
+      return this.typedPublicationReceipt(result, request.number);
+    } catch (error) {
+      return this.rejectTypedPublication(error);
+    }
+  }
+
   public async pollMessage(data: SendPollDto) {
+    // Omitted/false new flags retain the legacy path, including established
+    // image handling. Explicit malformed/unsupported new flags cannot be
+    // silently discarded by that older path.
+    const typedOptionsSupplied = Object.hasOwn(data, 'allowAddOption') || Object.hasOwn(data, 'correctAnswer');
+    if (typedOptionsSupplied) {
+      try {
+        validateTypedPollRequest(data);
+      } catch {
+        throw new BadRequestException(
+          'Invalid typed poll options. Use the documented text poll or channel quiz fields.',
+        );
+      }
+    }
+    if (typedOptionsSupplied && hasTypedPollOptions(data)) {
+      if (BAILEYS_VERSION !== TARGET_NATIVE_BAILEYS_VERSION)
+        throw new BadRequestException('Typed poll options require the reviewed Baileys version');
+      let message;
+      try {
+        message = buildTypedPollContent(data);
+        if (validatePoll(message.poll).length) throw new Error('Unsupported native poll content');
+      } catch {
+        throw new BadRequestException('Invalid typed poll options');
+      }
+      const recipient = data.number;
+      const delay = data.delay;
+      const template = data.settingsTemplateId;
+      try {
+        let result;
+        if (data.correctAnswer !== undefined) {
+          const socket = this.client;
+          const generation = this.sendReadinessGeneration;
+          const scope = this.storedReceiptScope(socket, generation);
+          const assertOwner = () => {
+            this.assertSendReady(socket, generation);
+            if (!sameStoredReceiptScope(scope, this.storedReceiptScope(socket, generation)))
+              throw new CampaignQueueWindowError({ kind: 'hold' });
+          };
+          assertOwner();
+          result = await this.sendRawBaileysMessageWithSafety(
+            recipient,
+            message,
+            {},
+            { settingsTemplateId: template, delay, expectedOwner: scope.ownerJid, typedPublication: true },
+            async (signal) => {
+              signal.throwIfAborted();
+              assertOwner();
+            },
+          );
+        } else {
+          result = await this.sendMessageWithTyping(recipient, message, {
+            delay,
+            presence: 'composing',
+            settingsTemplateId: template,
+          });
+        }
+        return this.typedPublicationReceipt(result, recipient);
+      } catch (error) {
+        return this.rejectTypedPublication(error);
+      }
+    }
     if (hasLegacyImagePoll(data)) {
       let content: AnyMessageContent;
       try {

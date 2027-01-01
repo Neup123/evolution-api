@@ -16,6 +16,24 @@ const jid = (description) => ({
 
 const typedEvidence = baileysWebhookEvidenceFields(loadBaileysEvidenceSchemas());
 
+// Observed native 7.4 message variants pass through the existing raw-compatible
+// MessageContent envelope. These are optional schema descriptions only, not a
+// new event, new raw transport admission or evidence of provider delivery.
+const nativePollCreationVariant = (description) => ({
+  type: 'object', description, additionalProperties: true,
+  properties: {
+    name: { type: ['string', 'null'] },
+    selectableOptionsCount: { type: ['integer', 'null'], description: 'Native reported count; 0 represents unrestricted selection.' },
+    options: { type: ['array', 'null'], items: { type: 'object', additionalProperties: true, properties: { optionName: { type: ['string', 'null'] } } } },
+    allowAddOption: { type: ['boolean', 'null'], description: 'Present when actually carried by the native poll creation variant.' },
+    correctAnswer: { type: ['object', 'null'], additionalProperties: true, properties: { optionName: { type: ['string', 'null'] } }, description: 'Native quiz answer option when present; not proof a recipient app supports or displayed the quiz.' },
+  },
+});
+const nativeEventSeconds = {
+  oneOf: [{ type: 'integer' }, { type: 'string' }, { type: 'object', additionalProperties: true }, { type: 'null' }],
+  description: 'Observed native Unix seconds. Existing protobuf Long JSON representations may vary; not the HTTP input date string.',
+};
+
 const schemas = {
   Jid: jid(
     'WhatsApp JID. Common suffixes are @s.whatsapp.net (phone), @lid (linked identity), @g.us (group), @newsletter, and @broadcast.',
@@ -71,7 +89,18 @@ const schemas = {
         additionalProperties: true,
       },
       pollCreationMessage: { type: 'object', additionalProperties: true },
+      pollCreationMessageV3: nativePollCreationVariant('Native single-selection, image or quiz poll creation when actually observed.'),
+      pollCreationMessageV6: nativePollCreationVariant('Native 7.4 poll creation variant carrying opt-in option addition or other native poll flags when observed.'),
       pollUpdateMessage: { type: 'object', additionalProperties: true },
+      eventMessage: {
+        type: 'object', additionalProperties: true,
+        description: 'Existing raw-compatible native event creation observation, not an event API action or proof of attendance, reminder delivery, or recipient acceptance.',
+        properties: {
+          name: { type: ['string', 'null'] }, description: { type: ['string', 'null'] }, startTime: nativeEventSeconds, endTime: nativeEventSeconds,
+          isCanceled: { type: ['boolean', 'null'] }, extraGuestsAllowed: { type: ['boolean', 'null'] },
+          hasReminder: { type: ['boolean', 'null'] }, reminderOffsetSec: { ...nativeEventSeconds, description: 'Observed native number of seconds before the event; not confirmation a reminder was delivered.' },
+        },
+      },
       buttonsResponseMessage: { type: 'object', additionalProperties: true },
       listResponseMessage: { type: 'object', additionalProperties: true },
       templateButtonReplyMessage: { type: 'object', additionalProperties: true },
@@ -1384,6 +1413,7 @@ ${table}
 - \`GROUP_JOIN_REQUEST\` can contain \`authorPushName\` when a nonblank display name is supplied. Use \`author\`/\`authorPn\` for identity; the display name is not verified and does not replace a known contact name.
 - \`CREDS_UPDATE\` never exposes Baileys credentials; only instance metadata is sent.
 - \`CONTACTS_SET\` remains selectable for compatibility, but Baileys 7 currently does not emit it.
+- Existing message payloads may contain native \`pollCreationMessageV3\` (single-selection/image or quiz), \`pollCreationMessageV6\` (option-addition variant) or \`eventMessage\` when actually observed. These remain raw-compatible variants, not new webhook events, new transport arguments or evidence of provider/recipient acceptance. The typed HTTP event uses explicit offset-aware date strings; native event start/end values are Unix seconds. Never infer a reminder delivery or attendance from the creation payload.
 - Protobuf/WhatsApp payloads evolve. Documented objects allow additional fields; workflows should read the fields they need and tolerate unknown fields.
 - Numbers represented internally as protobuf \`Long\` values can arrive as JSON numbers or strings. Convert explicitly in n8n before arithmetic.
 

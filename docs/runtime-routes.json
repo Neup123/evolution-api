@@ -57488,6 +57488,597 @@
   },
   {
     "method": "post",
+    "path": "/message/sendEvent/{instanceName}",
+    "source": "src/api/routes/sendMessage.router.ts",
+    "schemaName": "eventMessageSchema",
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "number": {
+          "type": "string",
+          "maxLength": 100,
+          "pattern": "^(?:[1-9][0-9]{1,14}@s\\.whatsapp\\.net|[0-9]+(?:-[0-9]+)?@g\\.us)$",
+          "description": "Exact ordinary PN/group JID; no LID, unresolved number, newsletter or status target"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Nonblank event name, at most 100 characters"
+        },
+        "startDate": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.0{1,3})?(?:Z|[+-]\\d{2}:\\d{2})$",
+          "description": "Real RFC3339 date with explicit Z or numeric offset, whole-second instant; no unknown offset"
+        },
+        "endDate": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.0{1,3})?(?:Z|[+-]\\d{2}:\\d{2})$",
+          "description": "Real RFC3339 whole-second instant at or after startDate"
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 2048
+        },
+        "extraGuestsAllowed": {
+          "type": "boolean"
+        },
+        "reminderOffsetSec": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "delay": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 40000,
+          "description": "Enter a value in milliseconds"
+        },
+        "settingsTemplateId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "number",
+        "name",
+        "startDate"
+      ]
+    },
+    "multipart": false,
+    "runtimeStatus": "CREATED",
+    "operation": {
+      "tags": [
+        "Messages"
+      ],
+      "summary": "Create one individual native event message",
+      "description": "JSON-only closed typed request for one full canonical PN JID or ordinary group JID, not a LID or unresolved number. Supply explicit offset-aware RFC3339 start and optional end date (whole seconds, valid calendar, known offset up to 14 hours; unknown -00:00 and implicit timezone are rejected). End must not precede start. New group publication requires fresh exact current self-membership in an explicitly ordinary group, never community/announcement or unknown group type. Optional reminder duration is seconds before the event; no location, call link, cancel/edit, caller message key/secret or campaign queue. Existing hard outbound safety applies. Native acceptance does not prove recipient delivery, reminder delivery or attendance.",
+      "operationId": "post_message_sendEvent",
+      "parameters": [
+        {
+          "name": "instanceName",
+          "in": "path",
+          "required": true,
+          "description": "Evolution API instance name.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "201": {
+          "description": "Exact safe native receipt of one event creation. No independent recipient delivery, reminder delivery or attendance verification.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "key",
+                  "accepted",
+                  "deliveryVerified"
+                ],
+                "properties": {
+                  "key": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256,
+                        "pattern": "\\S",
+                        "not": {
+                          "pattern": "[\\u0000-\\u001f\\u007f]"
+                        }
+                      },
+                      "remoteJid": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256,
+                        "pattern": "\\S",
+                        "not": {
+                          "pattern": "[\\u0000-\\u001f\\u007f]"
+                        },
+                        "description": "Exact requested recipient as observed in the returned native outgoing key; not echoed or reconstructed."
+                      },
+                      "fromMe": {
+                        "type": "boolean",
+                        "const": true
+                      },
+                      "participant": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256,
+                        "pattern": "\\S",
+                        "not": {
+                          "pattern": "[\\u0000-\\u001f\\u007f]"
+                        }
+                      },
+                      "remoteJidAlt": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256,
+                        "pattern": "\\S",
+                        "not": {
+                          "pattern": "[\\u0000-\\u001f\\u007f]"
+                        }
+                      },
+                      "participantAlt": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256,
+                        "pattern": "\\S",
+                        "not": {
+                          "pattern": "[\\u0000-\\u001f\\u007f]"
+                        }
+                      },
+                      "addressingMode": {
+                        "enum": [
+                          "pn",
+                          "lid"
+                        ]
+                      },
+                      "device": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "remoteJid",
+                      "fromMe"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "accepted": {
+                    "type": "boolean",
+                    "const": true,
+                    "description": "The guarded native operation completed with a verified outgoing key."
+                  },
+                  "deliveryVerified": {
+                    "type": "boolean",
+                    "const": false,
+                    "description": "No independent recipient delivery, display, reminder, or attendance verification."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "400": {
+          "description": "Invalid typed event request; unsupported instance/feature; baileys_connection_unavailable, typed_recipient_unverified or typed_group_unverified (known pre-transport refusals); baileys_operation_failed or nonretryable delivery_unknown/post_acceptance_failed. Never automatically retry a possibly accepted operation.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "status",
+                  "error",
+                  "response"
+                ],
+                "properties": {
+                  "status": {
+                    "type": "integer"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "response": {
+                    "type": "object",
+                    "required": [
+                      "message"
+                    ],
+                    "properties": {
+                      "message": {
+                        "oneOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "oneOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": true
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": true
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "401": {
+          "description": "Missing or invalid existing instance API authorization.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "status",
+                  "error",
+                  "response"
+                ],
+                "properties": {
+                  "status": {
+                    "type": "integer"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "response": {
+                    "type": "object",
+                    "required": [
+                      "message"
+                    ],
+                    "properties": {
+                      "message": {
+                        "oneOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "oneOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": true
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": true
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "404": {
+          "description": "Existing instance or target resource not found.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "status",
+                  "error",
+                  "response"
+                ],
+                "properties": {
+                  "status": {
+                    "type": "integer"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "response": {
+                    "type": "object",
+                    "required": [
+                      "message"
+                    ],
+                    "properties": {
+                      "message": {
+                        "oneOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "oneOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": true
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": true
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Request validation failed.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "status",
+                  "error",
+                  "response"
+                ],
+                "properties": {
+                  "status": {
+                    "type": "integer"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "response": {
+                    "type": "object",
+                    "required": [
+                      "message"
+                    ],
+                    "properties": {
+                      "message": {
+                        "oneOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "oneOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": true
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": true
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "429": {
+          "description": "Existing per-instance Automation Safety or send-concurrency decision; no hard limit may be overridden by these fields.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "status",
+                  "error",
+                  "response"
+                ],
+                "properties": {
+                  "status": {
+                    "type": "integer"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "response": {
+                    "type": "object",
+                    "required": [
+                      "message"
+                    ],
+                    "properties": {
+                      "message": {
+                        "oneOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "oneOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": true
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": true
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "500": {
+          "description": "Unexpected server failure; inspect prior outcome before retrying.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "status",
+                  "error",
+                  "response"
+                ],
+                "properties": {
+                  "status": {
+                    "type": "integer"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "response": {
+                    "type": "object",
+                    "required": [
+                      "message"
+                    ],
+                    "properties": {
+                      "message": {
+                        "oneOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "oneOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": true
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": true
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "requestBody": {
+        "required": true,
+        "description": "Closed JSON-only typed event request.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "number": {
+                  "type": "string",
+                  "maxLength": 100,
+                  "pattern": "^(?:[1-9][0-9]{1,14}@s\\.whatsapp\\.net|[0-9]+(?:-[0-9]+)?@g\\.us)$",
+                  "description": "Exact ordinary PN/group JID; no LID, unresolved number, newsletter or status target"
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100,
+                  "description": "Nonblank event name, at most 100 characters"
+                },
+                "startDate": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.0{1,3})?(?:Z|[+-]\\d{2}:\\d{2})$",
+                  "description": "Real RFC3339 date with explicit Z or numeric offset, whole-second instant; no unknown offset"
+                },
+                "endDate": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.0{1,3})?(?:Z|[+-]\\d{2}:\\d{2})$",
+                  "description": "Real RFC3339 whole-second instant at or after startDate"
+                },
+                "description": {
+                  "type": "string",
+                  "maxLength": 2048
+                },
+                "extraGuestsAllowed": {
+                  "type": "boolean"
+                },
+                "reminderOffsetSec": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "delay": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 40000,
+                  "description": "Enter a value in milliseconds"
+                },
+                "settingsTemplateId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                }
+              },
+              "required": [
+                "number",
+                "name",
+                "startDate"
+              ]
+            }
+          }
+        }
+      },
+      "x-validation-schema": "eventMessageSchema",
+      "x-source": "src/api/routes/sendMessage.router.ts"
+    }
+  },
+  {
+    "method": "post",
     "path": "/message/sendList/{instanceName}",
     "source": "src/api/routes/sendMessage.router.ts",
     "schemaName": "listMessageSchema",
@@ -59833,7 +60424,10 @@
           "minLength": 1
         },
         "name": {
-          "type": "string"
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255,
+          "description": "Nonblank poll question, at most 255 characters"
         },
         "messageId": {
           "type": "string",
@@ -59860,7 +60454,18 @@
         "selectableCount": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 10
+          "maximum": 10,
+          "description": "0 (any number) through the exact option count; a quiz requires 1"
+        },
+        "allowAddOption": {
+          "type": "boolean",
+          "description": "Explicit true enables a text-only poll in an exact ordinary PN/group JID. Omitted or false preserves legacy behavior; incompatible with quiz or image poll."
+        },
+        "correctAnswer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Exact option for a text-only channel quiz (full @newsletter JID, selectableCount 1, no add-option). Existing default-off channel permission and safety checks apply."
         },
         "values": {
           "type": "array",
@@ -59868,7 +60473,9 @@
           "maxItems": 10,
           "uniqueItems": true,
           "items": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
           }
         },
         "delay": {
@@ -59967,8 +60574,8 @@
       "tags": [
         "Messages"
       ],
-      "summary": "Create send Poll",
-      "description": "Create send Poll for Messages.",
+      "summary": "Send an individual poll or explicitly guarded channel quiz",
+      "description": "Valid legacy ordinary/image poll paths and responses remain; malformed question/choice/count data is rejected before transport. The new JSON-only advanced options are explicit: allowAddOption:true for a text poll to a full canonical PN JID or ordinary group JID (no new LID target), or correctAnswer for a canonical channel quiz (exact option text, selectableCount 1, no option addition). New advanced options cannot be combined with linked/image, quotes, arbitrary message IDs, raw content or other metadata. Channel quiz publication uses the existing off-by-default native channel feature gate, verified owner/admin and hard outbound safety. New ordinary group publication requires fresh exact self-membership in an explicitly ordinary (not community/announcement) group. Existing legacy LID polls are unaffected. A native accepted message key is not a recipient delivery or display claim. Do not retry unknown outcomes automatically.",
       "operationId": "post_message_sendPoll",
       "parameters": [
         {
@@ -59983,14 +60590,108 @@
       ],
       "responses": {
         "201": {
-          "description": "Resource created. See the domain documentation for the operation-specific response fields.",
+          "description": "Legacy poll result (including existing admitted linked-image queue acceptance), or exact safe native receipt for an explicitly advanced text/quiz poll. Neither certifies recipient delivery.",
           "content": {
             "application/json": {
               "schema": {
-                "oneOf": [
+                "anyOf": [
                   {
                     "type": "object",
-                    "additionalProperties": true
+                    "additionalProperties": false,
+                    "required": [
+                      "key",
+                      "accepted",
+                      "deliveryVerified"
+                    ],
+                    "properties": {
+                      "key": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 256,
+                            "pattern": "\\S",
+                            "not": {
+                              "pattern": "[\\u0000-\\u001f\\u007f]"
+                            }
+                          },
+                          "remoteJid": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 256,
+                            "pattern": "\\S",
+                            "not": {
+                              "pattern": "[\\u0000-\\u001f\\u007f]"
+                            },
+                            "description": "Exact requested recipient as observed in the returned native outgoing key; not echoed or reconstructed."
+                          },
+                          "fromMe": {
+                            "type": "boolean",
+                            "const": true
+                          },
+                          "participant": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 256,
+                            "pattern": "\\S",
+                            "not": {
+                              "pattern": "[\\u0000-\\u001f\\u007f]"
+                            }
+                          },
+                          "remoteJidAlt": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 256,
+                            "pattern": "\\S",
+                            "not": {
+                              "pattern": "[\\u0000-\\u001f\\u007f]"
+                            }
+                          },
+                          "participantAlt": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 256,
+                            "pattern": "\\S",
+                            "not": {
+                              "pattern": "[\\u0000-\\u001f\\u007f]"
+                            }
+                          },
+                          "addressingMode": {
+                            "enum": [
+                              "pn",
+                              "lid"
+                            ]
+                          },
+                          "device": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "remoteJid",
+                          "fromMe"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "accepted": {
+                        "type": "boolean",
+                        "const": true,
+                        "description": "The guarded native operation completed with a verified outgoing key."
+                      },
+                      "deliveryVerified": {
+                        "type": "boolean",
+                        "const": false,
+                        "description": "No independent recipient delivery, display, reminder, or attendance verification."
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": true,
+                    "description": "Existing legacy poll response shape; unchanged for ordinary/image polls without advanced options."
                   },
                   {
                     "type": "array",
@@ -60008,12 +60709,16 @@
           }
         },
         "400": {
-          "description": "Invalid request.",
+          "description": "Invalid typed poll request; unsupported instance/feature; baileys_connection_unavailable, typed_recipient_unverified or typed_group_unverified (known pre-transport refusals); baileys_operation_failed or nonretryable delivery_unknown/post_acceptance_failed. Never automatically retry a possibly accepted operation.",
           "content": {
             "application/json": {
               "schema": {
                 "type": "object",
-                "additionalProperties": true,
+                "required": [
+                  "status",
+                  "error",
+                  "response"
+                ],
                 "properties": {
                   "status": {
                     "type": "integer"
@@ -60021,25 +60726,40 @@
                   "error": {
                     "type": "string"
                   },
-                  "message": {
-                    "oneOf": [
-                      {
-                        "type": "string"
-                      },
-                      {
-                        "type": "array",
-                        "items": {
-                          "type": "string"
-                        }
+                  "response": {
+                    "type": "object",
+                    "required": [
+                      "message"
+                    ],
+                    "properties": {
+                      "message": {
+                        "oneOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "oneOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": true
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": true
+                          }
+                        ]
                       }
-                    ]
+                    }
                   }
                 }
-              },
-              "example": {
-                "status": 400,
-                "error": "Bad Request",
-                "message": "Invalid request."
               }
             }
           }
@@ -60158,12 +60878,16 @@
           }
         },
         "429": {
-          "description": "Request rate limit exceeded.",
+          "description": "Existing per-instance Automation Safety or send-concurrency decision; no hard limit may be overridden by these fields.",
           "content": {
             "application/json": {
               "schema": {
                 "type": "object",
-                "additionalProperties": true,
+                "required": [
+                  "status",
+                  "error",
+                  "response"
+                ],
                 "properties": {
                   "status": {
                     "type": "integer"
@@ -60171,25 +60895,40 @@
                   "error": {
                     "type": "string"
                   },
-                  "message": {
-                    "oneOf": [
-                      {
-                        "type": "string"
-                      },
-                      {
-                        "type": "array",
-                        "items": {
-                          "type": "string"
-                        }
+                  "response": {
+                    "type": "object",
+                    "required": [
+                      "message"
+                    ],
+                    "properties": {
+                      "message": {
+                        "oneOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "oneOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": true
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": true
+                          }
+                        ]
                       }
-                    ]
+                    }
                   }
                 }
-              },
-              "example": {
-                "status": 429,
-                "error": "Too Many Requests",
-                "message": "Request rate limit exceeded."
               }
             }
           }
@@ -60234,9 +60973,9 @@
       },
       "requestBody": {
         "required": true,
-        "description": "Use the guided form fields, or select application/json for the raw JSON editor.",
+        "description": "Use JSON for any allowAddOption or correctAnswer field, even an explicit false. Existing legacy form fields remain supported; advanced cross-field/recipient checks are enforced at runtime.",
         "content": {
-          "application/x-www-form-urlencoded": {
+          "application/json": {
             "schema": {
               "type": "object",
               "properties": {
@@ -60250,7 +60989,10 @@
                   "minLength": 1
                 },
                 "name": {
-                  "type": "string"
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255,
+                  "description": "Nonblank poll question, at most 255 characters"
                 },
                 "messageId": {
                   "type": "string",
@@ -60277,7 +61019,18 @@
                 "selectableCount": {
                   "type": "integer",
                   "minimum": 0,
-                  "maximum": 10
+                  "maximum": 10,
+                  "description": "0 (any number) through the exact option count; a quiz requires 1"
+                },
+                "allowAddOption": {
+                  "type": "boolean",
+                  "description": "Explicit true enables a text-only poll in an exact ordinary PN/group JID. Omitted or false preserves legacy behavior; incompatible with quiz or image poll."
+                },
+                "correctAnswer": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100,
+                  "description": "Exact option for a text-only channel quiz (full @newsletter JID, selectableCount 1, no add-option). Existing default-off channel permission and safety checks apply."
                 },
                 "values": {
                   "type": "array",
@@ -60285,7 +61038,9 @@
                   "maxItems": 10,
                   "uniqueItems": true,
                   "items": {
-                    "type": "string"
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
                   }
                 },
                 "delay": {
@@ -60379,7 +61134,7 @@
               ]
             }
           },
-          "application/json": {
+          "application/x-www-form-urlencoded": {
             "schema": {
               "type": "object",
               "properties": {
@@ -60393,7 +61148,10 @@
                   "minLength": 1
                 },
                 "name": {
-                  "type": "string"
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255,
+                  "description": "Nonblank poll question, at most 255 characters"
                 },
                 "messageId": {
                   "type": "string",
@@ -60420,7 +61178,8 @@
                 "selectableCount": {
                   "type": "integer",
                   "minimum": 0,
-                  "maximum": 10
+                  "maximum": 10,
+                  "description": "0 (any number) through the exact option count; a quiz requires 1"
                 },
                 "values": {
                   "type": "array",
@@ -60428,7 +61187,9 @@
                   "maxItems": 10,
                   "uniqueItems": true,
                   "items": {
-                    "type": "string"
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
                   }
                 },
                 "delay": {
@@ -60519,6 +61280,24 @@
                 "name",
                 "selectableCount",
                 "values"
+              ],
+              "allOf": [
+                {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "allowAddOption"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "correctAnswer"
+                        ]
+                      }
+                    ]
+                  }
+                }
               ]
             }
           }

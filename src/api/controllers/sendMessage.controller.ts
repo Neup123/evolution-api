@@ -3,6 +3,7 @@ import {
   SendAudioDto,
   SendButtonsDto,
   SendContactDto,
+  SendEventDto,
   SendListDto,
   SendLocationDto,
   SendMediaDto,
@@ -13,12 +14,15 @@ import {
   SendStickerDto,
   SendTemplateDto,
   SendTextDto,
+  TypedMessageAcceptance,
 } from '@api/dto/sendMessage.dto';
 import { WAMonitoringService } from '@api/services/monitor.service';
 import { Integration } from '@api/types/wa.types';
 import { BadRequestException } from '@exceptions';
 import { hasLegacyImagePoll, hasLegacyLinkedMedia } from '@utils/linked-media';
 import { hasGifOptions, normalizeVideoGifOptions } from '@utils/media-gif-options';
+import { projectObservedMessageKey } from '@utils/native-message-evidence';
+import { hasTypedPollOptions, parseTypedEventRequest, validateTypedPollRequest } from '@utils/typed-poll-event';
 import { isBase64, isURL } from 'class-validator';
 import emojiRegex from 'emoji-regex';
 
@@ -29,6 +33,28 @@ function isEmoji(str: string) {
 
   const match = str.match(regex);
   return match?.length === 1 && match[0] === str;
+}
+
+/** Do not return an event secret, a quiz proto or an invented acknowledgement
+ * if a provider implementation unexpectedly returns another response shape.
+ */
+function typedMessageAcceptance(value: unknown, recipient: string): TypedMessageAcceptance {
+  const result = value && typeof value === 'object' ? (value as Record<string, unknown>) : undefined;
+  const key = projectObservedMessageKey(result?.key);
+  if (
+    !key ||
+    key.fromMe !== true ||
+    key.remoteJid !== recipient ||
+    result?.accepted !== true ||
+    result.deliveryVerified !== false
+  ) {
+    throw new BadRequestException({
+      code: 'post_acceptance_failed',
+      retryable: false,
+      message: 'A matching accepted message key could not be verified. Do not retry automatically.',
+    });
+  }
+  return { key, accepted: true, deliveryVerified: false };
 }
 
 export class SendMessageController {
@@ -124,12 +150,35 @@ export class SendMessageController {
   }
 
   public async sendPoll({ instanceName }: InstanceDto, data: SendPollDto) {
-    if (
-      hasLegacyImagePoll(data) &&
-      (await this.waMonitor.waInstances[instanceName]?.integration) !== Integration.WHATSAPP_BAILEYS
-    )
-      throw new BadRequestException('Image polls require a WhatsApp Baileys instance');
-    return await this.waMonitor.waInstances[instanceName].pollMessage(data);
+    try {
+      validateTypedPollRequest(data);
+    } catch {
+      throw new BadRequestException('Invalid typed poll request');
+    }
+    const current = this.waMonitor.waInstances[instanceName];
+    const advanced = hasTypedPollOptions(data);
+    if ((advanced || hasLegacyImagePoll(data)) && current?.integration !== Integration.WHATSAPP_BAILEYS)
+      throw new BadRequestException(
+        advanced
+          ? 'Typed poll options require a WhatsApp Baileys instance'
+          : 'Image polls require a WhatsApp Baileys instance',
+      );
+    const result = await current.pollMessage(data);
+    return advanced ? typedMessageAcceptance(result, data.number) : result;
+  }
+
+  public async sendEvent({ instanceName }: InstanceDto, data: SendEventDto) {
+    let input: Readonly<SendEventDto>;
+    try {
+      input = parseTypedEventRequest(data);
+    } catch {
+      throw new BadRequestException('Invalid typed event request');
+    }
+    const current = this.waMonitor.waInstances[instanceName];
+    if (current?.integration !== Integration.WHATSAPP_BAILEYS || typeof current.eventMessage !== 'function')
+      throw new BadRequestException('Typed events require a WhatsApp Baileys instance');
+    const result = await current.eventMessage(input);
+    return typedMessageAcceptance(result, input.number);
   }
 
   public async sendStatus({ instanceName }: InstanceDto, data: SendStatusDto, file?: any) {

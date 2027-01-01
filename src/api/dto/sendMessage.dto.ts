@@ -1,5 +1,7 @@
 import { proto, WAPresence } from 'baileys';
 
+import type { BaileysObservedMessageKey } from './baileys.dto';
+
 export class Quoted {
   key: proto.IMessageKey;
   message: proto.IMessage;
@@ -76,8 +78,32 @@ export class SendPollDto extends Metadata {
   name: string;
   selectableCount: number;
   values: string[];
+  /** Explicitly opt into the ordinary text poll's native add-option capability. */
+  allowAddOption?: boolean;
+  /** Exact selected option for a channel quiz; no generated or inferred answer. */
+  correctAnswer?: string;
   messageSecret?: Uint8Array;
 }
+
+/** Dedicated bounded ordinary-chat event creation, not raw native content. */
+export class SendEventDto {
+  number: string;
+  name: string;
+  startDate: string;
+  endDate?: string;
+  description?: string;
+  extraGuestsAllowed?: boolean;
+  reminderOffsetSec?: number;
+  delay?: number;
+  settingsTemplateId?: string;
+}
+
+/** A native accepted message key, not delivery, readback or a participant RSVP. */
+export type TypedMessageAcceptance = {
+  key: BaileysObservedMessageKey;
+  accepted: true;
+  deliveryVerified: false;
+};
 
 export type MediaType = 'image' | 'document' | 'video' | 'audio' | 'ptv';
 
