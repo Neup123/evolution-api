@@ -3,12 +3,14 @@ import { test } from 'node:test';
 
 import { CampaignQueueWindowError } from '../src/campaigns/pre-transport-error';
 import { NativeSendGate } from '../src/utils/native-send-gate';
+import { projectLoginFailure, projectNativeSocketStatus, projectObservedMessageKey } from '../src/utils/native-message-evidence';
+import { CurrentStoredReceiptEvidence, sameStoredReceiptScope } from '../src/api/services/stored-message-receipt.service';
 import { fixtureClass } from './helpers/production-method-fixture';
 
 const servicePath = 'src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts';
 
 function fixture(version = '7.4.0') {
-  const calls: string[] = [], warnings: string[] = [];
+  const calls: string[] = [], warnings: string[] = [], hooks: {event:string,payload:any}[] = [];
   const timers = new Set<{ action: () => void; unref: () => void }>();
   let claimCount = 0, credsSaves = 0, updateCount = 0, failCreds = false, failProfile = false;
   const makeSocket = () => {
@@ -27,12 +29,14 @@ function fixture(version = '7.4.0') {
   const Fixture = fixtureClass(servicePath, 'BaileysStartupService', [
     'sendReadinessGeneration', 'pendingNotificationsSocket', 'observedPendingNotificationsSocket', 'failedCatchupGeneration', 'isSendReady',
     'invalidateSendReadiness', 'observeSendReadiness', 'assertSendReady',
-    'connectionUpdate', 'eventHandler',
+    'connectionUpdate', 'eventHandler', 'selectedProviderSocket', 'providerLoginObservation', 'getProviderConnectionEvidence', 'observeProviderConnection',
+    'storedReceiptEvidence','storedReceiptScope',
     'nativeSendGate', 'sendDeadlineMs', 'instanceMinimumGapMs', 'runNativeTransport',
     'sendBaileysMessageAfterCheck', 'relayBaileysMessageAfterCheck',
     'startOutboundQueueWorker', 'stopOutboundQueueWorker', 'scheduleNextOutboundQueueRun', 'processOutboundQueue',
   ], {
     BAILEYS_VERSION: version, NativeSendGate, CampaignQueueWindowError,
+    projectLoginFailure,projectNativeSocketStatus,projectObservedMessageKey,CurrentStoredReceiptEvidence,sameStoredReceiptScope,
     process: { env: { EVOLUTION_INSTANCE_MINIMUM_INTERVAL_MS: '0', EVOLUTION_SEND_TIMEOUT_MS: '1000' } },
     DisconnectReason: { loggedOut: 401, forbidden: 403, connectionClosed: 428 },
     Events: { CONNECTION_UPDATE: 'connection', CREDS_UPDATE: 'creds', STATUS_INSTANCE: 'status' },
@@ -51,7 +55,7 @@ function fixture(version = '7.4.0') {
     eventProcessingQueue: Promise.resolve(), findSettings: async () => ({}),
     configService: { get: () => ({ ENABLED: false, SAVE_DATA: {} }) },
     prismaRepository: { instance: { update: async () => {} } },
-    sendDataWebhook: async () => {},
+    sendDataWebhook: async (event:string,payload:any) => { hooks.push({event,payload}); },
     profilePicture: async () => ({ profilePictureUrl: null }),
     getProfileName: async () => { if (failProfile) throw new Error('synthetic profile failure'); return 'Synthetic'; },
     logger: { info() {}, warn: (msg: string) => warnings.push(msg), error: (error: unknown) => assert.fail(String(error)) },
@@ -67,7 +71,7 @@ function fixture(version = '7.4.0') {
     await service.eventProcessingQueue;
   };
   return {
-    service, first, makeSocket, emit, calls, timers, warnings,
+    service, first, makeSocket, emit, calls, timers, warnings, hooks,
     get claims() { return claimCount; }, get credsSaves() { return credsSaves; }, get updates() { return updateCount; },
     failProfile() { failProfile = true; }, failCreds() { failCreds = true; },
   };
@@ -194,4 +198,45 @@ test('7.3.1 legacy open admission remains unchanged', async () => {
   assert.equal(f.timers.size, 1);
   await f.service.sendBaileysMessageAfterCheck(undefined, 'fixture@s.whatsapp.net', {});
   assert.deepEqual(f.calls, ['send']);
+});
+
+
+test('7.4 standalone login failure and passkey are sanitized on the exact current connection attempt', async () => {
+  const f = fixture();
+  const providerFailure = {
+    kind: 'temporarily-banned', reason: 402, expiresAt: new Date('2027-01-02T00:00:00.000Z'),
+    code: 'private code', message: 'private notice', url: 'https://private.invalid/', noticeText: 'private text',
+  };
+  await f.emit(f.first, { loginFailure: providerFailure });
+  const expected = { kind: 'temporarily-banned', reason: 402, expiresAt: '2027-01-02T00:00:00.000Z' };
+  const last = () => f.hooks.filter(hook => hook.event === 'connection').at(-1)?.payload;
+  assert.deepEqual(last()?.loginFailure, expected);
+  assert.doesNotMatch(JSON.stringify(last()), /private|noticeText/);
+  assert.deepEqual(f.service.getProviderConnectionEvidence().loginFailure, expected);
+  assert.equal(f.service.getProviderConnectionEvidence().passkeyRequired,null);
+  await f.emit(f.first, { passkeyRequired:true });
+  assert.equal(last()?.passkeyRequired,true);
+  f.first.status='closed';
+  await f.emit(f.first, { connection:'close',lastDisconnect:{error:{output:{statusCode:402}},initiatedBy:'server'} });
+  assert.deepEqual(last()?.loginFailure,expected);
+  assert.equal(last()?.passkeyRequired,true);
+  assert.equal(f.service.getProviderConnectionEvidence().sendReady,false);
+  assert.equal(f.timers.size,0);
+
+  f.first.status='connecting';
+  await f.emit(f.first,{connection:'connecting'});
+  assert.equal(f.service.getProviderConnectionEvidence().loginFailure,null);
+  assert.equal(f.service.getProviderConnectionEvidence().passkeyRequired,null);
+  assert.equal(Object.hasOwn(last(),'loginFailure'),false);
+  assert.equal(Object.hasOwn(last(),'passkeyRequired'),false);
+
+  // A retired socket cannot publish another owner's old refusal.
+  const next=f.makeSocket();
+  f.service.client=next;
+  f.service.eventHandler();
+  const count=f.hooks.length;
+  await f.emit(f.first, { loginFailure:providerFailure,passkeyRequired:true });
+  assert.equal(f.hooks.length,count);
+  assert.equal(f.service.getProviderConnectionEvidence().loginFailure,null);
+  assert.equal(f.service.getProviderConnectionEvidence().passkeyRequired,null);
 });

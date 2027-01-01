@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import YAML from 'yaml';
+import { baileysWebhookEvidenceFields, loadBaileysEvidenceSchemas } from './baileys-evidence-docs.mjs';
 
 const manifest = JSON.parse(fs.readFileSync('package.json', 'utf8'));
 const installed = JSON.parse(fs.readFileSync('node_modules/baileys/package.json', 'utf8'));
@@ -12,6 +13,8 @@ const jid = (description) => ({
   description,
   examples: ['120363000000000000@g.us'],
 });
+
+const typedEvidence = baileysWebhookEvidenceFields(loadBaileysEvidenceSchemas());
 
 const schemas = {
   Jid: jid(
@@ -30,6 +33,8 @@ const schemas = {
       fromMe: { type: 'boolean', description: 'True when the connected account sent the message.' },
       participant: { $ref: '#/components/schemas/Jid' },
       participantAlt: { $ref: '#/components/schemas/Jid' },
+      device: { type: 'integer', description: 'Observed native device index when supplied; not an identity mapping or inferred fallback.' },
+      addressingMode: { type: 'string', description: 'Native addressing mode when supplied; safe messageKeyEvidence separately bounds known PN/LID modes.' },
     },
     additionalProperties: true,
   },
@@ -183,6 +188,7 @@ const schemas = {
       },
       messageId: { type: 'string', description: 'Evolution database message ID when found.' },
       instanceId: { type: 'string' },
+      ...typedEvidence.MessageUpdate,
     },
     additionalProperties: true,
   },
@@ -753,6 +759,17 @@ const schemas = {
   NullableObject: { oneOf: [{ type: 'object', additionalProperties: true }, { type: 'null' }] },
 };
 
+// Evidence is emitted only by the actual upsert/connection update producers,
+// not by historical messages.set, send.message or status.instance payloads.
+schemas.MessageUpsert = {
+  ...structuredClone(schemas.Message),
+  properties: { ...structuredClone(schemas.Message.properties), ...typedEvidence.Message },
+};
+schemas.ConnectionUpdate = {
+  ...structuredClone(schemas.Connection),
+  properties: { ...structuredClone(schemas.Connection.properties), ...typedEvidence.Connection },
+};
+
 const event = (key, wire, group, summary, dataSchema, dataExample, details = '') => ({
   key,
   wire,
@@ -783,7 +800,7 @@ const events = [
   event('QRCODE_UPDATED', 'qrcode.updated', 'Connection', 'QR or pairing code changed', 'QrCodeUpdate', {
     qrcode: { pairingCode: 'ABCD-EFGH', code: '2@...' },
   }),
-  event('CONNECTION_UPDATE', 'connection.update', 'Connection', 'WhatsApp connection state changed', 'Connection', {
+  event('CONNECTION_UPDATE', 'connection.update', 'Connection', 'WhatsApp connection state changed', 'ConnectionUpdate', {
     instance: 'my-instance',
     state: 'open',
     statusReason: 200,
@@ -813,7 +830,7 @@ const events = [
     'messages.upsert',
     'Messages',
     'One new or newly synchronized message',
-    'Message',
+    'MessageUpsert',
     {
       key: { remoteJid: '15551234567@s.whatsapp.net', id: 'ABC123', fromMe: false },
       pushName: 'Alice',
@@ -1298,6 +1315,10 @@ const markdown = `# Webhook payload reference
 The interactive event documentation is served at **\`/webhooks/docs\`**. The downloadable AsyncAPI contract is at **\`/webhooks/asyncapi.yaml\`** and [\`asyncapi.yaml\`](./asyncapi.yaml) in this repository.
 
 AsyncAPI is the event/webhook equivalent of OpenAPI/Swagger. It displays every event, the full HTTP envelope, event-specific \`data\` schema, allowed enum values, and realistic examples.
+
+The downloaded AsyncAPI YAML is authoritative. The checked-in standalone HTML renderer snapshot predates the new Baileys 7.4 evidence fields in this draft; its full refresh remains a separate verification step. Use the YAML for those fields until the viewer is regenerated.
+
+New optional 7.4 evidence on \`messages.upsert\`, \`messages.update\` and \`connection.update\` is bounded and observation-only: \`messageKeyEvidence\` preserves observed PN/LID/device identity independently of legacy display projection; \`interactiveResponseEvidence\` omits raw form answers and parameters; \`editTimestampMs\` is actual observed milliseconds when present; \`loginFailure\` and \`passkeyRequired\` expose only current-attempt safe evidence. Existing \`message-receipt.update\` timestamps remain native per-recipient evidence, not aggregate group playback or delivery proof.
 
 ## The envelope received by n8n
 

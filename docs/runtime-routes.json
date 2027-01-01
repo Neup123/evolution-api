@@ -50444,8 +50444,8 @@
       "tags": [
         "Instances"
       ],
-      "summary": "Get connection State",
-      "description": "Get connection State for Instances.",
+      "summary": "Get instance connection state and observed Baileys readiness",
+      "description": "Existing instance-authorized connection state. The optional baileys object is returned only by an actual Baileys service and reports the current observed socket/attempt. Open is not equivalent to send-ready; unknown native store/capability/failure values stay null. No credentials or raw provider notices.",
       "operationId": "get_instance_connectionState",
       "parameters": [
         {
@@ -50460,26 +50460,126 @@
       ],
       "responses": {
         "200": {
-          "description": "Successful response. See the domain documentation for the operation-specific response fields.",
+          "description": "Instance connection state with optional bounded Baileys evidence.",
           "content": {
             "application/json": {
               "schema": {
-                "oneOf": [
-                  {
+                "type": "object",
+                "required": [
+                  "instance"
+                ],
+                "additionalProperties": true,
+                "properties": {
+                  "instance": {
                     "type": "object",
-                    "additionalProperties": true
-                  },
-                  {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "additionalProperties": true
+                    "required": [
+                      "instanceName"
+                    ],
+                    "additionalProperties": true,
+                    "properties": {
+                      "instanceName": {
+                        "type": "string"
+                      },
+                      "state": {
+                        "type": "string"
+                      },
+                      "baileys": {
+                        "type": "object",
+                        "properties": {
+                          "version": {
+                            "type": "string",
+                            "maxLength": 32,
+                            "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:-[A-Za-z0-9.-]+)?$"
+                          },
+                          "nativeSocketStatus": {
+                            "enum": [
+                              "idle",
+                              "connecting",
+                              "open",
+                              "closing",
+                              "reconnecting",
+                              "closed",
+                              "destroyed",
+                              null
+                            ]
+                          },
+                          "sendReady": {
+                            "type": "boolean"
+                          },
+                          "authStore": {
+                            "enum": [
+                              "provider-files",
+                              "redis",
+                              "database",
+                              null
+                            ]
+                          },
+                          "nativeLifecycleEnabled": {
+                            "type": [
+                              "boolean",
+                              "null"
+                            ]
+                          },
+                          "loginFailure": {
+                            "oneOf": [
+                              {
+                                "type": "null"
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "enum": [
+                                      "logged-out",
+                                      "temporarily-banned",
+                                      "locked",
+                                      "banned",
+                                      "client-outdated",
+                                      "bad-client",
+                                      "server-error",
+                                      "unknown"
+                                    ]
+                                  },
+                                  "reason": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "expiresAt": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "reason"
+                                ],
+                                "additionalProperties": false
+                              }
+                            ]
+                          },
+                          "passkeyRequired": {
+                            "enum": [
+                              true,
+                              null
+                            ]
+                          }
+                        },
+                        "required": [
+                          "version",
+                          "nativeSocketStatus",
+                          "sendReady",
+                          "authStore",
+                          "nativeLifecycleEnabled",
+                          "loginFailure",
+                          "passkeyRequired"
+                        ],
+                        "additionalProperties": false
+                      }
                     }
-                  },
-                  {
-                    "type": "string"
                   }
-                ]
+                }
               }
             }
           }

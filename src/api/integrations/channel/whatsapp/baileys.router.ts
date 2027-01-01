@@ -3,8 +3,14 @@ import { BaileysNamedInvokeDto } from '@api/dto/baileys.dto';
 import { InstanceDto } from '@api/dto/instance.dto';
 import { HttpStatus } from '@api/routes/index.router';
 import { baileysController } from '@api/server.module';
+import { BadRequestException } from '@exceptions';
+import {
+  parseBaileysMarkPlayed,
+  parseBaileysReadStoredMessages,
+  parseBaileysStoredMessageRead,
+} from '@validate/baileys.schema';
 import { instanceSchema } from '@validate/instance.schema';
-import { RequestHandler, Response, Router } from 'express';
+import { Request, RequestHandler, Response, Router } from 'express';
 
 import { getBaileysNamedBodySchema, mapBaileysNamedBodyToArgs, mapBaileysNamedQueryToBody } from './baileys.metadata';
 import { BAILEYS_METHOD_GROUPS } from './baileys.methods';
@@ -140,6 +146,38 @@ export class BaileysRouter extends RouterBroker {
       res.status(HttpStatus.OK).json(response);
     });
 
+    // Dedicated stored-message routes never accept generic native arguments, caller keys,
+    // a live refresh switch, or an alternate instance supplied by the request body/query.
+    this.router.post('/messages/getInteractiveResponse/:instanceName', ...guards, async (req, res) => {
+      this.rejectStoredMessageQuery(req);
+      const data = parseBaileysStoredMessageRead(req.body);
+      const response = await baileysController.getInteractiveResponse({ instanceName: req.params.instanceName }, data);
+      res.setHeader('X-Evolution-Data-Source', 'local');
+      res.status(HttpStatus.OK).json(response);
+    });
+
+    this.router.post('/messages/getMessageEvidence/:instanceName', ...guards, async (req, res) => {
+      this.rejectStoredMessageQuery(req);
+      const data = parseBaileysStoredMessageRead(req.body);
+      const response = await baileysController.getMessageEvidence({ instanceName: req.params.instanceName }, data);
+      res.setHeader('X-Evolution-Data-Source', 'local');
+      res.status(HttpStatus.OK).json(response);
+    });
+
+    this.router.post('/messages/markPlayed/:instanceName', ...guards, async (req, res) => {
+      this.rejectStoredMessageQuery(req, true);
+      const data = parseBaileysMarkPlayed(req.body);
+      const response = await baileysController.markPlayed({ instanceName: req.params.instanceName }, data);
+      res.status(HttpStatus.OK).json(response);
+    });
+
+    this.router.post('/messages/readStoredMessages/:instanceName', ...guards, async (req, res) => {
+      this.rejectStoredMessageQuery(req, true);
+      const data = parseBaileysReadStoredMessages(req.body);
+      const response = await baileysController.readStoredMessages({ instanceName: req.params.instanceName }, data);
+      res.status(HttpStatus.OK).json(response);
+    });
+
     this.router.get(this.routerPath('methods'), ...guards, async (_req, res) => {
       res.status(HttpStatus.OK).json(baileysController.listMethods());
     });
@@ -166,6 +204,12 @@ export class BaileysRouter extends RouterBroker {
   }
 
   public readonly router: Router = Router();
+
+  private rejectStoredMessageQuery(req: Request, receipt = false) {
+    if (Object.keys(req.query).length === 0) return;
+    if (receipt) throw new BadRequestException({ code: 'baileys_receipt_invalid_request', retryable: false });
+    throw new BadRequestException('Stored message routes accept only the documented JSON body.');
+  }
 
   private setReadHeaders(res: Response, invocation: { source: string; ageSeconds?: number; cacheWarning?: string }) {
     res.setHeader('X-Evolution-Data-Source', invocation.source);

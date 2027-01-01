@@ -5,3 +5,66 @@ export class BaileysInvokeDto {
 export class BaileysNamedInvokeDto {
   [key: string]: unknown;
 }
+
+/** Exact Evolution archive primary row ID; never a caller-constructed WhatsApp key. */
+export class BaileysStoredMessageReadDto {
+  messageId: string;
+}
+
+export class BaileysMarkPlayedDto extends BaileysStoredMessageReadDto {}
+
+export class BaileysReadStoredMessagesDto {
+  messageIds: string[];
+  perChat?: boolean;
+}
+
+export type BaileysObservedMessageKey = {
+  id: string;
+  remoteJid: string;
+  fromMe: boolean;
+  participant?: string;
+  remoteJidAlt?: string;
+  participantAlt?: string;
+  addressingMode?: 'pn' | 'lid';
+  device?: number;
+};
+
+export type BaileysSafeInteractiveResponse =
+  | { type: 'buttons' | 'template' | 'list'; id: string }
+  | { type: 'native_flow'; name: 'quick_reply' | 'single_select'; id: string; version?: number }
+  | { type: 'native_flow'; name: 'form_message' | 'galaxy_message'; version?: number; hasParsedResponse: boolean };
+
+export type BaileysStoredInteractiveResult = {
+  messageId: string;
+  response: BaileysSafeInteractiveResponse | null;
+};
+
+export type BaileysMessageEvidence = {
+  messageId: string;
+  key: BaileysObservedMessageKey;
+  playedAt: string | null;
+  status: 'ERROR' | 'PENDING' | 'SERVER_ACK' | 'DELIVERY_ACK' | 'READ' | 'PLAYED' | 'FAILED' | 'EDITED' | null;
+  archiveState: 'PROVISIONAL' | 'SERVER_ACCEPTED' | 'AUTHORITATIVE' | 'DELIVERED' | 'READ' | 'PLAYED' | 'FAILED' | null;
+};
+
+export type BaileysConnectionEvidence = {
+  version: string;
+  nativeSocketStatus: 'idle' | 'connecting' | 'open' | 'closing' | 'reconnecting' | 'closed' | 'destroyed' | null;
+  sendReady: boolean;
+  authStore: 'provider-files' | 'redis' | 'database' | null;
+  nativeLifecycleEnabled: boolean | null;
+  loginFailure: {
+    kind:
+      | 'logged-out'
+      | 'temporarily-banned'
+      | 'locked'
+      | 'banned'
+      | 'client-outdated'
+      | 'bad-client'
+      | 'server-error'
+      | 'unknown';
+    reason: number;
+    expiresAt?: string;
+  } | null;
+  passkeyRequired: true | null;
+};

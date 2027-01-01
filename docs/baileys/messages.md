@@ -702,3 +702,434 @@ Response `result` structure:
   "description": "WAMessage"
 }
 ```
+
+## Dedicated archived-message evidence and receipts
+
+These four instance-authorized routes use Evolution archive primary IDs and the shared runtime schema, not the generic native method registry.
+
+### Read bounded interactive response evidence
+
+`POST /baileys/messages/getInteractiveResponse/{instanceName}`
+
+Read-only existing instance-authorized local archive lookup by exact Evolution Message.id, not WhatsApp key.id. No query/live switch, socket, raw message input, provider call, form answers, payment inference or outgoing action. Noninteractive or unsupported response is null.
+
+Request body:
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "messageId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,128}$",
+      "description": "Exact Evolution archived Message.id, not the WhatsApp key.id."
+    }
+  },
+  "required": [
+    "messageId"
+  ],
+  "additionalProperties": false
+}
+```
+
+Success response:
+
+```json
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "method",
+    "result"
+  ],
+  "properties": {
+    "method": {
+      "const": "getInteractiveResponse"
+    },
+    "result": {
+      "type": "object",
+      "properties": {
+        "messageId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,128}$",
+          "description": "Exact Evolution archived Message.id, not the WhatsApp key.id."
+        },
+        "response": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "enum": [
+                    "buttons",
+                    "template",
+                    "list"
+                  ]
+                },
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256,
+                  "pattern": "\\S",
+                  "not": {
+                    "pattern": "[\\u0000-\\u001f\\u007f]"
+                  }
+                }
+              },
+              "required": [
+                "type",
+                "id"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "enum": [
+                    "native_flow"
+                  ]
+                },
+                "name": {
+                  "enum": [
+                    "quick_reply",
+                    "single_select"
+                  ]
+                },
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256,
+                  "pattern": "\\S",
+                  "not": {
+                    "pattern": "[\\u0000-\\u001f\\u007f]"
+                  }
+                },
+                "version": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "type",
+                "name",
+                "id"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "enum": [
+                    "native_flow"
+                  ]
+                },
+                "name": {
+                  "enum": [
+                    "form_message",
+                    "galaxy_message"
+                  ]
+                },
+                "version": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "hasParsedResponse": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "type",
+                "name",
+                "hasParsedResponse"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": [
+        "messageId",
+        "response"
+      ],
+      "additionalProperties": false
+    }
+  }
+}
+```
+
+### Read archived message identity and playback evidence
+
+`POST /baileys/messages/getMessageEvidence/{instanceName}`
+
+Read-only existing instance-authorized local archive lookup by exact Evolution Message.id. No query/live switch. Returns a bounded key with observed PN/LID/device fields and persisted playedAt when present; null is unknown. Does not infer native playedTimestamp or historical edit time, expose message bodies, or require a connected provider.
+
+Request body:
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "messageId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,128}$",
+      "description": "Exact Evolution archived Message.id, not the WhatsApp key.id."
+    }
+  },
+  "required": [
+    "messageId"
+  ],
+  "additionalProperties": false
+}
+```
+
+Success response:
+
+```json
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "method",
+    "result"
+  ],
+  "properties": {
+    "method": {
+      "const": "getMessageEvidence"
+    },
+    "result": {
+      "type": "object",
+      "properties": {
+        "messageId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,128}$",
+          "description": "Exact Evolution archived Message.id, not the WhatsApp key.id."
+        },
+        "key": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "\\S",
+              "not": {
+                "pattern": "[\\u0000-\\u001f\\u007f]"
+              }
+            },
+            "remoteJid": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "\\S",
+              "not": {
+                "pattern": "[\\u0000-\\u001f\\u007f]"
+              }
+            },
+            "fromMe": {
+              "type": "boolean"
+            },
+            "participant": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "\\S",
+              "not": {
+                "pattern": "[\\u0000-\\u001f\\u007f]"
+              }
+            },
+            "remoteJidAlt": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "\\S",
+              "not": {
+                "pattern": "[\\u0000-\\u001f\\u007f]"
+              }
+            },
+            "participantAlt": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "\\S",
+              "not": {
+                "pattern": "[\\u0000-\\u001f\\u007f]"
+              }
+            },
+            "addressingMode": {
+              "enum": [
+                "pn",
+                "lid"
+              ]
+            },
+            "device": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "id",
+            "remoteJid",
+            "fromMe"
+          ],
+          "additionalProperties": false
+        },
+        "playedAt": {
+          "oneOf": [
+            {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "enum": [
+            "ERROR",
+            "PENDING",
+            "SERVER_ACK",
+            "DELIVERY_ACK",
+            "READ",
+            "PLAYED",
+            "FAILED",
+            "EDITED",
+            null
+          ]
+        },
+        "archiveState": {
+          "enum": [
+            "PROVISIONAL",
+            "SERVER_ACCEPTED",
+            "AUTHORITATIVE",
+            "DELIVERED",
+            "READ",
+            "PLAYED",
+            "FAILED",
+            null
+          ]
+        }
+      },
+      "required": [
+        "messageId",
+        "key",
+        "playedAt",
+        "status",
+        "archiveState"
+      ],
+      "additionalProperties": false
+    }
+  }
+}
+```
+
+### Mark one exact stored incoming message played
+
+`POST /baileys/messages/markPlayed/{instanceName}`
+
+Explicit existing instance-authorized receipt operation, no query parameters. Supply an exact archived incoming Message.id, with a matching persisted live notify proof from the current socket/account/readiness generation. History-only, imported, old-owner, restarted/reconnected or evicted-proof records are not eligible. No raw message key, inferred identity, or provider fallback. Group playback can be visible to others. Native completion with the same owner does not prove delivery, local status persistence or recipient playback. Do not retry an uncertain invocation automatically.
+
+Request body:
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "messageId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,128}$",
+      "description": "Exact Evolution archived Message.id, not the WhatsApp key.id."
+    }
+  },
+  "required": [
+    "messageId"
+  ],
+  "additionalProperties": false
+}
+```
+
+Success response:
+
+```json
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "method",
+    "result"
+  ],
+  "properties": {
+    "method": {
+      "const": "markPlayed"
+    },
+    "result": {
+      "type": "null"
+    }
+  }
+}
+```
+
+### Mark exact stored incoming messages read
+
+`POST /baileys/messages/readStoredMessages/{instanceName}`
+
+Explicit existing instance-authorized receipt operation, no query parameters. All 1–100 unique archived incoming Message.id values must be valid in this instance and have matching persisted live notify proof from the current socket/account/readiness generation before one native invocation; no raw keys, and no partial target selection. Native provider execution is not an atomic delivery guarantee. History-only, imported, old-owner, restarted/reconnected or evicted-proof records are not eligible. Omit perChat (or false) to keep native privacy behavior. Explicit true requests chat-specific receipts, which may be group-visible even when global read receipts are off. Existing generic readMessages remains unchanged. Native completion does not certify external delivery or local status. No automatic retry of unknown outcomes.
+
+Request body:
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "messageIds": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 100,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{1,128}$",
+        "description": "Exact Evolution archived Message.id, not the WhatsApp key.id."
+      }
+    },
+    "perChat": {
+      "type": "boolean",
+      "description": "Explicit true may request chat-specific receipts, including group-visible read receipts. Omit to keep the native default."
+    }
+  },
+  "required": [
+    "messageIds"
+  ],
+  "additionalProperties": false
+}
+```
+
+Success response:
+
+```json
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "method",
+    "result"
+  ],
+  "properties": {
+    "method": {
+      "const": "readMessages"
+    },
+    "result": {
+      "type": "null"
+    }
+  }
+}
+```

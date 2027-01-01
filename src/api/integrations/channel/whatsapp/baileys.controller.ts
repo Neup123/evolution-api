@@ -1,3 +1,4 @@
+import { BaileysMarkPlayedDto, BaileysReadStoredMessagesDto, BaileysStoredMessageReadDto } from '@api/dto/baileys.dto';
 import { InstanceDto } from '@api/dto/instance.dto';
 import {
   LOCALIZABLE_BAILEYS_METHODS,
@@ -7,6 +8,8 @@ import {
 } from '@api/services/local-read.service';
 import { WAMonitoringService } from '@api/services/monitor.service';
 import { Logger } from '@config/logger.config';
+import { BadRequestException, InternalServerErrorException, NotFoundException } from '@exceptions';
+import { checkedBaileysMessageEvidence, checkedBaileysStoredInteractiveResult } from '@validate/baileys.schema';
 
 import { listBaileysMethodMetadata } from './baileys.metadata';
 import {
@@ -36,6 +39,86 @@ export class BaileysController {
 
   public async shareSelectedGroupHistory({ instanceName }: InstanceDto, data: unknown) {
     return this.waMonitor.waInstances[instanceName].shareSelectedGroupHistory(data);
+  }
+
+  private storedMessageInstance(instanceName: string) {
+    const instances = this.waMonitor.waInstances;
+    return Object.prototype.hasOwnProperty.call(instances, instanceName) ? instances[instanceName] : undefined;
+  }
+
+  private async readStoredMessage(
+    instanceName: string,
+    method: 'getInteractiveResponse' | 'getMessageEvidence',
+    messageId: string,
+  ): Promise<unknown> {
+    const instance = this.storedMessageInstance(instanceName);
+    if (!instance || typeof instance[method] !== 'function') throw new NotFoundException('Stored message unavailable.');
+    try {
+      return await instance[method](messageId);
+    } catch (error) {
+      if (error?.status === 404) throw new NotFoundException('Stored message unavailable.');
+      throw new InternalServerErrorException('Stored message evidence unavailable.');
+    }
+  }
+
+  public async getInteractiveResponse({ instanceName }: InstanceDto, data: BaileysStoredMessageReadDto) {
+    const result = await this.readStoredMessage(instanceName, 'getInteractiveResponse', data.messageId);
+    return {
+      method: 'getInteractiveResponse',
+      result: checkedBaileysStoredInteractiveResult(result, data.messageId),
+    };
+  }
+
+  public async getMessageEvidence({ instanceName }: InstanceDto, data: BaileysStoredMessageReadDto) {
+    const result = await this.readStoredMessage(instanceName, 'getMessageEvidence', data.messageId);
+    return { method: 'getMessageEvidence', result: checkedBaileysMessageEvidence(result, data.messageId) };
+  }
+
+  private async invokeStoredReceipt(
+    instanceName: string,
+    serviceMethod: 'baileysMarkPlayedStored' | 'baileysReadStoredMessages',
+    publicMethod: 'markPlayed' | 'readMessages',
+    data: BaileysMarkPlayedDto | BaileysReadStoredMessagesDto,
+  ) {
+    const instance = this.storedMessageInstance(instanceName);
+    if (!instance || typeof instance[serviceMethod] !== 'function')
+      throw new NotFoundException({ code: 'baileys_receipt_target_unverified', retryable: false });
+    try {
+      const response = await instance[serviceMethod](data);
+      if (response?.method !== publicMethod || response.result !== null)
+        throw new BadRequestException({ code: 'baileys_receipt_outcome_unknown', retryable: false });
+      // Completion of the native receipt call is not a recipient delivery or played observation.
+      return { method: publicMethod, result: null };
+    } catch (error) {
+      const code = error?.message?.[0]?.code;
+      if (error?.status === 404 && code === 'baileys_receipt_target_unverified')
+        throw new NotFoundException({ code, retryable: false });
+      if (error?.status === 409 && code === 'stored_owner_unproven')
+        throw {
+          status: 409,
+          error: 'Conflict',
+          message: [
+            { code, retryable: false, message: 'Current account ownership of the stored message is unproven.' },
+          ],
+        };
+      if (
+        error?.status === 400 &&
+        (code === 'baileys_receipt_invalid_request' ||
+          code === 'baileys_receipt_unavailable' ||
+          code === 'baileys_receipt_outcome_unknown')
+      )
+        throw new BadRequestException({ code, retryable: false });
+      // An unexpected failure after invoking a receipt operation cannot establish no transport effect.
+      throw new BadRequestException({ code: 'baileys_receipt_outcome_unknown', retryable: false });
+    }
+  }
+
+  public async markPlayed({ instanceName }: InstanceDto, data: BaileysMarkPlayedDto) {
+    return this.invokeStoredReceipt(instanceName, 'baileysMarkPlayedStored', 'markPlayed', data);
+  }
+
+  public async readStoredMessages({ instanceName }: InstanceDto, data: BaileysReadStoredMessagesDto) {
+    return this.invokeStoredReceipt(instanceName, 'baileysReadStoredMessages', 'readMessages', data);
   }
 
   public async onWhatsapp({ instanceName }: InstanceDto, body: any, live = false) {
@@ -121,6 +204,10 @@ export class BaileysController {
         shareSelectedGroupHistory: '/baileys/groups/shareSelectedHistory/:instanceName',
         importSelectedGroupHistory: '/baileys/groups/importSelectedHistory/:instanceName',
         setGroupHistoryPolicy: '/baileys/groups/setHistoryPolicy/:instanceName',
+        getInteractiveResponse: '/baileys/messages/getInteractiveResponse/:instanceName',
+        getMessageEvidence: '/baileys/messages/getMessageEvidence/:instanceName',
+        markPlayed: '/baileys/messages/markPlayed/:instanceName',
+        readStoredMessages: '/baileys/messages/readStoredMessages/:instanceName',
         onWhatsapp: '/baileys/account/onWhatsapp/:instanceName',
         profilePictureUrl: '/baileys/account/profilePictureUrl/:instanceName',
         assertSessions: '/baileys/advanced/assertSessions/:instanceName',

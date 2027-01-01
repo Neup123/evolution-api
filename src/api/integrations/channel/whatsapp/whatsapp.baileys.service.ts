@@ -1,3 +1,8 @@
+import type {
+  BaileysConnectionEvidence,
+  BaileysMessageEvidence,
+  BaileysStoredInteractiveResult,
+} from '@api/dto/baileys.dto';
 import { getCatalogDto, getCollectionsDto } from '@api/dto/business.dto';
 import { NativeVoiceCommandDto, NativeVoiceReceiveDto, OfferCallDto } from '@api/dto/call.dto';
 import {
@@ -94,6 +99,15 @@ import {
 } from '@api/services/outbound-message-queue.service';
 import { CHECKED_MANUAL_CAMPAIGN_REPLY, OutboundSafetyService } from '@api/services/outbound-safety.service';
 import { SettingsTemplateService } from '@api/services/settings-template.service';
+import {
+  CurrentStoredReceiptEvidence,
+  executeStoredMessageReceipt,
+  sameStoredReceiptScope,
+  StoredReceiptMethod,
+  storedReceiptPublicError,
+  StoredReceiptRow,
+  StoredReceiptScope,
+} from '@api/services/stored-message-receipt.service';
 import { Events, MessageSubtype, TypeMediaMessage, wa } from '@api/types/wa.types';
 import { CacheEngine } from '@cache/cacheengine';
 import {
@@ -164,6 +178,17 @@ import { buildLinkedQueuePayload, readLinkedQueuePayload } from '@utils/linked-p
 import { makeProxyAgent, makeProxyAgentUndici } from '@utils/makeProxyAgent';
 import { normalizeVideoGifOptions } from '@utils/media-gif-options';
 import { nativeButtons, nativeList, outgoingInteractiveError } from '@utils/native-interactive';
+import {
+  evidenceIsoDate,
+  legacyInteractiveResponse,
+  observedEvidenceIdentifier,
+  projectArchiveState,
+  projectArchiveStatus,
+  projectInteractiveResponse,
+  projectLoginFailure,
+  projectNativeSocketStatus,
+  projectObservedMessageKey,
+} from '@utils/native-message-evidence';
 import {
   DELIVERY_UNKNOWN,
   DeliveryUnknownError,
@@ -636,6 +661,7 @@ export class BaileysStartupService extends ChannelStartupService {
   }
 
   private sendReadinessGeneration = 0;
+  private readonly storedReceiptEvidence = new CurrentStoredReceiptEvidence();
   private pendingNotificationsSocket?: WASocket;
   private observedPendingNotificationsSocket?: WASocket;
   private failedCatchupGeneration?: number;
@@ -667,6 +693,7 @@ export class BaileysStartupService extends ChannelStartupService {
     this.pendingNotificationsSocket = undefined;
     this.observedPendingNotificationsSocket = undefined;
     this.failedCatchupGeneration = undefined;
+    this.storedReceiptEvidence?.clear();
     this.stopOutboundQueueWorker();
   }
 
@@ -711,7 +738,114 @@ export class BaileysStartupService extends ChannelStartupService {
     if (!this.isSendReady(socket, generation)) throw new CampaignQueueWindowError({ kind: 'hold' });
   }
 
-  private async connectionUpdate({ qr, connection, lastDisconnect }: Partial<ConnectionState>) {
+  private storedReceiptScope(socket: WASocket, generation: number): StoredReceiptScope | undefined {
+    if (
+      BAILEYS_VERSION !== '7.4.0' ||
+      !socket ||
+      socket !== this.client ||
+      generation !== this.sendReadinessGeneration ||
+      this.endSession ||
+      this.nativeStopping
+    )
+      return undefined;
+    try {
+      if (socket.getStatus() !== 'open') return undefined;
+      const ownerJid = socket.user?.id?.replace(/:\d+/, '');
+      if (!ownerJid || ownerJid !== this.instance.wuid || !this.instanceId) return undefined;
+      return { socket, generation, ownerJid, instanceId: this.instanceId };
+    } catch {
+      return undefined;
+    }
+  }
+
+  private selectedProviderSocket?: {
+    socket: WASocket;
+    instanceId: string;
+    authStore: BaileysConnectionEvidence['authStore'];
+    nativeLifecycleEnabled: boolean;
+  };
+
+  private providerLoginObservation?: {
+    socket: WASocket;
+    instanceId: string;
+    loginFailure: BaileysConnectionEvidence['loginFailure'];
+    passkeyRequired: BaileysConnectionEvidence['passkeyRequired'];
+  };
+
+  /** Current physical owner only. Transport open does not certify send readiness. */
+  public getProviderConnectionEvidence(): BaileysConnectionEvidence {
+    const socket = this.client;
+    let nativeSocketStatus: BaileysConnectionEvidence['nativeSocketStatus'] = null;
+    try {
+      nativeSocketStatus = projectNativeSocketStatus(socket?.getStatus());
+    } catch {
+      // The current native socket may be unavailable; do not infer a state.
+    }
+    const owned = socket && nativeSocketStatus !== null && nativeSocketStatus !== 'destroyed';
+    const selection = this.selectedProviderSocket;
+    const observed = this.providerLoginObservation;
+    const currentSelection =
+      owned &&
+      !this.endSession &&
+      !this.nativeStopping &&
+      selection?.socket === socket &&
+      selection.instanceId === this.instanceId
+        ? selection
+        : undefined;
+    const currentObservation =
+      owned && observed?.socket === socket && observed.instanceId === this.instanceId ? observed : undefined;
+    return {
+      version: BAILEYS_VERSION,
+      nativeSocketStatus,
+      sendReady: BAILEYS_VERSION === '7.4.0' && nativeSocketStatus === 'open' && this.isSendReady(),
+      loginFailure: currentObservation?.loginFailure ? { ...currentObservation.loginFailure } : null,
+      passkeyRequired: currentObservation?.passkeyRequired ?? null,
+      authStore: currentSelection?.authStore ?? null,
+      nativeLifecycleEnabled: currentSelection?.nativeLifecycleEnabled ?? null,
+    };
+  }
+
+  /** Capture the actual event before it waits behind async handlers. A fresh
+   * connection attempt/owner/open creates a new observation, while the
+   * refusal immediately preceding close remains visible on that attempt.
+   */
+  private observeProviderConnection(socket: WASocket, update: Partial<ConnectionState>) {
+    if (socket !== this.client || BAILEYS_VERSION !== '7.4.0') return undefined;
+    if (
+      this.providerLoginObservation?.socket !== socket ||
+      this.providerLoginObservation.instanceId !== this.instanceId ||
+      update.connection === 'connecting' ||
+      update.connection === 'open'
+    ) {
+      this.providerLoginObservation = {
+        socket,
+        instanceId: this.instanceId,
+        loginFailure: null,
+        passkeyRequired: null,
+      };
+    }
+    const observation = this.providerLoginObservation;
+    if (update.connection !== 'open') {
+      const failure = projectLoginFailure(update.loginFailure);
+      if (failure) observation.loginFailure = failure;
+      if (update.passkeyRequired === true) observation.passkeyRequired = true;
+    }
+    const snapshot = {
+      ...(observation.loginFailure ? { loginFailure: { ...observation.loginFailure } } : {}),
+      ...(observation.passkeyRequired === true ? { passkeyRequired: true as const } : {}),
+    };
+    return () =>
+      socket === this.client &&
+      observation.instanceId === this.instanceId &&
+      observation === this.providerLoginObservation
+        ? snapshot
+        : {};
+  }
+
+  private async connectionUpdate(
+    { qr, connection, lastDisconnect, loginFailure, passkeyRequired }: Partial<ConnectionState>,
+    observedEvidence?: () => Partial<Pick<BaileysConnectionEvidence, 'loginFailure' | 'passkeyRequired'>>,
+  ) {
     if (qr) {
       const qrSocket = this.client;
       if (this.instance.qrcode.count === this.configService.get<QrCode>('QRCODE').LIMIT) {
@@ -735,6 +869,7 @@ export class BaileysStartupService extends ChannelStartupService {
           wuid: this.instance.wuid,
           profileName: await this.getProfileName(),
           profilePictureUrl: this.instance.profilePictureUrl,
+          ...observedEvidence?.(),
         });
 
         if (this.nativeLifecycleEnabled()) {
@@ -843,6 +978,7 @@ export class BaileysStartupService extends ChannelStartupService {
           instance: this.instance.name,
           ...this.stateConnection,
           initiatedBy: last?.initiatedBy,
+          ...observedEvidence?.(),
         });
         return;
       }
@@ -881,7 +1017,11 @@ export class BaileysStartupService extends ChannelStartupService {
         this.client?.ws?.close();
         this.client.end(new Error('Close connection'));
 
-        this.sendDataWebhook(Events.CONNECTION_UPDATE, { instance: this.instance.name, ...this.stateConnection });
+        this.sendDataWebhook(Events.CONNECTION_UPDATE, {
+          instance: this.instance.name,
+          ...this.stateConnection,
+          ...observedEvidence?.(),
+        });
       }
     }
 
@@ -943,6 +1083,7 @@ export class BaileysStartupService extends ChannelStartupService {
         profileName,
         profilePictureUrl: this.instance.profilePictureUrl,
         ...this.stateConnection,
+        ...observedEvidence?.(),
       });
     }
 
@@ -953,7 +1094,24 @@ export class BaileysStartupService extends ChannelStartupService {
           data: { connectionStatus: 'connecting' },
         });
       }
-      this.sendDataWebhook(Events.CONNECTION_UPDATE, { instance: this.instance.name, ...this.stateConnection });
+      this.sendDataWebhook(Events.CONNECTION_UPDATE, {
+        instance: this.instance.name,
+        ...this.stateConnection,
+        ...observedEvidence?.(),
+      });
+    }
+
+    // Baileys sends refusal/passkey observations without a connection field.
+    // Publish only the bounded projection, not the native notice or credentials.
+    if (!connection && (loginFailure || passkeyRequired === true)) {
+      const evidence = observedEvidence?.();
+      if (evidence?.loginFailure || evidence?.passkeyRequired === true) {
+        await this.sendDataWebhook(Events.CONNECTION_UPDATE, {
+          instance: this.instance.name,
+          ...this.stateConnection,
+          ...evidence,
+        });
+      }
     }
   }
 
@@ -989,6 +1147,77 @@ export class BaileysStartupService extends ChannelStartupService {
     }
   }
 
+  private async getStoredMessageEvidenceRow(messageId: string, includeContent = false) {
+    if (!this.instanceId || !observedEvidenceIdentifier(messageId)) {
+      throw new NotFoundException('Archived message not found');
+    }
+    const instanceId = this.instanceId;
+    let row;
+    try {
+      row = await this.prismaRepository.message.findFirst({
+        where: { id: messageId, instanceId },
+        select: {
+          id: true,
+          instanceId: true,
+          waMessageId: true,
+          key: true,
+          status: true,
+          archiveState: true,
+          playedAt: true,
+          message: includeContent,
+        },
+      });
+    } catch {
+      throw new InternalServerErrorException('Message evidence unavailable');
+    }
+    const key = projectObservedMessageKey(row?.key);
+    if (
+      !row ||
+      row.id !== messageId ||
+      row.instanceId !== instanceId ||
+      instanceId !== this.instanceId ||
+      isArchivedMessageDeleted(row) ||
+      !key ||
+      (row.waMessageId && row.waMessageId !== key.id) ||
+      (key.remoteJid.endsWith('@g.us') && !key.fromMe && !key.participant)
+    ) {
+      throw new NotFoundException('Archived message not found');
+    }
+    return { row, key };
+  }
+
+  /** Read an exact stored message, without a provider call or content echo. */
+  public async getMessageEvidence(messageId: string): Promise<BaileysMessageEvidence> {
+    const { row, key } = await this.getStoredMessageEvidenceRow(messageId);
+    if (row.instanceId !== this.instanceId) throw new NotFoundException('Archived message not found');
+    return {
+      messageId,
+      key,
+      // Only direct-chat archived playedAt is aggregate message evidence.
+      // No played time is reconstructed from PLAYED, receipt or server time.
+      playedAt: /^[^@]+@(s\.whatsapp\.net|lid)$/.test(key.remoteJid) ? evidenceIsoDate(row.playedAt) : null,
+      status: projectArchiveStatus(row.status),
+      archiveState: projectArchiveState(row.archiveState),
+    };
+  }
+
+  public async getInteractiveResponse(messageId: string): Promise<BaileysStoredInteractiveResult> {
+    const { row, key } = await this.getStoredMessageEvidenceRow(messageId, true);
+    if (row.instanceId !== this.instanceId) throw new NotFoundException('Archived message not found');
+    if (key.fromMe || !row.message || typeof row.message !== 'object') return { messageId, response: null };
+    // The existing native utility parses the archive's actual response. It
+    // receives nothing from the API caller except the separately scoped row ID.
+    try {
+      const nativeResponse = getInteractiveResponse({
+        key,
+        message: row.message as unknown as proto.IMessage,
+      });
+      return { messageId, response: projectInteractiveResponse(nativeResponse) };
+    } catch {
+      return { messageId, response: null };
+    }
+  }
+
   private async defineAuthState() {
     const db = this.configService.get<Database>('DATABASE');
     const cache = this.configService.get<CacheConf>('CACHE');
@@ -996,21 +1225,26 @@ export class BaileysStartupService extends ChannelStartupService {
     const provider = this.configService.get<ProviderSession>('PROVIDER');
 
     if (provider?.ENABLED) {
-      return await this.authStateProvider.authStateProvider(this.instance.id);
+      const authState = await this.authStateProvider.authStateProvider(this.instance.id);
+      return { authState, store: 'provider-files' as const };
     }
 
     if (cache?.REDIS.ENABLED && cache?.REDIS.SAVE_INSTANCES) {
       this.logger.info('Redis enabled');
-      return await useMultiFileAuthStateRedisDb(this.instance.id, this.cache);
+      const authState = await useMultiFileAuthStateRedisDb(this.instance.id, this.cache);
+      return { authState, store: 'redis' as const };
     }
 
     if (db.SAVE_DATA.INSTANCE) {
-      return await useMultiFileAuthStatePrisma(this.instance.id, this.cache);
+      const authState = await useMultiFileAuthStatePrisma(this.instance.id, this.cache);
+      return { authState, store: 'database' as const };
     }
   }
 
   private async createClient(number?: string): Promise<WASocket> {
-    this.instance.authState = await this.defineAuthState();
+    const authInstanceId = this.instanceId;
+    const selectedAuth = await this.defineAuthState();
+    this.instance.authState = selectedAuth?.authState;
 
     const session = this.configService.get<ConfigSessionPhone>('CONFIG_SESSION_PHONE');
 
@@ -1140,8 +1374,9 @@ export class BaileysStartupService extends ChannelStartupService {
     const voiceOwner = await this.prepareNativeVoice();
     if (this.nativeLifecycleEnabled() && this.nativeStopping) throw new Error('Instance is stopping');
     if (BAILEYS_VERSION === '7.4.0') this.invalidateSendReadiness();
+    const nativeLifecycleEnabled = this.nativeLifecycleEnabled();
     this.client = makeWASocket(
-      this.nativeLifecycleEnabled()
+      nativeLifecycleEnabled
         ? {
             ...socketConfig,
             autoConnect: false,
@@ -1149,6 +1384,15 @@ export class BaileysStartupService extends ChannelStartupService {
           }
         : socketConfig,
     );
+    // The enum records the successfully selected auth adapter used by this
+    // actual socket, not a credential value, config guess or a storage path.
+    this.selectedProviderSocket = {
+      socket: this.client,
+      instanceId: authInstanceId,
+      authStore: selectedAuth?.authState ? selectedAuth.store : null,
+      nativeLifecycleEnabled,
+    };
+    this.providerLoginObservation = undefined;
 
     if (voiceOwner) {
       const socket = this.client;
@@ -1703,11 +1947,15 @@ export class BaileysStartupService extends ChannelStartupService {
       { messages, type }: { messages: WAMessage[]; type: MessageUpsertType; requestId?: string },
       settings: any,
       onFailure?: () => void,
+      observeReceipt?: (row: StoredReceiptRow, observedMessage: WAMessage) => void,
     ) => {
       try {
         for (const received of messages) {
           try {
             if (!received?.key?.id || !received.key.remoteJid) continue;
+            // Copy actual native identity before any integration/prepare
+            // handler awaits or mutates the shared raw message object.
+            const messageKeyEvidence = projectObservedMessageKey(received.key);
             const replayKey = inboundReplayKey(received);
             if (replayKey && this.inboundReplay.has(replayKey)) continue;
             if (
@@ -1889,6 +2137,7 @@ export class BaileysStartupService extends ChannelStartupService {
               );
 
               if (isArchivedMessageDeleted(msg)) continue;
+              if (type === 'notify' && messageKeyEvidence?.fromMe === false) observeReceipt?.(msg, received);
               if (!publicationKind) {
                 const { remoteJid } = received.key;
                 const timestamp = msg.messageTimestamp;
@@ -2012,11 +2261,18 @@ export class BaileysStartupService extends ChannelStartupService {
               messageRaw.key.remoteJid = messageRaw.key.remoteJidAlt;
             }
 
-            const interactiveResponse = getInteractiveResponse(received);
+            const nativeResponse = getInteractiveResponse(received);
+            const interactiveResponse = nativeResponse && legacyInteractiveResponse(nativeResponse);
+            const interactiveResponseEvidence =
+              messageKeyEvidence?.fromMe === false && nativeResponse
+                ? projectInteractiveResponse(nativeResponse)
+                : null;
             await this.sendDataWebhook(Events.MESSAGES_UPSERT, {
               ...messageRaw,
               ...(publicationKind ? { statusKind: publicationKind, isGroupStatus: publicationKind === 'group' } : {}),
+              ...(messageKeyEvidence ? { messageKeyEvidence } : {}),
               ...(interactiveResponse ? { interactiveResponse } : {}),
+              ...(interactiveResponseEvidence ? { interactiveResponseEvidence } : {}),
             });
             if (replayKey) this.inboundReplay.remember(replayKey);
             if (publicationKind) continue;
@@ -2392,9 +2648,12 @@ export class BaileysStartupService extends ChannelStartupService {
               );
             }
           }
+          const messageKeyEvidence = projectObservedMessageKey(canonical);
           await this.sendDataWebhook(Events.MESSAGES_UPDATE, {
             ...message,
             ...(publicationKind ? { statusKind: publicationKind, isGroupStatus: publicationKind === 'group' } : {}),
+            ...(messageKeyEvidence ? { messageKeyEvidence } : {}),
+            ...(editTimestampMs !== undefined ? { editTimestampMs } : {}),
           });
           if (replayKey) this.inboundReplay.remember(replayKey);
           if (publicationKind) continue;
@@ -2561,6 +2820,7 @@ export class BaileysStartupService extends ChannelStartupService {
 
   private eventHandler() {
     const socket = this.client;
+    const socketInstanceId = this.instanceId;
     const authState = this.instance.authState;
     socket.ev.process(async (events) => {
       const connection = events['connection.update'];
@@ -2577,6 +2837,28 @@ export class BaileysStartupService extends ChannelStartupService {
         this.invalidateSendReadiness();
       }
       const readinessGeneration = this.sendReadinessGeneration;
+      const observedEvidence =
+        catchupGate && connection && socketInstanceId === this.instanceId
+          ? this.observeProviderConnection(socket, connection)
+          : undefined;
+      // Bind receipt eligibility to the actual event-entry owner, before the
+      // batch can await settings, history or archive persistence.
+      const receiptScope =
+        catchupGate && events['messages.upsert']?.type === 'notify' && socketInstanceId === this.instanceId
+          ? this.storedReceiptScope(socket, readinessGeneration)
+          : undefined;
+      // The raw message/key object is also shared with integrations. Retain
+      // only a copied identity of this physical incoming event, not a mutable
+      // key that an awaited handler could redirect. The WeakMap is batch-local.
+      const receiptKeys = receiptScope
+        ? new WeakMap<WAMessage, ReturnType<typeof projectObservedMessageKey>>()
+        : undefined;
+      if (receiptKeys) {
+        for (const received of events['messages.upsert'].messages) {
+          const key = projectObservedMessageKey(received?.key);
+          if (key?.fromMe === false) receiptKeys.set(received, Object.freeze(key));
+        }
+      }
       const noteCatchupFailure = () => {
         if (
           catchupGate &&
@@ -2623,7 +2905,7 @@ export class BaileysStartupService extends ChannelStartupService {
             if (connection) {
               if (catchupGate) {
                 try {
-                  await this.connectionUpdate(connection);
+                  await this.connectionUpdate(connection, observedEvidence);
                 } catch {
                   noteCatchupFailure();
                   this.logger.warn('WhatsApp connection update handler failed');
@@ -2684,6 +2966,21 @@ export class BaileysStartupService extends ChannelStartupService {
                 payload,
                 settings,
                 catchupGate ? noteCatchupFailure : undefined,
+                receiptScope
+                  ? (row, received) => {
+                      const key = receiptKeys?.get(received);
+                      if (
+                        !key ||
+                        !sameStoredReceiptScope(receiptScope, this.storedReceiptScope(socket, readinessGeneration))
+                      )
+                        return;
+                      try {
+                        this.storedReceiptEvidence.remember(receiptScope, row, key);
+                      } catch {
+                        this.logger.warn('Stored receipt owner proof unavailable');
+                      }
+                    }
+                  : undefined,
               );
             }
 
@@ -7824,6 +8121,51 @@ export class BaileysStartupService extends ChannelStartupService {
         .uncertain(this.instanceId, safety.auditId)
         .catch(() => this.logger.warn('History share audit reconciliation failed'));
       throw new BadRequestException('History share failed or has unknown delivery; reconcile before retry');
+    }
+  }
+
+  public async baileysMarkPlayedStored(data: unknown) {
+    return this.storedReceiptAction('markPlayed', data);
+  }
+
+  public async baileysReadStoredMessages(data: unknown) {
+    return this.storedReceiptAction('readMessages', data);
+  }
+
+  private async storedReceiptAction(method: StoredReceiptMethod, data: unknown) {
+    const socket = this.client;
+    const generation = this.sendReadinessGeneration;
+    const scope = this.storedReceiptScope(socket, generation);
+    try {
+      return await executeStoredMessageReceipt(method, data, {
+        scope,
+        current: () =>
+          (method === 'markPlayed'
+            ? typeof socket?.markPlayed === 'function'
+            : typeof socket?.readMessages === 'function') &&
+          sameStoredReceiptScope(scope, this.storedReceiptScope(socket, generation)) &&
+          this.isSendReady(socket, generation),
+        evidence: this.storedReceiptEvidence,
+        findRows: async (ids) => {
+          if (!scope) throw new Error('Stored receipt scope unavailable');
+          return this.prismaRepository.message.findMany({
+            where: { instanceId: scope.instanceId, id: { in: ids } },
+            select: {
+              id: true,
+              instanceId: true,
+              key: true,
+              waMessageId: true,
+              status: true,
+              archiveOrigin: true,
+              archiveState: true,
+            },
+          });
+        },
+        read: (keys, options) => socket.readMessages(keys, options),
+        played: (key) => socket.markPlayed(key),
+      });
+    } catch (error) {
+      throw storedReceiptPublicError(error);
     }
   }
 
