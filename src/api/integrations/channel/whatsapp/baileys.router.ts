@@ -6,9 +6,11 @@ import { baileysController } from '@api/server.module';
 import { BadRequestException } from '@exceptions';
 import {
   baileysAccountSelfDiagnosticErrorDetail,
+  baileysCommunityAdminReadErrorDetail,
   baileysGroupBatchErrorDetail,
   baileysStoredPollVoteErrorDetail,
   parseBaileysAccountSelfDiagnostic,
+  parseBaileysCommunitySubgroupCounts,
   parseBaileysGroupMetadataBatch,
   parseBaileysMarkPlayed,
   parseBaileysPollVoteStored,
@@ -219,6 +221,15 @@ export class BaileysRouter extends RouterBroker {
         );
       parseBaileysAccountSelfDiagnostic(req.body);
       const response = await baileysController.fetchNewChatThreadCap({ instanceName: req.params.instanceName });
+      res.setHeader('X-Evolution-Data-Source', 'live');
+      res.status(HttpStatus.OK).json(response);
+    });
+
+    this.router.post('/communities/communitySubgroupCounts/:instanceName', ...guards, async (req, res) => {
+      if (!req.is('application/json') || Object.keys(req.query).length !== 0)
+        throw new BadRequestException(baileysCommunityAdminReadErrorDetail('community_admin_read_invalid_request'));
+      const data = parseBaileysCommunitySubgroupCounts(req.body);
+      const response = await baileysController.communitySubgroupCounts({ instanceName: req.params.instanceName }, data);
       res.setHeader('X-Evolution-Data-Source', 'live');
       res.status(HttpStatus.OK).json(response);
     });

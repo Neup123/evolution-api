@@ -151,3 +151,22 @@ export type BaileysNewChatThreadCapResponse = {
   method: 'fetchNewChatThreadCap';
   result: BaileysNewChatThreadCapEvidence;
 };
+
+/** Exact already-authorized parent community only; no hint or arbitrary child query. */
+export class BaileysCommunitySubgroupCountsDto {
+  parentJid: string;
+}
+
+export type BaileysCommunitySubgroupCount = {
+  id: string;
+  participantCount: number;
+};
+
+/** Actual reported rows for a bound native request, not a complete directory or membership proof. */
+export type BaileysCommunitySubgroupCountsResponse = {
+  method: 'communitySubgroupCounts';
+  result: {
+    parentJid: string;
+    counts: BaileysCommunitySubgroupCount[];
+  };
+};

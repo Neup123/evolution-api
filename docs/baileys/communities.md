@@ -1646,3 +1646,107 @@ Response `result` structure:
   "description": "{ [jid: string]: GroupMetadata; }"
 }
 ```
+
+## Dedicated current community subgroup counts
+
+This bounded instance-authorized administrator read reports actual counts only for a currently verified known community parent. It is not a directory, membership grant, roster or generic native method.
+
+### Read verified current community subgroup count observations
+
+`POST /baileys/communities/communitySubgroupCounts/{instanceName}`
+
+Explicit existing instance-authorized JSON-only read for one already known exact canonical parentJid. No query options, caller hint, arbitrary child, invite link, cache selector, global directory or raw arguments. Prior actual parent/community and admitted current self administrator evidence (exact owner-scoped cache, at most one hour old) is a prerequisite, never a result or fallback. Fresh exact communityMetadata must prove that same parent and current nonpending admin/superadmin before and after the one native parent-scoped communitySubgroupCounts call, with same current socket/account/readiness generation/instance and observed owner identity; three native GETs share one bounded 60-second API wait, not proof late provider query cancellation. Outbound sendReady is independent. No broader lookup or membership inference if proof is absent. Only actual returned count rows (at most 100 unique canonical subgroup JIDs distinct from the parent, nonnegative safe integer counts including observed zero). The parentJid is exact current request context, not independent child membership/relationship proof; empty native count rows are not an exhaustive directory, overall zero or community total. No member/owner identities, names, flags, invite metadata, derived sums, hidden counts or partial fallback. No joining, role mutation, directory admission, send permission or automatic retry.
+
+Request body:
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "parentJid": {
+      "type": "string",
+      "maxLength": 100,
+      "pattern": "^[0-9]+(?:-[0-9]+)?@g\\.us$",
+      "not": {
+        "pattern": "\\s"
+      },
+      "description": "Exact already-authorized community parent group JID; no suffix inference, hint, invite code or child selection."
+    }
+  },
+  "required": [
+    "parentJid"
+  ],
+  "additionalProperties": false
+}
+```
+
+Success response:
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "method": {
+      "enum": [
+        "communitySubgroupCounts"
+      ]
+    },
+    "result": {
+      "type": "object",
+      "properties": {
+        "parentJid": {
+          "type": "string",
+          "maxLength": 100,
+          "pattern": "^[0-9]+(?:-[0-9]+)?@g\\.us$",
+          "not": {
+            "pattern": "\\s"
+          },
+          "description": "Exact selected parent request context for the current authorized native read, not an independent provider membership assertion."
+        },
+        "counts": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 100,
+          "uniqueItems": true,
+          "description": "Only the actual reported count rows for this query. An empty list, omitted groups or zero row count is not a complete directory or community-wide total.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "maxLength": 100,
+                "pattern": "^[0-9]+(?:-[0-9]+)?@g\\.us$",
+                "not": {
+                  "pattern": "\\s"
+                },
+                "description": "Exact reported subgroup JID; not proof this account belongs to it."
+              },
+              "participantCount": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991,
+                "description": "Actual reported row count including observed zero; no aggregate or inferred membership."
+              }
+            },
+            "required": [
+              "id",
+              "participantCount"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "parentJid",
+        "counts"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "method",
+    "result"
+  ],
+  "additionalProperties": false
+}
+```
