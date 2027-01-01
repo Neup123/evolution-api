@@ -1,3 +1,4 @@
+import { observedCampaignChoiceText } from './inbound-choice';
 import type { CampaignReply } from './model';
 import { phoneFromJid } from './planning-source';
 
@@ -89,6 +90,7 @@ export async function captureInboundReplies(
       text(part?.caption) ??
       text(part?.selectedDisplayText) ??
       text(part?.title) ??
+      observedCampaignChoiceText(row) ??
       '';
     await store.recordInboundReply(
       {

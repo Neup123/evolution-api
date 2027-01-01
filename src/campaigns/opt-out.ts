@@ -1,3 +1,4 @@
+import { observedCampaignChoiceText } from './inbound-choice';
 import { advertisedOptOutKeywords, normalizeOptOutPhrase } from './opt-out-lines';
 import { CampaignStorage } from './storage';
 
@@ -31,7 +32,8 @@ export async function suppressInboundOptOut(
     const jid = [row.key.remoteJid, row.key.remoteJidAlt].find(
       (value) => typeof value === 'string' && /^[1-9][0-9]{1,14}@s\.whatsapp\.net$/.test(value),
     );
-    const message = row.message?.conversation ?? row.message?.extendedTextMessage?.text;
+    const message =
+      row.message?.conversation ?? row.message?.extendedTextMessage?.text ?? observedCampaignChoiceText(raw);
     const lid = [row.key.remoteJid, row.key.remoteJidAlt].find(
       (value) => typeof value === 'string' && /^[1-9][0-9]{1,14}@lid$/.test(value),
     );
