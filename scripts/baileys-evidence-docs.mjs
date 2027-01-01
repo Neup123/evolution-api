@@ -6,7 +6,7 @@ import path from 'node:path';
 // the native provider or a controller/server module from a docs generator.
 export function loadBaileysEvidenceSchemas(root = process.cwd()) {
   const schemas = JSON.parse(fs.readFileSync(path.join(root, 'src/validate/baileys-evidence.schema.json'), 'utf8'));
-  for (const name of ['storedMessageRead', 'readStoredMessages', 'interactiveResult', 'messageEvidence', 'connectionEvidence', 'groupMetadataBatchRequest', 'groupMetadataBatchResponse', 'pollVoteStoredRequest', 'pollVoteStoredResponse', 'publicationCapabilities', 'accountSelfDiagnosticRequest', 'defaultDisappearingModeResponse', 'newChatThreadCapResponse', 'communitySubgroupCountsRequest', 'communitySubgroupCountsResponse']) {
+  for (const name of ['storedMessageRead', 'readStoredMessages', 'interactiveResult', 'messageEvidence', 'connectionEvidence', 'groupMetadataBatchRequest', 'groupMetadataBatchResponse', 'pollVoteStoredRequest', 'pollVoteStoredResponse', 'publicationCapabilities', 'accountSelfDiagnosticRequest', 'defaultDisappearingModeResponse', 'newChatThreadCapResponse', 'communitySubgroupCountsRequest', 'communitySubgroupCountsResponse', 'privacyExceptionsRequest', 'privacyExceptionsResponse']) {
     if (schemas[name]?.type !== 'object' || schemas[name]?.additionalProperties !== false)
       throw new Error('Missing closed Baileys evidence contract: ' + name);
   }
@@ -338,6 +338,36 @@ export function baileysCommunitySubgroupCountsOperations(schemas, instanceParame
         409: groupBatchError(409, 'Conflict', {
           community_admin_authority_unproven: 'Current community admin authority could not be verified.',
         }, 'Prior or fresh exact current community administrator/owner authority is unproven, changed or no longer current. No count result is returned.'),
+      },
+    } },
+  };
+}
+
+// One reviewed self-account privacy exception observation, not an active
+// privacy list, status-post audience or generic native method.
+export function baileysPrivacyExceptionOperations(schemas, instanceParameter) {
+  return {
+    '/baileys/account/fetchPrivacyExceptions/{instanceName}': { post: {
+      tags: ['Account & privacy'], operationId: 'fetchPrivacyExceptions', summary: 'Read bounded observed own privacy exception identifiers',
+      description: 'Explicit existing instance-authorized JSON-only current self-account read for category last, profile, status (About privacy, not status-post audience), or groupadd. No query options, other-account identity, contact probe, alias, raw native args or cache selector. Exact reviewed private patched native callable and actual selected same native logger at fatal or silent level are required; default error-level logger is deliberately unavailable, with no configuration change implicit in this draft. One bounded current-owner native method invocation; its existing LID-first/explicit-refusal PN fallback is guarded before each actual GET and after the reply. No automatic application retry or broad provider fallback. The guarded branch validates the actual privacy/list container and rejects explicit list name mismatch; category is still exact request context, not proof the setting is active. Only version-backed actual parsed primary IDs, max 100 unique canonical bare PN/LID IDs, no alias/username/mode, native revision value, counts, completeness or inferred active audience. Native parser can omit unrecognized raw rows; an allowed empty array is only no observed returned rows, never proof nobody is excluded. The guarded branch skips native identity learning (unlike ordinary native method), not a new webhook or provider-setting mutation. Exact current service/socket/account owner/generation/instance and actual logger/function remain verified; outbound sendReady independent. No privacy exception mutation, status-audience replacement, recipient resolution or send permission.',
+      parameters: [instanceParameter],
+      requestBody: { required: true, content: { 'application/json': { schema: structuredClone(schemas.privacyExceptionsRequest) } } },
+      responses: {
+        ...commonErrors(),
+        200: {
+          description: 'Bounded actual parsed current own privacy-exception primary IDs for this category, not proof of an exhaustive or active list, status audience, contact association or permission to send.',
+          headers: { 'X-Evolution-Data-Source': { description: 'Actual verified current native privacy exception observation, never a local/cache result.', schema: { type: 'string', const: 'live' } } },
+          content: { 'application/json': { schema: structuredClone(schemas.privacyExceptionsResponse) } },
+        },
+        400: groupBatchError(400, 'Bad Request', {
+          privacy_exception_read_invalid_request: 'Supply only one valid privacy exception category.',
+          privacy_exception_read_unavailable: 'Current account privacy exception read unavailable.',
+          privacy_exception_read_unverified: 'Current account privacy exception evidence could not be verified.',
+        }, 'Invalid closed body/query, unavailable reviewed artifact or actual logger/current scope, deadline or unverifiable version-backed parsed result. No raw detail, alternative read or retry.', true),
+        404: error('Existing instance guard could not identify an authorized instance.'),
+        409: groupBatchError(409, 'Conflict', {
+          privacy_exception_read_owner_changed: 'The current account owner changed during the privacy exception read.',
+        }, 'A positively observed current account/instance identity change, or replacement of the authenticated service owner. No stale or other-owner result is returned.'),
       },
     } },
   };

@@ -5,6 +5,8 @@ import type {
   BaileysMessageEvidence,
   BaileysNewChatThreadCapResponse,
   BaileysPollVoteStoredResponse,
+  BaileysPrivacyExceptionCategory,
+  BaileysPrivacyExceptionsResponse,
   BaileysPublicationCapabilities,
   BaileysStoredInteractiveResult,
 } from '@api/dto/baileys.dto';
@@ -157,7 +159,9 @@ import {
 import {
   baileysAccountSelfDiagnosticErrorDetail,
   baileysCommunityAdminReadErrorDetail,
+  baileysPrivacyExceptionReadErrorDetail,
   parseBaileysCommunitySubgroupCounts,
+  parseBaileysPrivacyExceptions,
 } from '@validate/baileys.schema';
 import ffmpegPath from '@ffmpeg-installer/ffmpeg';
 import { Boom } from '@hapi/boom';
@@ -170,6 +174,7 @@ import {
   projectBaileysNewChatThreadCap,
 } from '@utils/baileys-account-diagnostics';
 import { projectBaileysCommunitySubgroupCounts } from '@utils/baileys-community-subgroup-counts';
+import { projectBaileysPrivacyExceptions } from '@utils/baileys-privacy-exceptions';
 import { retryCacheOptions, retryCounterCacheOptions } from '@utils/baileys-retry-cache';
 import {
   canonicalGroupStatusTarget,
@@ -212,6 +217,7 @@ import { buildLinkedQueuePayload, readLinkedQueuePayload } from '@utils/linked-p
 import { makeProxyAgent, makeProxyAgentUndici } from '@utils/makeProxyAgent';
 import { normalizeVideoGifOptions } from '@utils/media-gif-options';
 import { nativeButtons, nativeList, outgoingInteractiveError } from '@utils/native-interactive';
+import { isReviewedNativePrivacyExceptionReader } from '@utils/native-privacy-exception-guard';
 import {
   evidenceIsoDate,
   legacyInteractiveResponse,
@@ -816,6 +822,9 @@ export class BaileysStartupService extends ChannelStartupService {
     instanceId: string;
     authStore: BaileysConnectionEvidence['authStore'];
     nativeLifecycleEnabled: boolean;
+    // Actual private logger object passed to this physical socket, never a
+    // public capability or configured-level inference.
+    nativeLogger?: { level: string };
   };
 
   private providerLoginObservation?: {
@@ -1453,6 +1462,7 @@ export class BaileysStartupService extends ChannelStartupService {
       instanceId: authInstanceId,
       authStore: selectedAuth?.authState ? selectedAuth.store : null,
       nativeLifecycleEnabled,
+      nativeLogger: socketConfig.logger,
     };
     this.providerLoginObservation = undefined;
 
@@ -8788,6 +8798,124 @@ export class BaileysStartupService extends ChannelStartupService {
 
   public async baileysFetchNewChatThreadCap(): Promise<BaileysNewChatThreadCapResponse> {
     return this.readBaileysAccountDiagnostic('fetchNewChatThreadCap', projectBaileysNewChatThreadCap);
+  }
+
+  private failBaileysPrivacyExceptionRead(
+    code:
+      | 'privacy_exception_read_unavailable'
+      | 'privacy_exception_read_unverified'
+      | 'privacy_exception_read_owner_changed',
+  ): never {
+    const status = code === 'privacy_exception_read_owner_changed' ? 409 : 400;
+    throw {
+      status,
+      error: status === 409 ? 'Conflict' : 'Bad Request',
+      message: [baileysPrivacyExceptionReadErrorDetail(code)],
+    };
+  }
+
+  /** Current self-account exception observations only. The exact reviewed
+   * native callable must support our private synchronous scope fence and
+   * no-learning branch; the unpatched one-argument method is unavailable.
+   * Do not change global logging: raw native transport errors/XML can expose
+   * this list, so only the actual selected fatal/silent logger is eligible.
+   */
+  public async baileysFetchPrivacyExceptions(data: unknown): Promise<BaileysPrivacyExceptionsResponse> {
+    const { category } = parseBaileysPrivacyExceptions(data);
+    const socket = this.client;
+    const generation = this.sendReadinessGeneration;
+    const scope = this.storedReceiptScope(socket, generation);
+    const selfLid = (socket?.user as { lid?: string } | undefined)?.lid;
+    const selection = this.selectedProviderSocket;
+    const nativeLogger = selection?.nativeLogger;
+    const query = socket?.fetchPrivacyExceptions;
+    const ownerIdentity = (value: unknown) => {
+      if (typeof value !== 'string' || /\s/.test(value)) return undefined;
+      const normalized = value.replace(/:\d+@/, '@');
+      return /^\d{1,80}@(s\.whatsapp\.net|lid)$/.test(normalized) ? normalized : undefined;
+    };
+    const safeLogger = () => nativeLogger?.level === 'fatal' || nativeLogger?.level === 'silent';
+    if (
+      BAILEYS_VERSION !== TARGET_NATIVE_BAILEYS_VERSION ||
+      !scope ||
+      ownerIdentity(scope.ownerJid) !== scope.ownerJid ||
+      selection?.socket !== socket ||
+      selection.instanceId !== scope.instanceId ||
+      !safeLogger() ||
+      !isReviewedNativePrivacyExceptionReader(query)
+    )
+      return this.failBaileysPrivacyExceptionRead('privacy_exception_read_unavailable');
+
+    // Only the exact attested private native implementation accepts this
+    // closure. It is not a caller-controlled argument or generic method.
+    const checkedQuery = query as unknown as (
+      selected: BaileysPrivacyExceptionCategory,
+      requireCurrent: () => void,
+    ) => Promise<unknown>;
+    const currentFailure = () => {
+      try {
+        const observedOwner = ownerIdentity(this.client?.user?.id);
+        const recordedOwner = ownerIdentity(this.instance?.wuid);
+        const originalLid = ownerIdentity(selfLid);
+        const observedLid = ownerIdentity((this.client?.user as { lid?: string } | undefined)?.lid);
+        if (
+          (typeof this.instanceId === 'string' && this.instanceId.length > 0 && this.instanceId !== scope.instanceId) ||
+          (observedOwner && observedOwner !== scope.ownerJid) ||
+          (recordedOwner && recordedOwner !== scope.ownerJid) ||
+          (originalLid && observedLid && originalLid !== observedLid)
+        )
+          return 'privacy_exception_read_owner_changed' as const;
+        if (
+          !sameStoredReceiptScope(scope, this.storedReceiptScope(socket, generation)) ||
+          (socket?.user as { lid?: string } | undefined)?.lid !== selfLid ||
+          this.selectedProviderSocket !== selection ||
+          selection.nativeLogger !== nativeLogger ||
+          socket.fetchPrivacyExceptions !== query ||
+          !safeLogger()
+        )
+          return 'privacy_exception_read_unavailable' as const;
+        return undefined;
+      } catch {
+        return 'privacy_exception_read_unavailable' as const;
+      }
+    };
+    let scopeFailure: ReturnType<typeof currentFailure>;
+    const requireCurrent = (signal?: AbortSignal) => {
+      signal?.throwIfAborted();
+      scopeFailure ??= currentFailure();
+      if (scopeFailure) throw new Error('Current privacy exception read scope unavailable');
+    };
+    let observed: unknown;
+    try {
+      observed = await boundedRead(
+        async (signal) => {
+          requireCurrent(signal);
+          const response = await checkedQuery.call(socket, category, () => requireCurrent(signal));
+          requireCurrent(signal);
+          return response;
+        },
+        60_000,
+        'Current privacy exceptions read deadline exceeded',
+      );
+      requireCurrent();
+    } catch (error) {
+      const failure = scopeFailure ?? currentFailure();
+      if (failure) return this.failBaileysPrivacyExceptionRead(failure);
+      const nativeError = error as { message?: unknown; output?: { statusCode?: number } } | undefined;
+      if (
+        nativeError?.output?.statusCode === 502 &&
+        (nativeError.message === 'Invalid verified privacy exceptions response' ||
+          nativeError.message === 'missing privacy exceptions in query response')
+      )
+        return this.failBaileysPrivacyExceptionRead('privacy_exception_read_unverified');
+      return this.failBaileysPrivacyExceptionRead('privacy_exception_read_unavailable');
+    }
+
+    const result = projectBaileysPrivacyExceptions(category, observed);
+    const failure = currentFailure();
+    if (failure) return this.failBaileysPrivacyExceptionRead(failure);
+    if (!result) return this.failBaileysPrivacyExceptionRead('privacy_exception_read_unverified');
+    return { method: 'fetchPrivacyExceptions', result };
   }
 
   private failBaileysCommunityAdminRead(

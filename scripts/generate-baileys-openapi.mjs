@@ -6,7 +6,7 @@ import YAML from 'yaml';
 import prettier from 'prettier';
 
 import { applyReviewedRequests, assertReviewedResponseShapes, readReviewedRequestPolicy } from './baileys-request-compat.mjs';
-import { baileys74AboutStatusResponse, baileysEvidenceOperations, baileysGroupBatchOperations, baileysStoredPollVoteOperations, baileysAccountSelfDiagnosticOperations, baileysCommunitySubgroupCountsOperations, loadBaileysEvidenceSchemas } from './baileys-evidence-docs.mjs';
+import { baileys74AboutStatusResponse, baileysEvidenceOperations, baileysGroupBatchOperations, baileysStoredPollVoteOperations, baileysAccountSelfDiagnosticOperations, baileysCommunitySubgroupCountsOperations, baileysPrivacyExceptionOperations, loadBaileysEvidenceSchemas } from './baileys-evidence-docs.mjs';
 
 const root = process.cwd();
 const checkOnly = process.argv.includes('--check');
@@ -575,7 +575,8 @@ const dedicatedGroupBatchPaths = baileysGroupBatchOperations(evidenceSchemas, in
 const dedicatedStoredPollVotePaths = baileysStoredPollVoteOperations(evidenceSchemas, instanceParameter);
 const dedicatedAccountSelfDiagnosticPaths = baileysAccountSelfDiagnosticOperations(evidenceSchemas, instanceParameter);
 const dedicatedCommunitySubgroupCountsPaths = baileysCommunitySubgroupCountsOperations(evidenceSchemas, instanceParameter);
-Object.assign(paths, dedicatedEvidencePaths, dedicatedGroupBatchPaths, dedicatedStoredPollVotePaths, dedicatedAccountSelfDiagnosticPaths, dedicatedCommunitySubgroupCountsPaths);
+const dedicatedPrivacyExceptionPaths = baileysPrivacyExceptionOperations(evidenceSchemas, instanceParameter);
+Object.assign(paths, dedicatedEvidencePaths, dedicatedGroupBatchPaths, dedicatedStoredPollVotePaths, dedicatedAccountSelfDiagnosticPaths, dedicatedCommunitySubgroupCountsPaths, dedicatedPrivacyExceptionPaths);
 
 const localFirstMethods = new Set([
   'communityMetadata',
@@ -1199,6 +1200,16 @@ for (const [group, groupMethods] of Object.entries(groups)) {
     lines.push('## Dedicated current-account self diagnostics', '',
       'These two instance-authorized live reads use closed shared contracts and are not part of the generic native method registry. They expose observed facts only, never sending permission or an account-setting mutation.', '');
     for (const [route, definition] of Object.entries(dedicatedAccountSelfDiagnosticPaths)) {
+      const operation = definition.post;
+      lines.push(`### ${operation.summary}`, '', `\`POST ${route}\``, '', operation.description, '',
+        'Request body:', '', renderSchema(operation.requestBody.content['application/json'].schema), '',
+        'Success response:', '', renderSchema(operation.responses[200].content['application/json'].schema), '');
+    }
+  }
+  if (group === 'account') {
+    lines.push('## Dedicated own privacy-exception observations', '',
+      'This bounded self-account read exposes exact observed parsed primary IDs for one category only. It is not a complete or active exception set, status-post audience or generic native method.', '');
+    for (const [route, definition] of Object.entries(dedicatedPrivacyExceptionPaths)) {
       const operation = definition.post;
       lines.push(`### ${operation.summary}`, '', `\`POST ${route}\``, '', operation.description, '',
         'Request body:', '', renderSchema(operation.requestBody.content['application/json'].schema), '',

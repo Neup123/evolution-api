@@ -861,5 +861,73 @@
       "result"
     ],
     "additionalProperties": false
+  },
+  "privacyExceptionsRequest": {
+    "type": "object",
+    "properties": {
+      "category": {
+        "enum": [
+          "last",
+          "profile",
+          "status",
+          "groupadd"
+        ],
+        "description": "Exact selected own-account privacy exception category; status is the About privacy setting, not the Story audience."
+      }
+    },
+    "required": [
+      "category"
+    ],
+    "additionalProperties": false
+  },
+  "privacyExceptionsResponse": {
+    "type": "object",
+    "properties": {
+      "method": {
+        "enum": [
+          "fetchPrivacyExceptions"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "enum": [
+              "last",
+              "profile",
+              "status",
+              "groupadd"
+            ],
+            "description": "Exact selected request context for the current authorized native read; not an independent provider assertion that the setting is active."
+          },
+          "observedExceptionIds": {
+            "type": "array",
+            "minItems": 0,
+            "maxItems": 100,
+            "uniqueItems": true,
+            "description": "Only exact parsed, version-backed observed primary exception IDs for this category. No alias, raw version, completeness or active-setting assertion; empty means no returned observed rows, not proof nobody is excluded.",
+            "items": {
+              "type": "string",
+              "maxLength": 100,
+              "pattern": "^(?:[1-9][0-9]{1,14}@s\\.whatsapp\\.net|[1-9][0-9]{0,79}@lid)$",
+              "not": {
+                "pattern": "\\s"
+              },
+              "description": "Exact observed standard PN or LID primary JID; no suffix inference, device or hosted address."
+            }
+          }
+        },
+        "required": [
+          "category",
+          "observedExceptionIds"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "method",
+      "result"
+    ],
+    "additionalProperties": false
   }
 }

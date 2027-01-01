@@ -11,6 +11,9 @@ import {
   BaileysNewChatThreadCapResponse,
   BaileysPollVoteStoredDto,
   BaileysPollVoteStoredResponse,
+  BaileysPrivacyExceptionCategory,
+  BaileysPrivacyExceptionsDto,
+  BaileysPrivacyExceptionsResponse,
   BaileysPublicationCapabilities,
   BaileysReadStoredMessagesDto,
   BaileysStoredInteractiveResult,
@@ -54,6 +57,8 @@ export const baileysCommunitySubgroupCountsRequestSchema =
   evidenceSchemas.communitySubgroupCountsRequest as JSONSchema7;
 export const baileysCommunitySubgroupCountsResponseSchema =
   evidenceSchemas.communitySubgroupCountsResponse as JSONSchema7;
+export const baileysPrivacyExceptionsRequestSchema = evidenceSchemas.privacyExceptionsRequest as JSONSchema7;
+export const baileysPrivacyExceptionsResponseSchema = evidenceSchemas.privacyExceptionsResponse as JSONSchema7;
 
 // Snapshot only ordinary JSON data. Do not let an accessor, inherited property,
 // toJSON hook, unexpected raw payload or oversized nested structure reach the response.
@@ -332,5 +337,46 @@ export function checkedBaileysCommunitySubgroupCountsResponse(
       throw new BadRequestException(baileysCommunityAdminReadErrorDetail('community_admin_read_unverified'));
     seen.add(id);
   }
+  return response;
+}
+
+const PRIVACY_EXCEPTION_READ_ERROR_MESSAGES = {
+  privacy_exception_read_invalid_request: 'Supply only one valid privacy exception category.',
+  privacy_exception_read_unavailable: 'Current account privacy exception read unavailable.',
+  privacy_exception_read_unverified: 'Current account privacy exception evidence could not be verified.',
+  privacy_exception_read_owner_changed: 'The current account owner changed during the privacy exception read.',
+} as const;
+
+export type BaileysPrivacyExceptionReadErrorCode = keyof typeof PRIVACY_EXCEPTION_READ_ERROR_MESSAGES;
+
+export function baileysPrivacyExceptionReadErrorDetail(code: BaileysPrivacyExceptionReadErrorCode) {
+  return { code, retryable: false, message: PRIVACY_EXCEPTION_READ_ERROR_MESSAGES[code] };
+}
+
+export function parseBaileysPrivacyExceptions(value: unknown): BaileysPrivacyExceptionsDto {
+  const result = checkedJson(value, baileysPrivacyExceptionsRequestSchema) as BaileysPrivacyExceptionsDto | undefined;
+  if (!result)
+    throw new BadRequestException(baileysPrivacyExceptionReadErrorDetail('privacy_exception_read_invalid_request'));
+  return Object.freeze(result);
+}
+
+/** The producer verifies an actual native private version marker before
+ * exposing rows. This outer boundary checks only the closed projected result
+ * and exact requested category; it never receives or reconstructs that marker,
+ * identity aliases, an active setting or a complete-contact-list assertion.
+ */
+export function checkedBaileysPrivacyExceptionsResponse(
+  value: unknown,
+  category: BaileysPrivacyExceptionCategory,
+): BaileysPrivacyExceptionsResponse {
+  const response = checkedJson(value, baileysPrivacyExceptionsResponseSchema) as
+    | BaileysPrivacyExceptionsResponse
+    | undefined;
+  if (
+    !response ||
+    response.result.category !== category ||
+    new Set(response.result.observedExceptionIds).size !== response.result.observedExceptionIds.length
+  )
+    throw new BadRequestException(baileysPrivacyExceptionReadErrorDetail('privacy_exception_read_unverified'));
   return response;
 }

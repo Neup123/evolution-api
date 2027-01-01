@@ -1480,3 +1480,91 @@ Success response:
   "additionalProperties": false
 }
 ```
+
+## Dedicated own privacy-exception observations
+
+This bounded self-account read exposes exact observed parsed primary IDs for one category only. It is not a complete or active exception set, status-post audience or generic native method.
+
+### Read bounded observed own privacy exception identifiers
+
+`POST /baileys/account/fetchPrivacyExceptions/{instanceName}`
+
+Explicit existing instance-authorized JSON-only current self-account read for category last, profile, status (About privacy, not status-post audience), or groupadd. No query options, other-account identity, contact probe, alias, raw native args or cache selector. Exact reviewed private patched native callable and actual selected same native logger at fatal or silent level are required; default error-level logger is deliberately unavailable, with no configuration change implicit in this draft. One bounded current-owner native method invocation; its existing LID-first/explicit-refusal PN fallback is guarded before each actual GET and after the reply. No automatic application retry or broad provider fallback. The guarded branch validates the actual privacy/list container and rejects explicit list name mismatch; category is still exact request context, not proof the setting is active. Only version-backed actual parsed primary IDs, max 100 unique canonical bare PN/LID IDs, no alias/username/mode, native revision value, counts, completeness or inferred active audience. Native parser can omit unrecognized raw rows; an allowed empty array is only no observed returned rows, never proof nobody is excluded. The guarded branch skips native identity learning (unlike ordinary native method), not a new webhook or provider-setting mutation. Exact current service/socket/account owner/generation/instance and actual logger/function remain verified; outbound sendReady independent. No privacy exception mutation, status-audience replacement, recipient resolution or send permission.
+
+Request body:
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "category": {
+      "enum": [
+        "last",
+        "profile",
+        "status",
+        "groupadd"
+      ],
+      "description": "Exact selected own-account privacy exception category; status is the About privacy setting, not the Story audience."
+    }
+  },
+  "required": [
+    "category"
+  ],
+  "additionalProperties": false
+}
+```
+
+Success response:
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "method": {
+      "enum": [
+        "fetchPrivacyExceptions"
+      ]
+    },
+    "result": {
+      "type": "object",
+      "properties": {
+        "category": {
+          "enum": [
+            "last",
+            "profile",
+            "status",
+            "groupadd"
+          ],
+          "description": "Exact selected request context for the current authorized native read; not an independent provider assertion that the setting is active."
+        },
+        "observedExceptionIds": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 100,
+          "uniqueItems": true,
+          "description": "Only exact parsed, version-backed observed primary exception IDs for this category. No alias, raw version, completeness or active-setting assertion; empty means no returned observed rows, not proof nobody is excluded.",
+          "items": {
+            "type": "string",
+            "maxLength": 100,
+            "pattern": "^(?:[1-9][0-9]{1,14}@s\\.whatsapp\\.net|[1-9][0-9]{0,79}@lid)$",
+            "not": {
+              "pattern": "\\s"
+            },
+            "description": "Exact observed standard PN or LID primary JID; no suffix inference, device or hosted address."
+          }
+        }
+      },
+      "required": [
+        "category",
+        "observedExceptionIds"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "method",
+    "result"
+  ],
+  "additionalProperties": false
+}
+```

@@ -8,12 +8,14 @@ import {
   baileysAccountSelfDiagnosticErrorDetail,
   baileysCommunityAdminReadErrorDetail,
   baileysGroupBatchErrorDetail,
+  baileysPrivacyExceptionReadErrorDetail,
   baileysStoredPollVoteErrorDetail,
   parseBaileysAccountSelfDiagnostic,
   parseBaileysCommunitySubgroupCounts,
   parseBaileysGroupMetadataBatch,
   parseBaileysMarkPlayed,
   parseBaileysPollVoteStored,
+  parseBaileysPrivacyExceptions,
   parseBaileysReadStoredMessages,
   parseBaileysStoredMessageRead,
 } from '@validate/baileys.schema';
@@ -230,6 +232,15 @@ export class BaileysRouter extends RouterBroker {
         throw new BadRequestException(baileysCommunityAdminReadErrorDetail('community_admin_read_invalid_request'));
       const data = parseBaileysCommunitySubgroupCounts(req.body);
       const response = await baileysController.communitySubgroupCounts({ instanceName: req.params.instanceName }, data);
+      res.setHeader('X-Evolution-Data-Source', 'live');
+      res.status(HttpStatus.OK).json(response);
+    });
+
+    this.router.post('/account/fetchPrivacyExceptions/:instanceName', ...guards, async (req, res) => {
+      if (!req.is('application/json') || Object.keys(req.query).length !== 0)
+        throw new BadRequestException(baileysPrivacyExceptionReadErrorDetail('privacy_exception_read_invalid_request'));
+      const data = parseBaileysPrivacyExceptions(req.body);
+      const response = await baileysController.fetchPrivacyExceptions({ instanceName: req.params.instanceName }, data);
       res.setHeader('X-Evolution-Data-Source', 'live');
       res.status(HttpStatus.OK).json(response);
     });

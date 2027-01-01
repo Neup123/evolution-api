@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -346,6 +347,91 @@ export function patchStableListenerLog(source, target, version = STABLE) {
   return replaceExact(source, before, after, '7.4 listener log ' + target);
 }
 
+// Exact published 7.4 chats.js, not an upstream merge or a generalized
+// logging rewrite. The checked self-read supplies the private synchronous
+// scope guard; native one-argument callers keep fallback and learning.
+export const stablePrivacyExceptionsOriginalBlock = `    const fetchPrivacyExceptions = async (category) => {
+        const fetchList = (addressingMode) => query({
+            tag: 'iq',
+            attrs: { xmlns: 'privacy', to: S_WHATSAPP_NET, type: 'get' },
+            content: [buildPrivacyExceptionsQuery(category, addressingMode)]
+        });
+        // WA Web asks by phone number when the LID form is refused (WAWebQueryPrivacyDisallowedListUtil)
+        const reply = await fetchList('lid').catch(err => {
+            const code = refusalCode(err);
+            if (code === undefined || code === 429)
+                throw err;
+            logger.debug({ err, category }, 'privacy exceptions refused by LID, asking by phone number');
+            return fetchList('pn');
+        });
+        const { exceptions, pairs } = parsePrivacyExceptions(reply, category);
+        learnUsernames(exceptions.users.map(({ lid, username }) => ({ id: lid, username })));
+        await learnLIDMappings(pairs).catch(err => logger.warn({ err: describeError(err), pairs: pairs.length }, 'failed to store the LID mappings of the privacy exceptions'));
+        return exceptions;
+    };
+`;
+export const stablePrivacyExceptionsPatchedBlock = `    const fetchPrivacyExceptions = async (category, requireCurrent) => {
+        const fetchList = (addressingMode) => {
+            requireCurrent?.();
+            return query({
+                tag: 'iq',
+                attrs: { xmlns: 'privacy', to: S_WHATSAPP_NET, type: 'get' },
+                content: [buildPrivacyExceptionsQuery(category, addressingMode)]
+            });
+        };
+        // WA Web asks by phone number when the LID form is refused (WAWebQueryPrivacyDisallowedListUtil)
+        const reply = await fetchList('lid').catch(err => {
+            const code = refusalCode(err);
+            if (code === undefined || code === 429)
+                throw err;
+            logger.debug('privacy exceptions refused by LID, asking by phone number');
+            return fetchList('pn');
+        });
+        requireCurrent?.();
+        if (requireCurrent) {
+            const privacy = getBinaryNodeChildren(reply, 'privacy');
+            const lists = privacy.length === 1 ? getBinaryNodeChildren(privacy[0], 'list') : [];
+            const name = lists[0]?.attrs?.name;
+            if (lists.length !== 1 || !lists[0]?.attrs || (name !== undefined && name !== category))
+                throw new Boom('Invalid verified privacy exceptions response', { statusCode: 502 });
+        }
+        const { exceptions, pairs } = parsePrivacyExceptions(reply, category);
+        // Evolution's private guarded self-read does not deliver learned
+        // identities to contact/mapping listeners. Native one-argument callers
+        // keep the established local learning behavior.
+        if (!requireCurrent) {
+            learnUsernames(exceptions.users.map(({ lid, username }) => ({ id: lid, username })));
+            await learnLIDMappings(pairs).catch(() => logger.warn('failed to store the LID mappings of the privacy exceptions'));
+        }
+        requireCurrent?.();
+        return exceptions;
+    };
+`;
+export const stablePrivacyExceptionsOriginalFileSha256 = '476230fd5b0b192ca108b0f1e925d5a5b257cfa58ae8b3d36b41df1119fbc117';
+export const stablePrivacyExceptionsPatchedFileSha256 = 'f4951bad4c82559d2f941d00938847c4cdee0fd8c43db4c5d6fc3ba3eb3847a0';
+export const stablePrivacyExceptionsPatchedFunctionSha256 = 'fdb402411952f135d5c7a8171d56c091e2d2b2ffc52113876946990db723d9d1';
+
+export function patchStablePrivacyExceptions(source, version = STABLE) {
+  supportedVersion(version);
+  if (version === BASELINE) return source;
+  const sha256 = value => createHash('sha256').update(value).digest('hex');
+  const hash = sha256(source);
+  if (
+    hash === stablePrivacyExceptionsPatchedFileSha256 &&
+    source.split(stablePrivacyExceptionsPatchedBlock).length === 2 &&
+    !source.includes(stablePrivacyExceptionsOriginalBlock)
+  ) return source;
+  if (
+    hash !== stablePrivacyExceptionsOriginalFileSha256 ||
+    source.split(stablePrivacyExceptionsOriginalBlock).length !== 2 ||
+    source.includes(stablePrivacyExceptionsPatchedBlock)
+  ) throw new Error('Unexpected reviewed 7.4 privacy exceptions source');
+  const patched = source.replace(stablePrivacyExceptionsOriginalBlock, stablePrivacyExceptionsPatchedBlock);
+  if (sha256(patched) !== stablePrivacyExceptionsPatchedFileSha256)
+    throw new Error('Unexpected reviewed 7.4 privacy exceptions patch result');
+  return patched;
+}
+
 export async function installBaileysGuards(root = process.cwd()) {
   const pkg = JSON.parse(await readFile(join(root, 'node_modules/baileys/package.json'), 'utf8'));
   supportedVersion(pkg.version);
@@ -378,7 +464,12 @@ export async function installBaileysGuards(root = process.cwd()) {
     const historyOriginal = await readFile(history, 'utf8');
     const historyPatched = patchStablePendingHistoryLogs(historyOriginal, pkg.version);
     if (historyPatched !== historyOriginal) await writeFile(history, historyPatched);
+    const chats = join(root, 'node_modules/baileys/lib/Socket/chats.js');
+    const chatsOriginal = await readFile(chats, 'utf8');
+    const chatsPatched = patchStablePrivacyExceptions(chatsOriginal, pkg.version);
+    if (chatsPatched !== chatsOriginal) await writeFile(chats, chatsPatched);
   }
   console.log('Stable Baileys native status, pairing, media transport, prekey deadline, newsletter ACK, revoke target, join-request push-name, pending-history and listener log guards verified');
+  if (pkg.version === STABLE) console.log('Stable Baileys checked privacy exception guard verified');
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await installBaileysGuards();
