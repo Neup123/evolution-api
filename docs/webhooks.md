@@ -4,6 +4,10 @@ The interactive event documentation is served at **`/webhooks/docs`**. The downl
 
 AsyncAPI is the event/webhook equivalent of OpenAPI/Swagger. It displays every event, the full HTTP envelope, event-specific `data` schema, allowed enum values, and realistic examples.
 
+The downloaded AsyncAPI YAML is authoritative. The checked-in standalone HTML renderer snapshot predates the new Baileys 7.4 evidence fields in this draft; its full refresh remains a separate verification step. Use the YAML for those fields until the viewer is regenerated.
+
+New optional 7.4 evidence on `messages.upsert`, `messages.update` and `connection.update` is bounded and observation-only: `messageKeyEvidence` preserves observed PN/LID/device identity independently of legacy display projection; `interactiveResponseEvidence` omits raw form answers and parameters; `editTimestampMs` is actual observed milliseconds when present; `loginFailure` and `passkeyRequired` expose only current-attempt safe evidence. Existing `message-receipt.update` timestamps remain native per-recipient evidence, not aggregate group playback or delivery proof.
+
 ## The envelope received by n8n
 
 Every normal instance webhook is an HTTP `POST` with this top-level structure:

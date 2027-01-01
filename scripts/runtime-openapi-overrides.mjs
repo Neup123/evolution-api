@@ -1,3 +1,5 @@
+import { loadBaileysEvidenceSchemas } from './baileys-evidence-docs.mjs';
+
 const string = { type: 'string' };
 const integer = { type: 'integer' };
 const boolean = { type: 'boolean' };
@@ -223,6 +225,21 @@ export const overrides = {
         description: 'Live raw PCM, not a recorded file.',
         content: { 'application/octet-stream': { schema: { type: 'string', format: 'binary' } } },
       },
+    },
+  },
+  'get /instance/connectionState/{instanceName}': {
+    summary: 'Get instance connection state and observed Baileys readiness',
+    description: 'Existing instance-authorized connection state. The optional baileys object is returned only by an actual Baileys service and reports the current observed socket/attempt. Open is not equivalent to send-ready; unknown native store/capability/failure values stay null. No credentials or raw provider notices.',
+    responses: {
+      200: jsonResponse('Instance connection state with optional bounded Baileys evidence.', {
+        type: 'object', required: ['instance'], additionalProperties: true,
+        properties: {
+          instance: {
+            type: 'object', required: ['instanceName'], additionalProperties: true,
+            properties: { instanceName: string, state: string, baileys: loadBaileysEvidenceSchemas().connectionEvidence },
+          },
+        },
+      }),
     },
   },
   'post /instance/restart/{instanceName}': { requestBody: body({}) },

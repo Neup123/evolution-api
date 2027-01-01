@@ -2096,6 +2096,12 @@ components:
           $ref: "#/components/schemas/Jid"
         participantAlt:
           $ref: "#/components/schemas/Jid"
+        device:
+          type: integer
+          description: Observed native device index when supplied; not an identity mapping or inferred fallback.
+        addressingMode:
+          type: string
+          description: Native addressing mode when supplied; safe messageKeyEvidence separately bounds known PN/LID modes.
       additionalProperties: true
     MessageContent:
       type: object
@@ -2339,6 +2345,66 @@ components:
           description: Evolution database message ID when found.
         instanceId:
           type: string
+        messageKeyEvidence:
+          type: object
+          properties:
+            id:
+              type: string
+              minLength: 1
+              maxLength: 256
+              pattern: \S
+              not:
+                pattern: "[\\u0000-\\u001f\\u007f]"
+            remoteJid:
+              type: string
+              minLength: 1
+              maxLength: 256
+              pattern: \S
+              not:
+                pattern: "[\\u0000-\\u001f\\u007f]"
+            fromMe:
+              type: boolean
+            participant:
+              type: string
+              minLength: 1
+              maxLength: 256
+              pattern: \S
+              not:
+                pattern: "[\\u0000-\\u001f\\u007f]"
+            remoteJidAlt:
+              type: string
+              minLength: 1
+              maxLength: 256
+              pattern: \S
+              not:
+                pattern: "[\\u0000-\\u001f\\u007f]"
+            participantAlt:
+              type: string
+              minLength: 1
+              maxLength: 256
+              pattern: \S
+              not:
+                pattern: "[\\u0000-\\u001f\\u007f]"
+            addressingMode:
+              enum:
+                - pn
+                - lid
+            device:
+              type: integer
+              minimum: 0
+              maximum: 9007199254740991
+          required:
+            - id
+            - remoteJid
+            - fromMe
+          additionalProperties: false
+          description: Optional canonical/archive identity evidence associated with this update.
+        editTimestampMs:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+          description: Actual observed native edit timestamp in Unix milliseconds when present; not inferred from message seconds,
+            arrival time or a historical status.
       additionalProperties: true
     Contact:
       type: object
@@ -3263,6 +3329,254 @@ components:
         - type: object
           additionalProperties: true
         - type: "null"
+    MessageUpsert:
+      type: object
+      required:
+        - key
+      properties:
+        key:
+          $ref: "#/components/schemas/MessageKey"
+        pushName:
+          type:
+            - string
+            - "null"
+          description: Sender display name when known.
+        message:
+          $ref: "#/components/schemas/MessageContent"
+        messageType:
+          type: string
+          description: Evolution-derived principal message type, for example conversation, imageMessage, or reactionMessage.
+        statusKind:
+          type: string
+          enum:
+            - personal
+            - group
+            - channel
+          description: Present for recognized status publications.
+        isGroupStatus:
+          type: boolean
+          description: True for group status publications.
+        interactiveResponse:
+          type: object
+          additionalProperties: true
+          description: Normalized native interactive response when recognized.
+        messageTimestamp:
+          oneOf:
+            - type: integer
+            - type: string
+          description: Unix time in seconds; large protobuf Long values may serialize as strings.
+        status:
+          type:
+            - string
+            - "null"
+          enum:
+            - ERROR
+            - PENDING
+            - SERVER_ACK
+            - DELIVERY_ACK
+            - READ
+            - DELETED
+            - PLAYED
+            - EDITED
+            - null
+        source:
+          type: string
+        contextInfo:
+          type: object
+          additionalProperties: true
+        instanceId:
+          type: string
+          description: Evolution database instance ID when the event was prepared for persistence.
+        messageKeyEvidence:
+          type: object
+          properties:
+            id:
+              type: string
+              minLength: 1
+              maxLength: 256
+              pattern: \S
+              not:
+                pattern: "[\\u0000-\\u001f\\u007f]"
+            remoteJid:
+              type: string
+              minLength: 1
+              maxLength: 256
+              pattern: \S
+              not:
+                pattern: "[\\u0000-\\u001f\\u007f]"
+            fromMe:
+              type: boolean
+            participant:
+              type: string
+              minLength: 1
+              maxLength: 256
+              pattern: \S
+              not:
+                pattern: "[\\u0000-\\u001f\\u007f]"
+            remoteJidAlt:
+              type: string
+              minLength: 1
+              maxLength: 256
+              pattern: \S
+              not:
+                pattern: "[\\u0000-\\u001f\\u007f]"
+            participantAlt:
+              type: string
+              minLength: 1
+              maxLength: 256
+              pattern: \S
+              not:
+                pattern: "[\\u0000-\\u001f\\u007f]"
+            addressingMode:
+              enum:
+                - pn
+                - lid
+            device:
+              type: integer
+              minimum: 0
+              maximum: 9007199254740991
+          required:
+            - id
+            - remoteJid
+            - fromMe
+          additionalProperties: false
+          description: Optional observed native message key before the legacy LID/PN display projection. Never infer PN from LID.
+        interactiveResponseEvidence:
+          oneOf:
+            - type: object
+              properties:
+                type:
+                  enum:
+                    - buttons
+                    - template
+                    - list
+                id:
+                  type: string
+                  minLength: 1
+                  maxLength: 256
+                  pattern: \S
+                  not:
+                    pattern: "[\\u0000-\\u001f\\u007f]"
+              required:
+                - type
+                - id
+              additionalProperties: false
+            - type: object
+              properties:
+                type:
+                  enum:
+                    - native_flow
+                name:
+                  enum:
+                    - quick_reply
+                    - single_select
+                id:
+                  type: string
+                  minLength: 1
+                  maxLength: 256
+                  pattern: \S
+                  not:
+                    pattern: "[\\u0000-\\u001f\\u007f]"
+                version:
+                  type: integer
+                  minimum: 0
+                  maximum: 9007199254740991
+              required:
+                - type
+                - name
+                - id
+              additionalProperties: false
+            - type: object
+              properties:
+                type:
+                  enum:
+                    - native_flow
+                name:
+                  enum:
+                    - form_message
+                    - galaxy_message
+                version:
+                  type: integer
+                  minimum: 0
+                  maximum: 9007199254740991
+                hasParsedResponse:
+                  type: boolean
+              required:
+                - type
+                - name
+                - hasParsedResponse
+              additionalProperties: false
+          description: Optional bounded typed interactive response; no text, form answers, flow IDs, raw parameter JSON or quoted
+            content.
+      additionalProperties: true
+    ConnectionUpdate:
+      type: object
+      properties:
+        instance:
+          type: string
+        state:
+          type: string
+          enum:
+            - open
+            - connecting
+            - close
+            - refused
+        statusReason:
+          type: integer
+          description: Disconnect reason/status code when available.
+        connection:
+          type: string
+          enum:
+            - open
+            - connecting
+            - close
+        isNewLogin:
+          type: boolean
+        isOnline:
+          type: boolean
+        lastDisconnect:
+          type: object
+          properties:
+            error:
+              type: object
+              additionalProperties: true
+            date:
+              type: string
+              format: date-time
+          additionalProperties: true
+        loginFailure:
+          oneOf:
+            - type: object
+              properties:
+                kind:
+                  enum:
+                    - logged-out
+                    - temporarily-banned
+                    - locked
+                    - banned
+                    - client-outdated
+                    - bad-client
+                    - server-error
+                    - unknown
+                reason:
+                  type: integer
+                  minimum: 0
+                  maximum: 9007199254740991
+                expiresAt:
+                  type: string
+                  format: date-time
+                  pattern: ^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$
+              required:
+                - kind
+                - reason
+              additionalProperties: false
+          description: Optional bounded observed login failure for the current attempt; no raw provider notices or credentials.
+        passkeyRequired:
+          enum:
+            - true
+          description: Present and true only when the current native connection attempt reports a required passkey; no challenge
+            payload.
+      additionalProperties: true
     ApplicationStartupEnvelope:
       type: object
       required:
@@ -3486,7 +3800,7 @@ components:
           type: string
           description: Evolution instance name.
         data:
-          $ref: "#/components/schemas/Connection"
+          $ref: "#/components/schemas/ConnectionUpdate"
         destination:
           type: string
           format: uri
@@ -3639,7 +3953,7 @@ components:
           type: string
           description: Evolution instance name.
         data:
-          $ref: "#/components/schemas/Message"
+          $ref: "#/components/schemas/MessageUpsert"
         destination:
           type: string
           format: uri

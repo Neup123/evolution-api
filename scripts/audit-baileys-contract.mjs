@@ -1,8 +1,10 @@
 import fs from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
 
 import YAML from 'yaml';
 
 import { assertReviewedResponseShapes, readGeneratedMethodMetadata, readReviewedRequestPolicy, requestFingerprint } from './baileys-request-compat.mjs';
+import { baileysEvidenceOperations, loadBaileysEvidenceSchemas } from './baileys-evidence-docs.mjs';
 
 const generated = fs.readFileSync('src/api/integrations/channel/whatsapp/baileys.generated.ts', 'utf8');
 const metadata = readGeneratedMethodMetadata(generated);
@@ -53,6 +55,17 @@ for (const [route, required] of Object.entries(dedicatedGroupHistory)) {
   if (!operation?.description?.includes('disabled by default'))
     failures.push(route + ': experimental default-off behavior missing');
   if (methods.includes(route)) failures.push(route + ': dedicated route must not be a generic socket method');
+}
+// Dedicated stored-message routes share the exact runtime JSON contract. They
+// must not silently widen the reviewed generic native method registry.
+for (const [route, definition] of Object.entries(baileysEvidenceOperations(loadBaileysEvidenceSchemas(), {}))) {
+  const name = route.split('/')[3];
+  const operation = openapi.paths[route]?.post;
+  if (!router.includes("'/messages/" + name + "/:instanceName'") || methods.includes(name))
+    failures.push(name + ': dedicated instance route missing or incorrectly generic');
+  if (!isDeepStrictEqual(operation?.requestBody, definition.post.requestBody) ||
+      !isDeepStrictEqual(operation?.responses, definition.post.responses))
+    failures.push(name + ': dedicated evidence request/response differs from the shared contract');
 }
 const manifest = JSON.parse(fs.readFileSync('docs/baileys/contract-version.json', 'utf8'));
 const evolution = JSON.parse(fs.readFileSync('package.json', 'utf8'));

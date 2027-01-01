@@ -6,6 +6,7 @@ import YAML from 'yaml';
 import prettier from 'prettier';
 
 import { applyReviewedRequests, assertReviewedResponseShapes, readReviewedRequestPolicy } from './baileys-request-compat.mjs';
+import { baileysEvidenceOperations, loadBaileysEvidenceSchemas } from './baileys-evidence-docs.mjs';
 
 const root = process.cwd();
 const checkOnly = process.argv.includes('--check');
@@ -559,6 +560,11 @@ const paths = {
     },
   },
 };
+
+// Dedicated archived-message evidence/actions deliberately stay outside the
+// reviewed 135 native method metadata and its request compatibility digest.
+const dedicatedEvidencePaths = baileysEvidenceOperations(loadBaileysEvidenceSchemas(root), instanceParameter);
+Object.assign(paths, dedicatedEvidencePaths);
 
 const localFirstMethods = new Set([
   'communityMetadata',
@@ -1157,6 +1163,16 @@ for (const [group, groupMethods] of Object.entries(groups)) {
       lines.push('');
     } else lines.push('Request body: `{}`.', '');
     lines.push('Response `result` structure:', '', renderSchema(definition.response), '');
+  }
+  if (group === 'messages') {
+    lines.push('## Dedicated archived-message evidence and receipts', '',
+      'These four instance-authorized routes use Evolution archive primary IDs and the shared runtime schema, not the generic native method registry.', '');
+    for (const [route, definition] of Object.entries(dedicatedEvidencePaths)) {
+      const operation = definition.post;
+      lines.push(`### ${operation.summary}`, '', `\`POST ${route}\``, '', operation.description, '',
+        'Request body:', '', renderSchema(operation.requestBody.content['application/json'].schema), '',
+        'Success response:', '', renderSchema(operation.responses[200].content['application/json'].schema), '');
+    }
   }
   writeGenerated(path.join(docsDirectory, `${group}.md`), lines.join('\n'));
 }
