@@ -15,10 +15,16 @@ import {
   SendStickerDto,
   SendTemplateDto,
   SendTextDto,
+  SendTypedPollDto,
 } from '@api/dto/sendMessage.dto';
 import { sendMessageController } from '@api/server.module';
 import { BadRequestException } from '@exceptions';
-import { hasTypedPollRequestFields, parseTypedEventRequest, validateTypedPollRequest } from '@utils/typed-poll-event';
+import {
+  hasTypedPollRequestFields,
+  parseTypedEventRequest,
+  parseTypedTextPollRequest,
+  validateTypedPollRequest,
+} from '@utils/typed-poll-event';
 import {
   audioMessageSchema,
   buttonsMessageSchema,
@@ -34,6 +40,7 @@ import {
   stickerMessageSchema,
   templateMessageSchema,
   textMessageSchema,
+  typedPollMessageSchema,
 } from '@validate/validate.schema';
 import { RequestHandler, Router } from 'express';
 import multer from 'multer';
@@ -191,6 +198,24 @@ export class MessageRouter extends RouterBroker {
           schema: pollMessageSchema,
           ClassRef: SendPollDto,
           execute: (instance, data) => sendMessageController.sendPoll(instance, data),
+        });
+
+        return res.status(HttpStatus.CREATED).json(response);
+      })
+      .post(this.routerPath('sendTypedPoll'), ...guards, async (req, res) => {
+        let input: Readonly<SendTypedPollDto>;
+        try {
+          if (!req.is('application/json') || Object.keys(req.query).length !== 0)
+            throw new Error('Checked text polls require a JSON body only');
+          input = parseTypedTextPollRequest(req.body);
+        } catch {
+          throw new BadRequestException('Invalid typed poll request');
+        }
+        const response = await this.dataValidate<SendTypedPollDto>({
+          request: req,
+          schema: typedPollMessageSchema,
+          ClassRef: SendTypedPollDto,
+          execute: (instance) => sendMessageController.sendTypedPoll(instance, input),
         });
 
         return res.status(HttpStatus.CREATED).json(response);

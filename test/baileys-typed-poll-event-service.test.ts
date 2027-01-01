@@ -35,9 +35,11 @@ import { newsletterMutationKey, validateNewsletterPublication } from '../src/uti
 import {
   buildTypedEventContent,
   buildTypedPollContent,
+  buildTypedTextPollContent,
   hasTypedPollOptions,
   isTypedOrdinaryRecipient,
   parseTypedEventRequest,
+  parseTypedTextPollRequest,
   validateTypedPollRequest,
 } from '../src/utils/typed-poll-event';
 import { validateOutboundIdentifier } from '../src/utils/whatsappIdentity';
@@ -92,6 +94,8 @@ function fixture() {
     announce: false,
     block: false,
     resultKeyMissing: false,
+    resultErrorStatus: false,
+    ownerLossAfterNative: false,
     transportFailure: undefined as Error | undefined,
   };
   const Fixture = fixtureClass(
@@ -112,6 +116,7 @@ function fixture() {
       'typedPublicationReceipt',
       'rejectTypedPublication',
       'eventMessage',
+      'typedPollMessage',
       'pollMessage',
     ],
     {
@@ -119,6 +124,8 @@ function fixture() {
       TARGET_NATIVE_BAILEYS_VERSION: '7.4.0',
       process: { env },
       CHECKED_MANUAL_CAMPAIGN_REPLY: Symbol('fixture private manual capability'),
+      CHECKED_TYPED_TEXT_POLL: Symbol('fixture private checked text poll capability'),
+      proto,
       BadRequestException,
       TooManyRequestsException,
       NotFoundException,
@@ -148,9 +155,11 @@ function fixture() {
       validateNewsletterPublication,
       buildTypedEventContent,
       buildTypedPollContent,
+      buildTypedTextPollContent,
       hasTypedPollOptions,
       isTypedOrdinaryRecipient,
       parseTypedEventRequest,
+      parseTypedTextPollRequest,
       validateTypedPollRequest,
       projectObservedMessageKey,
       validateEvent,
@@ -193,7 +202,13 @@ function fixture() {
         fromMe: true,
       };
       sent.push({ jid, content, options, native, key });
-      return { key, message: native, messageTimestamp: 123 };
+      if (flags.ownerLossAfterNative) socket.user.id = '15550000009:1@s.whatsapp.net';
+      return {
+        key,
+        message: native,
+        messageTimestamp: 123,
+        status: flags.resultErrorStatus ? proto.WebMessageInfo.Status.ERROR : proto.WebMessageInfo.Status.PENDING,
+      };
     },
   };
   const service = Object.assign(new Fixture(), {
@@ -402,9 +417,11 @@ test('7.4 typed publication maps ambiguous native outcome without replay or prov
   f.flags.resultKeyMissing = true;
   await assert.rejects(
     f.service.eventMessage(event),
-    (error: any) => error.message[0].code === 'post_acceptance_failed' && error.message[0].retryable === false,
+    (error: any) => error.message[0].code === DELIVERY_UNKNOWN && error.message[0].retryable === false,
   );
   assert.equal(f.calls.filter((call) => call === 'native').length, 2);
+  assert.equal(f.calls.filter((call) => call === 'uncertain').length, 2);
+  assert.equal(f.calls.includes('accepted'), false);
 });
 
 test('7.4 generic send and relay refuse newly native typed poll and parent operations without blocking historical content', () => {
@@ -463,5 +480,93 @@ test('7.4 new typed event, add-option poll and channel quiz fence exact owner at
     assert.equal(f.calls.filter((call) => call === 'native').length, 0, kind);
     assert.ok(f.calls.includes('failed'), kind);
     assert.equal(f.calls.includes('uncertain'), false, kind);
+  }
+});
+
+test('7.4 checked standard text poll preserves native flag semantics, exact owner policy and verified pre-audit receipt', async () => {
+  const f = fixture();
+  // Existing plain endpoint must not implicitly enter the new checked lane
+  // or change its established raw result when the flag is absent or false.
+  const legacy = await f.service.pollMessage({ ...poll, number: '15550000001' });
+  assert.ok(legacy.message.pollCreationMessageV3);
+  assert.equal(Object.hasOwn(legacy, 'deliveryVerified'), false);
+  assert.equal(f.calls.filter((call) => call === 'recipient-lookup').length, 1);
+  assert.equal(f.calls.filter((call) => call === 'live-recipient-lookup').length, 0);
+
+  const omitted = await f.service.typedPollMessage(poll);
+  const explicitFalse = await f.service.typedPollMessage({ ...poll, allowAddOption: false });
+  const explicitTrue = await f.service.typedPollMessage({ ...poll, allowAddOption: true });
+  for (const [result, index] of [
+    [omitted, 1],
+    [explicitFalse, 2],
+    [explicitTrue, 3],
+  ] as const) {
+    assert.deepEqual(result, { key: f.sent[index].key, accepted: true, deliveryVerified: false });
+    assert.equal(Object.hasOwn(result, 'message'), false);
+  }
+  for (const index of [1, 2]) {
+    assert.ok(f.sent[index].native.pollCreationMessageV3);
+    assert.equal(Object.hasOwn(f.sent[index].content.poll, 'allowAddOption'), false);
+    assert.notEqual(f.sent[index].native.pollCreationMessageV3.allowAddOption, true);
+    assert.ok(!f.sent[index].native.pollCreationMessageV6);
+  }
+  assert.equal(f.sent[3].native.pollCreationMessageV6.allowAddOption, true);
+  assert.equal(f.calls.filter((call) => call === 'live-recipient-lookup').length, 3);
+  assert.equal(f.calls.filter((call) => call === 'recipient-lookup').length, 1);
+  assert.equal(f.calls.filter((call) => call === 'archive:LOCAL_OUTBOUND').length, 4);
+
+  const multi = await f.service.typedPollMessage({ ...poll, selectableCount: 0 });
+  assert.deepEqual(multi, { key: f.sent[4].key, accepted: true, deliveryVerified: false });
+  assert.ok(f.sent[4].native.pollCreationMessage);
+  assert.equal(f.sent[4].native.pollCreationMessage.selectableOptionsCount, 0);
+
+  const refused = fixture();
+  refused.flags.resolved = '15550000001@lid';
+  await assert.rejects(refused.service.typedPollMessage(poll), code('typed_recipient_unverified'));
+  assert.equal(
+    refused.calls.some((call) => call.startsWith('safety:')),
+    false,
+  );
+  refused.flags.resolved = undefined;
+  refused.flags.groupMember = false;
+  await assert.rejects(refused.service.typedPollMessage({ ...poll, number: group }), code('typed_group_unverified'));
+  refused.flags.groupMember = true;
+  const beforeGroup = refused.calls.filter((call) => call === 'fresh-group').length;
+  const groupResult = await refused.service.typedPollMessage({ ...poll, number: group });
+  assert.deepEqual(groupResult, { key: refused.sent[0].key, accepted: true, deliveryVerified: false });
+  assert.equal(refused.calls.filter((call) => call === 'fresh-group').length - beforeGroup, 2);
+  refused.flags.block = true;
+  await assert.rejects(
+    refused.service.typedPollMessage(poll),
+    (error: any) => error?.status === 429 && error.message[0].code === 'sender_protection_hold',
+  );
+  assert.equal(refused.calls.filter((call) => call === 'native').length, 1);
+  await assert.rejects(refused.service.typedPollMessage({ ...poll, messageSecret: 'not admitted' }));
+  assert.equal(refused.calls.filter((call) => call === 'native').length, 1);
+
+  // The actual common typed transport must not misrecord an invalid native
+  // submission as SENT. The same concrete gap is closed for the previous
+  // direct add-option and event lanes, while plain legacy stays unchanged.
+  for (const kind of ['checked-standard', 'add-option', 'event'] as const) {
+    for (const mode of ['key-missing', 'native-error', 'owner-loss'] as const) {
+      const bad = fixture();
+      bad.flags.resultKeyMissing = mode === 'key-missing';
+      bad.flags.resultErrorStatus = mode === 'native-error';
+      bad.flags.ownerLossAfterNative = mode === 'owner-loss';
+      const result =
+        kind === 'checked-standard'
+          ? bad.service.typedPollMessage(poll)
+          : kind === 'add-option'
+            ? bad.service.pollMessage({ ...poll, allowAddOption: true })
+            : bad.service.eventMessage(event);
+      await assert.rejects(
+        result,
+        (error: any) => error?.message?.[0]?.code === DELIVERY_UNKNOWN && error.message[0].retryable === false,
+      );
+      assert.equal(bad.calls.filter((call) => call === 'native').length, 1, kind + ':' + mode);
+      assert.ok(bad.calls.includes('uncertain'), kind + ':' + mode);
+      assert.equal(bad.calls.includes('accepted'), false, kind + ':' + mode);
+      assert.equal(bad.archive.length, 0, kind + ':' + mode);
+    }
   }
 });

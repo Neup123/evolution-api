@@ -41,6 +41,18 @@ const typedIndividualReceipt = () => {
     },
   };
 };
+const checkedTextPollReceipt = () => {
+  const receipt = typedIndividualReceipt();
+  // The new checked native lane verifies a bounded ID before its SENT audit.
+  // Keep the existing event and legacy poll OpenAPI shapes unchanged.
+  receipt.properties.key.properties.id = {
+    ...receipt.properties.key.properties.id,
+    maxLength: 100,
+    not: { pattern: '[\\s\\u0000-\\u001f\\u007f]' },
+    description: 'Actual native outgoing message ID without whitespace or control characters. Runtime also enforces at most 100 UTF-16 code units (stricter than JSON Schema code-point length).',
+  };
+  return receipt;
+};
 // Actual global exception middleware wraps the existing message detail. These
 // descriptions retain its string forms and the structured nonretryable codes.
 const typedIndividualError = (description) => jsonResponse(description, {
@@ -215,6 +227,19 @@ export const overrides = {
       429: typedIndividualError('Existing per-instance Automation Safety or send-concurrency decision; no hard limit may be overridden by these fields.'),
     },
   },
+  'post /message/sendTypedPoll/{instanceName}': {
+    summary: 'Send one checked individual text poll',
+    description: 'JSON-only closed typed request with no query parameters for one full canonical PN JID or exact ordinary group JID (no new LID, newsletter or unresolved number). Supply the exact question, distinct option labels and explicit selectableCount; omitted or false allowAddOption is the standard text poll, and only explicit true enables native option addition. No quiz, linked/image poll, quoted/caller message key, message secret, arbitrary metadata or campaign queue. Fresh exact target, current sending account/socket and group self-membership where applicable, existing hard outbound safety, pacing and synchronous native-owner fence are required. The safe receipt is native acceptance with a matching key, not provider or recipient delivery. Existing legacy sendPoll is unchanged.',
+    responses: {
+      201: jsonResponse('Exact safe native receipt of one checked text poll. No independent recipient delivery, display, vote or aggregate verification.', checkedTextPollReceipt()),
+      400: typedIndividualError('Invalid typed text poll request; unsupported instance/feature; baileys_connection_unavailable, typed_recipient_unverified or typed_group_unverified (known pre-transport refusals); baileys_operation_failed or nonretryable delivery_unknown/post_acceptance_failed. Never automatically retry a possibly accepted operation.'),
+      401: typedIndividualError('Missing or invalid existing instance API authorization.'),
+      404: typedIndividualError('Existing instance or target resource not found.'),
+      422: typedIndividualError('Request validation failed.'),
+      429: typedIndividualError('Existing per-instance Automation Safety or send-concurrency decision; no hard limit may be overridden by these fields.'),
+      500: typedIndividualError('Unexpected server failure; inspect prior outcome before retrying.'),
+    },
+  },
   'post /message/sendEvent/{instanceName}': {
     summary: 'Create one individual native event message',
     description: 'JSON-only closed typed request for one full canonical PN JID or ordinary group JID, not a LID or unresolved number. Supply explicit offset-aware RFC3339 start and optional end date (whole seconds, valid calendar, known offset up to 14 hours; unknown -00:00 and implicit timezone are rejected). End must not precede start. New group publication requires fresh exact current self-membership in an explicitly ordinary group, never community/announcement or unknown group type. Optional reminder duration is seconds before the event; no location, call link, cancel/edit, caller message key/secret or campaign queue. Existing hard outbound safety applies. Native acceptance does not prove recipient delivery, reminder delivery or attendance.',
@@ -282,14 +307,14 @@ export const overrides = {
   },
   'get /instance/connectionState/{instanceName}': {
     summary: 'Get instance connection state and observed Baileys readiness',
-    description: 'Existing instance-authorized connection state. The optional baileys object is returned only by an actual Baileys service and reports the current observed socket/attempt. Open is not equivalent to send-ready; unknown native store/capability/failure values stay null. No credentials or raw provider notices.',
+    description: 'Existing instance-authorized connection state. Optional baileys reports the current observed socket/attempt. Open is not equivalent to send-ready; unknown native store/capability/failure values stay null. Optional sibling baileysPublications is the exact current implemented Baileys service support for checkedTextPoll, checkedEvent and pollAddOption. The support marker is independent of sendReady and is omitted if unproved; true is not current authorization, recipient eligibility, hard safety clearance or delivery. pollAddOption is creation support only and requires checkedTextPoll. No credentials or raw provider notices.',
     responses: {
-      200: jsonResponse('Instance connection state with optional bounded Baileys evidence.', {
+      200: jsonResponse('Instance connection state with optional bounded Baileys evidence and separate implementation support.', {
         type: 'object', required: ['instance'], additionalProperties: true,
         properties: {
           instance: {
             type: 'object', required: ['instanceName'], additionalProperties: true,
-            properties: { instanceName: string, state: string, baileys: loadBaileysEvidenceSchemas().connectionEvidence },
+            properties: { instanceName: string, state: string, baileys: loadBaileysEvidenceSchemas().connectionEvidence, baileysPublications: loadBaileysEvidenceSchemas().publicationCapabilities },
           },
         },
       }),
@@ -305,6 +330,11 @@ export const applyOverride = (route, operation) => {
     // The actual new individual event route accepts JSON only. Do not expose a
     // guided form that the runtime explicitly rejects or invent a second DTO.
     x = { ...x, requestBody: { required: true, description: 'Closed JSON-only typed event request.',
+      content: { 'application/json': { schema: operation.requestBody.content['application/json'].schema } } } };
+  }
+  if (route.method === 'post' && route.path === '/message/sendTypedPoll/{instanceName}') {
+    // Checked standard or add-option text poll has no legacy form path.
+    x = { ...x, requestBody: { required: true, description: 'Closed JSON-only checked text poll request.',
       content: { 'application/json': { schema: operation.requestBody.content['application/json'].schema } } } };
   }
   if (route.method === 'post' && route.path === '/message/sendPoll/{instanceName}') {

@@ -2,6 +2,7 @@ import type {
   BaileysConnectionEvidence,
   BaileysMessageEvidence,
   BaileysPollVoteStoredResponse,
+  BaileysPublicationCapabilities,
   BaileysStoredInteractiveResult,
 } from '@api/dto/baileys.dto';
 import { getCatalogDto, getCollectionsDto } from '@api/dto/business.dto';
@@ -56,6 +57,7 @@ import {
   SendStatusDto,
   SendStickerDto,
   SendTextDto,
+  SendTypedPollDto,
   StatusMessage,
   TypeButton,
   TypedMessageAcceptance,
@@ -241,9 +243,11 @@ import { sendTelemetry } from '@utils/sendTelemetry';
 import {
   buildTypedEventContent,
   buildTypedPollContent,
+  buildTypedTextPollContent,
   hasTypedPollOptions,
   isTypedOrdinaryRecipient,
   parseTypedEventRequest,
+  parseTypedTextPollRequest,
   validateTypedPollRequest,
 } from '@utils/typed-poll-event';
 import useMultiFileAuthStatePrisma from '@utils/use-multi-file-auth-state-prisma';
@@ -347,6 +351,10 @@ import { BaileysMessageProcessor } from './baileysMessage.processor';
 import { useVoiceCallsBaileys } from './voiceCalls/useVoiceCallsBaileys';
 
 const groupMetadataCache = new CacheService(new CacheEngine(configService, 'groups').getEngine());
+
+// Only the closed checked text-poll method can issue this internal capability.
+// A plain poll with no advanced flag retains the legacy route and response.
+const CHECKED_TYPED_TEXT_POLL = Symbol('checked-typed-text-poll');
 
 // Keep getVideoDuration near the beginning of the file.
 async function getVideoDuration(input: Buffer | string | Readable): Promise<number> {
@@ -798,6 +806,15 @@ export class BaileysStartupService extends ChannelStartupService {
     loginFailure: BaileysConnectionEvidence['loginFailure'];
     passkeyRequired: BaileysConnectionEvidence['passkeyRequired'];
   };
+
+  /** Same-image reviewed routes/native implementation, not live send readiness. */
+  public getBaileysPublicationCapabilities(): BaileysPublicationCapabilities | undefined {
+    if (BAILEYS_VERSION !== TARGET_NATIVE_BAILEYS_VERSION) return undefined;
+    const checkedTextPoll = typeof this.typedPollMessage === 'function' && typeof validatePoll === 'function';
+    const checkedEvent = typeof this.eventMessage === 'function' && typeof validateEvent === 'function';
+    if (!checkedTextPoll && !checkedEvent) return undefined;
+    return { checkedTextPoll, checkedEvent, pollAddOption: checkedTextPoll };
+  }
 
   /** Current physical owner only. Transport open does not certify send readiness. */
   public getProviderConnectionEvidence(): BaileysConnectionEvidence {
@@ -3677,12 +3694,15 @@ export class BaileysStartupService extends ChannelStartupService {
     protectedSuffix?: string,
     campaignHourlyCap?: number,
     manualCampaignReply?: typeof CHECKED_MANUAL_CAMPAIGN_REPLY,
+    checkedTextPoll?: typeof CHECKED_TYPED_TEXT_POLL,
   ) {
     const content = message as { event?: unknown; poll?: { allowAddOption?: boolean } };
-    const exactTypedRecipient = !!content?.event || content?.poll?.allowAddOption === true;
+    const checkedPoll = checkedTextPoll !== undefined && checkedTextPoll === CHECKED_TYPED_TEXT_POLL;
+    const exactTypedRecipient = !!content?.event || content?.poll?.allowAddOption === true || checkedPoll;
     const typedSocket = exactTypedRecipient ? this.client : undefined;
     const typedGeneration = this.sendReadinessGeneration;
     const typedScope = exactTypedRecipient ? this.storedReceiptScope(typedSocket, typedGeneration) : undefined;
+    const typedInstanceId = typedScope?.instanceId;
     const typedSelfLid = exactTypedRecipient ? (typedSocket?.user as { lid?: string } | undefined)?.lid : undefined;
     const assertTypedScope = () => {
       this.assertSendReady(typedSocket, typedGeneration);
@@ -3760,9 +3780,13 @@ export class BaileysStartupService extends ChannelStartupService {
     if (checkedManual && !/^[1-9][0-9]{1,14}$/.test(number)) throw new ManualCampaignReplyIdentityError();
     // The checked original phone is already canonical; createJid can rewrite
     // country-specific digits. Never resolve a different contact's policy.
-    const requestedRecipient = checkedManual ? number + '@s.whatsapp.net' : createJid(number).toLowerCase();
+    const requestedRecipient = checkedManual
+      ? number + '@s.whatsapp.net'
+      : exactTypedRecipient
+        ? number
+        : createJid(number).toLowerCase();
     const templateSettings = await this.settingsTemplates.resolve(
-      this.instanceId,
+      typedInstanceId ?? this.instanceId,
       requestedRecipient,
       settingsTemplateId ?? options?.settingsTemplateId,
     );
@@ -3772,7 +3796,7 @@ export class BaileysStartupService extends ChannelStartupService {
     const preflightBlockCode = this.outboundSafety.preflightBlockCode(requestedRecipient, effectiveSafety);
     if (preflightBlockCode) {
       const preflight = await this.outboundSafety.begin(
-        this.instanceId,
+        typedInstanceId ?? this.instanceId,
         requestedRecipient,
         message,
         effectiveSafety,
@@ -3869,7 +3893,7 @@ export class BaileysStartupService extends ChannelStartupService {
 
     if (exactTypedRecipient) assertTypedScope();
     const safety = await this.outboundSafety.begin(
-      this.instanceId,
+      typedInstanceId ?? this.instanceId,
       sender,
       message,
       effectiveSafety,
@@ -3903,7 +3927,7 @@ export class BaileysStartupService extends ChannelStartupService {
         if ((process.env.DATABASE_PROVIDER ?? 'postgresql') !== 'postgresql')
           throw new Error('Cumulative mistakes require PostgreSQL');
         const prepared = await cumulativeMistakes.prepare(
-          this.instanceId,
+          typedInstanceId ?? this.instanceId,
           sender,
           message,
           effectiveMistakes.charactersPerMistake!,
@@ -4015,19 +4039,48 @@ export class BaileysStartupService extends ChannelStartupService {
         );
       }
 
+      let typedAcceptance: TypedMessageAcceptance | undefined;
+      if (exactTypedRecipient) {
+        try {
+          assertTypedScope();
+          const receipt = this.typedPublicationReceipt(messageSent, sender);
+          if (
+            receipt.key.id.length > 100 ||
+            /\s/.test(receipt.key.id) ||
+            ![
+              proto.WebMessageInfo.Status.PENDING,
+              proto.WebMessageInfo.Status.SERVER_ACK,
+              proto.WebMessageInfo.Status.DELIVERY_ACK,
+              proto.WebMessageInfo.Status.READ,
+              proto.WebMessageInfo.Status.PLAYED,
+            ].includes(messageSent?.status)
+          )
+            throw new DeliveryUnknownError();
+          // The exact native key is copied before mutable archive/integration
+          // processing and before an ambiguous result can be counted as SENT.
+          typedAcceptance = receipt;
+        } catch {
+          throw new DeliveryUnknownError();
+        }
+      }
       deliveryRecorded = true;
       try {
         if (mistakeReservation)
-          await cumulativeMistakes.finish(this.instanceId, sender, mistakeReservation.token, true);
+          await cumulativeMistakes.finish(typedInstanceId ?? this.instanceId, sender, mistakeReservation.token, true);
       } finally {
         try {
-          await this.outboundSafety.sent(this.instanceId, safety.auditId, messageSent?.key?.id);
+          await this.outboundSafety.sent(
+            typedInstanceId ?? this.instanceId,
+            safety.auditId,
+            typedAcceptance?.key.id ?? messageSent?.key?.id,
+          );
         } catch (auditError) {
           if (exactTypedRecipient) this.logger.warn('Could not update typed native publication audit');
           else this.logger.warn(['Could not update outbound delivery audit', auditError?.message]);
         }
       }
 
+      if (exactTypedRecipient) assertTypedScope();
       if (Long.isLong(messageSent?.messageTimestamp)) {
         messageSent.messageTimestamp = messageSent.messageTimestamp?.toNumber();
       }
@@ -4120,6 +4173,7 @@ export class BaileysStartupService extends ChannelStartupService {
         }
       }
 
+      if (exactTypedRecipient) assertTypedScope();
       if (this.localWebhook.enabled) {
         if (isMedia && this.localWebhook.webhookBase64) {
           try {
@@ -4165,15 +4219,20 @@ export class BaileysStartupService extends ChannelStartupService {
         });
       }
 
-      return messageRaw;
+      if (exactTypedRecipient) assertTypedScope();
+      return typedAcceptance ?? messageRaw;
     } catch (caughtError) {
       let error = caughtError;
       // A queue guard rejects before socket.sendMessage, even if the native gate was entered.
       if (error instanceof PreTransportTimeoutError) error = new CampaignQueueWindowError({ kind: 'hold' });
-      if (error instanceof CampaignQueueWindowError) transportStarted = false;
+      if (
+        (error instanceof CampaignQueueWindowError && (!exactTypedRecipient || !deliveryRecorded)) ||
+        (exactTypedRecipient && error instanceof SendBusyError && !deliveryRecorded)
+      )
+        transportStarted = false;
       if (mistakeReservation && !transportStarted) {
         try {
-          await cumulativeMistakes.finish(this.instanceId, sender, mistakeReservation.token, false);
+          await cumulativeMistakes.finish(typedInstanceId ?? this.instanceId, sender, mistakeReservation.token, false);
         } catch {
           this.logger.warn('Cumulative mistake stream requires reconciliation');
         }
@@ -4181,10 +4240,10 @@ export class BaileysStartupService extends ChannelStartupService {
       if (!deliveryRecorded) {
         try {
           if (error instanceof DeliveryUnknownError || transportStarted)
-            await this.outboundSafety.uncertain(this.instanceId, safety.auditId);
+            await this.outboundSafety.uncertain(typedInstanceId ?? this.instanceId, safety.auditId);
           else
             await this.outboundSafety.failed(
-              this.instanceId,
+              typedInstanceId ?? this.instanceId,
               safety.auditId,
               exactTypedRecipient
                 ? 'Typed native publication stopped before transport'
@@ -5313,6 +5372,44 @@ export class BaileysStartupService extends ChannelStartupService {
         presence: 'composing',
         settingsTemplateId: request.settingsTemplateId,
       });
+      return this.typedPublicationReceipt(result, request.number);
+    } catch (error) {
+      return this.rejectTypedPublication(error);
+    }
+  }
+
+  /** Closed, checked text poll even when allowAddOption is omitted or false.
+   * The private marker selects the same exact-owner PN/group typed lane;
+   * native poll semantics are not changed just to obtain that safety path.
+   */
+  public async typedPollMessage(data: SendTypedPollDto): Promise<TypedMessageAcceptance> {
+    if (BAILEYS_VERSION !== TARGET_NATIVE_BAILEYS_VERSION)
+      throw new BadRequestException('Native checked text poll requires the reviewed Baileys version');
+    let request;
+    let message;
+    try {
+      request = parseTypedTextPollRequest(data);
+      message = buildTypedTextPollContent(request);
+      if (validatePoll(message.poll).length) throw new Error('Unsupported native poll content');
+    } catch {
+      throw new BadRequestException(
+        'Invalid checked text poll. Use the documented ordinary recipient and poll fields.',
+      );
+    }
+    try {
+      const result = await this.sendMessageWithTyping(
+        request.number,
+        message,
+        { delay: request.delay, presence: 'composing', settingsTemplateId: request.settingsTemplateId },
+        false,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        CHECKED_TYPED_TEXT_POLL,
+      );
       return this.typedPublicationReceipt(result, request.number);
     } catch (error) {
       return this.rejectTypedPublication(error);

@@ -451,6 +451,59 @@ export const pollMessageSchema: JSONSchema7 = {
   required: ['number', 'name', 'selectableCount', 'values'],
 };
 
+export const typedPollMessageSchema: JSONSchema7 = {
+  $id: v4(),
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    number: {
+      type: 'string',
+      maxLength: 100,
+      pattern: TYPED_ORDINARY_RECIPIENT_PATTERN,
+      not: { pattern: '\\s' },
+      description: 'Exact ordinary PN/group JID; no unresolved number, LID, newsletter or status target',
+    },
+    name: {
+      type: 'string',
+      minLength: 1,
+      maxLength: 255,
+      description: 'Nonblank poll question, at most 255 characters',
+    },
+    selectableCount: {
+      type: 'integer',
+      minimum: 0,
+      maximum: 10,
+      description: '0 (any number) through the exact option count',
+    },
+    values: {
+      type: 'array',
+      minItems: 2,
+      maxItems: 10,
+      uniqueItems: true,
+      items: {
+        type: 'string',
+        minLength: 1,
+        maxLength: 100,
+      },
+      description: '2 to 10 distinct nonblank exact option labels',
+    },
+    allowAddOption: {
+      type: 'boolean',
+      default: false,
+      description:
+        'Explicit true enables native add-option on a checked text poll; omitted or false creates a standard checked poll.',
+    },
+    delay: {
+      type: 'integer',
+      minimum: 0,
+      maximum: MAX_TYPING_DURATION_MS,
+      description: 'Enter a value in milliseconds',
+    },
+    settingsTemplateId: { type: 'string', minLength: 1, maxLength: 128 },
+  },
+  required: ['number', 'name', 'selectableCount', 'values'],
+};
+
 export const eventMessageSchema: JSONSchema7 = {
   $id: v4(),
   type: 'object',

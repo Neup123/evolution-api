@@ -85,6 +85,19 @@ export class SendPollDto extends Metadata {
   messageSecret?: Uint8Array;
 }
 
+/** Dedicated checked ordinary-chat text poll, including standard creation.
+ * No linked/quiz/raw metadata is admitted by this contract.
+ */
+export class SendTypedPollDto {
+  number: string;
+  name: string;
+  selectableCount: number;
+  values: string[];
+  allowAddOption?: boolean;
+  delay?: number;
+  settingsTemplateId?: string;
+}
+
 /** Dedicated bounded ordinary-chat event creation, not raw native content. */
 export class SendEventDto {
   number: string;

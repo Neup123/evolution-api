@@ -14,6 +14,7 @@ import {
   SendStickerDto,
   SendTemplateDto,
   SendTextDto,
+  SendTypedPollDto,
   TypedMessageAcceptance,
 } from '@api/dto/sendMessage.dto';
 import { WAMonitoringService } from '@api/services/monitor.service';
@@ -22,7 +23,12 @@ import { BadRequestException } from '@exceptions';
 import { hasLegacyImagePoll, hasLegacyLinkedMedia } from '@utils/linked-media';
 import { hasGifOptions, normalizeVideoGifOptions } from '@utils/media-gif-options';
 import { projectObservedMessageKey } from '@utils/native-message-evidence';
-import { hasTypedPollOptions, parseTypedEventRequest, validateTypedPollRequest } from '@utils/typed-poll-event';
+import {
+  hasTypedPollOptions,
+  parseTypedEventRequest,
+  parseTypedTextPollRequest,
+  validateTypedPollRequest,
+} from '@utils/typed-poll-event';
 import { isBase64, isURL } from 'class-validator';
 import emojiRegex from 'emoji-regex';
 
@@ -165,6 +171,38 @@ export class SendMessageController {
       );
     const result = await current.pollMessage(data);
     return advanced ? typedMessageAcceptance(result, data.number) : result;
+  }
+
+  public async sendTypedPoll({ instanceName }: InstanceDto, data: SendTypedPollDto) {
+    let input: Readonly<SendTypedPollDto>;
+    try {
+      input = parseTypedTextPollRequest(data);
+    } catch {
+      throw new BadRequestException('Invalid typed poll request');
+    }
+    const lookupCurrent = () => {
+      const instances = this.waMonitor.waInstances;
+      return Object.prototype.hasOwnProperty.call(instances, instanceName) ? instances[instanceName] : undefined;
+    };
+    const current = lookupCurrent();
+    if (current?.integration !== Integration.WHATSAPP_BAILEYS || typeof current.typedPollMessage !== 'function')
+      throw new BadRequestException('Checked text polls require a WhatsApp Baileys instance');
+
+    let result: unknown;
+    try {
+      result = await current.typedPollMessage(input);
+    } catch (error) {
+      // If the authenticated monitor owner changed while the native method was
+      // running, this controller cannot establish a known-unsent outcome.
+      if (lookupCurrent() !== current) return typedMessageAcceptance(undefined, input.number);
+      throw error;
+    }
+    const response = typedMessageAcceptance(lookupCurrent() === current ? result : undefined, input.number);
+    // The checked publication lane has a stricter native identifier bound
+    // than legacy message-key evidence. A replacement service may not widen it.
+    if (response.key.id.length > 100 || /\s/.test(response.key.id))
+      return typedMessageAcceptance(undefined, input.number);
+    return response;
   }
 
   public async sendEvent({ instanceName }: InstanceDto, data: SendEventDto) {
