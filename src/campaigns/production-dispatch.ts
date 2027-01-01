@@ -388,7 +388,14 @@ export function createCoreCampaignTransport(
       if (connected === false) throw new CampaignQueueWindowError({ kind: 'hold' });
       if (connected !== true) throw new Error('Campaign sending instance unavailable');
       if (media)
-        return service.sendCampaignMessage(phone, template, sendId, campaignDailyCap, campaignHourlyCap, transportFence);
+        return service.sendCampaignMessage(
+          phone,
+          template,
+          sendId,
+          campaignDailyCap,
+          campaignHourlyCap,
+          transportFence,
+        );
       return service.sendCampaignMessage(phone, template, sendId, campaignDailyCap, campaignHourlyCap);
     },
   };

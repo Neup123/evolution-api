@@ -36,12 +36,7 @@ function nativeListVersionPresent(value: unknown): boolean {
   // A list version attribute was actually present in the native parsed reply.
   // This is private presence evidence only, not a token the client may use or
   // a claim of cryptographic validity. Never retain, copy or expose its value.
-  if (
-    typeof value !== 'string' ||
-    value === 'none' ||
-    value.length > maxNativeListVersionLength ||
-    !/\S/.test(value)
-  )
+  if (typeof value !== 'string' || value === 'none' || value.length > maxNativeListVersionLength || !/\S/.test(value))
     return false;
   for (let index = 0; index < value.length; index++) {
     const code = value.charCodeAt(index);

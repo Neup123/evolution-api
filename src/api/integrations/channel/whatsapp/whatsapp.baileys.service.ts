@@ -132,6 +132,18 @@ import {
   verifyStoredLocationRequestProof,
 } from '@api/services/stored-location-request-proof.service';
 import {
+  captureStoredLocationInboundEvidence,
+  CurrentStoredReceiptEvidence,
+  executeStoredMessageReceipt,
+  sameStoredReceiptScope,
+  StoredLocationInboundObservation,
+  StoredLocationRequestScope,
+  StoredReceiptMethod,
+  storedReceiptPublicError,
+  StoredReceiptRow,
+  StoredReceiptScope,
+} from '@api/services/stored-message-receipt.service';
+import {
   observeStoredPollContentDigest,
   prepareStoredPollVoteProof,
   StoredPollVoteProof,
@@ -142,18 +154,6 @@ import {
   verifiedStoredPollVoteSecret,
   verifyStoredPollVoteProof,
 } from '@api/services/stored-poll-vote-proof.service';
-import {
-  captureStoredLocationInboundEvidence,
-  CurrentStoredReceiptEvidence,
-  executeStoredMessageReceipt,
-  StoredLocationInboundObservation,
-  StoredLocationRequestScope,
-  sameStoredReceiptScope,
-  StoredReceiptMethod,
-  storedReceiptPublicError,
-  StoredReceiptScope,
-  StoredReceiptRow,
-} from '@api/services/stored-message-receipt.service';
 import { Events, MessageSubtype, TypeMediaMessage, wa } from '@api/types/wa.types';
 import { CacheEngine } from '@cache/cacheengine';
 import {
@@ -176,18 +176,6 @@ import {
   NotFoundException,
   TooManyRequestsException,
 } from '@exceptions';
-import {
-  baileysAccountSelfDiagnosticErrorDetail,
-  baileysCommunityAdminReadErrorDetail,
-  baileysPrivacyExceptionReadErrorDetail,
-  baileysStatusMuteObservationErrorDetail,
-  baileysStoredLocationRequestErrorDetail,
-  BaileysStoredLocationRequestErrorCode,
-  parseBaileysCommunitySubgroupCounts,
-  parseBaileysObservedStatusMutes,
-  parseBaileysPrivacyExceptions,
-  parseBaileysStoredLocationRequest,
-} from '@validate/baileys.schema';
 import ffmpegPath from '@ffmpeg-installer/ffmpeg';
 import { Boom } from '@hapi/boom';
 import { createId as cuid } from '@paralleldrive/cuid2';
@@ -243,7 +231,6 @@ import { buildLinkedQueuePayload, readLinkedQueuePayload } from '@utils/linked-p
 import { makeProxyAgent, makeProxyAgentUndici } from '@utils/makeProxyAgent';
 import { normalizeVideoGifOptions } from '@utils/media-gif-options';
 import { nativeButtons, nativeList, outgoingInteractiveError } from '@utils/native-interactive';
-import { isReviewedNativePrivacyExceptionReader } from '@utils/native-privacy-exception-guard';
 import {
   evidenceIsoDate,
   legacyInteractiveResponse,
@@ -255,6 +242,7 @@ import {
   projectNativeSocketStatus,
   projectObservedMessageKey,
 } from '@utils/native-message-evidence';
+import { isReviewedNativePrivacyExceptionReader } from '@utils/native-privacy-exception-guard';
 import {
   DELIVERY_UNKNOWN,
   DeliveryUnknownError,
@@ -315,6 +303,18 @@ import {
   validateMessageKeyRemoteJid,
   validateOutboundIdentifier,
 } from '@utils/whatsappIdentity';
+import {
+  baileysAccountSelfDiagnosticErrorDetail,
+  baileysCommunityAdminReadErrorDetail,
+  baileysPrivacyExceptionReadErrorDetail,
+  baileysStatusMuteObservationErrorDetail,
+  BaileysStoredLocationRequestErrorCode,
+  baileysStoredLocationRequestErrorDetail,
+  parseBaileysCommunitySubgroupCounts,
+  parseBaileysObservedStatusMutes,
+  parseBaileysPrivacyExceptions,
+  parseBaileysStoredLocationRequest,
+} from '@validate/baileys.schema';
 import axios from 'axios';
 import makeWASocket, {
   AnyMessageContent,
@@ -4154,7 +4154,11 @@ export class BaileysStartupService extends ChannelStartupService {
         campaignHourlyCap,
         manualCampaignReply,
       ] as const;
-      return this.outboundSafety.begin(...args, checkedLocation ? storedLocation.admission : undefined, campaignMediaAdmission);
+      return this.outboundSafety.begin(
+        ...args,
+        checkedLocation ? storedLocation.admission : undefined,
+        campaignMediaAdmission,
+      );
     };
     const preflightBlockCode = this.outboundSafety.preflightBlockCode(requestedRecipient, effectiveSafety);
     if (preflightBlockCode) {
@@ -4583,7 +4587,7 @@ export class BaileysStartupService extends ChannelStartupService {
               typedInstanceId ?? this.instanceId,
               safety.auditId,
               typedAcceptance?.key.id ?? messageSent?.key?.id,
-              campaignMediaAdmission,
+              ...(campaignMediaAdmission ? [campaignMediaAdmission] as const : []),
             );
           } catch (auditError) {
             mediaAuditSettlementFailed = Boolean(campaignMediaAdmission);
@@ -4776,7 +4780,11 @@ export class BaileysStartupService extends ChannelStartupService {
       if (!deliveryRecorded && !(checkedLocation && locationFinalizeAttempted)) {
         try {
           if (transportStarted || (!checkedLocation && error instanceof DeliveryUnknownError))
-            await this.outboundSafety.uncertain(typedInstanceId ?? this.instanceId, safety.auditId, campaignMediaAdmission);
+            await this.outboundSafety.uncertain(
+              typedInstanceId ?? this.instanceId,
+              safety.auditId,
+              ...(campaignMediaAdmission ? [campaignMediaAdmission] as const : []),
+            );
           else
             await this.outboundSafety.failed(
               typedInstanceId ?? this.instanceId,
@@ -6187,7 +6195,9 @@ export class BaileysStartupService extends ChannelStartupService {
     // Omitted/false new flags retain the legacy path, including established
     // image handling. Explicit malformed/unsupported new flags cannot be
     // silently discarded by that older path.
-    const typedOptionsSupplied = Object.prototype.hasOwnProperty.call(data, 'allowAddOption') || Object.prototype.hasOwnProperty.call(data, 'correctAnswer');
+    const typedOptionsSupplied =
+      Object.prototype.hasOwnProperty.call(data, 'allowAddOption') ||
+      Object.prototype.hasOwnProperty.call(data, 'correctAnswer');
     if (typedOptionsSupplied) {
       try {
         validateTypedPollRequest(data);

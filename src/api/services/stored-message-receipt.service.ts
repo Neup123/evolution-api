@@ -112,7 +112,11 @@ const validStoredId = (value: unknown): value is string => typeof value === 'str
 function receiptRequest(method: StoredReceiptMethod, data: unknown): { ids: string[]; perChat?: boolean } {
   if (!record(data)) throw new StoredReceiptError('baileys_receipt_invalid_request');
   if (method === 'markPlayed') {
-    if (Object.keys(data).length !== 1 || !Object.prototype.hasOwnProperty.call(data, 'messageId') || !validStoredId(data.messageId))
+    if (
+      Object.keys(data).length !== 1 ||
+      !Object.prototype.hasOwnProperty.call(data, 'messageId') ||
+      !validStoredId(data.messageId)
+    )
       throw new StoredReceiptError('baileys_receipt_invalid_request');
     return { ids: [data.messageId] };
   }
@@ -129,7 +133,10 @@ function receiptRequest(method: StoredReceiptMethod, data: unknown): { ids: stri
   )
     throw new StoredReceiptError('baileys_receipt_invalid_request');
 
-  return { ids: [...data.messageIds], ...(Object.prototype.hasOwnProperty.call(data, 'perChat') ? { perChat: data.perChat as boolean } : {}) };
+  return {
+    ids: [...data.messageIds],
+    ...(Object.prototype.hasOwnProperty.call(data, 'perChat') ? { perChat: data.perChat as boolean } : {}),
+  };
 }
 
 export function sameStoredReceiptScope(left?: StoredReceiptScope, right?: StoredReceiptScope): boolean {

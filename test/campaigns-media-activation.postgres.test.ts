@@ -314,6 +314,11 @@ test('campaign media immutable primary and inbound guarded native journey', asyn
       scheduleNextOutboundQueueRun: () => { throw new Error('Campaign media must not schedule queue delivery'); },
     });
 
+    // Simulate the 7.4 pending-notifications observation for this exact socket.
+    service.sendReadinessGeneration = 1;
+    service.pendingNotificationsSocket = service.client;
+    assert.equal(service.isSendReady(), true);
+
     // Production inbound callback and normal engagement writer, not a manually
     // inserted trigger or fictional relationship. Existing worker waits for dueAt.
     await safety.recordActivity(sender.id, jid(inboundPhone), false, new Date(at));

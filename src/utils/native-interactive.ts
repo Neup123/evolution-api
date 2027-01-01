@@ -122,7 +122,9 @@ const RAW_POLL_VARIANTS = [
 
 function hasUnadmittedTypedPublication(content: Record<string, any>): boolean {
   const hasAdvancedPoll = (poll: unknown) =>
-    !!poll && typeof poll === 'object' && ADVANCED_POLL_FIELDS.some((field) => Object.prototype.hasOwnProperty.call(poll, field));
+    !!poll &&
+    typeof poll === 'object' &&
+    ADVANCED_POLL_FIELDS.some((field) => Object.prototype.hasOwnProperty.call(poll, field));
   if (
     hasAdvancedPoll(content.poll) ||
     ['eventEdit', 'editCaption', 'comment'].some((field) => Object.prototype.hasOwnProperty.call(content, field))
@@ -187,7 +189,12 @@ export function outgoingInteractiveError(method: 'sendMessage' | 'relayMessage',
   // 7.4 adds an unreviewed content.raw path *before* its native buttons guard.
   // The generic JSON schema is permissive for typed content, so reject this
   // new option explicitly rather than accidentally expanding our public API.
-  if (method === 'sendMessage' && value && typeof value === 'object' && Object.prototype.hasOwnProperty.call(value, 'raw'))
+  if (
+    method === 'sendMessage' &&
+    value &&
+    typeof value === 'object' &&
+    Object.prototype.hasOwnProperty.call(value, 'raw')
+  )
     return 'raw is not an approved sendMessage option; use typed content such as replyButtons, interactive or list';
   const { buttons, list, typedPublication } = removedOutgoingFields(value);
   if (buttons) return 'buttonsMessage is no longer sent; use replyButtons or interactive';
