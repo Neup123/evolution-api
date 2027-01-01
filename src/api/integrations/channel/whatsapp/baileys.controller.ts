@@ -2,6 +2,7 @@ import {
   BaileysCommunitySubgroupCountsDto,
   BaileysGroupMetadataBatchDto,
   BaileysMarkPlayedDto,
+  BaileysObservedStatusMutesDto,
   BaileysPollVoteStoredDto,
   BaileysPrivacyExceptionsDto,
   BaileysReadStoredMessagesDto,
@@ -28,16 +29,19 @@ import {
   baileysCommunityAdminReadErrorDetail,
   baileysGroupBatchErrorDetail,
   baileysPrivacyExceptionReadErrorDetail,
+  baileysStatusMuteObservationErrorDetail,
   baileysStoredPollVoteErrorDetail,
   checkedBaileysCommunitySubgroupCountsResponse,
   checkedBaileysDefaultDisappearingModeResponse,
   checkedBaileysGroupMetadataBatchResponse,
   checkedBaileysMessageEvidence,
   checkedBaileysNewChatThreadCapResponse,
+  checkedBaileysObservedStatusMutesResponse,
   checkedBaileysPollVoteStoredResponse,
   checkedBaileysPrivacyExceptionsResponse,
   checkedBaileysStoredInteractiveResult,
   parseBaileysCommunitySubgroupCounts,
+  parseBaileysObservedStatusMutes,
   parseBaileysPollVoteStored,
   parseBaileysPrivacyExceptions,
 } from '@validate/baileys.schema';
@@ -334,6 +338,42 @@ export class BaileysController {
     }
   }
 
+  public getObservedStatusMutes({ instanceName }: InstanceDto, data: BaileysObservedStatusMutesDto) {
+    const input = parseBaileysObservedStatusMutes(data);
+    const instance = this.storedMessageInstance(instanceName);
+    if (
+      instance?.integration !== Integration.WHATSAPP_BAILEYS ||
+      typeof instance.baileysGetObservedStatusMutes !== 'function'
+    )
+      throw new BadRequestException(baileysStatusMuteObservationErrorDetail('status_mute_observation_unavailable'));
+
+    const isCurrent = () =>
+      this.storedMessageInstance(instanceName) === instance && instance.integration === Integration.WHATSAPP_BAILEYS;
+    const ownerChanged = () => ({
+      status: 409,
+      error: 'Conflict',
+      message: [baileysStatusMuteObservationErrorDetail('status_mute_observation_owner_changed')],
+    });
+    try {
+      // The service binds the retained in-memory native event observations to
+      // the actual current owner/socket/generation. This is not a native query,
+      // remote preferences snapshot, setter or local-read cache fallback.
+      const response = instance.baileysGetObservedStatusMutes(input);
+      if (!isCurrent()) throw ownerChanged();
+      return checkedBaileysObservedStatusMutesResponse(response);
+    } catch (error) {
+      const code = error?.message?.[0]?.code;
+      if (!isCurrent() || (error?.status === 409 && code === 'status_mute_observation_owner_changed'))
+        throw ownerChanged();
+      if (
+        error?.status === 400 &&
+        (code === 'status_mute_observation_invalid_request' || code === 'status_mute_observation_unavailable')
+      )
+        throw new BadRequestException(baileysStatusMuteObservationErrorDetail(code));
+      throw new BadRequestException(baileysStatusMuteObservationErrorDetail('status_mute_observation_unavailable'));
+    }
+  }
+
   public async onWhatsapp({ instanceName }: InstanceDto, body: any, live = false) {
     const read = await this.localReadService.execute({
       instanceName,
@@ -427,6 +467,7 @@ export class BaileysController {
         fetchDefaultDisappearingMode: '/baileys/account/fetchDefaultDisappearingMode/:instanceName',
         fetchNewChatThreadCap: '/baileys/account/fetchNewChatThreadCap/:instanceName',
         fetchPrivacyExceptions: '/baileys/account/fetchPrivacyExceptions/:instanceName',
+        getObservedStatusMutes: '/baileys/account/getObservedStatusMutes/:instanceName',
         onWhatsapp: '/baileys/account/onWhatsapp/:instanceName',
         profilePictureUrl: '/baileys/account/profilePictureUrl/:instanceName',
         assertSessions: '/baileys/advanced/assertSessions/:instanceName',

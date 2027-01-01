@@ -186,3 +186,17 @@ export type BaileysPrivacyExceptionsResponse = {
     observedExceptionIds: string[];
   };
 };
+
+/** Current local owner scope only; no target or refresh/provider query. */
+export type BaileysObservedStatusMutesDto = Record<string, never>;
+
+export type BaileysObservedStatusMute = {
+  id: string;
+  muted: boolean;
+};
+
+/** Bounded retained actual event observations, not complete/current remote settings. */
+export type BaileysObservedStatusMutesResponse = {
+  method: 'getObservedStatusMutes';
+  result: { observations: BaileysObservedStatusMute[] };
+};

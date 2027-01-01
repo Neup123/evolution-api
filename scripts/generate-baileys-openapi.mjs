@@ -6,7 +6,7 @@ import YAML from 'yaml';
 import prettier from 'prettier';
 
 import { applyReviewedRequests, assertReviewedResponseShapes, readReviewedRequestPolicy } from './baileys-request-compat.mjs';
-import { baileys74AboutStatusResponse, baileysEvidenceOperations, baileysGroupBatchOperations, baileysStoredPollVoteOperations, baileysAccountSelfDiagnosticOperations, baileysCommunitySubgroupCountsOperations, baileysPrivacyExceptionOperations, loadBaileysEvidenceSchemas } from './baileys-evidence-docs.mjs';
+import { baileys74AboutStatusResponse, baileysEvidenceOperations, baileysGroupBatchOperations, baileysStoredPollVoteOperations, baileysAccountSelfDiagnosticOperations, baileysCommunitySubgroupCountsOperations, baileysPrivacyExceptionOperations, baileysObservedStatusMutesOperations, loadBaileysEvidenceSchemas } from './baileys-evidence-docs.mjs';
 
 const root = process.cwd();
 const checkOnly = process.argv.includes('--check');
@@ -576,7 +576,8 @@ const dedicatedStoredPollVotePaths = baileysStoredPollVoteOperations(evidenceSch
 const dedicatedAccountSelfDiagnosticPaths = baileysAccountSelfDiagnosticOperations(evidenceSchemas, instanceParameter);
 const dedicatedCommunitySubgroupCountsPaths = baileysCommunitySubgroupCountsOperations(evidenceSchemas, instanceParameter);
 const dedicatedPrivacyExceptionPaths = baileysPrivacyExceptionOperations(evidenceSchemas, instanceParameter);
-Object.assign(paths, dedicatedEvidencePaths, dedicatedGroupBatchPaths, dedicatedStoredPollVotePaths, dedicatedAccountSelfDiagnosticPaths, dedicatedCommunitySubgroupCountsPaths, dedicatedPrivacyExceptionPaths);
+const dedicatedObservedStatusMutesPaths = baileysObservedStatusMutesOperations(evidenceSchemas, instanceParameter);
+Object.assign(paths, dedicatedEvidencePaths, dedicatedGroupBatchPaths, dedicatedStoredPollVotePaths, dedicatedAccountSelfDiagnosticPaths, dedicatedCommunitySubgroupCountsPaths, dedicatedPrivacyExceptionPaths, dedicatedObservedStatusMutesPaths);
 
 const localFirstMethods = new Set([
   'communityMetadata',
@@ -1210,6 +1211,16 @@ for (const [group, groupMethods] of Object.entries(groups)) {
     lines.push('## Dedicated own privacy-exception observations', '',
       'This bounded self-account read exposes exact observed parsed primary IDs for one category only. It is not a complete or active exception set, status-post audience or generic native method.', '');
     for (const [route, definition] of Object.entries(dedicatedPrivacyExceptionPaths)) {
+      const operation = definition.post;
+      lines.push(`### ${operation.summary}`, '', `\`POST ${route}\``, '', operation.description, '',
+        'Request body:', '', renderSchema(operation.requestBody.content['application/json'].schema), '',
+        'Success response:', '', renderSchema(operation.responses[200].content['application/json'].schema), '');
+    }
+  }
+  if (group === 'account') {
+    lines.push('## Dedicated current local status-mute observations', '',
+      'This bounded instance-authorized local observation read reports latest recorded native status-mute event arrivals in the verified current scope only. It is not a provider getter, complete remote mute list, setter, webhook event or generic native method.', '');
+    for (const [route, definition] of Object.entries(dedicatedObservedStatusMutesPaths)) {
       const operation = definition.post;
       lines.push(`### ${operation.summary}`, '', `\`POST ${route}\``, '', operation.description, '',
         'Request body:', '', renderSchema(operation.requestBody.content['application/json'].schema), '',
