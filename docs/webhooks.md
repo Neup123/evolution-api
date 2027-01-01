@@ -120,6 +120,7 @@ Webhook delivery can be retried. Make downstream writes idempotent. For messages
 - `GROUP_JOIN_REQUEST` can contain `authorPushName` when a nonblank display name is supplied. Use `author`/`authorPn` for identity; the display name is not verified and does not replace a known contact name.
 - `CREDS_UPDATE` never exposes Baileys credentials; only instance metadata is sent.
 - `CONTACTS_SET` remains selectable for compatibility, but Baileys 7 currently does not emit it.
+- Existing message payloads may contain native `pollCreationMessageV3` (single-selection/image or quiz), `pollCreationMessageV6` (option-addition variant) or `eventMessage` when actually observed. These remain raw-compatible variants, not new webhook events, new transport arguments or evidence of provider/recipient acceptance. The typed HTTP event uses explicit offset-aware date strings; native event start/end values are Unix seconds. Never infer a reminder delivery or attendance from the creation payload.
 - Protobuf/WhatsApp payloads evolve. Documented objects allow additional fields; workflows should read the fields they need and tolerate unknown fields.
 - Numbers represented internally as protobuf `Long` values can arrive as JSON numbers or strings. Convert explicitly in n8n before arithmetic.
 

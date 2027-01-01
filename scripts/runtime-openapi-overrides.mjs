@@ -28,6 +28,33 @@ const jsonResponse = (description, schema, example) => ({
   description,
   content: { 'application/json': { schema, ...(example ? { example } : {}) } },
 });
+const typedIndividualReceipt = () => {
+  const key = structuredClone(loadBaileysEvidenceSchemas().messageEvidence.properties.key);
+  key.properties.fromMe = { type: 'boolean', const: true };
+  key.properties.remoteJid.description = 'Exact requested recipient as observed in the returned native outgoing key; not echoed or reconstructed.';
+  return {
+    type: 'object', additionalProperties: false, required: ['key', 'accepted', 'deliveryVerified'],
+    properties: {
+      key,
+      accepted: { type: 'boolean', const: true, description: 'The guarded native operation completed with a verified outgoing key.' },
+      deliveryVerified: { type: 'boolean', const: false, description: 'No independent recipient delivery, display, reminder, or attendance verification.' },
+    },
+  };
+};
+// Actual global exception middleware wraps the existing message detail. These
+// descriptions retain its string forms and the structured nonretryable codes.
+const typedIndividualError = (description) => jsonResponse(description, {
+  type: 'object', required: ['status', 'error', 'response'],
+  properties: {
+    status: integer, error: string,
+    response: { type: 'object', required: ['message'], properties: {
+      message: { oneOf: [
+        string, { type: 'array', items: { oneOf: [string, { type: 'object', additionalProperties: true }] } },
+        { type: 'object', additionalProperties: true },
+      ] },
+    } },
+  },
+});
 const limit = { ...integer, minimum: 1, maximum: 1000 };
 const eventsQuery = {
   limit,
@@ -176,6 +203,32 @@ export const overrides = {
       }),
     },
   },
+  'post /message/sendPoll/{instanceName}': {
+    summary: 'Send an individual poll or explicitly guarded channel quiz',
+    description: 'Valid legacy ordinary/image poll paths and responses remain; malformed question/choice/count data is rejected before transport. The new JSON-only advanced options are explicit: allowAddOption:true for a text poll to a full canonical PN JID or ordinary group JID (no new LID target), or correctAnswer for a canonical channel quiz (exact option text, selectableCount 1, no option addition). New advanced options cannot be combined with linked/image, quotes, arbitrary message IDs, raw content or other metadata. Channel quiz publication uses the existing off-by-default native channel feature gate, verified owner/admin and hard outbound safety. New ordinary group publication requires fresh exact self-membership in an explicitly ordinary (not community/announcement) group. Existing legacy LID polls are unaffected. A native accepted message key is not a recipient delivery or display claim. Do not retry unknown outcomes automatically.',
+
+    responses: {
+      201: jsonResponse('Legacy poll result (including existing admitted linked-image queue acceptance), or exact safe native receipt for an explicitly advanced text/quiz poll. Neither certifies recipient delivery.', {
+        anyOf: [typedIndividualReceipt(), { type: 'object', additionalProperties: true, description: 'Existing legacy poll response shape; unchanged for ordinary/image polls without advanced options.' }, { type: 'array', items: { type: 'object', additionalProperties: true } }, string],
+      }),
+      400: typedIndividualError('Invalid typed poll request; unsupported instance/feature; baileys_connection_unavailable, typed_recipient_unverified or typed_group_unverified (known pre-transport refusals); baileys_operation_failed or nonretryable delivery_unknown/post_acceptance_failed. Never automatically retry a possibly accepted operation.'),
+      429: typedIndividualError('Existing per-instance Automation Safety or send-concurrency decision; no hard limit may be overridden by these fields.'),
+    },
+  },
+  'post /message/sendEvent/{instanceName}': {
+    summary: 'Create one individual native event message',
+    description: 'JSON-only closed typed request for one full canonical PN JID or ordinary group JID, not a LID or unresolved number. Supply explicit offset-aware RFC3339 start and optional end date (whole seconds, valid calendar, known offset up to 14 hours; unknown -00:00 and implicit timezone are rejected). End must not precede start. New group publication requires fresh exact current self-membership in an explicitly ordinary group, never community/announcement or unknown group type. Optional reminder duration is seconds before the event; no location, call link, cancel/edit, caller message key/secret or campaign queue. Existing hard outbound safety applies. Native acceptance does not prove recipient delivery, reminder delivery or attendance.',
+
+    responses: {
+      201: jsonResponse('Exact safe native receipt of one event creation. No independent recipient delivery, reminder delivery or attendance verification.', typedIndividualReceipt()),
+      400: typedIndividualError('Invalid typed event request; unsupported instance/feature; baileys_connection_unavailable, typed_recipient_unverified or typed_group_unverified (known pre-transport refusals); baileys_operation_failed or nonretryable delivery_unknown/post_acceptance_failed. Never automatically retry a possibly accepted operation.'),
+      401: typedIndividualError('Missing or invalid existing instance API authorization.'),
+      404: typedIndividualError('Existing instance or target resource not found.'),
+      422: typedIndividualError('Request validation failed.'),
+      429: typedIndividualError('Existing per-instance Automation Safety or send-concurrency decision; no hard limit may be overridden by these fields.'),
+      500: typedIndividualError('Unexpected server failure; inspect prior outcome before retrying.'),
+    },
+  },
   'delete /message/outboundQueue/{instanceName}': {
     summary: 'Clear the outbound text-message queue',
     description:
@@ -248,6 +301,24 @@ export const overrides = {
 export const applyOverride = (route, operation) => {
   let x = overrides[`${route.method} ${route.path}`];
   if (route.path.startsWith('/archive/')) x = withArchiveHeader(x ?? {});
+  if (route.method === 'post' && route.path === '/message/sendEvent/{instanceName}') {
+    // The actual new individual event route accepts JSON only. Do not expose a
+    // guided form that the runtime explicitly rejects or invent a second DTO.
+    x = { ...x, requestBody: { required: true, description: 'Closed JSON-only typed event request.',
+      content: { 'application/json': { schema: operation.requestBody.content['application/json'].schema } } } };
+  }
+  if (route.method === 'post' && route.path === '/message/sendPoll/{instanceName}') {
+    const json = operation.requestBody.content['application/json'].schema;
+    const form = structuredClone(json);
+    delete form.properties.allowAddOption;
+    delete form.properties.correctAnswer;
+    // The legacy form is still open to its historical fields, but any explicit
+    // new-field presence (even allowAddOption:false) must use JSON.
+    form.allOf = [...(form.allOf ?? []), { not: { anyOf: [{ required: ['allowAddOption'] }, { required: ['correctAnswer'] }] } }];
+    x = { ...x, requestBody: { required: true,
+      description: 'Use JSON for any allowAddOption or correctAnswer field, even an explicit false. Existing legacy form fields remain supported; advanced cross-field/recipient checks are enforced at runtime.',
+      content: { 'application/json': { schema: json }, 'application/x-www-form-urlencoded': { schema: form } } } };
+  }
   return Object.keys(x ?? {}).length
     ? {
         ...operation,

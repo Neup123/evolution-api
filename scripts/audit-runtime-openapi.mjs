@@ -82,7 +82,13 @@ for (const route of routes) {
     contractFailures.push(`${route.method} ${route.path}: missing exact request body`);
   if (route.schema && route.method !== 'get' && !route.multipart) {
     const content = operation.requestBody?.content ?? {};
-    if (!content['application/x-www-form-urlencoded']?.schema)
+    // Only the explicitly reviewed typed event creation is JSON-only. Do not
+    // synthesize a form that the actual route refuses; all other existing form
+    // requirements (including the legacy poll form) remain in force.
+    const typedEventJsonOnly = route.method === 'post' && route.path === '/message/sendEvent/{instanceName}';
+    if (typedEventJsonOnly && Object.keys(content).some(type => type !== 'application/json'))
+      contractFailures.push(`${route.method} ${route.path}: unexpected non-JSON request body`);
+    if (!typedEventJsonOnly && !content['application/x-www-form-urlencoded']?.schema)
       contractFailures.push(`${route.method} ${route.path}: missing guided form body`);
     if (!content['application/json']?.schema)
       contractFailures.push(`${route.method} ${route.path}: missing raw JSON fallback`);

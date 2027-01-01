@@ -2157,9 +2157,132 @@ components:
         pollCreationMessage:
           type: object
           additionalProperties: true
+        pollCreationMessageV3:
+          type: object
+          description: Native single-selection, image or quiz poll creation when actually observed.
+          additionalProperties: true
+          properties:
+            name:
+              type:
+                - string
+                - "null"
+            selectableOptionsCount:
+              type:
+                - integer
+                - "null"
+              description: Native reported count; 0 represents unrestricted selection.
+            options:
+              type:
+                - array
+                - "null"
+              items:
+                type: object
+                additionalProperties: true
+                properties:
+                  optionName:
+                    type:
+                      - string
+                      - "null"
+            allowAddOption:
+              type:
+                - boolean
+                - "null"
+              description: Present when actually carried by the native poll creation variant.
+            correctAnswer:
+              type:
+                - object
+                - "null"
+              additionalProperties: true
+              properties:
+                optionName:
+                  type:
+                    - string
+                    - "null"
+              description: Native quiz answer option when present; not proof a recipient app supports or displayed the quiz.
+        pollCreationMessageV6:
+          type: object
+          description: Native 7.4 poll creation variant carrying opt-in option addition or other native poll flags when observed.
+          additionalProperties: true
+          properties:
+            name:
+              type:
+                - string
+                - "null"
+            selectableOptionsCount:
+              type:
+                - integer
+                - "null"
+              description: Native reported count; 0 represents unrestricted selection.
+            options:
+              type:
+                - array
+                - "null"
+              items:
+                type: object
+                additionalProperties: true
+                properties:
+                  optionName:
+                    type:
+                      - string
+                      - "null"
+            allowAddOption:
+              type:
+                - boolean
+                - "null"
+              description: Present when actually carried by the native poll creation variant.
+            correctAnswer:
+              type:
+                - object
+                - "null"
+              additionalProperties: true
+              properties:
+                optionName:
+                  type:
+                    - string
+                    - "null"
+              description: Native quiz answer option when present; not proof a recipient app supports or displayed the quiz.
         pollUpdateMessage:
           type: object
           additionalProperties: true
+        eventMessage:
+          type: object
+          additionalProperties: true
+          description: Existing raw-compatible native event creation observation, not an event API action or proof of attendance,
+            reminder delivery, or recipient acceptance.
+          properties:
+            name:
+              type:
+                - string
+                - "null"
+            description:
+              type:
+                - string
+                - "null"
+            startTime: &a1
+              oneOf: &a2
+                - type: integer
+                - type: string
+                - type: object
+                  additionalProperties: true
+                - type: "null"
+              description: Observed native Unix seconds. Existing protobuf Long JSON representations may vary; not the HTTP input date
+                string.
+            endTime: *a1
+            isCanceled:
+              type:
+                - boolean
+                - "null"
+            extraGuestsAllowed:
+              type:
+                - boolean
+                - "null"
+            hasReminder:
+              type:
+                - boolean
+                - "null"
+            reminderOffsetSec:
+              oneOf: *a2
+              description: Observed native number of seconds before the event; not confirmation a reminder was delivered.
         buttonsResponseMessage:
           type: object
           additionalProperties: true
