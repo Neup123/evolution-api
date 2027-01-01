@@ -9,11 +9,13 @@ import {
   baileysCommunityAdminReadErrorDetail,
   baileysGroupBatchErrorDetail,
   baileysPrivacyExceptionReadErrorDetail,
+  baileysStatusMuteObservationErrorDetail,
   baileysStoredPollVoteErrorDetail,
   parseBaileysAccountSelfDiagnostic,
   parseBaileysCommunitySubgroupCounts,
   parseBaileysGroupMetadataBatch,
   parseBaileysMarkPlayed,
+  parseBaileysObservedStatusMutes,
   parseBaileysPollVoteStored,
   parseBaileysPrivacyExceptions,
   parseBaileysReadStoredMessages,
@@ -242,6 +244,17 @@ export class BaileysRouter extends RouterBroker {
       const data = parseBaileysPrivacyExceptions(req.body);
       const response = await baileysController.fetchPrivacyExceptions({ instanceName: req.params.instanceName }, data);
       res.setHeader('X-Evolution-Data-Source', 'live');
+      res.status(HttpStatus.OK).json(response);
+    });
+
+    this.router.post('/account/getObservedStatusMutes/:instanceName', ...guards, async (req, res) => {
+      if (!req.is('application/json') || Object.keys(req.query).length !== 0)
+        throw new BadRequestException(
+          baileysStatusMuteObservationErrorDetail('status_mute_observation_invalid_request'),
+        );
+      const data = parseBaileysObservedStatusMutes(req.body);
+      const response = baileysController.getObservedStatusMutes({ instanceName: req.params.instanceName }, data);
+      res.setHeader('X-Evolution-Data-Source', 'local');
       res.status(HttpStatus.OK).json(response);
     });
 

@@ -9,6 +9,8 @@ import {
   BaileysMarkPlayedDto,
   BaileysMessageEvidence,
   BaileysNewChatThreadCapResponse,
+  BaileysObservedStatusMutesDto,
+  BaileysObservedStatusMutesResponse,
   BaileysPollVoteStoredDto,
   BaileysPollVoteStoredResponse,
   BaileysPrivacyExceptionCategory,
@@ -59,6 +61,8 @@ export const baileysCommunitySubgroupCountsResponseSchema =
   evidenceSchemas.communitySubgroupCountsResponse as JSONSchema7;
 export const baileysPrivacyExceptionsRequestSchema = evidenceSchemas.privacyExceptionsRequest as JSONSchema7;
 export const baileysPrivacyExceptionsResponseSchema = evidenceSchemas.privacyExceptionsResponse as JSONSchema7;
+export const baileysObservedStatusMutesRequestSchema = evidenceSchemas.observedStatusMutesRequest as JSONSchema7;
+export const baileysObservedStatusMutesResponseSchema = evidenceSchemas.observedStatusMutesResponse as JSONSchema7;
 
 // Snapshot only ordinary JSON data. Do not let an accessor, inherited property,
 // toJSON hook, unexpected raw payload or oversized nested structure reach the response.
@@ -378,5 +382,44 @@ export function checkedBaileysPrivacyExceptionsResponse(
     new Set(response.result.observedExceptionIds).size !== response.result.observedExceptionIds.length
   )
     throw new BadRequestException(baileysPrivacyExceptionReadErrorDetail('privacy_exception_read_unverified'));
+  return response;
+}
+
+const STATUS_MUTE_OBSERVATION_ERROR_MESSAGES = {
+  status_mute_observation_invalid_request: 'Supply only an empty JSON object for status-mute observations.',
+  status_mute_observation_unavailable: 'Current status-mute observations unavailable.',
+  status_mute_observation_owner_changed: 'The current account owner changed during the status-mute observation read.',
+} as const;
+
+export type BaileysStatusMuteObservationErrorCode = keyof typeof STATUS_MUTE_OBSERVATION_ERROR_MESSAGES;
+
+export function baileysStatusMuteObservationErrorDetail(code: BaileysStatusMuteObservationErrorCode) {
+  return { code, retryable: false, message: STATUS_MUTE_OBSERVATION_ERROR_MESSAGES[code] };
+}
+
+export function parseBaileysObservedStatusMutes(value: unknown): BaileysObservedStatusMutesDto {
+  const result = checkedJson(value, baileysObservedStatusMutesRequestSchema) as
+    | BaileysObservedStatusMutesDto
+    | undefined;
+  if (!result || Object.keys(result).length !== 0)
+    throw new BadRequestException(baileysStatusMuteObservationErrorDetail('status_mute_observation_invalid_request'));
+  return Object.freeze(result);
+}
+
+/** Closed retained actual event observations, not a provider settings snapshot.
+ * Duplicate/conflicting exact posters cannot be represented as a new guess.
+ */
+export function checkedBaileysObservedStatusMutesResponse(value: unknown): BaileysObservedStatusMutesResponse {
+  const response = checkedJson(value, baileysObservedStatusMutesResponseSchema) as
+    | BaileysObservedStatusMutesResponse
+    | undefined;
+  if (!response)
+    throw new BadRequestException(baileysStatusMuteObservationErrorDetail('status_mute_observation_unavailable'));
+  const seen = new Set<string>();
+  for (const { id } of response.result.observations) {
+    if (seen.has(id))
+      throw new BadRequestException(baileysStatusMuteObservationErrorDetail('status_mute_observation_unavailable'));
+    seen.add(id);
+  }
   return response;
 }

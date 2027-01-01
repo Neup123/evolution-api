@@ -1568,3 +1568,83 @@ Success response:
   "additionalProperties": false
 }
 ```
+
+## Dedicated current local status-mute observations
+
+This bounded instance-authorized local observation read reports latest recorded native status-mute event arrivals in the verified current scope only. It is not a provider getter, complete remote mute list, setter, webhook event or generic native method.
+
+### Read bounded current local status-mute observations
+
+`POST /baileys/account/getObservedStatusMutes/{instanceName}`
+
+Explicit existing instance-authorized JSON-only local observation read, required empty object, no query, target JID, other account or raw arguments. Returns at most 100 latest distinct exact primary canonical bare PN/LID/group IDs with the literal muted boolean actually observed at the physical current native status-mute.update event entry. No provider getter/query, setter, identity lookup, alias reconstruction, timestamp, cache fallback or persistence. The native event can reflect initial app-state synchronization and ignores REMOVE mutations; the result is latest recorded local arrival per retained ID, not server chronology, authoritative current remote setting or a complete mute list. An empty array means no retained observations in this verified current scope only, never no muted statuses or inferred false. Eviction or scope reset leaves prior observations unknown. Requires exact current selected Baileys instance/socket/account owner/generation and observed self identity; missing scope is unavailable. Outbound sendReady independent. No new webhook event, subscription, privacy audience resolution, send permission or delivery claim.
+
+Request body:
+
+```json
+{
+  "type": "object",
+  "properties": {},
+  "maxProperties": 0,
+  "additionalProperties": false
+}
+```
+
+Success response:
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "method": {
+      "enum": [
+        "getObservedStatusMutes"
+      ]
+    },
+    "result": {
+      "type": "object",
+      "properties": {
+        "observations": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 100,
+          "uniqueItems": true,
+          "description": "Bounded retained actual native event observations for the current local owner scope. Empty means no recorded observations, not no muted statuses; omitted or evicted posters are unknown.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "maxLength": 100,
+                "pattern": "^(?:[1-9][0-9]{1,14}@s\\.whatsapp\\.net|[1-9][0-9]{0,79}@lid|[0-9]+(?:-[0-9]+)?@g\\.us)$",
+                "not": {
+                  "pattern": "\\s"
+                },
+                "description": "Exact observed primary person or group poster JID; no alias inference or normalization."
+              },
+              "muted": {
+                "type": "boolean",
+                "description": "Literal mute value received in an actual native event; not a current authoritative remote setting."
+              }
+            },
+            "required": [
+              "id",
+              "muted"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "observations"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "method",
+    "result"
+  ],
+  "additionalProperties": false
+}
+```

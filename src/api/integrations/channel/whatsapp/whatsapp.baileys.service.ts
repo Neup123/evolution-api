@@ -4,6 +4,7 @@ import type {
   BaileysDefaultDisappearingModeResponse,
   BaileysMessageEvidence,
   BaileysNewChatThreadCapResponse,
+  BaileysObservedStatusMutesResponse,
   BaileysPollVoteStoredResponse,
   BaileysPrivacyExceptionCategory,
   BaileysPrivacyExceptionsResponse,
@@ -160,7 +161,9 @@ import {
   baileysAccountSelfDiagnosticErrorDetail,
   baileysCommunityAdminReadErrorDetail,
   baileysPrivacyExceptionReadErrorDetail,
+  baileysStatusMuteObservationErrorDetail,
   parseBaileysCommunitySubgroupCounts,
+  parseBaileysObservedStatusMutes,
   parseBaileysPrivacyExceptions,
 } from '@validate/baileys.schema';
 import ffmpegPath from '@ffmpeg-installer/ffmpeg';
@@ -174,6 +177,7 @@ import {
   projectBaileysNewChatThreadCap,
 } from '@utils/baileys-account-diagnostics';
 import { projectBaileysCommunitySubgroupCounts } from '@utils/baileys-community-subgroup-counts';
+import { CurrentObservedStatusMutes, ObservedStatusMuteScope } from '@utils/baileys-observed-status-mutes';
 import { projectBaileysPrivacyExceptions } from '@utils/baileys-privacy-exceptions';
 import { retryCacheOptions, retryCounterCacheOptions } from '@utils/baileys-retry-cache';
 import {
@@ -721,6 +725,7 @@ export class BaileysStartupService extends ChannelStartupService {
 
   private sendReadinessGeneration = 0;
   private readonly storedReceiptEvidence = new CurrentStoredReceiptEvidence();
+  private readonly observedStatusMutes = new CurrentObservedStatusMutes();
   private pendingNotificationsSocket?: WASocket;
   private observedPendingNotificationsSocket?: WASocket;
   private failedCatchupGeneration?: number;
@@ -753,6 +758,7 @@ export class BaileysStartupService extends ChannelStartupService {
     this.observedPendingNotificationsSocket = undefined;
     this.failedCatchupGeneration = undefined;
     this.storedReceiptEvidence?.clear();
+    this.observedStatusMutes?.clear();
     this.stopOutboundQueueWorker();
   }
 
@@ -814,6 +820,67 @@ export class BaileysStartupService extends ChannelStartupService {
       return { socket, generation, ownerJid, instanceId: this.instanceId };
     } catch {
       return undefined;
+    }
+  }
+
+  /** Only the device suffix of an actual current native self address may
+   * be removed. Poster IDs are not resolved or normalized by this ledger. */
+  private statusMuteOwnerJid(value: unknown): string | undefined {
+    if (typeof value !== 'string') return undefined;
+    const match = /^([1-9]\d{0,79})(?::(0|[1-9]\d{0,2}))?@(s\.whatsapp\.net|lid)$/.exec(value);
+    if (
+      !match ||
+      (match[2] !== undefined && Number(match[2]) > 255) ||
+      (match[3] === 's.whatsapp.net' && (match[1].length < 2 || match[1].length > 15))
+    )
+      return undefined;
+    return match[1] + '@' + match[3];
+  }
+
+  /** Native login stores the exact provider self LID (including an actual
+   * device suffix when supplied). Keep this private scope fence byte-exact;
+   * the ledger owns validation of this raw observed identity. */
+  private statusMuteSelfLid(value: unknown): string | null | undefined {
+    if (value === undefined || value === null) return null;
+    return typeof value === 'string' ? value : undefined;
+  }
+
+  private statusMuteObservationScope(socket: WASocket, generation: number): ObservedStatusMuteScope | undefined {
+    try {
+      const scope = this.storedReceiptScope(socket, generation);
+      const selection = this.selectedProviderSocket;
+      if (
+        BAILEYS_VERSION !== TARGET_NATIVE_BAILEYS_VERSION ||
+        !scope ||
+        selection?.socket !== socket ||
+        selection.instanceId !== scope.instanceId ||
+        this.statusMuteOwnerJid(socket.user?.id) !== scope.ownerJid
+      )
+        return undefined;
+      const selfLid = this.statusMuteSelfLid((socket.user as { lid?: unknown } | undefined)?.lid);
+      if (selfLid === undefined) return undefined;
+      return { ...scope, selfLid };
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Observe the physical native event synchronously, before any application
+   * queue/await. Other events also fence a positively changed or unavailable
+   * current scope. An old socket listener must never clear a newer ledger. */
+  private observeStatusMuteAtEventEntry(socket: WASocket, instanceId: string, generation: number, events: unknown) {
+    if (socket !== this.client || instanceId !== this.instanceId || generation !== this.sendReadinessGeneration) return;
+    const scope = this.statusMuteObservationScope(socket, generation);
+    if (!this.observedStatusMutes.synchronize(scope)) return;
+    try {
+      const observation =
+        events && typeof events === 'object'
+          ? Object.getOwnPropertyDescriptor(events, 'status-mute.update')
+          : undefined;
+      if (observation?.enumerable && 'value' in observation) this.observedStatusMutes.observe(scope, observation.value);
+    } catch {
+      // Invalid event evidence is not a new observation. No raw fields or
+      // errors are logged, and this cannot interrupt existing inbound handlers.
     }
   }
 
@@ -2909,6 +2976,7 @@ export class BaileysStartupService extends ChannelStartupService {
         this.invalidateSendReadiness();
       }
       const readinessGeneration = this.sendReadinessGeneration;
+      if (catchupGate) this.observeStatusMuteAtEventEntry?.(socket, socketInstanceId, readinessGeneration, events);
       const observedEvidence =
         catchupGate && connection && socketInstanceId === this.instanceId
           ? this.observeProviderConnection(socket, connection)
@@ -8918,6 +8986,43 @@ export class BaileysStartupService extends ChannelStartupService {
     return { method: 'fetchPrivacyExceptions', result };
   }
 
+  private failBaileysStatusMuteObservation(
+    code: 'status_mute_observation_unavailable' | 'status_mute_observation_owner_changed',
+  ): never {
+    const status = code === 'status_mute_observation_owner_changed' ? 409 : 400;
+    throw {
+      status,
+      error: status === 409 ? 'Conflict' : 'Bad Request',
+      message: [baileysStatusMuteObservationErrorDetail(code)],
+    };
+  }
+
+  /** Current account's bounded native event observations only. This is a
+   * synchronous local snapshot, not an authoritative mute list or a provider
+   * query. No missing/evicted event is interpreted as unmuted. */
+  public baileysGetObservedStatusMutes(data: unknown): BaileysObservedStatusMutesResponse {
+    parseBaileysObservedStatusMutes(data);
+    const socket = this.client;
+    const generation = this.sendReadinessGeneration;
+    const scope = this.statusMuteObservationScope(socket, generation);
+    const result = this.observedStatusMutes.project(scope);
+    if (!scope || !result) return this.failBaileysStatusMuteObservation('status_mute_observation_unavailable');
+    const current = this.statusMuteObservationScope(socket, generation);
+    if (!sameStoredReceiptScope(scope, current) || current?.selfLid !== scope.selfLid) {
+      this.observedStatusMutes.clear();
+      const observedOwner = this.statusMuteOwnerJid(this.client?.user?.id);
+      const recordedOwner = this.statusMuteOwnerJid(this.instance?.wuid);
+      if (
+        (typeof this.instanceId === 'string' && this.instanceId.length > 0 && this.instanceId !== scope.instanceId) ||
+        (observedOwner && observedOwner !== scope.ownerJid) ||
+        (recordedOwner && recordedOwner !== scope.ownerJid)
+      )
+        return this.failBaileysStatusMuteObservation('status_mute_observation_owner_changed');
+      return this.failBaileysStatusMuteObservation('status_mute_observation_unavailable');
+    }
+    return { method: 'getObservedStatusMutes', result };
+  }
+
   private failBaileysCommunityAdminRead(
     code: 'community_admin_read_unavailable' | 'community_admin_read_unverified' | 'community_admin_authority_unproven',
   ): never {
@@ -9382,6 +9487,17 @@ export class BaileysStartupService extends ChannelStartupService {
       const migrationError = outgoingInteractiveError(method, args[1]);
       if (migrationError) throw new BadRequestException(migrationError);
     }
+    // These two ChatModification branches did not exist in 7.3.1. Do not
+    // let the frozen generic object metadata silently activate a new status
+    // preference mutation or full audience replacement in reviewed 7.4.
+    if (
+      BAILEYS_VERSION === TARGET_NATIVE_BAILEYS_VERSION &&
+      method === 'chatModify' &&
+      args[0] &&
+      typeof args[0] === 'object' &&
+      ('statusMute' in args[0] || 'statusAudience' in args[0])
+    )
+      throw new BadRequestException('Status mute and audience changes require a dedicated checked operation');
     const socket = this.client;
     const socketMethod = socket?.[method] as unknown;
     if (typeof socketMethod !== 'function') {

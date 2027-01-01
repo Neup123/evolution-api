@@ -6,7 +6,7 @@ import path from 'node:path';
 // the native provider or a controller/server module from a docs generator.
 export function loadBaileysEvidenceSchemas(root = process.cwd()) {
   const schemas = JSON.parse(fs.readFileSync(path.join(root, 'src/validate/baileys-evidence.schema.json'), 'utf8'));
-  for (const name of ['storedMessageRead', 'readStoredMessages', 'interactiveResult', 'messageEvidence', 'connectionEvidence', 'groupMetadataBatchRequest', 'groupMetadataBatchResponse', 'pollVoteStoredRequest', 'pollVoteStoredResponse', 'publicationCapabilities', 'accountSelfDiagnosticRequest', 'defaultDisappearingModeResponse', 'newChatThreadCapResponse', 'communitySubgroupCountsRequest', 'communitySubgroupCountsResponse', 'privacyExceptionsRequest', 'privacyExceptionsResponse']) {
+  for (const name of ['storedMessageRead', 'readStoredMessages', 'interactiveResult', 'messageEvidence', 'connectionEvidence', 'groupMetadataBatchRequest', 'groupMetadataBatchResponse', 'pollVoteStoredRequest', 'pollVoteStoredResponse', 'publicationCapabilities', 'accountSelfDiagnosticRequest', 'defaultDisappearingModeResponse', 'newChatThreadCapResponse', 'communitySubgroupCountsRequest', 'communitySubgroupCountsResponse', 'privacyExceptionsRequest', 'privacyExceptionsResponse', 'observedStatusMutesRequest', 'observedStatusMutesResponse']) {
     if (schemas[name]?.type !== 'object' || schemas[name]?.additionalProperties !== false)
       throw new Error('Missing closed Baileys evidence contract: ' + name);
   }
@@ -367,6 +367,35 @@ export function baileysPrivacyExceptionOperations(schemas, instanceParameter) {
         404: error('Existing instance guard could not identify an authorized instance.'),
         409: groupBatchError(409, 'Conflict', {
           privacy_exception_read_owner_changed: 'The current account owner changed during the privacy exception read.',
+        }, 'A positively observed current account/instance identity change, or replacement of the authenticated service owner. No stale or other-owner result is returned.'),
+      },
+    } },
+  };
+}
+
+// Local bounded native status-mute arrivals, not an account setting getter,
+// provider query, generic native method, or externally subscribable event.
+export function baileysObservedStatusMutesOperations(schemas, instanceParameter) {
+  return {
+    '/baileys/account/getObservedStatusMutes/{instanceName}': { post: {
+      tags: ['Account & privacy'], operationId: 'getObservedStatusMutes', summary: 'Read bounded current local status-mute observations',
+      description: 'Explicit existing instance-authorized JSON-only local observation read, required empty object, no query, target JID, other account or raw arguments. Returns at most 100 latest distinct exact primary canonical bare PN/LID/group IDs with the literal muted boolean actually observed at the physical current native status-mute.update event entry. No provider getter/query, setter, identity lookup, alias reconstruction, timestamp, cache fallback or persistence. The native event can reflect initial app-state synchronization and ignores REMOVE mutations; the result is latest recorded local arrival per retained ID, not server chronology, authoritative current remote setting or a complete mute list. An empty array means no retained observations in this verified current scope only, never no muted statuses or inferred false. Eviction or scope reset leaves prior observations unknown. Requires exact current selected Baileys instance/socket/account owner/generation and observed self identity; missing scope is unavailable. Outbound sendReady independent. No new webhook event, subscription, privacy audience resolution, send permission or delivery claim.',
+      parameters: [instanceParameter],
+      requestBody: { required: true, content: { 'application/json': { schema: structuredClone(schemas.observedStatusMutesRequest) } } },
+      responses: {
+        ...commonErrors(),
+        200: {
+          description: 'Bounded current local recorded status-mute arrivals; no authoritative remote, complete or active list, absence or default unmuted claim.',
+          headers: { 'X-Evolution-Data-Source': { description: 'Current verified local in-memory event observations, never a provider read or freshness guarantee.', schema: { type: 'string', const: 'local' } } },
+          content: { 'application/json': { schema: structuredClone(schemas.observedStatusMutesResponse) } },
+        },
+        400: groupBatchError(400, 'Bad Request', {
+          status_mute_observation_invalid_request: 'Supply only an empty JSON object for status-mute observations.',
+          status_mute_observation_unavailable: 'Current status-mute observations unavailable.',
+        }, 'Invalid closed body/query or unavailable verified current scope. No inferred empty observation or alternative provider operation.', true),
+        404: error('Existing instance guard could not identify an authorized instance.'),
+        409: groupBatchError(409, 'Conflict', {
+          status_mute_observation_owner_changed: 'The current account owner changed during the status-mute observation read.',
         }, 'A positively observed current account/instance identity change, or replacement of the authenticated service owner. No stale or other-owner result is returned.'),
       },
     } },

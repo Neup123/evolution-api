@@ -929,5 +929,65 @@
       "result"
     ],
     "additionalProperties": false
+  },
+  "observedStatusMutesRequest": {
+    "type": "object",
+    "properties": {},
+    "maxProperties": 0,
+    "additionalProperties": false
+  },
+  "observedStatusMutesResponse": {
+    "type": "object",
+    "properties": {
+      "method": {
+        "enum": [
+          "getObservedStatusMutes"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "observations": {
+            "type": "array",
+            "minItems": 0,
+            "maxItems": 100,
+            "uniqueItems": true,
+            "description": "Bounded retained actual native event observations for the current local owner scope. Empty means no recorded observations, not no muted statuses; omitted or evicted posters are unknown.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "maxLength": 100,
+                  "pattern": "^(?:[1-9][0-9]{1,14}@s\\.whatsapp\\.net|[1-9][0-9]{0,79}@lid|[0-9]+(?:-[0-9]+)?@g\\.us)$",
+                  "not": {
+                    "pattern": "\\s"
+                  },
+                  "description": "Exact observed primary person or group poster JID; no alias inference or normalization."
+                },
+                "muted": {
+                  "type": "boolean",
+                  "description": "Literal mute value received in an actual native event; not a current authoritative remote setting."
+                }
+              },
+              "required": [
+                "id",
+                "muted"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "observations"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "method",
+      "result"
+    ],
+    "additionalProperties": false
   }
 }
