@@ -1,5 +1,6 @@
 import { classifyOutreachRecipient } from '../utils/outreach-classification';
 import { numberCapWithWarmup, OutreachWarmup, warmupCap } from '../utils/outreach-warmup';
+import { validCampaignTemplateMedia, validRenderedCampaignMediaCaption } from './media';
 import { CampaignDefinition, CampaignRecipient, CampaignSendRecord, CampaignTemplate } from './model';
 import {
   appendOptOutLine,
@@ -175,6 +176,7 @@ export function assignRecipient(
   const language = recipientLanguage(campaign, recipient, context);
   if (!language) return { excluded: 'missing_template' };
   if (!validStoredOptOutLine(campaign, language)) return { excluded: 'invalid_opt_out_line' };
+  if (!validCampaignTemplateMedia(campaign.templates[language])) return { excluded: 'invalid_media_reference' };
   const cap = (sender: SenderSnapshot) => effectiveColdCap(campaign, sender, now);
   const rules = campaign.routingRules.filter(
     (rule) => rule.recipientValue === (rule.dimension === 'region' ? context.region : language),
@@ -195,10 +197,16 @@ export function assignRecipient(
           a.id.localeCompare(b.id),
       )[0];
   if (!selected) return { excluded: context.previousInstanceId ? 'sticky_sender_unavailable' : 'no_eligible_sender' };
-  return { instanceId: selected.id, language, template: renderCampaignTemplate(campaign, recipient, language) };
+  const template = renderCampaignTemplate(campaign, recipient, language);
+  if (template.media && !validRenderedCampaignMediaCaption(template.text)) return { excluded: 'invalid_media_caption' };
+  return { instanceId: selected.id, language, template };
 }
 
-export function renderCampaignTemplate(campaign: CampaignDefinition, recipient: CampaignRecipient, language: string) {
+export function renderCampaignTemplate(
+  campaign: CampaignDefinition,
+  recipient: CampaignRecipient,
+  language: string,
+): CampaignTemplate & { optOutLine: string } {
   const template = campaign.templates[language];
   const render = (text: string) =>
     text.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (_, name: string) => {
@@ -216,10 +224,15 @@ export function renderCampaignTemplate(campaign: CampaignDefinition, recipient: 
     .replace(/[\r\n\u2028\u2029]+/g, ' ')
     .trim();
   const line = safeRenderedOptOutLine(campaign, language, renderedLine);
+  const text = appendOptOutLine(render(template.text), line, renderedLine === line ? undefined : renderedLine, [
+    standardOptOutLine(campaign, language),
+  ]);
+  if (template.type !== undefined && template.type !== 'text') {
+    // Media descriptors are sealed; captions render once per recipient, never re-upload or fall back to text.
+    return { text, optOutLine: line, type: template.type, media: template.media };
+  }
   return {
-    text: appendOptOutLine(render(template.text), line, renderedLine === line ? undefined : renderedLine, [
-      standardOptOutLine(campaign, language),
-    ]),
+    text,
     optOutLine: line,
     ...(template.linkPreview === undefined ? {} : { linkPreview: template.linkPreview }),
     ...(template.buttons
@@ -304,7 +317,7 @@ export function planCampaignWithQuota(
     if ('excluded' in assignment) {
       const { excluded } = assignment;
       if (excluded === 'opted_out') blockers = [{ tier: 'global', reason: excluded }];
-      else if (excluded === 'cooldown' || excluded === 'missing_template')
+      else if (['cooldown', 'missing_template', 'invalid_media_reference', 'invalid_media_caption'].includes(excluded))
         blockers = [{ tier: 'campaign', reason: excluded }];
       else {
         const candidates = context.previousInstanceId

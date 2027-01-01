@@ -92,7 +92,12 @@ import {
   OutboundQueueWaitTooLongError,
   QUEUEABLE_OUTBOUND_SAFETY_CODES,
 } from '@api/services/outbound-message-queue.service';
-import { CHECKED_MANUAL_CAMPAIGN_REPLY, OutboundSafetyService } from '@api/services/outbound-safety.service';
+import {
+  type CampaignMediaAdmissionIdentity,
+  campaignMediaPolicyFingerprint,
+  CHECKED_MANUAL_CAMPAIGN_REPLY,
+  OutboundSafetyService,
+} from '@api/services/outbound-safety.service';
 import { SettingsTemplateService } from '@api/services/settings-template.service';
 import { Events, MessageSubtype, TypeMediaMessage, wa } from '@api/types/wa.types';
 import { CacheEngine } from '@cache/cacheengine';
@@ -277,9 +282,18 @@ import { v4 } from 'uuid';
 
 import { campaignFooterAtRevision } from '../../../../campaigns/content-edit';
 import { resolveCampaignLinkPreview } from '../../../../campaigns/link-preview';
+import {
+  campaignMediaDispatchEnabled,
+  sameCampaignMediaReference,
+  validCampaignMediaReference,
+  validRenderedCampaignMediaCaption,
+  verifyCampaignMediaAsset,
+} from '../../../../campaigns/media';
+import type { CampaignTemplate } from '../../../../campaigns/model';
 import { queuedCampaignOptOut } from '../../../../campaigns/opt-out';
 import { appendOptOutLine, canonicalQueuedOptOutText, validOptOutCopy } from '../../../../campaigns/opt-out-lines';
 import { PostgresCampaignStorage } from '../../../../campaigns/postgres-storage';
+import { type CampaignMediaSocketScope, CampaignPreparedMediaCache } from '../../../../campaigns/prepared-media';
 import { campaignQueueAdmission } from '../../../../campaigns/queue-admission';
 import { withCampaignEligibilityDeadline } from '../../../../campaigns/queue-eligibility-postgres';
 import { QueueOutcome, reconcileCampaignQueue } from '../../../../campaigns/queue-reconciliation';
@@ -2877,9 +2891,13 @@ export class BaileysStartupService extends ChannelStartupService {
     socket: WASocket,
     operation: () => Promise<T>,
     beforeOperation?: (signal: AbortSignal) => Promise<void>,
+    assertBeforeOperation?: () => void,
   ) {
     return this.nativeSendGate.run(
       () => {
+        // Media only: the awaited guard resolves before NativeSendGate enters
+        // this callback, so prove the exact connection epoch/lease synchronously.
+        assertBeforeOperation?.();
         if (!socket || socket !== this.client || this.endSession || this.nativeStopping)
           throw new Error('Socket changed or stopping before send');
         return operation();
@@ -2899,8 +2917,16 @@ export class BaileysStartupService extends ChannelStartupService {
     beforeOperation: ((signal: AbortSignal) => Promise<void>) | undefined,
     ...args: Parameters<WASocket['sendMessage']>
   ) {
+    return this.sendBaileysMessageAfterChecks(beforeOperation, undefined, ...args);
+  }
+
+  private sendBaileysMessageAfterChecks(
+    beforeOperation: ((signal: AbortSignal) => Promise<void>) | undefined,
+    assertBeforeOperation: (() => void) | undefined,
+    ...args: Parameters<WASocket['sendMessage']>
+  ) {
     const socket = this.client;
-    return this.runNativeTransport(socket, () => socket.sendMessage(...args), beforeOperation);
+    return this.runNativeTransport(socket, () => socket.sendMessage(...args), beforeOperation, assertBeforeOperation);
   }
 
   private relayBaileysMessage(...args: Parameters<WASocket['relayMessage']>) {
@@ -2925,9 +2951,27 @@ export class BaileysStartupService extends ChannelStartupService {
     ephemeralExpiration?: number,
     contextInfo?: any,
     beforeTransport?: (signal: AbortSignal) => Promise<void>,
+    assertBeforeTransport?: () => void,
     // participants?: GroupParticipant[],
   ) {
     sender = sender.toLowerCase();
+    if (
+      assertBeforeTransport &&
+      (!beforeTransport ||
+        isJidGroup(sender) ||
+        sender === 'status@broadcast' ||
+        message.interactive ||
+        message.list ||
+        message.viewOnceMessage ||
+        message.interactiveMessage ||
+        message.reactionMessage ||
+        message.audio ||
+        message.poll ||
+        message.sticker ||
+        message.conversation ||
+        [message.imageMessage, message.videoMessage, message.documentMessage].filter(Boolean).length !== 1)
+    )
+      throw new CampaignQueueWindowError({ kind: 'hold' });
 
     const option: any = { quoted };
 
@@ -3015,7 +3059,11 @@ export class BaileysStartupService extends ChannelStartupService {
     }
 
     if (!message['audio'] && !message['poll'] && !message['sticker'] && sender != 'status@broadcast') {
-      return await this.sendBaileysMessage(
+      // The existing prepared-media forward path is also a native transport.
+      // Ordinary callers still supply no callback; campaign media must recheck.
+      return await this.sendBaileysMessageAfterChecks(
+        beforeTransport,
+        assertBeforeTransport,
         sender,
         {
           forward: { key: { remoteJid: this.instance.wuid, fromMe: true }, message },
@@ -3104,7 +3152,22 @@ export class BaileysStartupService extends ChannelStartupService {
     protectedSuffix?: string,
     campaignHourlyCap?: number,
     manualCampaignReply?: typeof CHECKED_MANUAL_CAMPAIGN_REPLY,
+    requireExactCampaignRecipient = false,
+    prepareCampaignMedia?: () => Promise<T>,
+    campaignMediaAdmission?: CampaignMediaAdmissionIdentity,
+    assertCampaignMediaCurrent?: () => void,
   ) {
+    if (
+      (prepareCampaignMedia &&
+        (!requireExactCampaignRecipient ||
+          campaignDailyCap === undefined ||
+          manualCampaignReply ||
+          !beforeTransport ||
+          !campaignMediaAdmission ||
+          !assertCampaignMediaCurrent)) ||
+      (!prepareCampaignMedia && (campaignMediaAdmission || assertCampaignMediaCurrent))
+    )
+      throw new CampaignQueueWindowError({ kind: 'hold' });
     const identifierValidation = validateOutboundIdentifier(number);
     if (identifierValidation.valid === false) {
       throw new BadRequestException({
@@ -3114,10 +3177,13 @@ export class BaileysStartupService extends ChannelStartupService {
       });
     }
     const checkedManual = manualCampaignReply === CHECKED_MANUAL_CAMPAIGN_REPLY;
-    if (checkedManual && !/^[1-9][0-9]{1,14}$/.test(number)) throw new ManualCampaignReplyIdentityError();
+    // Campaign media reuses the exact PN/LID identity proof, NOT the checked
+    // manual-reply capability. Its number/sender-protection admission remains.
+    const checkedRecipient = checkedManual || requireExactCampaignRecipient;
+    if (checkedRecipient && !/^[1-9][0-9]{1,14}$/.test(number)) throw new ManualCampaignReplyIdentityError();
     // The checked original phone is already canonical; createJid can rewrite
     // country-specific digits. Never resolve a different contact's policy.
-    const requestedRecipient = checkedManual ? number + '@s.whatsapp.net' : createJid(number).toLowerCase();
+    const requestedRecipient = checkedRecipient ? number + '@s.whatsapp.net' : createJid(number).toLowerCase();
     const templateSettings = await this.settingsTemplates.resolve(
       this.instanceId,
       requestedRecipient,
@@ -3125,6 +3191,13 @@ export class BaileysStartupService extends ChannelStartupService {
     );
     const effectiveSafety = templateSettings?.automationSafety ?? this.localSettings.automationSafety;
     const effectiveMistakes = templateSettings?.mistakesGenerator ?? this.localSettings.mistakesGenerator;
+    const mediaMistakesFingerprint = prepareCampaignMedia
+      ? campaignMediaPolicyFingerprint(effectiveMistakes)
+      : undefined;
+    // The safe caption placeholder is replaced by the prepared media only after
+    // this admission. Keep the exact original for a read-only pre-native check.
+    const mediaAdmissionMessage = prepareCampaignMedia ? structuredClone(message) : undefined;
+    let revalidateMediaSafety: ((signal: AbortSignal) => Promise<void>) | undefined;
     const preflightBlockCode = this.outboundSafety.preflightBlockCode(requestedRecipient, effectiveSafety);
     if (preflightBlockCode) {
       const preflight = await this.outboundSafety.begin(
@@ -3135,6 +3208,7 @@ export class BaileysStartupService extends ChannelStartupService {
         campaignDailyCap,
         campaignHourlyCap,
         manualCampaignReply,
+        campaignMediaAdmission,
       );
       if (preflight.allowed === false) {
         if (
@@ -3148,34 +3222,48 @@ export class BaileysStartupService extends ChannelStartupService {
           message: 'Outbound message blocked by the instance automation safety policy.',
         });
       }
+      if (prepareCampaignMedia) {
+        // If a preflight restriction changed before this admission, do not
+        // orphan the now-allowed audit or admit media a second time.
+        try {
+          await this.outboundSafety.failed(this.instanceId, preflight.auditId, undefined, true);
+        } catch {
+          this.logger.warn('Campaign media preflight audit requires reconciliation');
+        }
+        throw new CampaignQueueWindowError({ kind: 'hold' });
+      }
     }
 
-    const resolutionSocket = checkedManual ? this.client : undefined;
+    const resolutionSocket = checkedRecipient ? this.client : undefined;
     let isWA: OnWhatsAppDto | undefined;
     try {
-      const verified = await this.whatsappNumber({ numbers: [checkedManual ? requestedRecipient : number] });
-      if (checkedManual && (!Array.isArray(verified) || verified.length !== 1))
+      const verified = await this.whatsappNumber({ numbers: [checkedRecipient ? requestedRecipient : number] });
+      if (checkedRecipient && (!Array.isArray(verified) || verified.length !== 1))
         throw new ManualCampaignReplyIdentityError();
       isWA = verified?.shift();
     } catch (error) {
-      if (checkedManual) throw new ManualCampaignReplyIdentityError();
+      if (checkedRecipient) throw new ManualCampaignReplyIdentityError();
       throw error;
     }
 
-    if (!checkedManual && !isWA.exists && !isJidGroup(isWA.jid) && !isWA.jid.includes('@broadcast')) {
+    if (!checkedRecipient && !isWA.exists && !isJidGroup(isWA.jid) && !isWA.jid.includes('@broadcast')) {
       throw new BadRequestException(isWA);
     }
 
-    const sender = checkedManual
+    const sender = checkedRecipient
       ? await this.verifiedManualCampaignRecipient(number, isWA, resolutionSocket)
       : isWA.jid.toLowerCase();
-    if (checkedManual) {
+    if (checkedRecipient) {
       const suppressionGuard = beforeTransport;
       if (!suppressionGuard) throw new ManualCampaignReplyIdentityError();
       beforeTransport = async (signal) => {
         // Recheck the original socket and any LID -> PN proof first. The
         // recipient suppression read must be the final asynchronous check.
         await this.verifiedManualCampaignRecipient(number, isWA, resolutionSocket);
+        if (prepareCampaignMedia) {
+          if (!revalidateMediaSafety) throw new CampaignQueueWindowError({ kind: 'hold' });
+          await revalidateMediaSafety(signal);
+        }
         await suppressionGuard(signal);
         if (resolutionSocket !== this.client || this.endSession || this.nativeStopping)
           throw new ManualCampaignReplyIdentityError();
@@ -3190,6 +3278,7 @@ export class BaileysStartupService extends ChannelStartupService {
       campaignDailyCap,
       campaignHourlyCap,
       manualCampaignReply,
+      campaignMediaAdmission,
     );
     if (safety.allowed === false) {
       if (
@@ -3203,6 +3292,40 @@ export class BaileysStartupService extends ChannelStartupService {
         message: 'Outbound message blocked by the instance automation safety policy.',
       });
     }
+    if (prepareCampaignMedia) {
+      revalidateMediaSafety = async (signal) => {
+        if (campaignDailyCap === undefined || !safety.mediaPolicyFingerprint || !campaignMediaAdmission)
+          throw new CampaignQueueWindowError({ kind: 'hold' });
+        const allowed = await this.outboundSafety.revalidateCampaignMediaAdmission({
+          instanceId: this.instanceId,
+          recipient: sender,
+          admissionMessage: mediaAdmissionMessage,
+          auditId: safety.auditId,
+          admittedPolicyFingerprint: safety.mediaPolicyFingerprint,
+          campaignMediaAdmission,
+          campaignCap: campaignDailyCap,
+          campaignHourlyCap,
+          signal,
+          timeoutMs: this.sendDeadlineMs(),
+          resolveCurrentPolicy: async (repository) => {
+            // Use the existing exact-contact resolver against the current
+            // transaction, not the policy captured before the media upload.
+            const current = await new SettingsTemplateService(repository).resolve(
+              this.instanceId,
+              requestedRecipient,
+              settingsTemplateId ?? options?.settingsTemplateId,
+            );
+            if (
+              campaignMediaPolicyFingerprint(current?.mistakesGenerator ?? this.localSettings.mistakesGenerator) !==
+              mediaMistakesFingerprint
+            )
+              throw new CampaignQueueWindowError({ kind: 'hold' });
+            return current?.automationSafety ?? this.localSettings.automationSafety;
+          },
+        });
+        if (!allowed) throw new CampaignQueueWindowError({ kind: 'hold' });
+      };
+    }
     const pacingDelay = Math.max(options?.delay ?? 0, safety.delayMs);
     const pacingPresence = options?.presence ?? safety.presence;
     let deliveryRecorded = false;
@@ -3213,6 +3336,13 @@ export class BaileysStartupService extends ChannelStartupService {
     this.logger.verbose(`Sending message to ${sender}`);
 
     try {
+      // Media uses the exact same caption/type for safety admission. Only
+      // after that single admission may the campaign resolve/upload the
+      // immutable asset using the existing individual media preparation.
+      if (prepareCampaignMedia) {
+        if (!safety.mediaPolicyFingerprint) throw new CampaignQueueWindowError({ kind: 'hold' });
+        message = await prepareCampaignMedia();
+      }
       if (effectiveMistakes?.enabled && effectiveMistakes.mode === 'cumulative') {
         if ((process.env.DATABASE_PROVIDER ?? 'postgresql') !== 'postgresql')
           throw new Error('Cumulative mistakes require PostgreSQL');
@@ -3227,6 +3357,16 @@ export class BaileysStartupService extends ChannelStartupService {
         mistakeReservation = prepared;
       } else {
         message = applyMistakesToMessage(message, effectiveMistakes, protectedSuffix);
+      }
+      if (prepareCampaignMedia) {
+        const media = message as proto.IMessage;
+        const components = [media.imageMessage, media.videoMessage, media.documentMessage].filter(Boolean);
+        const caption = components.length === 1 ? components[0]?.caption : undefined;
+        const canonical = canonicalQueuedOptOutText(caption, protectedSuffix);
+        // Keep the entire required footer and caption limit through the
+        // existing per-message/cumulative natural-mistakes pipeline.
+        if (!canonical || canonical.text !== caption || !validRenderedCampaignMediaCaption(caption))
+          throw new CampaignQueueWindowError({ kind: 'hold' });
       }
       await this.applyOutboundPresence(sender, pacingDelay, pacingPresence as WAPresence);
 
@@ -3291,6 +3431,7 @@ export class BaileysStartupService extends ChannelStartupService {
           group?.ephemeralDuration,
           undefined,
           beforeTransport,
+          assertCampaignMediaCurrent,
           // group?.participants,
         );
       } else {
@@ -3316,20 +3457,25 @@ export class BaileysStartupService extends ChannelStartupService {
           undefined,
           contextInfo,
           beforeTransport,
+          assertCampaignMediaCurrent,
         );
       }
 
       deliveryRecorded = true;
+      let mediaAuditSettlementFailed = false;
       try {
         if (mistakeReservation)
           await cumulativeMistakes.finish(this.instanceId, sender, mistakeReservation.token, true);
       } finally {
         try {
-          await this.outboundSafety.sent(this.instanceId, safety.auditId, messageSent?.key?.id);
+          await this.outboundSafety.sent(this.instanceId, safety.auditId, messageSent?.key?.id, campaignMediaAdmission);
         } catch (auditError) {
           this.logger.warn(['Could not update outbound delivery audit', auditError?.message]);
+          mediaAuditSettlementFailed = Boolean(campaignMediaAdmission);
         }
       }
+      if (mediaAuditSettlementFailed)
+        throw new Error('Campaign media accepted; audit settlement requires reconciliation');
 
       if (Long.isLong(messageSent?.messageTimestamp)) {
         messageSent.messageTimestamp = messageSent.messageTimestamp?.toNumber();
@@ -3484,7 +3630,7 @@ export class BaileysStartupService extends ChannelStartupService {
       if (!deliveryRecorded) {
         try {
           if (error instanceof DeliveryUnknownError || transportStarted)
-            await this.outboundSafety.uncertain(this.instanceId, safety.auditId);
+            await this.outboundSafety.uncertain(this.instanceId, safety.auditId, campaignMediaAdmission);
           else
             await this.outboundSafety.failed(
               this.instanceId,
@@ -3873,13 +4019,56 @@ export class BaileysStartupService extends ChannelStartupService {
   /** Campaign transport retains core safety checks and correlates queued text atomically. */
   public async sendCampaignMessage(
     phone: string,
-    template: import('../../../../campaigns/model').CampaignTemplate,
+    template: CampaignTemplate,
     sendId: string,
     campaignDailyCap: number,
     campaignHourlyCap?: number,
+    transportFence?: () => Promise<void>,
   ) {
     if (!template.optOutLine || !template.text.endsWith(template.optOutLine))
       throw new CampaignQueueWindowError({ kind: 'hold' });
+    if (template.media !== undefined || (template.type !== undefined && template.type !== 'text')) {
+      // The first media slice is explicitly not enabled for real dispatch.
+      // Neither a malformed/stored draft nor a missing worker fence falls back
+      // to text or enters a provider preparation/upload.
+      if (!campaignMediaDispatchEnabled() || !transportFence || !validCampaignMediaReference(template.media))
+        throw new CampaignQueueWindowError({ kind: 'hold' });
+      const reference = Object.freeze({ ...template.media });
+      const mediaTemplate = { ...template, media: reference };
+      const mediaBeforeTransport = async (signal: AbortSignal) => {
+        try {
+          if (!campaignMediaDispatchEnabled()) throw new CampaignQueueWindowError({ kind: 'hold' });
+          // The worker still owns its exact advisory-lock connection. Recheck
+          // before the final current recipient/number/window/asset reads.
+          await transportFence();
+          const decision = await withCampaignEligibilityDeadline(
+            this.prismaRepository,
+            this.sendDeadlineMs(),
+            signal,
+            async (db) => {
+              const storage = new PostgresCampaignStorage(db);
+              if (
+                (await storage.directSendProtection(this.instanceId, sendId, campaignDailyCap, campaignHourlyCap)) !==
+                'allowed'
+              )
+                return 'hold';
+              return storage.directCampaignMediaProtection(this.instanceId, sendId, phone, reference);
+            },
+          );
+          if (decision !== 'allowed') throw new CampaignQueueWindowError({ kind: 'hold' });
+        } catch {
+          throw new CampaignQueueWindowError({ kind: 'hold' });
+        }
+      };
+      return this.sendCampaignMediaMessage(
+        phone,
+        mediaTemplate,
+        sendId,
+        campaignDailyCap,
+        mediaBeforeTransport,
+        campaignHourlyCap,
+      );
+    }
     const beforeTransport = async (signal: AbortSignal) => {
       try {
         const decision = await withCampaignEligibilityDeadline(
@@ -4253,7 +4442,9 @@ export class BaileysStartupService extends ChannelStartupService {
                 payload.campaignHourlyCap,
               )
             : { kind: 'ordinary' as const };
-        if (cap.kind === 'hold') {
+        if (cap.kind === 'hold' || payload.kind === 'campaign-media') {
+          // No campaign-media queue transport exists in this bounded slice.
+          // An unexpected media queue kind must not fall through to text.
           await this.outboundMessageQueue.defer(queued.id, queued, 60000);
           return;
         }
@@ -4557,6 +4748,243 @@ export class BaileysStartupService extends ChannelStartupService {
   // Preparation uploads media but cannot dispatch a WhatsApp message. Keep its
   // lease until the native work settles, even when the caller's deadline expires.
   private readonly mediaPreparationGate = new NativeSendGate();
+  private readonly campaignPreparedMedia = new CampaignPreparedMediaCache();
+  // Native Baileys can reconnect the same WASocket object. Its physical
+  // connection epoch, not just the JS client identity, owns prepared media.
+  private readonly campaignMediaConnections = new WeakMap<WASocket, { epoch?: object; destroyed: boolean }>();
+
+  private campaignMediaSocketOpen(socket: WASocket): boolean {
+    try {
+      return Boolean(
+        socket &&
+          socket === this.client &&
+          !this.endSession &&
+          !this.nativeStopping &&
+          !this.nativeRetired &&
+          this.stateConnection.state === 'open' &&
+          typeof socket.getStatus === 'function' &&
+          socket.getStatus() === 'open' &&
+          socket.ws?.isOpen === true,
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  private currentCampaignMediaEpoch(socket: WASocket): object | undefined {
+    if (!this.campaignMediaSocketOpen(socket)) return undefined;
+    let owner = this.campaignMediaConnections.get(socket);
+    if (!owner) {
+      // The exact reviewed Baileys lifecycle hooks fire on each physical
+      // connection close and on permanent socket destruction, respectively.
+      if (
+        typeof socket.registerConnectionEndHandler !== 'function' ||
+        typeof socket.registerSocketEndHandler !== 'function'
+      )
+        return undefined;
+      const record: { epoch?: object; destroyed: boolean } = { destroyed: false };
+      const retire = () => {
+        if (record.epoch) this.campaignPreparedMedia.retireSocket(record.epoch);
+        record.epoch = undefined;
+      };
+      this.campaignMediaConnections.set(socket, record);
+      try {
+        socket.registerConnectionEndHandler(retire);
+        socket.registerSocketEndHandler(() => {
+          retire();
+          record.destroyed = true;
+        });
+      } catch {
+        retire();
+        record.destroyed = true;
+        return undefined;
+      }
+      owner = record;
+    }
+    if (owner.destroyed || !this.campaignMediaSocketOpen(socket)) return undefined;
+    // Only a new eligible attempt on an actually open connection may mint a
+    // fresh epoch. A stale in-flight attempt can never replace its own epoch.
+    owner.epoch ??= {};
+    return owner.epoch;
+  }
+
+  /**
+   * Future direct-only campaign media seam. Called solely after the disabled
+   * media lifecycle gate and exact current worker fence in sendCampaignMessage.
+   * Reuses individual media preparation and shared admission/typing/native
+   * transport; never creates a media queue or a recipient-specific upload.
+   */
+  private async sendCampaignMediaMessage(
+    phone: string,
+    template: CampaignTemplate,
+    sendId: string,
+    campaignDailyCap: number,
+    beforeTransport: (signal: AbortSignal) => Promise<void>,
+    campaignHourlyCap?: number,
+  ) {
+    const reference = template.media;
+    const type = template.type;
+    const canonical = canonicalQueuedOptOutText(template.text, template.optOutLine);
+    if (
+      !/^\+[1-9][0-9]{1,14}$/.test(phone) ||
+      (type !== 'image' && type !== 'video' && type !== 'document') ||
+      !validCampaignMediaReference(reference) ||
+      reference.type !== type ||
+      template.buttons !== undefined ||
+      template.linkPreview !== undefined ||
+      !canonical ||
+      canonical.text !== template.text ||
+      canonical.line !== template.optOutLine ||
+      !validRenderedCampaignMediaCaption(template.text)
+    )
+      throw new CampaignQueueWindowError({ kind: 'hold' });
+    const mediaKey = `${type}Message` as 'imageMessage' | 'videoMessage' | 'documentMessage';
+    const caption = template.text;
+    const campaignMediaAdmission: CampaignMediaAdmissionIdentity = Object.freeze({
+      sendId,
+      mediaReferenceId: reference.id,
+      mediaSha256: reference.sha256,
+    });
+    const socket = this.client;
+    const epoch = this.currentCampaignMediaEpoch(socket);
+    if (!epoch) throw new CampaignQueueWindowError({ kind: 'hold' });
+    const scope: CampaignMediaSocketScope = {
+      socket: epoch,
+      instanceId: this.instanceId,
+      socketAccount: socket?.user?.id ? jidNormalizedUser(socket.user.id) : '',
+      instanceAccount: this.instance?.wuid ? jidNormalizedUser(this.instance.wuid) : '',
+    };
+    const assertMediaSocket = () => {
+      const current = this.campaignMediaConnections.get(socket);
+      if (
+        !this.campaignMediaSocketOpen(socket) ||
+        !current ||
+        current.destroyed ||
+        current.epoch !== epoch ||
+        !scope.socketAccount ||
+        !scope.instanceAccount ||
+        scope.socketAccount !== scope.instanceAccount ||
+        !socket.user?.id ||
+        !this.instance?.wuid ||
+        jidNormalizedUser(socket.user.id) !== scope.socketAccount ||
+        jidNormalizedUser(this.instance.wuid) !== scope.instanceAccount ||
+        this.instanceId !== scope.instanceId
+      ) {
+        this.campaignPreparedMedia.retireSocket(epoch);
+        throw new CampaignQueueWindowError({ kind: 'hold' });
+      }
+    };
+    let preparedForAttempt: Uint8Array | undefined;
+    const assertPreparation = (required: boolean) => {
+      if (!preparedForAttempt) {
+        if (required) throw new CampaignQueueWindowError({ kind: 'hold' });
+        return;
+      }
+      if (!this.campaignPreparedMedia.isCurrent(scope, reference, preparedForAttempt))
+        throw new CampaignQueueWindowError({ kind: 'hold' });
+    };
+    const checkedMediaGuard = async (signal: AbortSignal, requirePrepared = false) => {
+      assertMediaSocket();
+      assertPreparation(requirePrepared);
+      await beforeTransport(signal);
+      assertMediaSocket();
+      // Last synchronous exact epoch/lease proof, after the awaited campaign
+      // guard and before the existing native gate can invoke the provider.
+      assertPreparation(requirePrepared);
+    };
+    const preparedComponent = (message: proto.IMessage) => {
+      const component = message?.[mediaKey];
+      const mimeType = type === 'image' ? 'image/jpeg' : reference.mimeType;
+      if (
+        !component ||
+        component.mimetype !== mimeType ||
+        (type === 'document' && message.documentMessage?.fileName !== reference.fileName) ||
+        !(component.mediaKey instanceof Uint8Array) ||
+        component.mediaKey.byteLength !== 32 ||
+        !(component.fileSha256 instanceof Uint8Array) ||
+        component.fileSha256.byteLength !== 32 ||
+        !(component.fileEncSha256 instanceof Uint8Array) ||
+        component.fileEncSha256.byteLength !== 32 ||
+        (!component.directPath && !component.url)
+      )
+        throw new CampaignQueueWindowError({ kind: 'hold' });
+      return component;
+    };
+    const prepare = async (): Promise<proto.IMessage> => {
+      try {
+        await checkedMediaGuard(new AbortController().signal);
+        const prepared = await this.campaignPreparedMedia.prepare(scope, reference, async () => {
+          assertMediaSocket();
+          const asset = await new PostgresCampaignStorage(this.prismaRepository).getCampaignMedia(reference.id);
+          if (!asset || !sameCampaignMediaReference(reference, asset.reference) || !verifyCampaignMediaAsset(asset))
+            throw new CampaignQueueWindowError({ kind: 'hold' });
+          await checkedMediaGuard(new AbortController().signal);
+          // The individual image path converts to JPEG. Use a matching
+          // provider filename/mime so its extension lookup cannot restore PNG.
+          const generated = await this.prepareMediaMessage({
+            mediatype: type,
+            media: asset.bytes.toString('base64'),
+            fileName: type === 'image' ? 'campaign-image.jpg' : reference.fileName,
+            mimetype: type === 'image' ? 'image/jpeg' : reference.mimeType,
+          });
+          assertMediaSocket();
+          const component = preparedComponent(generated.message);
+          // Cache only serialized provider media metadata, without a caption,
+          // on the exact current socket/account/reference. Never persist it.
+          return proto.Message.encode({ [mediaKey]: { ...component, caption: undefined } } as proto.IMessage).finish();
+        });
+        preparedForAttempt = prepared;
+        assertMediaSocket();
+        assertPreparation(true);
+        const component = preparedComponent(proto.Message.decode(prepared));
+        return { [mediaKey]: { ...component, caption } } as proto.IMessage;
+      } catch {
+        // Preparation/upload of a media asset is not a recipient send.
+        // The shared audit knows transport has not started; never queue or
+        // convert to text, and don't automatically re-upload a failed ref.
+        throw new CampaignQueueWindowError({ kind: 'hold' });
+      }
+    };
+    try {
+      await checkedMediaGuard(new AbortController().signal);
+      const result = await this.sendMessageWithTyping<proto.IMessage>(
+        phone.slice(1),
+        { [mediaKey]: { caption } } as proto.IMessage,
+        { presence: 'composing', linkPreview: false },
+        false,
+        undefined,
+        campaignDailyCap,
+        (signal) => checkedMediaGuard(signal, true),
+        canonical.line,
+        campaignHourlyCap,
+        undefined,
+        true,
+        prepare,
+        campaignMediaAdmission,
+        () => {
+          assertMediaSocket();
+          assertPreparation(true);
+        },
+      );
+      const messageId = result?.key?.id;
+      if (
+        typeof messageId !== 'string' ||
+        !messageId.length ||
+        messageId.length > 100 ||
+        messageId.trim() !== messageId
+      )
+        throw new Error('Campaign media acknowledgement missing or invalid');
+      return { messageId };
+    } catch (error) {
+      // A typed safety refusal occurs before native recipient transport.
+      // Existing individual plain media has no queue; release/hold it instead.
+      if (error instanceof CampaignQueueWindowError || this.parseOutboundSafetyError(error))
+        throw new CampaignQueueWindowError({ kind: 'hold' });
+      // Generic/post-native failures remain uncertain in the campaign
+      // dispatcher. Never turn unknown delivery into a replayable hold.
+      throw error;
+    }
+  }
 
   private async prepareMediaMessage(mediaMessage: MediaMessage) {
     const socket = this.client;

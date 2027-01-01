@@ -188,6 +188,8 @@ async function main() {
     ...repository,
     recipientEngagement: { ...repository.recipientEngagement, findUnique: async () => ({ lastInboundAt: new Date() }) },
     $queryRawUnsafe: async (sql: string) => {
+      if (sql === "SELECT to_regclass('campaigns.media_audit_provenance') IS NOT NULL AS available")
+        return [{ available: false }];
       assert.ok(sql.includes('pg_advisory_xact_lock'));
       manualOrder.push('lock');
       return [];

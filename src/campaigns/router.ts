@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 
 import { RequestHandler, Router } from 'express';
 import { parsePhoneNumberFromString } from 'libphonenumber-js';
+import multer from 'multer';
 
 import { validateOutreachWarmup } from '../utils/outreach-warmup';
 import { applyCampaignContentEdit, validCampaignContentEdit } from './content-edit';
@@ -15,6 +16,25 @@ import {
 } from './distribution';
 import { forecastCampaignDuration } from './duration';
 import { CampaignCommand, CampaignState, nextCampaignState } from './lifecycle';
+import {
+  campaignHasMedia,
+  CampaignMediaAssetUnavailableError,
+  campaignMediaDispatchEnabled,
+  campaignMediaMaxBytes,
+  campaignMediaPolicy,
+  campaignMediaReferencesValid,
+  isCampaignMediaKind,
+  validateCampaignMediaUpload,
+  validCampaignMediaReference,
+  validCampaignTemplateMedia,
+  validRenderedCampaignMediaCaption,
+} from './media';
+import {
+  CampaignMediaCapacityError,
+  type CampaignMediaStorageCapacity,
+  campaignMediaStorageCapacity,
+  CampaignMediaStorageUnavailableError,
+} from './media-capacity';
 import {
   CampaignDefinition,
   CampaignRecipient,
@@ -126,6 +146,44 @@ const sentenceDictionary = (value: unknown): value is Record<string, string[]> =
 const dictionary = (value: unknown) => object(value) && Object.values(value).every((item) => typeof item === 'string');
 const nonnegative = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 
+/** Ordinary text responses remain unchanged; malformed media data is never echoed as a descriptor. */
+function publicCampaignTemplates(templates: CampaignDefinition['templates']) {
+  return Object.fromEntries(
+    Object.entries(templates).map(([language, template]) => {
+      if (!object(template)) return [language, { text: '', type: 'invalid' }];
+      if (
+        !Object.prototype.hasOwnProperty.call(template, 'media') &&
+        (!Object.prototype.hasOwnProperty.call(template, 'type') || template.type === 'text')
+      )
+        return [
+          language,
+          {
+            text: typeof template.text === 'string' ? template.text : '',
+            ...(template.type === 'text' ? { type: 'text' } : {}),
+            ...(typeof template.linkPreview === 'boolean' ? { linkPreview: template.linkPreview } : {}),
+            ...(typeof template.optOutLine === 'string' ? { optOutLine: template.optOutLine } : {}),
+            ...(Array.isArray(template.buttons) &&
+            template.buttons.every((b) => object(b) && typeof b.id === 'string' && typeof b.label === 'string')
+              ? { buttons: template.buttons.map(({ id, label }) => ({ id, label })) }
+              : {}),
+          },
+        ];
+      if (!validCampaignTemplateMedia(template)) return [language, { text: '', type: 'invalid' }];
+      return [
+        language,
+        {
+          text: template.text,
+          type: template.type,
+          media: template.media,
+          ...(template.optOutLine === undefined ? {} : { optOutLine: template.optOutLine }),
+          ...(template.linkPreview === false ? { linkPreview: false } : {}),
+          ...(template.buttons === undefined ? {} : { buttons: [] }),
+        },
+      ];
+    }),
+  );
+}
+
 function publicCampaign(campaign: CampaignDefinition) {
   const { webhook, ...definition } = campaign;
   delete (definition as Record<string, unknown>).outcomeHistory;
@@ -136,7 +194,21 @@ function publicCampaign(campaign: CampaignDefinition) {
   delete (definition as Record<string, unknown>).contentHistory;
   delete (definition as Record<string, unknown>).contentRevision;
   delete (definition as Record<string, unknown>).contentSelectedOptOutLines;
-  return webhook ? { ...definition, webhook: { targetUrl: webhook.targetUrl, configured: true } } : definition;
+  const projected = campaignHasMedia(campaign)
+    ? {
+        ...definition,
+        templates: publicCampaignTemplates(campaign.templates),
+        ...(campaign.inboundTrigger?.templates
+          ? {
+              inboundTrigger: {
+                ...campaign.inboundTrigger,
+                templates: publicCampaignTemplates(campaign.inboundTrigger.templates),
+              },
+            }
+          : {}),
+      }
+    : definition;
+  return webhook ? { ...projected, webhook: { targetUrl: webhook.targetUrl, configured: true } } : projected;
 }
 
 export function validDefinition(value: unknown): value is Omit<CampaignDefinition, 'id'> {
@@ -224,7 +296,7 @@ export function validDefinition(value: unknown): value is Omit<CampaignDefinitio
   if (!object(templates) || !Object.prototype.hasOwnProperty.call(templates, value.fallbackLanguage)) return false;
   if (
     !Object.values(templates).every((template) => {
-      if (!object(template) || !string(template.text)) return false;
+      if (!object(template) || !string(template.text) || !validCampaignTemplateMedia(template)) return false;
       if (template.linkPreview !== undefined && typeof template.linkPreview !== 'boolean') return false;
       if (template.linkPreview === true && Array.isArray(template.buttons) && template.buttons.length > 0) return false;
       return (
@@ -324,6 +396,146 @@ export function createCampaignRouter(
 ) {
   const router = Router();
   router.use(auth);
+  const mediaUnavailable = {
+    message: 'Campaign media dispatch is not enabled',
+    reason: 'campaign_media_dispatch_unavailable',
+  };
+  const mediaReadAvailable = async (): Promise<boolean> => {
+    try {
+      return (
+        !!storage.campaignMediaAvailable &&
+        !!storage.getCampaignMediaReference &&
+        (await storage.campaignMediaAvailable())
+      );
+    } catch {
+      return false;
+    }
+  };
+  const mediaDispatchAvailable = async (): Promise<boolean> => {
+    if (
+      !campaignMediaDispatchEnabled() ||
+      !storage.getCampaignMedia ||
+      !storage.campaignMediaDispatchReady ||
+      !(await mediaReadAvailable())
+    )
+      return false;
+    try {
+      return (await storage.campaignMediaDispatchReady()) === true;
+    } catch {
+      return false;
+    }
+  };
+  const uploadCapacity = async (): Promise<CampaignMediaStorageCapacity | undefined> => {
+    if (!storage.saveCampaignMedia || !storage.campaignMediaCapacity || !(await mediaReadAvailable())) return undefined;
+    try {
+      const capacity = await storage.campaignMediaCapacity();
+      if (!capacity) return undefined;
+      const verified = campaignMediaStorageCapacity(capacity, capacity.usedBytes, capacity.assetCount);
+      return verified?.newAssetsAvailable === capacity.newAssetsAvailable ? verified : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const validateDefinitionMedia = async (
+    definition: CampaignDefinition,
+  ): Promise<'valid' | 'invalid' | 'unavailable'> => {
+    if (!campaignHasMedia(definition)) return 'valid';
+    if (!(await mediaReadAvailable())) return 'unavailable';
+    try {
+      return (await campaignMediaReferencesValid(definition, (id) => storage.getCampaignMediaReference!(id)))
+        ? 'valid'
+        : 'invalid';
+    } catch {
+      return 'unavailable';
+    }
+  };
+
+  const mediaUpload = multer({
+    storage: multer.memoryStorage(),
+    preservePath: true,
+    limits: { fileSize: campaignMediaMaxBytes, files: 1, fields: 1, parts: 3, fieldSize: 32, fieldNameSize: 16 },
+  }).single('file');
+
+  // Master campaign authorization above applies before multipart parsing or private storage inspection.
+  // This route returns immutable metadata only. No raw bytes, download, URL, provider or deletion route.
+  router.get('/media/policy', async (_req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store');
+      const capacity = await uploadCapacity();
+      return res.json({
+        uploadAvailable: !!capacity,
+        dispatchAvailable: await mediaDispatchAvailable(),
+        types: campaignMediaPolicy,
+        storageCapacity: capacity ?? null,
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+  router.post('/media', async (req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store');
+      // Full capacity still permits exact repeat uploads; the locked store decides before insertion.
+      if (!(await uploadCapacity())) return res.status(503).json({ message: 'Campaign media storage unavailable' });
+      if (!req.is('multipart/form-data')) return res.status(400).json({ message: 'Expected one multipart media file' });
+      mediaUpload(req, res, async (error: unknown) => {
+        if (error) {
+          const tooLarge = error instanceof multer.MulterError && object(error) && error.code === 'LIMIT_FILE_SIZE';
+          return res
+            .status(tooLarge ? 413 : 400)
+            .json({ message: tooLarge ? 'Campaign media file too large' : 'Invalid campaign media upload' });
+        }
+        try {
+          if (
+            !req.file ||
+            !object(req.body) ||
+            Object.keys(req.body).length !== 1 ||
+            !isCampaignMediaKind(req.body.type)
+          )
+            return res.status(400).json({ message: 'Invalid campaign media upload' });
+          if (req.file.size > campaignMediaPolicy[req.body.type].maxBytes)
+            return res.status(413).json({ message: 'Campaign media file too large' });
+          // Multipart filename bytes are decoded once, then the media validator rejects paths/control characters.
+          const encoded = Buffer.from(req.file.originalname, 'latin1');
+          const fileName = encoded.toString('utf8');
+          if (!Buffer.from(fileName, 'utf8').equals(encoded))
+            return res.status(400).json({ message: 'Invalid campaign media filename' });
+          const asset = await validateCampaignMediaUpload({
+            type: req.body.type,
+            fileName,
+            mimeType: req.file.mimetype,
+            bytes: req.file.buffer,
+          });
+          if (!asset) return res.status(400).json({ message: 'Invalid campaign media file' });
+          const media = await storage.saveCampaignMedia!(asset);
+          if (!validCampaignMediaReference(media))
+            return res.status(503).json({ message: 'Campaign media storage unavailable' });
+          return res.status(201).json({ media });
+        } catch (uploadError) {
+          if (uploadError instanceof CampaignMediaCapacityError)
+            return res.status(507).json({ message: uploadError.message, reason: 'campaign_media_capacity_reached' });
+          if (uploadError instanceof CampaignMediaStorageUnavailableError)
+            return res.status(503).json({ message: 'Campaign media storage unavailable' });
+          next(uploadError);
+        }
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+  router.get('/media/:mediaId', async (req, res) => {
+    try {
+      res.set('Cache-Control', 'no-store');
+      if (!(await mediaReadAvailable())) return res.status(503).json({ message: 'Campaign media storage unavailable' });
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(req.params.mediaId))
+        return res.sendStatus(404);
+      const media = await storage.getCampaignMediaReference!(req.params.mediaId);
+      if (!validCampaignMediaReference(media) || media.id !== req.params.mediaId) return res.sendStatus(404);
+      return res.json({ media });
+    } catch {
+      return res.status(503).json({ message: 'Campaign media storage unavailable' });
+    }
+  });
   // These operator endpoints use the existing global campaign API-key guard.
   router.get('/operator/sender-protection', async (req, res, next) => {
     try {
@@ -545,6 +757,42 @@ export function createCampaignRouter(
       if (input.followUpOfCampaignId && !(await storage.getCampaign(input.followUpOfCampaignId)))
         return res.status(400).json({ message: 'Follow-up campaign not found' });
       const definition: CampaignDefinition = { ...input, id: randomUUID() };
+      if (campaignHasMedia(definition)) {
+        const mediaFields = [
+          'name',
+          'audience',
+          'templates',
+          'variableDefaults',
+          'fallbackLanguage',
+          'participatingInstances',
+          'defaultDailyCap',
+          'warmup',
+          'hourlyCap',
+          'followUpOfCampaignId',
+          'optOutPausePercent',
+          'startDate',
+          'endDate',
+          'sendingWindow',
+          'routingRules',
+          'cooldownDays',
+          'optOutKeywords',
+          'optOutLines',
+          'outcomeStatuses',
+          'webhook',
+          'inboundTrigger',
+        ];
+        if (
+          Object.keys(input).some((key) => !mediaFields.includes(key)) ||
+          (definition.inboundTrigger &&
+            Object.keys(definition.inboundTrigger).some(
+              (key) => !['delayMinutes', 'existing', 'newRecipients', 'messageMode', 'templates'].includes(key),
+            ))
+        )
+          return res.status(400).json({ message: 'Invalid campaign media definition' });
+        const media = await validateDefinitionMedia(definition);
+        if (media === 'unavailable') return res.status(503).json({ message: 'Campaign media storage unavailable' });
+        if (media === 'invalid') return res.status(400).json({ message: 'Invalid campaign media reference' });
+      }
       delete (definition as unknown as Record<string, unknown>).outcomeHistory;
       delete (definition as unknown as Record<string, unknown>).outcomeLabelClaims;
       delete (definition as unknown as Record<string, unknown>).outcomeLabelResolutions;
@@ -680,6 +928,18 @@ export function createCampaignRouter(
       ] as const)
         if (req.body[key] === null) delete updated[key];
       if (!validDefinition(updated)) return res.status(400).json({ message: 'Invalid campaign definition' });
+      if (campaignHasMedia(updated)) {
+        if (
+          updated.inboundTrigger &&
+          Object.keys(updated.inboundTrigger).some(
+            (key) => !['delayMinutes', 'existing', 'newRecipients', 'messageMode', 'templates'].includes(key),
+          )
+        )
+          return res.status(400).json({ message: 'Invalid campaign media definition' });
+        const media = await validateDefinitionMedia(updated);
+        if (media === 'unavailable') return res.status(503).json({ message: 'Campaign media storage unavailable' });
+        if (media === 'invalid') return res.status(400).json({ message: 'Invalid campaign media reference' });
+      }
       if (updated.followUpOfCampaignId && !(await storage.getCampaign(updated.followUpOfCampaignId)))
         return res.status(400).json({ message: 'Follow-up campaign not found' });
       if (outcomeStatusConfigChanged(current, updated)) {
@@ -957,6 +1217,18 @@ export function createCampaignRouter(
         }
         const id = req.params.id;
         const key = req.get('Idempotency-Key');
+        if (command === 'start' || command === 'resume') {
+          const current = await storage.getCampaign(id);
+          if (!current) return res.sendStatus(404);
+          if (campaignHasMedia(current)) {
+            if (!campaignMediaDispatchEnabled()) return res.status(409).json(mediaUnavailable);
+            if (!(await mediaDispatchAvailable()))
+              return res.status(503).json({
+                message: 'Campaign media storage unavailable',
+                reason: 'campaign_media_storage_unavailable',
+              });
+          }
+        }
         const stateBeforeStart = command === 'start' ? await storage.getLifecycle(id) : undefined;
         let enrolled: string[] = [];
         if (command === 'start' && stateBeforeStart === 'draft') {
@@ -980,7 +1252,12 @@ export function createCampaignRouter(
           if (!storage.startIdempotent) return res.status(503).json({ message: 'Idempotent start unavailable' });
           const result = await storage.startIdempotent(id, key, enrolled);
           if (result === 'missing') return res.status(404).json({ message: 'Campaign not found' });
-          if (result === 'conflict') return res.status(409).json({ message: 'Invalid lifecycle transition' });
+          if (result === 'conflict') {
+            const current = await storage.getCampaign(id);
+            if (current && campaignHasMedia(current) && !campaignMediaDispatchEnabled())
+              return res.status(409).json(mediaUnavailable);
+            return res.status(409).json({ message: 'Invalid lifecycle transition' });
+          }
           return res.json({ campaignId: id, state: 'running' });
         }
         const state = await storage.getLifecycle(id);
@@ -988,10 +1265,28 @@ export function createCampaignRouter(
         const target = nextCampaignState(state, command);
         if (!target) return res.status(409).json({ message: 'Invalid lifecycle transition', state });
         if (!(await storage.transitionLifecycle(id, state, command, enrolled))) {
+          const current = await storage.getCampaign(id);
+          if (
+            (command === 'start' || command === 'resume') &&
+            current &&
+            campaignHasMedia(current) &&
+            !campaignMediaDispatchEnabled()
+          )
+            return res.status(409).json(mediaUnavailable);
           return res.status(409).json({ message: 'Campaign state changed concurrently' });
         }
         return res.json({ campaignId: id, state: target });
       } catch (error) {
+        if (error instanceof CampaignMediaAssetUnavailableError)
+          return res.status(409).json({
+            message: error.message,
+            reason: 'campaign_media_asset_unavailable',
+          });
+        if (error instanceof CampaignMediaStorageUnavailableError)
+          return res.status(503).json({
+            message: error.message,
+            reason: 'campaign_media_storage_unavailable',
+          });
         next(error);
       }
     });
@@ -1039,7 +1334,24 @@ export function createCampaignRouter(
         const effective = effectiveCampaignOutcome(history);
         const outcome = effective.current;
         const status = statuses.find((item) => item.id === outcome?.statusId);
+        // Actual durable media admission/acknowledgement evidence only. Do not
+        // infer a historical caption, type, filename or delivery from today's
+        // template/asset; the original provider ID may legitimately be absent.
+        const admittedMedia =
+          send &&
+          typeof send.mediaReferenceId === 'string' &&
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(send.mediaReferenceId) &&
+          typeof send.mediaSha256 === 'string' &&
+          /^[0-9a-f]{64}$/.test(send.mediaSha256);
         return {
+          ...(admittedMedia
+            ? {
+                mediaReferenceId: send.mediaReferenceId,
+                mediaSha256: send.mediaSha256,
+                contentRevision: send.contentRevision ?? null,
+                messageId: typeof send.messageId === 'string' && send.messageId.trim() ? send.messageId : null,
+              }
+            : {}),
           phone,
           language: send?.language ?? recipient?.explicitLanguage ?? null,
           instanceId: send?.instanceId ?? null,
@@ -1191,6 +1503,7 @@ export function createCampaignRouter(
       try {
         const campaign = await storage.getCampaign(req.params.id);
         if (!campaign) return res.sendStatus(404);
+        if (campaignHasMedia(campaign)) return res.status(409).json(mediaUnavailable);
         if (!retroMatchSource || !storage.recordRetroMatch) return res.sendStatus(503);
         const { days, threshold, approved } = req.body ?? {};
         if (
@@ -1740,6 +2053,16 @@ export function createCampaignRouter(
     try {
       const campaign = await storage.getCampaign(req.params.id);
       if (!campaign) return res.status(404).json({ message: 'Campaign not found' });
+      const hasMedia = campaignHasMedia(campaign);
+      if (hasMedia) {
+        const media = await validateDefinitionMedia(campaign);
+        if (media === 'unavailable') return res.status(503).json({ message: 'Campaign media storage unavailable' });
+        if (media === 'invalid')
+          return res
+            .status(409)
+            .json({ message: 'Invalid campaign media reference', reason: 'invalid_media_reference' });
+      }
+      const mediaPreviewIssues: Array<{ phone: string; language: string; reason: 'invalid_media_caption' }> = [];
       const snapshot = await source.snapshot(campaign);
       const state = await storage.getLifecycle(campaign.id);
       if (state !== 'draft')
@@ -1826,11 +2149,23 @@ export function createCampaignRouter(
               },
               assignment.language,
             );
+            if (assignment.template.media && !validRenderedCampaignMediaCaption(assignment.template.text))
+              mediaPreviewIssues.push({
+                phone: assignment.phone,
+                language: assignment.language,
+                reason: 'invalid_media_caption',
+              });
             for (const [name, origin] of Object.entries(resolved.sources)) variableSources[name][origin]++;
           }),
         );
       }
       return res.json({
+        ...(hasMedia
+          ? {
+              mediaDispatchAvailable: await mediaDispatchAvailable(),
+              mediaPreviewIssues: mediaPreviewIssues.sort((a, b) => a.phone.localeCompare(b.phone)),
+            }
+          : {}),
         variableSources,
         asOf: now.toISOString(),
         recipientCount: assignments.length,

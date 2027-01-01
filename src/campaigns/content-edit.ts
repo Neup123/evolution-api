@@ -1,3 +1,4 @@
+import { validCampaignTemplateMedia } from './media';
 import type { CampaignDefinition, CampaignTemplate } from './model';
 import { optOutLine, validOptOutLine } from './opt-out-lines';
 import { isAllowedCampaignVariable } from './variable-fields';
@@ -42,7 +43,8 @@ function replaceBodies(
 ): CampaignDefinition['templates'] | undefined {
   const keys = Object.keys(templates);
   if (keys.length !== Object.keys(bodies).length || !keys.every((key) => own(bodies, key))) return undefined;
-  return Object.fromEntries(keys.map((key) => [key, { ...templates[key], text: bodies[key] }]));
+  const updated = Object.fromEntries(keys.map((key) => [key, { ...templates[key], text: bodies[key] }]));
+  return Object.values(updated).every(validCampaignTemplateMedia) ? updated : undefined;
 }
 
 const bodiesOf = (templates: Readonly<Record<string, CampaignTemplate>>) =>

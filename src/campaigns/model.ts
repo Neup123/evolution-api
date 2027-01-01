@@ -21,8 +21,27 @@ export interface CampaignButton {
   label: string;
 }
 
+export type CampaignMediaKind = 'image' | 'video' | 'document';
+
+/** Immutable server-owned metadata. Campaign definitions never contain binary content or URLs. */
+export interface CampaignMediaReference {
+  id: string;
+  type: CampaignMediaKind;
+  mimeType: string;
+  fileName: string;
+  sizeBytes: number;
+  sha256: string;
+}
+
+export interface CampaignMediaAsset {
+  reference: CampaignMediaReference;
+  bytes: Buffer;
+}
+
 export interface CampaignTemplate {
   text: string;
+  type?: 'text' | CampaignMediaKind;
+  media?: CampaignMediaReference;
   /** Whether a plain-text URL should generate a preview card. */
   linkPreview?: boolean;
   optOutLine?: string;
@@ -219,6 +238,8 @@ export interface CampaignSendRecord {
   language: string;
   /** Body revision at durable admission; omitted for the original/legacy revision. */
   contentRevision?: string;
+  mediaReferenceId?: string;
+  mediaSha256?: string;
   state: SendState;
   messageId?: string;
   queueId?: string;
