@@ -1,6 +1,7 @@
 import {
   BaileysGroupMetadataBatchDto,
   BaileysMarkPlayedDto,
+  BaileysPollVoteStoredDto,
   BaileysReadStoredMessagesDto,
   BaileysStoredMessageReadDto,
 } from '@api/dto/baileys.dto';
@@ -13,12 +14,20 @@ import {
 } from '@api/services/local-read.service';
 import { WAMonitoringService } from '@api/services/monitor.service';
 import { Logger } from '@config/logger.config';
-import { BadRequestException, InternalServerErrorException, NotFoundException } from '@exceptions';
+import {
+  BadRequestException,
+  InternalServerErrorException,
+  NotFoundException,
+  TooManyRequestsException,
+} from '@exceptions';
 import {
   baileysGroupBatchErrorDetail,
+  baileysStoredPollVoteErrorDetail,
   checkedBaileysGroupMetadataBatchResponse,
   checkedBaileysMessageEvidence,
+  checkedBaileysPollVoteStoredResponse,
   checkedBaileysStoredInteractiveResult,
+  parseBaileysPollVoteStored,
 } from '@validate/baileys.schema';
 
 import { listBaileysMethodMetadata } from './baileys.metadata';
@@ -129,6 +138,40 @@ export class BaileysController {
 
   public async readStoredMessages({ instanceName }: InstanceDto, data: BaileysReadStoredMessagesDto) {
     return this.invokeStoredReceipt(instanceName, 'baileysReadStoredMessages', 'readMessages', data);
+  }
+
+  public async pollVoteStored({ instanceName }: InstanceDto, data: BaileysPollVoteStoredDto) {
+    const input = parseBaileysPollVoteStored(data);
+    const instance = this.storedMessageInstance(instanceName);
+    if (!instance || typeof instance.baileysPollVoteStored !== 'function')
+      throw new NotFoundException(baileysStoredPollVoteErrorDetail('stored_poll_vote_target_unverified'));
+    try {
+      const response = await instance.baileysPollVoteStored(input);
+      if (this.storedMessageInstance(instanceName) !== instance)
+        throw new BadRequestException(baileysStoredPollVoteErrorDetail('stored_poll_vote_outcome_unknown'));
+      return checkedBaileysPollVoteStoredResponse(response);
+    } catch (error) {
+      // Only a known pre-native refusal from the exact still-current instance
+      // can retain that classification. An unexpected or stale result cannot
+      // establish whether a vote was submitted.
+      if (this.storedMessageInstance(instanceName) !== instance)
+        throw new BadRequestException(baileysStoredPollVoteErrorDetail('stored_poll_vote_outcome_unknown'));
+      const code = error?.message?.[0]?.code;
+      if (error?.status === 404 && code === 'stored_poll_vote_target_unverified')
+        throw new NotFoundException(baileysStoredPollVoteErrorDetail(code));
+      if (error?.status === 409 && (code === 'stored_owner_unproven' || code === 'stored_poll_vote_parent_changed'))
+        throw { status: 409, error: 'Conflict', message: [baileysStoredPollVoteErrorDetail(code)] };
+      if (error?.status === 429 && code === 'stored_poll_vote_safety_blocked')
+        throw new TooManyRequestsException(baileysStoredPollVoteErrorDetail(code));
+      if (
+        error?.status === 400 &&
+        (code === 'stored_poll_vote_invalid_request' ||
+          code === 'stored_poll_vote_unavailable' ||
+          code === 'stored_poll_vote_outcome_unknown')
+      )
+        throw new BadRequestException(baileysStoredPollVoteErrorDetail(code));
+      throw new BadRequestException(baileysStoredPollVoteErrorDetail('stored_poll_vote_outcome_unknown'));
+    }
   }
 
   public async groupMetadataBatch({ instanceName }: InstanceDto, data: BaileysGroupMetadataBatchDto) {
@@ -243,6 +286,7 @@ export class BaileysController {
         getMessageEvidence: '/baileys/messages/getMessageEvidence/:instanceName',
         markPlayed: '/baileys/messages/markPlayed/:instanceName',
         readStoredMessages: '/baileys/messages/readStoredMessages/:instanceName',
+        pollVoteStored: '/baileys/messages/pollVoteStored/:instanceName',
         groupMetadataBatch: '/baileys/groups/groupMetadataBatch/:instanceName',
         onWhatsapp: '/baileys/account/onWhatsapp/:instanceName',
         profilePictureUrl: '/baileys/account/profilePictureUrl/:instanceName',

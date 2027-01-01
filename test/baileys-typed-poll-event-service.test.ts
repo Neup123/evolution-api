@@ -436,3 +436,32 @@ test('7.4 generic send and relay refuse newly native typed poll and parent opera
     assert.equal(outgoingInteractiveError('relayMessage', payload), undefined);
   }
 });
+
+test('7.4 new typed event, add-option poll and channel quiz fence exact owner at synchronous native invocation', async () => {
+  for (const kind of ['event', 'add-option', 'quiz'] as const) {
+    const f = fixture();
+    f.env.EVOLUTION_NATIVE_NEWSLETTER = 'true';
+    // Mutate same-socket owner after awaited pretransport checks, exactly
+    // at the actual gate operation callback. No provider/socket replacement
+    // or generation reset can hide the missing synchronous owner fence.
+    const realRun = f.service.nativeSendGate.run.bind(f.service.nativeSendGate);
+    f.service.nativeSendGate.run = (operation: () => Promise<unknown>, ...args: unknown[]) =>
+      realRun(
+        () => {
+          f.service.client.user.id = '15550000009:1@s.whatsapp.net';
+          return operation();
+        },
+        ...args,
+      );
+    const attempt =
+      kind === 'event'
+        ? f.service.eventMessage(event)
+        : kind === 'add-option'
+          ? f.service.pollMessage({ ...poll, allowAddOption: true })
+          : f.service.pollMessage({ ...poll, number: channel, correctAnswer: 'B' });
+    await assert.rejects(attempt, code('baileys_connection_unavailable'));
+    assert.equal(f.calls.filter((call) => call === 'native').length, 0, kind);
+    assert.ok(f.calls.includes('failed'), kind);
+    assert.equal(f.calls.includes('uncertain'), false, kind);
+  }
+});

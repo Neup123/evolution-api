@@ -1,6 +1,7 @@
 import type {
   BaileysConnectionEvidence,
   BaileysMessageEvidence,
+  BaileysPollVoteStoredResponse,
   BaileysStoredInteractiveResult,
 } from '@api/dto/baileys.dto';
 import { getCatalogDto, getCollectionsDto } from '@api/dto/business.dto';
@@ -106,12 +107,22 @@ import {
 } from '@api/services/scoped-group-metadata-batch.service';
 import { SettingsTemplateService } from '@api/services/settings-template.service';
 import {
+  observeStoredPollContentDigest,
+  prepareStoredPollVoteProof,
+  StoredPollVoteProof,
+  StoredPollVoteProofError,
+  StoredPollVoteProofErrorCode,
+  StoredPollVoteRow,
+  validateStoredPollVoteRequest,
+  verifiedStoredPollVoteSecret,
+  verifyStoredPollVoteProof,
+} from '@api/services/stored-poll-vote-proof.service';
+import {
   CurrentStoredReceiptEvidence,
   executeStoredMessageReceipt,
   sameStoredReceiptScope,
   StoredReceiptMethod,
   storedReceiptPublicError,
-  StoredReceiptRow,
   StoredReceiptScope,
 } from '@api/services/stored-message-receipt.service';
 import { Events, MessageSubtype, TypeMediaMessage, wa } from '@api/types/wa.types';
@@ -1963,7 +1974,7 @@ export class BaileysStartupService extends ChannelStartupService {
       { messages, type }: { messages: WAMessage[]; type: MessageUpsertType; requestId?: string },
       settings: any,
       onFailure?: () => void,
-      observeReceipt?: (row: StoredReceiptRow, observedMessage: WAMessage) => void,
+      observeReceipt?: (row: StoredPollVoteRow, observedMessage: WAMessage) => void,
     ) => {
       try {
         for (const received of messages) {
@@ -2867,12 +2878,18 @@ export class BaileysStartupService extends ChannelStartupService {
       // only a copied identity of this physical incoming event, not a mutable
       // key that an awaited handler could redirect. The WeakMap is batch-local.
       const receiptKeys = receiptScope
-        ? new WeakMap<WAMessage, ReturnType<typeof projectObservedMessageKey>>()
+        ? new WeakMap<WAMessage, { key: ReturnType<typeof projectObservedMessageKey>; pollDigest?: string }>()
         : undefined;
       if (receiptKeys) {
         for (const received of events['messages.upsert'].messages) {
           const key = projectObservedMessageKey(received?.key);
-          if (key?.fromMe === false) receiptKeys.set(received, Object.freeze(key));
+          if (key?.fromMe === false)
+            receiptKeys.set(received, {
+              key: Object.freeze(key),
+              // Compare the actual direct standard poll content before mutable
+              // integrations, not a digest manufactured from an archived row.
+              pollDigest: this.captureStoredPollContentDigest?.(received.message),
+            });
         }
       }
       const noteCatchupFailure = () => {
@@ -2984,14 +3001,19 @@ export class BaileysStartupService extends ChannelStartupService {
                 catchupGate ? noteCatchupFailure : undefined,
                 receiptScope
                   ? (row, received) => {
-                      const key = receiptKeys?.get(received);
+                      const observation = receiptKeys?.get(received);
                       if (
-                        !key ||
+                        !observation ||
                         !sameStoredReceiptScope(receiptScope, this.storedReceiptScope(socket, readinessGeneration))
                       )
                         return;
                       try {
-                        this.storedReceiptEvidence.remember(receiptScope, row, key);
+                        const persistedDigest = this.captureStoredPollContentDigest?.(row.message, row.messageType);
+                        const pollDigest =
+                          observation.pollDigest && observation.pollDigest === persistedDigest
+                            ? observation.pollDigest
+                            : undefined;
+                        this.storedReceiptEvidence.remember(receiptScope, row, observation.key, pollDigest);
                       } catch {
                         this.logger.warn('Stored receipt owner proof unavailable');
                       }
@@ -3406,13 +3428,23 @@ export class BaileysStartupService extends ChannelStartupService {
   }
 
   private sendBaileysMessageAfterCheck(
-    beforeOperation: ((signal: AbortSignal) => Promise<void>) | undefined,
+    check:
+      | ((signal: AbortSignal) => Promise<void>)
+      | { beforeOperation?: (signal: AbortSignal) => Promise<void>; assertNativeInvocation: () => void }
+      | undefined,
     ...args: Parameters<WASocket['sendMessage']>
   ) {
     const socket = this.client;
+    const beforeOperation = typeof check === 'function' ? check : check?.beforeOperation;
+    const assertNativeInvocation = typeof check === 'object' ? check?.assertNativeInvocation : undefined;
     return this.runNativeTransport(
       socket,
-      () => socket.sendMessage(...args),
+      () => {
+        // A new typed operation's exact owner proof must still hold after
+        // the awaited pretransport guard and immediately before native call.
+        assertNativeInvocation?.();
+        return socket.sendMessage(...args);
+      },
       beforeOperation,
       BAILEYS_VERSION === '7.4.0' ? (this.sendReadinessGeneration ?? -1) : undefined,
     );
@@ -3445,6 +3477,7 @@ export class BaileysStartupService extends ChannelStartupService {
     ephemeralExpiration?: number,
     contextInfo?: any,
     beforeTransport?: (signal: AbortSignal) => Promise<void>,
+    assertNativeInvocation?: () => void,
     // participants?: GroupParticipant[],
   ) {
     sender = sender.toLowerCase();
@@ -3463,6 +3496,9 @@ export class BaileysStartupService extends ChannelStartupService {
 
     // Do not generate messageId here. Use it only when supplied by the caller; generating it here prevents WhatsApp from identifying the source.
     if (messageId) option.messageId = messageId;
+    const typedNativeCheck = assertNativeInvocation
+      ? { beforeOperation: beforeTransport, assertNativeInvocation }
+      : beforeTransport;
 
     if (message.event) {
       // A high-level event is native content, not a received protobuf to
@@ -3470,7 +3506,7 @@ export class BaileysStartupService extends ChannelStartupService {
       if (BAILEYS_VERSION !== TARGET_NATIVE_BAILEYS_VERSION)
         throw new BadRequestException('Native event requires the reviewed Baileys version');
       return this.sendBaileysMessageAfterCheck(
-        beforeTransport,
+        typedNativeCheck,
         sender,
         message as AnyMessageContent,
         option as MiscMessageGenerationOptions,
@@ -3623,7 +3659,7 @@ export class BaileysStartupService extends ChannelStartupService {
     }
 
     return await this.sendBaileysMessageAfterCheck(
-      beforeTransport,
+      typedNativeCheck,
       sender,
       message as unknown as AnyMessageContent,
       option as unknown as MiscMessageGenerationOptions,
@@ -3949,6 +3985,7 @@ export class BaileysStartupService extends ChannelStartupService {
           group?.ephemeralDuration,
           undefined,
           beforeTransport,
+          exactTypedRecipient ? assertTypedScope : undefined,
           // group?.participants,
         );
       } else {
@@ -3974,6 +4011,7 @@ export class BaileysStartupService extends ChannelStartupService {
           undefined,
           contextInfo,
           beforeTransport,
+          exactTypedRecipient ? assertTypedScope : undefined,
         );
       }
 
@@ -4222,6 +4260,8 @@ export class BaileysStartupService extends ChannelStartupService {
       queueLinked?: boolean;
       expectedOwner?: string;
       typedPublication?: boolean;
+      acceptNativeResult?: (result: WAMessage | undefined) => boolean;
+      assertNativeInvocation?: () => void;
     },
     beforeTransport?: (signal: AbortSignal) => Promise<void>,
   ) {
@@ -4237,8 +4277,10 @@ export class BaileysStartupService extends ChannelStartupService {
       if (
         legacyRequest?.expectedOwner &&
         (!socket.user?.id || jidNormalizedUser(socket.user.id) !== legacyRequest.expectedOwner)
-      )
+      ) {
+        if (legacyRequest.typedPublication) throw new CampaignQueueWindowError({ kind: 'hold' });
         throw new BadRequestException('Queued linked publication belongs to a different account');
+      }
     };
     assertCurrentSocket();
     if (BAILEYS_VERSION === '7.4.0') {
@@ -4416,7 +4458,13 @@ export class BaileysStartupService extends ChannelStartupService {
       const pacingDelay = Math.max(safety.delayMs, legacyRequest?.delay ?? 0);
       if (newsletter || groupStatus || recipient === 'status@broadcast') {
         if (pacingDelay > 0) await delay(pacingDelay);
-      } else await this.applyOutboundPresence(recipient, pacingDelay, safety.presence);
+      } else
+        await this.applyOutboundPresence(
+          recipient,
+          pacingDelay,
+          safety.presence,
+          legacyRequest?.typedPublication ? { socket, assertCurrent: assertCurrentSocket } : undefined,
+        );
       assertCurrentSocket();
       if (part && ledger) claim = await claimLinkedMediaPart(ledger, part);
       // A claim is durable; if ownership changed while inserting it, do not
@@ -4426,13 +4474,16 @@ export class BaileysStartupService extends ChannelStartupService {
         pendingParent = this.pendingLinkedParentAcks.begin(socket, recipient, options.messageId);
       }
       transportStarted = true;
-      const result = await this.sendBaileysMessageAfterCheck(
-        beforeTransport,
-        recipient,
-        message,
-        newsletter ? { ...options, awaitServerAck: true } : options,
-      );
+      const transportOptions = newsletter ? { ...options, awaitServerAck: true } : options;
+      const nativeCheck = legacyRequest?.assertNativeInvocation
+        ? { beforeOperation: beforeTransport, assertNativeInvocation: legacyRequest.assertNativeInvocation }
+        : beforeTransport;
+      const result = await this.sendBaileysMessageAfterCheck(nativeCheck, recipient, message, transportOptions);
       if (claim && (!result?.key?.id || (options?.messageId && result.key.id !== options.messageId)))
+        throw new DeliveryUnknownError();
+      // The dedicated stored vote must verify its actual new native key and
+      // owner before the common audit can mark a submission as sent.
+      if (legacyRequest?.acceptNativeResult && !legacyRequest.acceptNativeResult(result))
         throw new DeliveryUnknownError();
       delivered = true;
       if (claim && ledger) {
@@ -4495,7 +4546,11 @@ export class BaileysStartupService extends ChannelStartupService {
       // connection can follow a successful wire dispatch; never replay it.
       let failure = newsletter && [408, 428].includes(error?.output?.statusCode) ? new DeliveryUnknownError() : error;
       if (failure instanceof PreTransportTimeoutError) failure = new CampaignQueueWindowError({ kind: 'hold' });
-      if (failure instanceof CampaignQueueWindowError) transportStarted = false;
+      if (
+        failure instanceof CampaignQueueWindowError ||
+        (legacyRequest?.typedPublication && failure instanceof SendBusyError)
+      )
+        transportStarted = false;
       if (!delivered && claim && ledger) {
         // The native send may have dispatched before throwing. Never free a
         // claimed slot, even if the process restarts before recording failure.
@@ -5297,9 +5352,13 @@ export class BaileysStartupService extends ChannelStartupService {
           const socket = this.client;
           const generation = this.sendReadinessGeneration;
           const scope = this.storedReceiptScope(socket, generation);
+          const selfLid = (socket?.user as { lid?: string } | undefined)?.lid;
           const assertOwner = () => {
             this.assertSendReady(socket, generation);
-            if (!sameStoredReceiptScope(scope, this.storedReceiptScope(socket, generation)))
+            if (
+              !sameStoredReceiptScope(scope, this.storedReceiptScope(socket, generation)) ||
+              (socket?.user as { lid?: string } | undefined)?.lid !== selfLid
+            )
               throw new CampaignQueueWindowError({ kind: 'hold' });
           };
           assertOwner();
@@ -5307,7 +5366,13 @@ export class BaileysStartupService extends ChannelStartupService {
             recipient,
             message,
             {},
-            { settingsTemplateId: template, delay, expectedOwner: scope.ownerJid, typedPublication: true },
+            {
+              settingsTemplateId: template,
+              delay,
+              expectedOwner: scope.ownerJid,
+              typedPublication: true,
+              assertNativeInvocation: assertOwner,
+            },
             async (signal) => {
               signal.throwIfAborted();
               assertOwner();
@@ -8528,6 +8593,254 @@ export class BaileysStartupService extends ChannelStartupService {
       });
     } catch (error) {
       throw storedReceiptPublicError(error);
+    }
+  }
+
+  /** Capture only a digest of the physical standard poll, before any await. */
+  private captureStoredPollContentDigest(message: unknown, messageType?: string) {
+    return observeStoredPollContentDigest(message, messageType);
+  }
+
+  private failStoredPollVote(
+    code:
+      | StoredPollVoteProofErrorCode
+      | 'stored_poll_vote_unavailable'
+      | 'stored_poll_vote_safety_blocked'
+      | 'stored_poll_vote_outcome_unknown',
+  ): never {
+    const failures = {
+      stored_poll_vote_invalid_request: {
+        status: 400,
+        message:
+          'Select exact option names from the original stored poll. An empty array explicitly removes your vote.',
+      },
+      stored_poll_vote_target_unverified: {
+        status: 404,
+        message: 'The exact stored incoming standard text poll or its native parent lookup could not be verified.',
+      },
+      stored_owner_unproven: {
+        status: 409,
+        message: 'The original message was not verified from the current connected account and connection generation.',
+      },
+      stored_poll_vote_parent_changed: {
+        status: 409,
+        message: 'The verified poll or connected account changed before native submission. No vote was attempted.',
+      },
+      stored_poll_vote_unavailable: {
+        status: 400,
+        message: 'The current connection or stored-poll lookup is unavailable. No vote was attempted.',
+      },
+      stored_poll_vote_safety_blocked: {
+        status: 429,
+        message: 'Existing outbound safety policy blocked this vote before submission.',
+      },
+      stored_poll_vote_outcome_unknown: {
+        status: 400,
+        message: 'The native vote submission outcome is unknown. Reconcile before any retry.',
+      },
+    } as const;
+    const failure = failures[code];
+    throw {
+      status: failure.status,
+      error:
+        failure.status === 404
+          ? 'Not Found'
+          : failure.status === 409
+            ? 'Conflict'
+            : failure.status === 429
+              ? 'Too Many Requests'
+              : 'Bad Request',
+      message: [{ code, message: failure.message, retryable: false }],
+    };
+  }
+
+  /** Dedicated incoming ordinary text-poll vote. The caller supplies only an
+   * archive PK and exact option names, never a native key, recipient or secret.
+   * Keep the existing guarded native send; no queue, schedule or automatic retry.
+   */
+  public async baileysPollVoteStored(data: unknown): Promise<BaileysPollVoteStoredResponse> {
+    const socket = this.client;
+    const generation = this.sendReadinessGeneration;
+    const scope = this.storedReceiptScope(socket, generation);
+    const selfLid = (socket?.user as { lid?: string } | undefined)?.lid;
+    const currentScope = () => {
+      const current = this.storedReceiptScope(socket, generation);
+      return sameStoredReceiptScope(scope, current) &&
+        this.isSendReady(socket, generation) &&
+        (socket?.user as { lid?: string } | undefined)?.lid === selfLid
+        ? current
+        : undefined;
+    };
+    const requireCurrent = () => {
+      const current = currentScope();
+      if (!current) throw new StoredPollVoteProofError('stored_owner_unproven');
+      return current;
+    };
+    const readPrimary = async (id: string, signal: AbortSignal) => {
+      signal.throwIfAborted();
+      requireCurrent();
+      const row = await this.prismaRepository.message.findFirst({
+        where: { id, instanceId: scope.instanceId },
+        select: {
+          id: true,
+          instanceId: true,
+          key: true,
+          waMessageId: true,
+          status: true,
+          archiveOrigin: true,
+          archiveState: true,
+          statusKind: true,
+          messageType: true,
+          messageTimestamp: true,
+          message: true,
+        },
+      });
+      signal.throwIfAborted();
+      requireCurrent();
+      return row ?? undefined;
+    };
+    const verifyParent = async (proof: StoredPollVoteProof, signal: AbortSignal, primary?: StoredPollVoteRow) => {
+      const row = primary ?? (await readPrimary(proof.request.messageId, signal));
+      signal.throwIfAborted();
+      requireCurrent();
+      const nativeRow = (await this.getMessage(proof.key, true, true)) as unknown as StoredPollVoteRow | undefined;
+      signal.throwIfAborted();
+      if (!nativeRow) throw new StoredPollVoteProofError('stored_poll_vote_target_unverified');
+      const verified = verifyStoredPollVoteProof(proof, requireCurrent(), row, nativeRow, this.storedReceiptEvidence);
+      return { proof: verified, nativeRow };
+    };
+    const verifyOrdinaryGroup = async (proof: StoredPollVoteProof, signal: AbortSignal) => {
+      signal.throwIfAborted();
+      requireCurrent();
+      if (!isTypedOrdinaryRecipient(proof.recipient))
+        throw new StoredPollVoteProofError('stored_poll_vote_target_unverified');
+      if (!isJidGroup(proof.recipient)) {
+        if (proof.recipient === scope.ownerJid)
+          throw new StoredPollVoteProofError('stored_poll_vote_target_unverified');
+        return;
+      }
+      if (typeof proof.key.participant !== 'string')
+        throw new StoredPollVoteProofError('stored_poll_vote_target_unverified');
+      const group = await socket.groupMetadata(proof.recipient);
+      signal.throwIfAborted();
+      requireCurrent();
+      if (
+        group?.id !== proof.recipient ||
+        group.isCommunity !== false ||
+        group.isCommunityAnnounce !== false ||
+        group.joinRequestPending === true ||
+        group.groupJoinContext === true
+      )
+        throw new StoredPollVoteProofError('stored_poll_vote_target_unverified');
+      const admitted = (group.participants ?? []).filter(
+        (participant) => participant?.id && !participant.error && participant.joinRequestPending !== true,
+      );
+      try {
+        requireHistoryMembership(admitted, [scope.ownerJid, selfLid].filter(Boolean), false, proof.key.participant);
+      } catch {
+        throw new StoredPollVoteProofError('stored_poll_vote_target_unverified');
+      }
+    };
+    try {
+      const request = validateStoredPollVoteRequest(data);
+      if (BAILEYS_VERSION !== TARGET_NATIVE_BAILEYS_VERSION || !scope || typeof socket?.sendMessage !== 'function')
+        return this.failStoredPollVote('stored_poll_vote_unavailable');
+      requireCurrent();
+      const original = await boundedRead(
+        async (signal) => {
+          const row = await readPrimary(request.messageId, signal);
+          const proof = prepareStoredPollVoteProof(request, requireCurrent(), row, this.storedReceiptEvidence);
+          await verifyOrdinaryGroup(proof, signal);
+          return (await verifyParent(proof, signal, row)).proof;
+        },
+        Math.min(this.sendDeadlineMs(), 60_000),
+        'Stored poll parent proof deadline exceeded',
+      );
+
+      const pollVote: {
+        key: typeof original.key;
+        selectedOptions: string[];
+        messageSecret?: Uint8Array;
+      } = {
+        key: { ...original.key },
+        selectedOptions: [...original.request.selectedOptions],
+      };
+      // The safety service receives no secret. A private copy is supplied only
+      // after the exact final parent proof, because native add-on lookup otherwise
+      // prefers its secret cache and may consult an alternate identity.
+      let nativeMessageId: string | undefined;
+      let verifiedSecret: Uint8Array | undefined;
+      const acceptNativeResult = (result: WAMessage | undefined) => {
+        if (!currentScope()) return false;
+        const key = projectObservedMessageKey(result?.key);
+        const parent = result?.message?.pollUpdateMessage?.pollCreationMessageKey;
+        const nativeStatus = result?.status;
+        if (
+          !key ||
+          !key.fromMe ||
+          key.remoteJid !== original.recipient ||
+          key.id === original.key.id ||
+          key.id.length > 100 ||
+          /\s/.test(key.id) ||
+          ![
+            proto.WebMessageInfo.Status.PENDING,
+            proto.WebMessageInfo.Status.SERVER_ACK,
+            proto.WebMessageInfo.Status.DELIVERY_ACK,
+            proto.WebMessageInfo.Status.READ,
+            proto.WebMessageInfo.Status.PLAYED,
+          ].includes(nativeStatus) ||
+          !parent ||
+          parent.id !== original.key.id ||
+          parent.remoteJid !== original.key.remoteJid ||
+          parent.fromMe !== false ||
+          (parent.participant ?? null) !== (original.key.participant ?? null)
+        )
+          return false;
+        nativeMessageId = key.id;
+        return true;
+      };
+      requireCurrent();
+      await this.sendRawBaileysMessageWithSafety(
+        original.recipient,
+        { pollVote },
+        undefined,
+        {
+          expectedOwner: scope.ownerJid,
+          typedPublication: true,
+          acceptNativeResult,
+          assertNativeInvocation: () => {
+            if (!currentScope() || !(verifiedSecret instanceof Uint8Array) || verifiedSecret.byteLength !== 32)
+              throw new CampaignQueueWindowError({ kind: 'hold' });
+            pollVote.messageSecret = verifiedSecret;
+          },
+        },
+        async (signal) => {
+          try {
+            await verifyOrdinaryGroup(original, signal);
+            const { proof, nativeRow } = await verifyParent(original, signal);
+            const secret = verifiedStoredPollVoteSecret(proof, nativeRow, this.storedReceiptEvidence);
+            signal.throwIfAborted();
+            requireCurrent();
+            verifiedSecret = secret;
+          } catch {
+            // The common native gate recognizes this as known not sent and
+            // releases only its normal admission/audit lease.
+            throw new CampaignQueueWindowError({ kind: 'hold' });
+          }
+        },
+      );
+      if (!currentScope() || !nativeMessageId) throw new DeliveryUnknownError();
+      return {
+        method: 'pollVoteStored',
+        result: { nativeMessageId, submitted: true, deliveryVerified: false },
+      };
+    } catch (error) {
+      if (error instanceof StoredPollVoteProofError) return this.failStoredPollVote(error.code);
+      if (error instanceof CampaignQueueWindowError) return this.failStoredPollVote('stored_poll_vote_parent_changed');
+      if (error instanceof DeliveryUnknownError) return this.failStoredPollVote('stored_poll_vote_outcome_unknown');
+      if (error instanceof SendBusyError || (error as { status?: number } | null)?.status === 429)
+        return this.failStoredPollVote('stored_poll_vote_safety_blocked');
+      return this.failStoredPollVote('stored_poll_vote_unavailable');
     }
   }
 

@@ -18,6 +18,21 @@ export class BaileysReadStoredMessagesDto {
   perChat?: boolean;
 }
 
+/** Exact current stored incoming poll and explicit selection; [] clears the vote. */
+export class BaileysPollVoteStoredDto extends BaileysStoredMessageReadDto {
+  selectedOptions: string[];
+}
+
+/** One matching native vote submission, not delivery, ACK or an aggregate update. */
+export type BaileysPollVoteStoredResponse = {
+  method: 'pollVoteStored';
+  result: {
+    nativeMessageId: string;
+    submitted: true;
+    deliveryVerified: false;
+  };
+};
+
 export type BaileysObservedMessageKey = {
   id: string;
   remoteJid: string;
