@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'test/auth-store-shadow.mjs'
+      - 'test/auth-store-crash.mjs'
       - '.github/workflows/auth-store-shadow.yml'
 permissions:
   contents: read
@@ -35,3 +36,4 @@ jobs:
           node-version: '24'
       - run: npm ci --ignore-scripts
       - run: node test/auth-store-shadow.mjs
+      - run: node test/auth-store-crash.mjs
