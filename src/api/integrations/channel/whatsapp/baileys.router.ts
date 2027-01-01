@@ -5,8 +5,10 @@ import { HttpStatus } from '@api/routes/index.router';
 import { baileysController } from '@api/server.module';
 import { BadRequestException } from '@exceptions';
 import {
+  baileysAccountSelfDiagnosticErrorDetail,
   baileysGroupBatchErrorDetail,
   baileysStoredPollVoteErrorDetail,
+  parseBaileysAccountSelfDiagnostic,
   parseBaileysGroupMetadataBatch,
   parseBaileysMarkPlayed,
   parseBaileysPollVoteStored,
@@ -196,6 +198,28 @@ export class BaileysRouter extends RouterBroker {
         throw new BadRequestException(baileysStoredPollVoteErrorDetail('stored_poll_vote_invalid_request'));
       const data = parseBaileysPollVoteStored(req.body);
       const response = await baileysController.pollVoteStored({ instanceName: req.params.instanceName }, data);
+      res.status(HttpStatus.OK).json(response);
+    });
+
+    this.router.post('/account/fetchDefaultDisappearingMode/:instanceName', ...guards, async (req, res) => {
+      if (!req.is('application/json') || Object.keys(req.query).length !== 0)
+        throw new BadRequestException(
+          baileysAccountSelfDiagnosticErrorDetail('account_self_diagnostic_invalid_request'),
+        );
+      parseBaileysAccountSelfDiagnostic(req.body);
+      const response = await baileysController.fetchDefaultDisappearingMode({ instanceName: req.params.instanceName });
+      res.setHeader('X-Evolution-Data-Source', 'live');
+      res.status(HttpStatus.OK).json(response);
+    });
+
+    this.router.post('/account/fetchNewChatThreadCap/:instanceName', ...guards, async (req, res) => {
+      if (!req.is('application/json') || Object.keys(req.query).length !== 0)
+        throw new BadRequestException(
+          baileysAccountSelfDiagnosticErrorDetail('account_self_diagnostic_invalid_request'),
+        );
+      parseBaileysAccountSelfDiagnostic(req.body);
+      const response = await baileysController.fetchNewChatThreadCap({ instanceName: req.params.instanceName });
+      res.setHeader('X-Evolution-Data-Source', 'live');
       res.status(HttpStatus.OK).json(response);
     });
 

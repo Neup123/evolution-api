@@ -1,6 +1,8 @@
 import type {
   BaileysConnectionEvidence,
+  BaileysDefaultDisappearingModeResponse,
   BaileysMessageEvidence,
+  BaileysNewChatThreadCapResponse,
   BaileysPollVoteStoredResponse,
   BaileysPublicationCapabilities,
   BaileysStoredInteractiveResult,
@@ -149,12 +151,17 @@ import {
   NotFoundException,
   TooManyRequestsException,
 } from '@exceptions';
+import { baileysAccountSelfDiagnosticErrorDetail } from '@validate/baileys.schema';
 import ffmpegPath from '@ffmpeg-installer/ffmpeg';
 import { Boom } from '@hapi/boom';
 import { createId as cuid } from '@paralleldrive/cuid2';
 import { Instance } from '@prisma/client';
 import { contactDelta, scopedGroupCacheKey } from '@utils/app-state-cache-delta';
 import { boundedMediaRead, coalesceArchivedReupload, hydrateMediaBytes } from '@utils/archive-media-recovery';
+import {
+  projectBaileysDefaultDisappearingMode,
+  projectBaileysNewChatThreadCap,
+} from '@utils/baileys-account-diagnostics';
 import { retryCacheOptions, retryCounterCacheOptions } from '@utils/baileys-retry-cache';
 import {
   canonicalGroupStatusTarget,
@@ -8611,6 +8618,128 @@ export class BaileysStartupService extends ChannelStartupService {
         .catch(() => this.logger.warn('History share audit reconciliation failed'));
       throw new BadRequestException('History share failed or has unknown delivery; reconcile before retry');
     }
+  }
+
+  private failBaileysAccountDiagnostic(
+    code:
+      | 'account_self_diagnostic_unavailable'
+      | 'account_self_diagnostic_unverified'
+      | 'account_self_diagnostic_owner_changed',
+  ): never {
+    const status = code === 'account_self_diagnostic_owner_changed' ? 409 : 400;
+    throw {
+      status,
+      error: status === 409 ? 'Conflict' : 'Bad Request',
+      message: [baileysAccountSelfDiagnosticErrorDetail(code)],
+    };
+  }
+
+  /** Exact current account self-read, never a cached or inferred quota/policy.
+   * Open native transport suffices for a read: do not require or imply
+   * send readiness. No native setter, fallback or repeat query.
+   */
+  private async readBaileysAccountDiagnostic<
+    Method extends 'fetchDefaultDisappearingMode' | 'fetchNewChatThreadCap',
+    Result,
+  >(method: Method, project: (value: unknown) => Result | undefined): Promise<{ method: Method; result: Result }> {
+    const socket = this.client;
+    const generation = this.sendReadinessGeneration;
+    const scope = this.storedReceiptScope(socket, generation);
+    const lid = (socket?.user as { lid?: string } | undefined)?.lid;
+    const ownerIdentity = (value: unknown) => {
+      if (typeof value !== 'string' || /\s/.test(value)) return undefined;
+      const normalized = value.replace(/:\d+@/, '@');
+      return /^\d{1,80}@(s\.whatsapp\.net|lid)$/.test(normalized) ? normalized : undefined;
+    };
+    if (BAILEYS_VERSION !== TARGET_NATIVE_BAILEYS_VERSION || !scope || ownerIdentity(scope.ownerJid) !== scope.ownerJid)
+      return this.failBaileysAccountDiagnostic('account_self_diagnostic_unavailable');
+
+    // Distinguish an actually different account/scope from a same-account
+    // disconnect, generation change, or temporarily unavailable observation.
+    const currentFailure = () => {
+      try {
+        const observedOwner = ownerIdentity(this.client?.user?.id);
+        const recordedOwner = ownerIdentity(this.instance?.wuid);
+        const observedLid = ownerIdentity((this.client?.user as { lid?: string } | undefined)?.lid);
+        const originalLid = ownerIdentity(lid);
+        if (
+          (typeof this.instanceId === 'string' && this.instanceId.length > 0 && this.instanceId !== scope.instanceId) ||
+          (observedOwner && observedOwner !== scope.ownerJid) ||
+          (recordedOwner && recordedOwner !== scope.ownerJid) ||
+          (originalLid && observedLid && originalLid !== observedLid)
+        )
+          return 'account_self_diagnostic_owner_changed' as const;
+        if (
+          !sameStoredReceiptScope(scope, this.storedReceiptScope(socket, generation)) ||
+          (socket?.user as { lid?: string } | undefined)?.lid !== lid
+        )
+          return 'account_self_diagnostic_unavailable' as const;
+        return undefined;
+      } catch {
+        return 'account_self_diagnostic_unavailable' as const;
+      }
+    };
+    let scopeFailure: ReturnType<typeof currentFailure>;
+    const requireCurrent = () => {
+      scopeFailure ??= currentFailure();
+      if (scopeFailure) throw new Error('Current account self-diagnostic scope unavailable');
+    };
+    let observed: unknown;
+    try {
+      requireCurrent();
+      const query = socket[method];
+      if (typeof query !== 'function') throw new Error('Current account self-diagnostic method unavailable');
+      observed = await boundedRead(
+        async (signal) => {
+          signal.throwIfAborted();
+          requireCurrent();
+          const response = await query.call(socket);
+          signal.throwIfAborted();
+          requireCurrent();
+          return response;
+        },
+        60_000,
+        'Current account self-diagnostic read deadline exceeded',
+      );
+      requireCurrent();
+    } catch (error) {
+      const failure = scopeFailure ?? currentFailure();
+      if (failure) return this.failBaileysAccountDiagnostic(failure);
+      // The exact reviewed native methods reject absent parsed evidence with
+      // these 502 errors, rather than treating absence as off or unlimited.
+      // No server error text or arbitrary provider body is returned.
+      const nativeError = error as { message?: unknown; output?: { statusCode?: number } } | undefined;
+      if (
+        nativeError?.output?.statusCode === 502 &&
+        ((method === 'fetchDefaultDisappearingMode' &&
+          nativeError.message === 'missing the disappearing mode in query response') ||
+          (method === 'fetchNewChatThreadCap' && nativeError.message === 'WhatsApp gave no limit of new chats'))
+      )
+        return this.failBaileysAccountDiagnostic('account_self_diagnostic_unverified');
+      return this.failBaileysAccountDiagnostic('account_self_diagnostic_unavailable');
+    }
+
+    let result: Result | undefined;
+    try {
+      result = project(observed);
+    } catch {
+      // Invalid/unknown native result is not positive account evidence.
+    }
+    const failure = currentFailure();
+    if (failure) return this.failBaileysAccountDiagnostic(failure);
+    if (!result) return this.failBaileysAccountDiagnostic('account_self_diagnostic_unverified');
+    return { method, result };
+  }
+
+  /** Native fetch may synchronize its existing local creds.update account
+   * timer observation. This route never changes a provider setting.
+   */
+  public async baileysFetchDefaultDisappearingMode(): Promise<BaileysDefaultDisappearingModeResponse> {
+    return this.readBaileysAccountDiagnostic('fetchDefaultDisappearingMode', projectBaileysDefaultDisappearingMode);
+  }
+
+  public async baileysFetchNewChatThreadCap(): Promise<BaileysNewChatThreadCapResponse> {
+    return this.readBaileysAccountDiagnostic('fetchNewChatThreadCap', projectBaileysNewChatThreadCap);
   }
 
   public async baileysGroupMetadataBatch(data: unknown) {

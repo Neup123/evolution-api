@@ -643,5 +643,139 @@
       "result"
     ],
     "additionalProperties": false
+  },
+  "accountSelfDiagnosticRequest": {
+    "type": "object",
+    "properties": {},
+    "maxProperties": 0,
+    "additionalProperties": false
+  },
+  "defaultDisappearingModeResponse": {
+    "type": "object",
+    "properties": {
+      "method": {
+        "enum": [
+          "fetchDefaultDisappearingMode"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "duration": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Actual reported default new-chat timer in seconds; observed 0 is off."
+          },
+          "timestamp": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Actual reported setting timestamp in Unix seconds; observed 0 is preserved."
+          }
+        },
+        "required": [
+          "duration",
+          "timestamp"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "method",
+      "result"
+    ],
+    "additionalProperties": false
+  },
+  "newChatThreadCapResponse": {
+    "type": "object",
+    "properties": {
+      "method": {
+        "enum": [
+          "fetchNewChatThreadCap"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "total_quota": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "Actual reported thread quota; signed native value unchanged, not an inferred permission or remaining amount."
+          },
+          "used_quota": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "Actual reported thread usage; signed native value unchanged."
+          },
+          "cycle_start_timestamp": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20,
+            "pattern": "^[0-9]{1,20}$",
+            "not": {
+              "pattern": "\\s"
+            },
+            "description": "Exact observed decimal Unix seconds; no conversion or inferred timestamp."
+          },
+          "cycle_end_timestamp": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20,
+            "pattern": "^[0-9]{1,20}$",
+            "not": {
+              "pattern": "\\s"
+            },
+            "description": "Exact observed decimal Unix seconds; no conversion or inferred timestamp."
+          },
+          "server_sent_timestamp": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20,
+            "pattern": "^[0-9]{1,20}$",
+            "not": {
+              "pattern": "\\s"
+            },
+            "description": "Exact observed decimal Unix seconds; no conversion or inferred timestamp."
+          },
+          "capping_status": {
+            "enum": [
+              "NONE",
+              "FIRST_WARNING",
+              "SECOND_WARNING",
+              "CAPPED"
+            ],
+            "description": "Observed known native status, not an independent authorization to start a chat."
+          },
+          "ote_status": {
+            "enum": [
+              "NOT_ELIGIBLE",
+              "ELIGIBLE",
+              "ACTIVE_IN_CURRENT_CYCLE",
+              "EXHAUSTED"
+            ],
+            "description": "Observed known native OTE status; no derived eligibility."
+          },
+          "mv_status": {
+            "enum": [
+              "NOT_ELIGIBLE",
+              "NOT_ACTIVE",
+              "ACTIVE",
+              "ACTIVE_UPGRADE_AVAILABLE"
+            ],
+            "description": "Observed known native MV status; no inferred upgrade or subscription."
+          }
+        },
+        "minProperties": 1,
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "method",
+      "result"
+    ],
+    "additionalProperties": false
   }
 }

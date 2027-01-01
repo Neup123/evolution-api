@@ -1304,3 +1304,179 @@ Response `result` structure:
   "description": "NewChatMessageCapInfo"
 }
 ```
+
+## Dedicated current-account self diagnostics
+
+These two instance-authorized live reads use closed shared contracts and are not part of the generic native method registry. They expose observed facts only, never sending permission or an account-setting mutation.
+
+### Read current account default disappearing timer
+
+`POST /baileys/account/fetchDefaultDisappearingMode/{instanceName}`
+
+Explicit existing instance-authorized one fresh current Baileys provider read, JSON body exactly {}, no query, JID, other owner, cache selector or raw arguments. Reports the actual parsed native default timer duration in seconds (observed zero is off) and actual provider setting timestamp in Unix seconds, both nonnegative safe integers; missing or invalid observations are not zero. No per-chat expiry, timer setter, remote privacy change or sender permission. Native read may update local account-settings credentials via its existing creds.update synchronization, even when a late result cannot be returned; no new credential disclosure or proof of its persistence. Exact current service/socket/account owner/generation/instance remain verified before and after the provider read. One bounded 60-second API wait is not proof the native query or existing local sync was canceled. Outbound sendReady is independent; no cache/fallback or automatic retry.
+
+Request body:
+
+```json
+{
+  "type": "object",
+  "properties": {},
+  "maxProperties": 0,
+  "additionalProperties": false
+}
+```
+
+Success response:
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "method": {
+      "enum": [
+        "fetchDefaultDisappearingMode"
+      ]
+    },
+    "result": {
+      "type": "object",
+      "properties": {
+        "duration": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Actual reported default new-chat timer in seconds; observed 0 is off."
+        },
+        "timestamp": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Actual reported setting timestamp in Unix seconds; observed 0 is preserved."
+        }
+      },
+      "required": [
+        "duration",
+        "timestamp"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "method",
+    "result"
+  ],
+  "additionalProperties": false
+}
+```
+
+### Read current account new-chat thread cap observations
+
+`POST /baileys/account/fetchNewChatThreadCap/{instanceName}`
+
+Explicit existing instance-authorized one fresh current Baileys INDIVIDUAL_NEW_CHAT_THREAD provider read, JSON body exactly {}, no query, JID, other owner, cache selector or raw arguments. Only actual optional signed safe integer total/used quota values, exact bounded decimal Unix-second timestamp strings and known provider status labels. At least one observed known fact is required; absent/null is unknown, malformed recognized evidence is unverified. Negative numbers and timestamp strings with leading zeroes are preserved, not reinterpreted. No private subscription/free-text fields, derived remaining/unlimited/eligibility/reset time, message-cap fallback, upgrade or quota mutation, recipient admission or override of independent hard safety. Exact current service/socket/account owner/generation/instance remain verified before and after the provider read. One bounded 60-second API wait is not proof a late native query was canceled. Outbound sendReady is independent; no cache/fallback or automatic retry.
+
+Request body:
+
+```json
+{
+  "type": "object",
+  "properties": {},
+  "maxProperties": 0,
+  "additionalProperties": false
+}
+```
+
+Success response:
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "method": {
+      "enum": [
+        "fetchNewChatThreadCap"
+      ]
+    },
+    "result": {
+      "type": "object",
+      "properties": {
+        "total_quota": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991,
+          "description": "Actual reported thread quota; signed native value unchanged, not an inferred permission or remaining amount."
+        },
+        "used_quota": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991,
+          "description": "Actual reported thread usage; signed native value unchanged."
+        },
+        "cycle_start_timestamp": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20,
+          "pattern": "^[0-9]{1,20}$",
+          "not": {
+            "pattern": "\\s"
+          },
+          "description": "Exact observed decimal Unix seconds; no conversion or inferred timestamp."
+        },
+        "cycle_end_timestamp": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20,
+          "pattern": "^[0-9]{1,20}$",
+          "not": {
+            "pattern": "\\s"
+          },
+          "description": "Exact observed decimal Unix seconds; no conversion or inferred timestamp."
+        },
+        "server_sent_timestamp": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20,
+          "pattern": "^[0-9]{1,20}$",
+          "not": {
+            "pattern": "\\s"
+          },
+          "description": "Exact observed decimal Unix seconds; no conversion or inferred timestamp."
+        },
+        "capping_status": {
+          "enum": [
+            "NONE",
+            "FIRST_WARNING",
+            "SECOND_WARNING",
+            "CAPPED"
+          ],
+          "description": "Observed known native status, not an independent authorization to start a chat."
+        },
+        "ote_status": {
+          "enum": [
+            "NOT_ELIGIBLE",
+            "ELIGIBLE",
+            "ACTIVE_IN_CURRENT_CYCLE",
+            "EXHAUSTED"
+          ],
+          "description": "Observed known native OTE status; no derived eligibility."
+        },
+        "mv_status": {
+          "enum": [
+            "NOT_ELIGIBLE",
+            "NOT_ACTIVE",
+            "ACTIVE",
+            "ACTIVE_UPGRADE_AVAILABLE"
+          ],
+          "description": "Observed known native MV status; no inferred upgrade or subscription."
+        }
+      },
+      "minProperties": 1,
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "method",
+    "result"
+  ],
+  "additionalProperties": false
+}
+```

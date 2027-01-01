@@ -6,7 +6,7 @@ import path from 'node:path';
 // the native provider or a controller/server module from a docs generator.
 export function loadBaileysEvidenceSchemas(root = process.cwd()) {
   const schemas = JSON.parse(fs.readFileSync(path.join(root, 'src/validate/baileys-evidence.schema.json'), 'utf8'));
-  for (const name of ['storedMessageRead', 'readStoredMessages', 'interactiveResult', 'messageEvidence', 'connectionEvidence', 'groupMetadataBatchRequest', 'groupMetadataBatchResponse', 'pollVoteStoredRequest', 'pollVoteStoredResponse', 'publicationCapabilities']) {
+  for (const name of ['storedMessageRead', 'readStoredMessages', 'interactiveResult', 'messageEvidence', 'connectionEvidence', 'groupMetadataBatchRequest', 'groupMetadataBatchResponse', 'pollVoteStoredRequest', 'pollVoteStoredResponse', 'publicationCapabilities', 'accountSelfDiagnosticRequest', 'defaultDisappearingModeResponse', 'newChatThreadCapResponse']) {
     if (schemas[name]?.type !== 'object' || schemas[name]?.additionalProperties !== false)
       throw new Error('Missing closed Baileys evidence contract: ' + name);
   }
@@ -266,5 +266,49 @@ export function baileysStoredPollVoteOperations(schemas, instanceParameter) {
         }, 'Existing hard outbound safety blocked the vote before native submission; no automatic retry or override.'),
       },
     } },
+  };
+}
+
+// Two closed current-account observations, not generic native invocation or
+// a new permission, account-setting, quota or subscription operation.
+export function baileysAccountSelfDiagnosticOperations(schemas, instanceParameter) {
+  const errors = () => ({
+    ...commonErrors(),
+    400: groupBatchError(400, 'Bad Request', {
+      account_self_diagnostic_invalid_request: 'Supply only an empty JSON object for this account self diagnostic.',
+      account_self_diagnostic_unavailable: 'Current account diagnostic unavailable.',
+      account_self_diagnostic_unverified: 'Current account diagnostic could not be verified.',
+    }, 'Invalid closed body/query, unsupported or unavailable native operation (including same-owner disconnect, generation/socket replacement or deadline), or an unverifiable observed result. No fallback or automatic retry.', true),
+    404: error('Existing instance guard could not identify an authorized instance.'),
+    409: groupBatchError(409, 'Conflict', {
+      account_self_diagnostic_owner_changed: 'The current account owner changed during the diagnostic.',
+    }, 'A positively observed current account/instance identity change, or replacement of the authenticated service owner. No stale or other-owner result is returned; a same-owner reconnect or unproved current scope is unavailable (400), not an asserted different owner.'),
+  });
+  const post = (name, summary, description, response, successDescription) => ({ post: {
+    tags: ['Account & privacy'], operationId: name, summary, description,
+    parameters: [instanceParameter],
+    requestBody: { required: true, content: { 'application/json': { schema: structuredClone(schemas.accountSelfDiagnosticRequest) } } },
+    responses: {
+      ...errors(),
+      200: {
+        description: successDescription,
+        headers: { 'X-Evolution-Data-Source': { description: 'Actual verified current native provider read; no local/cache result or age inference.', schema: { type: 'string', const: 'live' } } },
+        content: { 'application/json': { schema: structuredClone(response) } },
+      },
+    },
+  } });
+  return {
+    '/baileys/account/fetchDefaultDisappearingMode/{instanceName}': post(
+      'fetchDefaultDisappearingMode', 'Read current account default disappearing timer',
+      'Explicit existing instance-authorized one fresh current Baileys provider read, JSON body exactly {}, no query, JID, other owner, cache selector or raw arguments. Reports the actual parsed native default timer duration in seconds (observed zero is off) and actual provider setting timestamp in Unix seconds, both nonnegative safe integers; missing or invalid observations are not zero. No per-chat expiry, timer setter, remote privacy change or sender permission. Native read may update local account-settings credentials via its existing creds.update synchronization, even when a late result cannot be returned; no new credential disclosure or proof of its persistence. Exact current service/socket/account owner/generation/instance remain verified before and after the provider read. One bounded 60-second API wait is not proof the native query or existing local sync was canceled. Outbound sendReady is independent; no cache/fallback or automatic retry.',
+      schemas.defaultDisappearingModeResponse,
+      'Observed default new-chat timer and provider setting timestamp, not per-chat expiry or a setting mutation.',
+    ),
+    '/baileys/account/fetchNewChatThreadCap/{instanceName}': post(
+      'fetchNewChatThreadCap', 'Read current account new-chat thread cap observations',
+      'Explicit existing instance-authorized one fresh current Baileys INDIVIDUAL_NEW_CHAT_THREAD provider read, JSON body exactly {}, no query, JID, other owner, cache selector or raw arguments. Only actual optional signed safe integer total/used quota values, exact bounded decimal Unix-second timestamp strings and known provider status labels. At least one observed known fact is required; absent/null is unknown, malformed recognized evidence is unverified. Negative numbers and timestamp strings with leading zeroes are preserved, not reinterpreted. No private subscription/free-text fields, derived remaining/unlimited/eligibility/reset time, message-cap fallback, upgrade or quota mutation, recipient admission or override of independent hard safety. Exact current service/socket/account owner/generation/instance remain verified before and after the provider read. One bounded 60-second API wait is not proof a late native query was canceled. Outbound sendReady is independent; no cache/fallback or automatic retry.',
+      schemas.newChatThreadCapResponse,
+      'Minimized observed thread-cap facts, not permission to send, inferred quota capacity or a subscription change.',
+    ),
   };
 }

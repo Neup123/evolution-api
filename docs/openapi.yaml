@@ -1724,6 +1724,569 @@ paths:
                                   additionalProperties: true
                           - type: object
                             additionalProperties: true
+  /baileys/account/fetchDefaultDisappearingMode/{instanceName}:
+    post:
+      tags:
+        - Account & privacy
+      operationId: fetchDefaultDisappearingMode
+      summary: Read current account default disappearing timer
+      description: Explicit existing instance-authorized one fresh current Baileys provider read, JSON body exactly {}, no query, JID, other owner, cache selector or raw arguments. Reports the actual parsed native default timer duration in seconds (observed zero is off) and actual provider setting timestamp in Unix seconds, both nonnegative safe integers; missing or invalid observations are not zero. No per-chat expiry, timer setter, remote privacy change or sender permission. Native read may update local account-settings credentials via its existing creds.update synchronization, even when a late result cannot be returned; no new credential disclosure or proof of its persistence. Exact current service/socket/account owner/generation/instance remain verified before and after the provider read. One bounded 60-second API wait is not proof the native query or existing local sync was canceled. Outbound sendReady is independent; no cache/fallback or automatic retry.
+      parameters:
+        - *a1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties: {}
+              maxProperties: 0
+              additionalProperties: false
+      responses:
+        "200":
+          description: Observed default new-chat timer and provider setting timestamp, not per-chat expiry or a setting mutation.
+          headers:
+            X-Evolution-Data-Source:
+              description: Actual verified current native provider read; no local/cache result or age inference.
+              schema:
+                type: string
+                const: live
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  method:
+                    enum:
+                      - fetchDefaultDisappearingMode
+                  result:
+                    type: object
+                    properties:
+                      duration:
+                        type: integer
+                        minimum: 0
+                        maximum: 9007199254740991
+                        description: Actual reported default new-chat timer in seconds; observed 0 is off.
+                      timestamp:
+                        type: integer
+                        minimum: 0
+                        maximum: 9007199254740991
+                        description: Actual reported setting timestamp in Unix seconds; observed 0 is preserved.
+                    required:
+                      - duration
+                      - timestamp
+                    additionalProperties: false
+                required:
+                  - method
+                  - result
+                additionalProperties: false
+        "400":
+          description: Invalid closed body/query, unsupported or unavailable native operation (including same-owner disconnect, generation/socket replacement or deadline), or an unverifiable observed result. No fallback or automatic retry.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - status
+                  - error
+                  - response
+                properties:
+                  status:
+                    const: 400
+                  error:
+                    const: Bad Request
+                  response:
+                    type: object
+                    additionalProperties: false
+                    required:
+                      - message
+                    properties:
+                      message:
+                        oneOf:
+                          - type: array
+                            minItems: 1
+                            maxItems: 1
+                            items:
+                              oneOf:
+                                - type: object
+                                  additionalProperties: false
+                                  required:
+                                    - code
+                                    - message
+                                    - retryable
+                                  properties:
+                                    code:
+                                      const: account_self_diagnostic_invalid_request
+                                    message:
+                                      const: Supply only an empty JSON object for this account self diagnostic.
+                                    retryable:
+                                      const: false
+                                - type: object
+                                  additionalProperties: false
+                                  required:
+                                    - code
+                                    - message
+                                    - retryable
+                                  properties:
+                                    code:
+                                      const: account_self_diagnostic_unavailable
+                                    message:
+                                      const: Current account diagnostic unavailable.
+                                    retryable:
+                                      const: false
+                                - type: object
+                                  additionalProperties: false
+                                  required:
+                                    - code
+                                    - message
+                                    - retryable
+                                  properties:
+                                    code:
+                                      const: account_self_diagnostic_unverified
+                                    message:
+                                      const: Current account diagnostic could not be verified.
+                                    retryable:
+                                      const: false
+                          - type: array
+                            items:
+                              type: string
+        "401":
+          description: Existing instance/API key authorization failed.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - status
+                  - error
+                  - response
+                properties:
+                  status:
+                    type: integer
+                  error:
+                    type: string
+                  response:
+                    type: object
+                    required:
+                      - message
+                    properties:
+                      message:
+                        oneOf:
+                          - type: string
+                          - type: array
+                            items:
+                              oneOf:
+                                - type: string
+                                - type: object
+                                  additionalProperties: true
+                          - type: object
+                            additionalProperties: true
+        "404":
+          description: Existing instance guard could not identify an authorized instance.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - status
+                  - error
+                  - response
+                properties:
+                  status:
+                    type: integer
+                  error:
+                    type: string
+                  response:
+                    type: object
+                    required:
+                      - message
+                    properties:
+                      message:
+                        oneOf:
+                          - type: string
+                          - type: array
+                            items:
+                              oneOf:
+                                - type: string
+                                - type: object
+                                  additionalProperties: true
+                          - type: object
+                            additionalProperties: true
+        "409":
+          description: A positively observed current account/instance identity change, or replacement of the authenticated service owner. No stale or other-owner result is returned; a same-owner reconnect or unproved current scope is unavailable (400), not an asserted different owner.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - status
+                  - error
+                  - response
+                properties:
+                  status:
+                    const: 409
+                  error:
+                    const: Conflict
+                  response:
+                    type: object
+                    additionalProperties: false
+                    required:
+                      - message
+                    properties:
+                      message:
+                        type: array
+                        minItems: 1
+                        maxItems: 1
+                        items:
+                          type: object
+                          additionalProperties: false
+                          required:
+                            - code
+                            - message
+                            - retryable
+                          properties:
+                            code:
+                              const: account_self_diagnostic_owner_changed
+                            message:
+                              const: The current account owner changed during the diagnostic.
+                            retryable:
+                              const: false
+        "500":
+          description: Unexpected server failure.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - status
+                  - error
+                  - response
+                properties:
+                  status:
+                    type: integer
+                  error:
+                    type: string
+                  response:
+                    type: object
+                    required:
+                      - message
+                    properties:
+                      message:
+                        oneOf:
+                          - type: string
+                          - type: array
+                            items:
+                              oneOf:
+                                - type: string
+                                - type: object
+                                  additionalProperties: true
+                          - type: object
+                            additionalProperties: true
+  /baileys/account/fetchNewChatThreadCap/{instanceName}:
+    post:
+      tags:
+        - Account & privacy
+      operationId: fetchNewChatThreadCap
+      summary: Read current account new-chat thread cap observations
+      description: Explicit existing instance-authorized one fresh current Baileys INDIVIDUAL_NEW_CHAT_THREAD provider read, JSON body exactly {}, no query, JID, other owner, cache selector or raw arguments. Only actual optional signed safe integer total/used quota values, exact bounded decimal Unix-second timestamp strings and known provider status labels. At least one observed known fact is required; absent/null is unknown, malformed recognized evidence is unverified. Negative numbers and timestamp strings with leading zeroes are preserved, not reinterpreted. No private subscription/free-text fields, derived remaining/unlimited/eligibility/reset time, message-cap fallback, upgrade or quota mutation, recipient admission or override of independent hard safety. Exact current service/socket/account owner/generation/instance remain verified before and after the provider read. One bounded 60-second API wait is not proof a late native query was canceled. Outbound sendReady is independent; no cache/fallback or automatic retry.
+      parameters:
+        - *a1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties: {}
+              maxProperties: 0
+              additionalProperties: false
+      responses:
+        "200":
+          description: Minimized observed thread-cap facts, not permission to send, inferred quota capacity or a subscription change.
+          headers:
+            X-Evolution-Data-Source:
+              description: Actual verified current native provider read; no local/cache result or age inference.
+              schema:
+                type: string
+                const: live
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  method:
+                    enum:
+                      - fetchNewChatThreadCap
+                  result:
+                    type: object
+                    properties:
+                      total_quota:
+                        type: integer
+                        minimum: -9007199254740991
+                        maximum: 9007199254740991
+                        description: Actual reported thread quota; signed native value unchanged, not an inferred permission or remaining amount.
+                      used_quota:
+                        type: integer
+                        minimum: -9007199254740991
+                        maximum: 9007199254740991
+                        description: Actual reported thread usage; signed native value unchanged.
+                      cycle_start_timestamp:
+                        type: string
+                        minLength: 1
+                        maxLength: 20
+                        pattern: ^[0-9]{1,20}$
+                        not:
+                          pattern: \s
+                        description: Exact observed decimal Unix seconds; no conversion or inferred timestamp.
+                      cycle_end_timestamp:
+                        type: string
+                        minLength: 1
+                        maxLength: 20
+                        pattern: ^[0-9]{1,20}$
+                        not:
+                          pattern: \s
+                        description: Exact observed decimal Unix seconds; no conversion or inferred timestamp.
+                      server_sent_timestamp:
+                        type: string
+                        minLength: 1
+                        maxLength: 20
+                        pattern: ^[0-9]{1,20}$
+                        not:
+                          pattern: \s
+                        description: Exact observed decimal Unix seconds; no conversion or inferred timestamp.
+                      capping_status:
+                        enum:
+                          - NONE
+                          - FIRST_WARNING
+                          - SECOND_WARNING
+                          - CAPPED
+                        description: Observed known native status, not an independent authorization to start a chat.
+                      ote_status:
+                        enum:
+                          - NOT_ELIGIBLE
+                          - ELIGIBLE
+                          - ACTIVE_IN_CURRENT_CYCLE
+                          - EXHAUSTED
+                        description: Observed known native OTE status; no derived eligibility.
+                      mv_status:
+                        enum:
+                          - NOT_ELIGIBLE
+                          - NOT_ACTIVE
+                          - ACTIVE
+                          - ACTIVE_UPGRADE_AVAILABLE
+                        description: Observed known native MV status; no inferred upgrade or subscription.
+                    minProperties: 1
+                    additionalProperties: false
+                required:
+                  - method
+                  - result
+                additionalProperties: false
+        "400":
+          description: Invalid closed body/query, unsupported or unavailable native operation (including same-owner disconnect, generation/socket replacement or deadline), or an unverifiable observed result. No fallback or automatic retry.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - status
+                  - error
+                  - response
+                properties:
+                  status:
+                    const: 400
+                  error:
+                    const: Bad Request
+                  response:
+                    type: object
+                    additionalProperties: false
+                    required:
+                      - message
+                    properties:
+                      message:
+                        oneOf:
+                          - type: array
+                            minItems: 1
+                            maxItems: 1
+                            items:
+                              oneOf:
+                                - type: object
+                                  additionalProperties: false
+                                  required:
+                                    - code
+                                    - message
+                                    - retryable
+                                  properties:
+                                    code:
+                                      const: account_self_diagnostic_invalid_request
+                                    message:
+                                      const: Supply only an empty JSON object for this account self diagnostic.
+                                    retryable:
+                                      const: false
+                                - type: object
+                                  additionalProperties: false
+                                  required:
+                                    - code
+                                    - message
+                                    - retryable
+                                  properties:
+                                    code:
+                                      const: account_self_diagnostic_unavailable
+                                    message:
+                                      const: Current account diagnostic unavailable.
+                                    retryable:
+                                      const: false
+                                - type: object
+                                  additionalProperties: false
+                                  required:
+                                    - code
+                                    - message
+                                    - retryable
+                                  properties:
+                                    code:
+                                      const: account_self_diagnostic_unverified
+                                    message:
+                                      const: Current account diagnostic could not be verified.
+                                    retryable:
+                                      const: false
+                          - type: array
+                            items:
+                              type: string
+        "401":
+          description: Existing instance/API key authorization failed.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - status
+                  - error
+                  - response
+                properties:
+                  status:
+                    type: integer
+                  error:
+                    type: string
+                  response:
+                    type: object
+                    required:
+                      - message
+                    properties:
+                      message:
+                        oneOf:
+                          - type: string
+                          - type: array
+                            items:
+                              oneOf:
+                                - type: string
+                                - type: object
+                                  additionalProperties: true
+                          - type: object
+                            additionalProperties: true
+        "404":
+          description: Existing instance guard could not identify an authorized instance.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - status
+                  - error
+                  - response
+                properties:
+                  status:
+                    type: integer
+                  error:
+                    type: string
+                  response:
+                    type: object
+                    required:
+                      - message
+                    properties:
+                      message:
+                        oneOf:
+                          - type: string
+                          - type: array
+                            items:
+                              oneOf:
+                                - type: string
+                                - type: object
+                                  additionalProperties: true
+                          - type: object
+                            additionalProperties: true
+        "409":
+          description: A positively observed current account/instance identity change, or replacement of the authenticated service owner. No stale or other-owner result is returned; a same-owner reconnect or unproved current scope is unavailable (400), not an asserted different owner.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - status
+                  - error
+                  - response
+                properties:
+                  status:
+                    const: 409
+                  error:
+                    const: Conflict
+                  response:
+                    type: object
+                    additionalProperties: false
+                    required:
+                      - message
+                    properties:
+                      message:
+                        type: array
+                        minItems: 1
+                        maxItems: 1
+                        items:
+                          type: object
+                          additionalProperties: false
+                          required:
+                            - code
+                            - message
+                            - retryable
+                          properties:
+                            code:
+                              const: account_self_diagnostic_owner_changed
+                            message:
+                              const: The current account owner changed during the diagnostic.
+                            retryable:
+                              const: false
+        "500":
+          description: Unexpected server failure.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - status
+                  - error
+                  - response
+                properties:
+                  status:
+                    type: integer
+                  error:
+                    type: string
+                  response:
+                    type: object
+                    required:
+                      - message
+                    properties:
+                      message:
+                        oneOf:
+                          - type: string
+                          - type: array
+                            items:
+                              oneOf:
+                                - type: string
+                                - type: object
+                                  additionalProperties: true
+                          - type: object
+                            additionalProperties: true
   /baileys/groups/shareSelectedHistory/{instanceName}:
     post:
       tags:

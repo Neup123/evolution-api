@@ -1,9 +1,12 @@
 import {
+  BaileysAccountSelfDiagnosticDto,
   BaileysConnectionEvidence,
+  BaileysDefaultDisappearingModeResponse,
   BaileysGroupMetadataBatchDto,
   BaileysGroupMetadataBatchResponse,
   BaileysMarkPlayedDto,
   BaileysMessageEvidence,
+  BaileysNewChatThreadCapResponse,
   BaileysPollVoteStoredDto,
   BaileysPollVoteStoredResponse,
   BaileysPublicationCapabilities,
@@ -41,6 +44,10 @@ export const baileysGroupMetadataBatchRequestSchema = evidenceSchemas.groupMetad
 export const baileysGroupMetadataBatchResponseSchema = evidenceSchemas.groupMetadataBatchResponse as JSONSchema7;
 export const baileysPollVoteStoredRequestSchema = evidenceSchemas.pollVoteStoredRequest as JSONSchema7;
 export const baileysPollVoteStoredResponseSchema = evidenceSchemas.pollVoteStoredResponse as JSONSchema7;
+export const baileysAccountSelfDiagnosticRequestSchema = evidenceSchemas.accountSelfDiagnosticRequest as JSONSchema7;
+export const baileysDefaultDisappearingModeResponseSchema =
+  evidenceSchemas.defaultDisappearingModeResponse as JSONSchema7;
+export const baileysNewChatThreadCapResponseSchema = evidenceSchemas.newChatThreadCapResponse as JSONSchema7;
 
 // Snapshot only ordinary JSON data. Do not let an accessor, inherited property,
 // toJSON hook, unexpected raw payload or oversized nested structure reach the response.
@@ -236,4 +243,44 @@ export function checkedBaileysPollVoteStoredResponse(value: unknown): BaileysPol
   if (!result || result.result.nativeMessageId.length > 100)
     throw new BadRequestException(baileysStoredPollVoteErrorDetail('stored_poll_vote_outcome_unknown'));
   return result;
+}
+
+const ACCOUNT_SELF_DIAGNOSTIC_ERROR_MESSAGES = {
+  account_self_diagnostic_invalid_request: 'Supply only an empty JSON object for this account self diagnostic.',
+  account_self_diagnostic_unavailable: 'Current account diagnostic unavailable.',
+  account_self_diagnostic_unverified: 'Current account diagnostic could not be verified.',
+  account_self_diagnostic_owner_changed: 'The current account owner changed during the diagnostic.',
+} as const;
+
+export type BaileysAccountSelfDiagnosticErrorCode = keyof typeof ACCOUNT_SELF_DIAGNOSTIC_ERROR_MESSAGES;
+
+export function baileysAccountSelfDiagnosticErrorDetail(code: BaileysAccountSelfDiagnosticErrorCode) {
+  return { code, retryable: false, message: ACCOUNT_SELF_DIAGNOSTIC_ERROR_MESSAGES[code] };
+}
+
+export function parseBaileysAccountSelfDiagnostic(value: unknown): BaileysAccountSelfDiagnosticDto {
+  const result = checkedJson(value, baileysAccountSelfDiagnosticRequestSchema) as
+    | BaileysAccountSelfDiagnosticDto
+    | undefined;
+  if (!result || Object.keys(result).length !== 0)
+    throw new BadRequestException(baileysAccountSelfDiagnosticErrorDetail('account_self_diagnostic_invalid_request'));
+  return Object.freeze(result);
+}
+
+export function checkedBaileysDefaultDisappearingModeResponse(value: unknown): BaileysDefaultDisappearingModeResponse {
+  const response = checkedJson(value, baileysDefaultDisappearingModeResponseSchema) as
+    | BaileysDefaultDisappearingModeResponse
+    | undefined;
+  if (!response)
+    throw new BadRequestException(baileysAccountSelfDiagnosticErrorDetail('account_self_diagnostic_unverified'));
+  return response;
+}
+
+export function checkedBaileysNewChatThreadCapResponse(value: unknown): BaileysNewChatThreadCapResponse {
+  const response = checkedJson(value, baileysNewChatThreadCapResponseSchema) as
+    | BaileysNewChatThreadCapResponse
+    | undefined;
+  if (!response || Object.keys(response.result).length === 0)
+    throw new BadRequestException(baileysAccountSelfDiagnosticErrorDetail('account_self_diagnostic_unverified'));
+  return response;
 }

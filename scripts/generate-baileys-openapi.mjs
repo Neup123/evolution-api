@@ -6,7 +6,7 @@ import YAML from 'yaml';
 import prettier from 'prettier';
 
 import { applyReviewedRequests, assertReviewedResponseShapes, readReviewedRequestPolicy } from './baileys-request-compat.mjs';
-import { baileys74AboutStatusResponse, baileysEvidenceOperations, baileysGroupBatchOperations, baileysStoredPollVoteOperations, loadBaileysEvidenceSchemas } from './baileys-evidence-docs.mjs';
+import { baileys74AboutStatusResponse, baileysEvidenceOperations, baileysGroupBatchOperations, baileysStoredPollVoteOperations, baileysAccountSelfDiagnosticOperations, loadBaileysEvidenceSchemas } from './baileys-evidence-docs.mjs';
 
 const root = process.cwd();
 const checkOnly = process.argv.includes('--check');
@@ -573,7 +573,8 @@ const evidenceSchemas = loadBaileysEvidenceSchemas(root);
 const dedicatedEvidencePaths = baileysEvidenceOperations(evidenceSchemas, instanceParameter);
 const dedicatedGroupBatchPaths = baileysGroupBatchOperations(evidenceSchemas, instanceParameter);
 const dedicatedStoredPollVotePaths = baileysStoredPollVoteOperations(evidenceSchemas, instanceParameter);
-Object.assign(paths, dedicatedEvidencePaths, dedicatedGroupBatchPaths, dedicatedStoredPollVotePaths);
+const dedicatedAccountSelfDiagnosticPaths = baileysAccountSelfDiagnosticOperations(evidenceSchemas, instanceParameter);
+Object.assign(paths, dedicatedEvidencePaths, dedicatedGroupBatchPaths, dedicatedStoredPollVotePaths, dedicatedAccountSelfDiagnosticPaths);
 
 const localFirstMethods = new Set([
   'communityMetadata',
@@ -1187,6 +1188,16 @@ for (const [group, groupMethods] of Object.entries(groups)) {
     lines.push('## Dedicated archived poll vote', '',
       'Explicit instance-authorized submission to the one verified current incoming archived standard text poll; no generic native arguments.', '');
     for (const [route, definition] of Object.entries(dedicatedStoredPollVotePaths)) {
+      const operation = definition.post;
+      lines.push(`### ${operation.summary}`, '', `\`POST ${route}\``, '', operation.description, '',
+        'Request body:', '', renderSchema(operation.requestBody.content['application/json'].schema), '',
+        'Success response:', '', renderSchema(operation.responses[200].content['application/json'].schema), '');
+    }
+  }
+  if (group === 'account') {
+    lines.push('## Dedicated current-account self diagnostics', '',
+      'These two instance-authorized live reads use closed shared contracts and are not part of the generic native method registry. They expose observed facts only, never sending permission or an account-setting mutation.', '');
+    for (const [route, definition] of Object.entries(dedicatedAccountSelfDiagnosticPaths)) {
       const operation = definition.post;
       lines.push(`### ${operation.summary}`, '', `\`POST ${route}\``, '', operation.description, '',
         'Request body:', '', renderSchema(operation.requestBody.content['application/json'].schema), '',
