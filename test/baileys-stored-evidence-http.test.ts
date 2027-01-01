@@ -8,6 +8,7 @@ import { validate } from 'jsonschema';
 
 import { BaileysNamedInvokeDto } from '../src/api/dto/baileys.dto';
 import { HttpStatus } from '../src/api/routes/http-status';
+import { Integration } from '../src/api/types/wa.types';
 import {
   BadRequestException,
   ForbiddenException,
@@ -38,6 +39,8 @@ test('stored Baileys evidence and explicit receipts use guarded typed archive ro
   const secret = 'fixture-raw-secret-never-returned';
   const safeEvidence = { messageId: 'archive-a', key: safeKey, playedAt, status: 'EDITED', archiveState: 'PLAYED' };
   const makeService = (owner: string) => ({
+    integration: Integration.WHATSAPP_BAILEYS,
+    instanceId: 'fixture-instance-' + owner,
     async getInteractiveResponse(messageId: string) {
       calls.push([owner, 'interactive', messageId]);
       if (messageId === 'wrong-result') return { messageId: 'archive-b', response: null };
@@ -102,7 +105,7 @@ test('stored Baileys evidence and explicit receipts use guarded typed archive ro
     Logger, BadRequestException, coerceFormValue, instanceCollectionOperation, validate,
   });
   const { BaileysController } = fixtureModule(controllerPath, {
-    Logger, BadRequestException, NotFoundException, InternalServerErrorException,
+    Logger, BadRequestException, NotFoundException, InternalServerErrorException, Integration,
     checkedBaileysMessageEvidence, checkedBaileysStoredInteractiveResult,
     supportsLocalRead: () => false,
   });

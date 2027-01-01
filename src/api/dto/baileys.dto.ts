@@ -52,6 +52,9 @@ export type BaileysSafeInteractiveResponse =
 export type BaileysStoredInteractiveResult = {
   messageId: string;
   response: BaileysSafeInteractiveResponse | null;
+  /** Verified matching outgoing archive row, never a native quote ID,
+   * selected-option membership or a current-account attribution. */
+  parentMessageId?: string;
 };
 
 export type BaileysMessageEvidence = {

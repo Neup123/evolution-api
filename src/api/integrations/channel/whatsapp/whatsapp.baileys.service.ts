@@ -286,6 +286,11 @@ import { status } from '@utils/renderStatus';
 import { observeRevokeAck, RevokeAckOutcome } from '@utils/revoke-ack';
 import { sendTelemetry } from '@utils/sendTelemetry';
 import {
+  prepareStoredInteractiveChoiceEvidence,
+  prepareStoredInteractiveParent,
+  projectStoredInteractiveParent,
+} from '@utils/stored-interactive-parent';
+import {
   buildTypedEventContent,
   buildTypedPollContent,
   buildTypedTextPollContent,
@@ -1376,15 +1381,118 @@ export class BaileysStartupService extends ChannelStartupService {
     if (key.fromMe || !row.message || typeof row.message !== 'object') return { messageId, response: null };
     // The existing native utility parses the archive's actual response. It
     // receives nothing from the API caller except the separately scoped row ID.
+    let nativeResponse: ReturnType<typeof getInteractiveResponse>;
+    let response: BaileysStoredInteractiveResult['response'];
     try {
-      const nativeResponse = getInteractiveResponse({
+      nativeResponse = getInteractiveResponse({
         key,
         message: row.message as unknown as proto.IMessage,
       });
-      return { messageId, response: projectInteractiveResponse(nativeResponse) };
+      response = projectInteractiveResponse(nativeResponse);
     } catch {
       return { messageId, response: null };
     }
+
+    const result = { messageId, response };
+    // Forms, unsupported choices and replies without an actual unambiguous
+    // quoted stanza keep the existing response without any optional read.
+    if (!response || !('id' in response) || !nativeResponse?.quotedId || nativeResponse.quotedParticipant != null) {
+      return result;
+    }
+    // Parent association is supplementary archive evidence, not proof of
+    // option membership, delivery, or current connected-account identity.
+    // Keep the original read independent of optional archive columns.
+    const instanceId = row.instanceId;
+    let parentMessageId: string | undefined;
+    try {
+      const initialChoice = prepareStoredInteractiveChoiceEvidence(row, nativeResponse, response);
+      if (initialChoice) {
+        const provider = this.configService.get<Database>('DATABASE').PROVIDER;
+        if ((provider === 'mysql' || provider === 'postgresql') && this.instanceId === instanceId) {
+          const contentFingerprint = (
+            stored: Pick<
+              typeof row,
+              'id' | 'instanceId' | 'waMessageId' | 'key' | 'message' | 'status' | 'archiveState'
+            >,
+          ) =>
+            createHash('sha256')
+              .update(
+                JSON.stringify([
+                  stored.id,
+                  stored.instanceId,
+                  stored.waMessageId,
+                  stored.key,
+                  stored.message,
+                  stored.status,
+                  stored.archiveState,
+                ]),
+              )
+              .digest('hex');
+          // Bind the optional metadata read to the exact original row and
+          // chosen content. The digest is local only, never returned or stored.
+          const fingerprint = contentFingerprint(row);
+          const child = await this.prismaRepository.message.findFirst({
+            where: { id: messageId, instanceId },
+            select: {
+              id: true,
+              instanceId: true,
+              waMessageId: true,
+              key: true,
+              status: true,
+              archiveState: true,
+              message: true,
+              messageType: true,
+              messageTimestamp: true,
+              remoteJid: true,
+              remoteJidAlt: true,
+              participant: true,
+              statusKind: true,
+              contextInfo: true,
+              archiveOrigin: true,
+            },
+          });
+          if (child && this.instanceId === instanceId && contentFingerprint(child) === fingerprint) {
+            const childKey = projectObservedMessageKey(child.key);
+            const childNative = childKey
+              ? getInteractiveResponse({ key: childKey, message: child.message as unknown as proto.IMessage })
+              : undefined;
+            const childResponse = projectInteractiveResponse(childNative);
+            const lookup = prepareStoredInteractiveParent(child, childNative, childResponse, initialChoice);
+            if (lookup && lookup.instanceId === instanceId && this.instanceId === instanceId) {
+              const jsonPath = provider === 'mysql' ? '$.id' : ['id'];
+              // Detect conflicts across the entire selected instance, including
+              // retained legacy JSON keys. Never filter to an eligible row first.
+              const parents = await this.prismaRepository.message.findMany({
+                where: {
+                  instanceId,
+                  OR: [{ waMessageId: lookup.quotedId }, { key: { path: jsonPath, equals: lookup.quotedId } as any }],
+                },
+                take: 2,
+                select: {
+                  id: true,
+                  instanceId: true,
+                  key: true,
+                  waMessageId: true,
+                  remoteJid: true,
+                  remoteJidAlt: true,
+                  participant: true,
+                  statusKind: true,
+                  status: true,
+                  archiveOrigin: true,
+                  archiveState: true,
+                  messageTimestamp: true,
+                },
+              });
+              parentMessageId = projectStoredInteractiveParent(lookup, parents);
+            }
+          }
+        }
+      }
+    } catch {
+      // An optional lookup/validation failure cannot hide the existing reply.
+    }
+    if (instanceId !== this.instanceId) throw new NotFoundException('Archived message not found');
+    return parentMessageId ? { ...result, parentMessageId } : result;
   }
 
   private async defineAuthState() {

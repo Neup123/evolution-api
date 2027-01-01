@@ -97,11 +97,33 @@ export class BaileysController {
   }
 
   public async getInteractiveResponse({ instanceName }: InstanceDto, data: BaileysStoredMessageReadDto) {
-    const result = await this.readStoredMessage(instanceName, 'getInteractiveResponse', data.messageId);
-    return {
-      method: 'getInteractiveResponse',
-      result: checkedBaileysStoredInteractiveResult(result, data.messageId),
-    };
+    const instance = this.storedMessageInstance(instanceName);
+    const instanceId = instance?.instanceId;
+    if (
+      instance?.integration !== Integration.WHATSAPP_BAILEYS ||
+      typeof instanceId !== 'string' ||
+      !instanceId.trim() ||
+      typeof instance.getInteractiveResponse !== 'function'
+    )
+      throw new NotFoundException('Stored message unavailable.');
+
+    const isCurrent = () =>
+      this.storedMessageInstance(instanceName) === instance &&
+      instance.integration === Integration.WHATSAPP_BAILEYS &&
+      instance.instanceId === instanceId;
+    try {
+      // Archive-only observation, scoped to the authorized current integration.
+      // An optional parent association never proves the current provider owner,
+      // and a replaced monitor entry cannot return an earlier scoped read.
+      const result = await instance.getInteractiveResponse(data.messageId);
+      if (!isCurrent()) throw new NotFoundException('Stored message unavailable.');
+      const bounded = checkedBaileysStoredInteractiveResult(result, data.messageId);
+      if (!isCurrent()) throw new NotFoundException('Stored message unavailable.');
+      return { method: 'getInteractiveResponse', result: bounded };
+    } catch (error) {
+      if (!isCurrent() || error?.status === 404) throw new NotFoundException('Stored message unavailable.');
+      throw new InternalServerErrorException('Stored message evidence unavailable.');
+    }
   }
 
   public async getMessageEvidence({ instanceName }: InstanceDto, data: BaileysStoredMessageReadDto) {
