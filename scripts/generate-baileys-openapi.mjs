@@ -1019,12 +1019,14 @@ paths['/chat/findMessages/{instanceName}'] = {
   },
 };
 
+const disabledRawMethods = new Set(JSON.parse(fs.readFileSync(path.join(root, 'src/api/integrations/channel/whatsapp/baileys-raw-api.json'), 'utf8')));
+
 for (const [method, definition] of Object.entries(metadata)) {
   paths[`/baileys/${definition.group}/${method}/{instanceName}`] = {
     post: {
       tags: [groupLabels[definition.group][0]],
       summary: definition.displayName,
-      description: `${describeMethod(method)} Complete the named fields below. Structured fields accept JSON. JSON request bodies remain supported for API clients.`,
+      description: `${describeMethod(method)} Complete the named fields below. Structured fields accept JSON. JSON request bodies remain supported for API clients.${disabledRawMethods.has(method) ? " Disabled in this fork pending a separately reviewed raw-protocol allowlist and audit; returns HTTP 400." : ""}`,
       operationId: `baileys_${method}`,
       parameters: [
         instanceParameter,

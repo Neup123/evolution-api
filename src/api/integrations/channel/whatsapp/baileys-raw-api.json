@@ -1,0 +1,9 @@
+[
+  "sendMessage",
+  "relayMessage",
+  "sendPeerDataOperationMessage",
+  "appPatch",
+  "query",
+  "sendRawMessage",
+  "sendWAMBuffer"
+]

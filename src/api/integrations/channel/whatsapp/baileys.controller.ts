@@ -55,6 +55,7 @@ import {
   BAILEYS_VERSION,
   BaileysApiMethod,
 } from './baileys.methods';
+import { isRawBaileysApiMethod, RAW_BAILEYS_API_METHODS } from './baileys-raw-api';
 
 export class BaileysController {
   private readonly logger = new Logger('BaileysController');
@@ -426,10 +427,10 @@ export class BaileysController {
     return instance.baileysAssertSessions(body?.jids, body?.force);
   }
 
-  public async createParticipantNodes({ instanceName }: InstanceDto, body: any) {
-    const instance = this.waMonitor.waInstances[instanceName];
-
-    return instance.baileysCreateParticipantNodes(body?.jids, body?.message, body?.extraAttrs);
+  public async createParticipantNodes(_instance: InstanceDto, _body: unknown) {
+    void _instance;
+    void _body;
+    throw new BadRequestException('Raw protocol APIs are disabled; use a checked typed operation');
   }
 
   public async getUSyncDevices({ instanceName }: InstanceDto, body: any) {
@@ -444,10 +445,10 @@ export class BaileysController {
     return instance.baileysGenerateMessageTag();
   }
 
-  public async sendNode({ instanceName }: InstanceDto, body: any) {
-    const instance = this.waMonitor.waInstances[instanceName];
-
-    return instance.baileysSendNode(body?.stanza);
+  public async sendNode(_instance: InstanceDto, _body: unknown) {
+    void _instance;
+    void _body;
+    throw new BadRequestException('Raw protocol APIs are disabled; use a checked typed operation');
   }
 
   public async signalRepositoryDecryptMessage({ instanceName }: InstanceDto, body: any) {
@@ -501,12 +502,20 @@ export class BaileysController {
         getAuthState: '/baileys/advanced/getAuthState/:instanceName',
       },
       removedLegacyRoute: '/baileys/{method}/{instanceName}',
-      unsupportedMethods: BAILEYS_UNSUPPORTED_API_METHODS,
+      unsupportedMethods: [
+        ...BAILEYS_UNSUPPORTED_API_METHODS,
+        ...RAW_BAILEYS_API_METHODS,
+        'sendNode',
+        'createParticipantNodes',
+      ],
+      disabledRawMethods: [...RAW_BAILEYS_API_METHODS, 'sendNode', 'createParticipantNodes'],
       binaryFormat: { $base64: '<base64 encoded bytes>' },
     };
   }
 
   public async invoke({ instanceName }: InstanceDto, method: BaileysApiMethod, args: unknown[] = [], live = false) {
+    if (isRawBaileysApiMethod(method))
+      throw new BadRequestException('Raw protocol APIs are disabled; use a checked typed operation');
     const read = await this.localReadService.execute({
       instanceName,
       method,

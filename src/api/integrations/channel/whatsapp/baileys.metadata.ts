@@ -2,6 +2,7 @@ import { JSONSchema7, JSONSchema7Definition } from 'json-schema';
 
 import { BAILEYS_METHOD_METADATA } from './baileys.generated';
 import { BaileysApiMethod } from './baileys.methods';
+import { isRawBaileysApiMethod } from './baileys-raw-api';
 
 type BaileysMethodParameter = {
   name: string;
@@ -79,5 +80,10 @@ export function mapBaileysNamedQueryToBody(
 }
 
 export function listBaileysMethodMetadata() {
-  return BAILEYS_METHOD_METADATA;
+  return Object.fromEntries(
+    Object.entries(BAILEYS_METHOD_METADATA).map(([method, definition]) => [
+      method,
+      isRawBaileysApiMethod(method) ? { ...definition, disabled: true } : definition,
+    ]),
+  );
 }
