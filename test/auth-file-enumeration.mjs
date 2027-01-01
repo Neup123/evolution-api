@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { stripTypeScriptTypes } from 'node:module';
+const source = await readFile(new URL('../src/utils/auth-file-enumeration.ts', import.meta.url), 'utf8');
+const moduleUrl = `data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(source)).toString('base64')}`;
+const { classifyUnambiguousAuthFiles } = await import(moduleUrl);
+const found = classifyUnambiguousAuthFiles(['creds.json','pre-key-1.json','session-abc.json']);
+assert.deepEqual(found['pre-key'],['1']);assert.deepEqual(found.session,['abc']);assert.deepEqual(found['sender-key-memory'],[]);assert.deepEqual(found['sender-key'],[]);
+for (const name of ['sender-key-memory-x.json','session-a-b.json','session-a__b.json','session-a.json.bak','session-a.json.tmp','unknown-a.json','session-a/b.json']) assert.throws(()=>classifyUnambiguousAuthFiles([name]));
+assert.throws(()=>classifyUnambiguousAuthFiles(['session-a.json','session-a.json']));
+console.log('offline auth filename classification smoke passed');
