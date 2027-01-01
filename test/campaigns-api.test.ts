@@ -75,6 +75,8 @@ test('campaign HTTP different inbound message mode validates and persists', asyn
       { ...different, templates: { he: { text: 'Missing fallback' } } },
       { ...different, templates: { en: { text: '{{contact.remoteJid}}' } } },
       { ...different, templates: { en: { text: 'Invalid preview', linkPreview: true, buttons: [{ id: 'b', label: 'Button' }] } } },
+      { ...different, templates: { en: { text: 'Duplicate', buttons: [{ id: 'same', label: 'One' }, { id: 'same', label: 'Two' }] } } },
+      { ...different, templates: { en: { text: 'Too many', buttons: Array.from({ length: 11 }, (_, i) => ({ id: String(i), label: 'One' })) } } },
       { ...different, messageMode: 'same' },
       { ...different, messageMode: 'none' },
       { ...different, delayMinutes: 4 },

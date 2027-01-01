@@ -15,6 +15,7 @@ import {
   SenderSnapshot,
 } from './distribution';
 import { forecastCampaignDuration } from './duration';
+import { validCampaignQuickReplies } from './interactive-template';
 import { CampaignCommand, CampaignState, nextCampaignState } from './lifecycle';
 import {
   campaignHasMedia,
@@ -297,6 +298,7 @@ export function validDefinition(value: unknown): value is Omit<CampaignDefinitio
   if (
     !Object.values(templates).every((template) => {
       if (!object(template) || !string(template.text) || !validCampaignTemplateMedia(template)) return false;
+      if (!validCampaignQuickReplies(template)) return false;
       if (template.linkPreview !== undefined && typeof template.linkPreview !== 'boolean') return false;
       if (template.linkPreview === true && Array.isArray(template.buttons) && template.buttons.length > 0) return false;
       return (
