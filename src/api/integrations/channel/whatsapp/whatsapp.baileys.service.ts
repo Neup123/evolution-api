@@ -92,7 +92,11 @@ import {
   OutboundQueueWaitTooLongError,
   QUEUEABLE_OUTBOUND_SAFETY_CODES,
 } from '@api/services/outbound-message-queue.service';
-import { CHECKED_MANUAL_CAMPAIGN_REPLY, OutboundSafetyService } from '@api/services/outbound-safety.service';
+import {
+  campaignMediaPolicyFingerprint,
+  CHECKED_MANUAL_CAMPAIGN_REPLY,
+  OutboundSafetyService,
+} from '@api/services/outbound-safety.service';
 import { SettingsTemplateService } from '@api/services/settings-template.service';
 import { Events, MessageSubtype, TypeMediaMessage, wa } from '@api/types/wa.types';
 import { CacheEngine } from '@cache/cacheengine';
@@ -3147,6 +3151,13 @@ export class BaileysStartupService extends ChannelStartupService {
     );
     const effectiveSafety = templateSettings?.automationSafety ?? this.localSettings.automationSafety;
     const effectiveMistakes = templateSettings?.mistakesGenerator ?? this.localSettings.mistakesGenerator;
+    const mediaMistakesFingerprint = prepareCampaignMedia
+      ? campaignMediaPolicyFingerprint(effectiveMistakes)
+      : undefined;
+    // The safe caption placeholder is replaced by the prepared media only after
+    // this admission. Keep the exact original for a read-only pre-native check.
+    const mediaAdmissionMessage = prepareCampaignMedia ? structuredClone(message) : undefined;
+    let revalidateMediaSafety: ((signal: AbortSignal) => Promise<void>) | undefined;
     const preflightBlockCode = this.outboundSafety.preflightBlockCode(requestedRecipient, effectiveSafety);
     if (preflightBlockCode) {
       const preflight = await this.outboundSafety.begin(
@@ -3208,6 +3219,10 @@ export class BaileysStartupService extends ChannelStartupService {
         // Recheck the original socket and any LID -> PN proof first. The
         // recipient suppression read must be the final asynchronous check.
         await this.verifiedManualCampaignRecipient(number, isWA, resolutionSocket);
+        if (prepareCampaignMedia) {
+          if (!revalidateMediaSafety) throw new CampaignQueueWindowError({ kind: 'hold' });
+          await revalidateMediaSafety(signal);
+        }
         await suppressionGuard(signal);
         if (resolutionSocket !== this.client || this.endSession || this.nativeStopping)
           throw new ManualCampaignReplyIdentityError();
@@ -3222,6 +3237,7 @@ export class BaileysStartupService extends ChannelStartupService {
       campaignDailyCap,
       campaignHourlyCap,
       manualCampaignReply,
+      Boolean(prepareCampaignMedia),
     );
     if (safety.allowed === false) {
       if (
@@ -3234,6 +3250,39 @@ export class BaileysStartupService extends ChannelStartupService {
         retryAfterSeconds: safety.retryAfterSeconds,
         message: 'Outbound message blocked by the instance automation safety policy.',
       });
+    }
+    if (prepareCampaignMedia) {
+      revalidateMediaSafety = async (signal) => {
+        if (campaignDailyCap === undefined || !safety.mediaPolicyFingerprint)
+          throw new CampaignQueueWindowError({ kind: 'hold' });
+        const allowed = await this.outboundSafety.revalidateCampaignMediaAdmission({
+          instanceId: this.instanceId,
+          recipient: sender,
+          admissionMessage: mediaAdmissionMessage,
+          auditId: safety.auditId,
+          admittedPolicyFingerprint: safety.mediaPolicyFingerprint,
+          campaignCap: campaignDailyCap,
+          campaignHourlyCap,
+          signal,
+          timeoutMs: this.sendDeadlineMs(),
+          resolveCurrentPolicy: async (repository) => {
+            // Use the existing exact-contact resolver against the current
+            // transaction, not the policy captured before the media upload.
+            const current = await new SettingsTemplateService(repository).resolve(
+              this.instanceId,
+              requestedRecipient,
+              settingsTemplateId ?? options?.settingsTemplateId,
+            );
+            if (
+              campaignMediaPolicyFingerprint(current?.mistakesGenerator ?? this.localSettings.mistakesGenerator) !==
+              mediaMistakesFingerprint
+            )
+              throw new CampaignQueueWindowError({ kind: 'hold' });
+            return current?.automationSafety ?? this.localSettings.automationSafety;
+          },
+        });
+        if (!allowed) throw new CampaignQueueWindowError({ kind: 'hold' });
+      };
     }
     const pacingDelay = Math.max(options?.delay ?? 0, safety.delayMs);
     const pacingPresence = options?.presence ?? safety.presence;
@@ -3248,7 +3297,10 @@ export class BaileysStartupService extends ChannelStartupService {
       // Media uses the exact same caption/type for safety admission. Only
       // after that single admission may the campaign resolve/upload the
       // immutable asset using the existing individual media preparation.
-      if (prepareCampaignMedia) message = await prepareCampaignMedia();
+      if (prepareCampaignMedia) {
+        if (!safety.mediaPolicyFingerprint) throw new CampaignQueueWindowError({ kind: 'hold' });
+        message = await prepareCampaignMedia();
+      }
       if (effectiveMistakes?.enabled && effectiveMistakes.mode === 'cumulative') {
         if ((process.env.DATABASE_PROVIDER ?? 'postgresql') !== 'postgresql')
           throw new Error('Cumulative mistakes require PostgreSQL');

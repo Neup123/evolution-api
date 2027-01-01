@@ -23,11 +23,17 @@ import {
   campaignMediaPolicy,
   campaignMediaReferencesValid,
   isCampaignMediaKind,
+  validateCampaignMediaUpload,
   validCampaignMediaReference,
   validCampaignTemplateMedia,
   validRenderedCampaignMediaCaption,
-  validateCampaignMediaUpload,
 } from './media';
+import {
+  CampaignMediaCapacityError,
+  type CampaignMediaStorageCapacity,
+  campaignMediaStorageCapacity,
+  CampaignMediaStorageUnavailableError,
+} from './media-capacity';
 import {
   CampaignDefinition,
   CampaignRecipient,
@@ -393,19 +399,40 @@ export function createCampaignRouter(
     message: 'Campaign media dispatch is not enabled',
     reason: 'campaign_media_dispatch_unavailable',
   };
-  const uploadAllowed = async (): Promise<boolean> =>
-    !!storage.campaignMediaAvailable &&
-    !!storage.saveCampaignMedia &&
-    !!storage.getCampaignMediaReference &&
-    (await storage.campaignMediaAvailable());
+  const mediaReadAvailable = async (): Promise<boolean> => {
+    try {
+      return (
+        !!storage.campaignMediaAvailable &&
+        !!storage.getCampaignMediaReference &&
+        (await storage.campaignMediaAvailable())
+      );
+    } catch {
+      return false;
+    }
+  };
+  const uploadCapacity = async (): Promise<CampaignMediaStorageCapacity | undefined> => {
+    if (!storage.saveCampaignMedia || !storage.campaignMediaCapacity || !(await mediaReadAvailable())) return undefined;
+    try {
+      const capacity = await storage.campaignMediaCapacity();
+      if (!capacity) return undefined;
+      const verified = campaignMediaStorageCapacity(capacity, capacity.usedBytes, capacity.assetCount);
+      return verified?.newAssetsAvailable === capacity.newAssetsAvailable ? verified : undefined;
+    } catch {
+      return undefined;
+    }
+  };
   const validateDefinitionMedia = async (
     definition: CampaignDefinition,
   ): Promise<'valid' | 'invalid' | 'unavailable'> => {
     if (!campaignHasMedia(definition)) return 'valid';
-    if (!(await uploadAllowed())) return 'unavailable';
-    return (await campaignMediaReferencesValid(definition, (id) => storage.getCampaignMediaReference!(id)))
-      ? 'valid'
-      : 'invalid';
+    if (!(await mediaReadAvailable())) return 'unavailable';
+    try {
+      return (await campaignMediaReferencesValid(definition, (id) => storage.getCampaignMediaReference!(id)))
+        ? 'valid'
+        : 'invalid';
+    } catch {
+      return 'unavailable';
+    }
   };
 
   const mediaUpload = multer({
@@ -419,10 +446,12 @@ export function createCampaignRouter(
   router.get('/media/policy', async (_req, res, next) => {
     try {
       res.set('Cache-Control', 'no-store');
+      const capacity = await uploadCapacity();
       return res.json({
-        uploadAvailable: await uploadAllowed(),
+        uploadAvailable: !!capacity,
         dispatchAvailable: campaignMediaDispatchEnabled(),
         types: campaignMediaPolicy,
+        storageCapacity: capacity ?? null,
       });
     } catch (error) {
       next(error);
@@ -431,7 +460,8 @@ export function createCampaignRouter(
   router.post('/media', async (req, res, next) => {
     try {
       res.set('Cache-Control', 'no-store');
-      if (!(await uploadAllowed())) return res.status(503).json({ message: 'Campaign media storage unavailable' });
+      // Full capacity still permits exact repeat uploads; the locked store decides before insertion.
+      if (!(await uploadCapacity())) return res.status(503).json({ message: 'Campaign media storage unavailable' });
       if (!req.is('multipart/form-data')) return res.status(400).json({ message: 'Expected one multipart media file' });
       mediaUpload(req, res, async (error: unknown) => {
         if (error) {
@@ -467,6 +497,10 @@ export function createCampaignRouter(
             return res.status(503).json({ message: 'Campaign media storage unavailable' });
           return res.status(201).json({ media });
         } catch (uploadError) {
+          if (uploadError instanceof CampaignMediaCapacityError)
+            return res.status(507).json({ message: uploadError.message, reason: 'campaign_media_capacity_reached' });
+          if (uploadError instanceof CampaignMediaStorageUnavailableError)
+            return res.status(503).json({ message: 'Campaign media storage unavailable' });
           next(uploadError);
         }
       });
@@ -474,7 +508,7 @@ export function createCampaignRouter(
       next(error);
     }
   });
-  router.get('/media/:mediaId', async (req, res, next) => {
+  router.get('/media/:mediaId', async (req, res) => {
     try {
       res.set('Cache-Control', 'no-store');
       if (!(await uploadAllowed())) return res.status(503).json({ message: 'Campaign media storage unavailable' });
@@ -483,8 +517,8 @@ export function createCampaignRouter(
       const media = await storage.getCampaignMediaReference!(req.params.mediaId);
       if (!validCampaignMediaReference(media) || media.id !== req.params.mediaId) return res.sendStatus(404);
       return res.json({ media });
-    } catch (error) {
-      next(error);
+    } catch {
+      return res.status(503).json({ message: 'Campaign media storage unavailable' });
     }
   });
   // These operator endpoints use the existing global campaign API-key guard.

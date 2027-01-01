@@ -1,5 +1,6 @@
 import { numberCapWithWarmup } from '../utils/outreach-warmup';
 import { campaignWindowAllowed } from './dispatch';
+import { campaignHasMedia, campaignMediaDispatchEnabled, campaignQueuedTextEligible } from './media';
 import { productionCampaignPolicy } from './production-dispatch';
 import type { CampaignStorage } from './storage';
 export { CampaignQueueWindowError } from './pre-transport-error';
@@ -38,6 +39,12 @@ export async function queuedCampaignWindowDecision(
   const recipient = (await storage.listRecipients(send.campaignId)).find((row) => row.phone === send.phone);
   const campaign = await storage.getCampaign(send.campaignId);
   if (!recipient || !campaign || !recipient.timezone) return { kind: 'hold' };
+  if (
+    send.mediaReferenceId !== undefined ||
+    send.mediaSha256 !== undefined ||
+    (campaignHasMedia(campaign) && (!campaignMediaDispatchEnabled() || !campaignQueuedTextEligible(campaign, send)))
+  )
+    return { kind: 'hold' };
   if (campaign.followUpOfCampaignId) {
     const followUp = await storage.followUpDecision?.(campaign.followUpOfCampaignId, send.phone);
     if (followUp === 'replied') return { kind: 'terminal', reason: 'follow_up_replied' };
@@ -101,6 +108,7 @@ export async function queuedCampaignLimit(
   const campaign = await storage.getCampaign(send.campaignId);
   if (
     !campaign ||
+    (campaignHasMedia(campaign) && (!campaignMediaDispatchEnabled() || !campaignQueuedTextEligible(campaign, send))) ||
     !Number.isSafeInteger(campaign.defaultDailyCap) ||
     campaign.defaultDailyCap < 0 ||
     (admittedCap !== undefined && (!Number.isSafeInteger(admittedCap) || admittedCap < 0))

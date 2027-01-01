@@ -6,7 +6,10 @@ import express from 'express';
 import sharp from 'sharp';
 
 import { renderCampaignTemplate } from '../src/campaigns/distribution';
-import type { CampaignDefinition, CampaignRecipient } from '../src/campaigns/model';
+import { campaignQueuedTextEligible, validateCampaignMediaUpload } from '../src/campaigns/media';
+import { defaultCampaignMediaStorageLimits, resolveCampaignMediaStorageLimits } from '../src/campaigns/media-capacity';
+import type { CampaignDefinition, CampaignRecipient, CampaignSendRecord } from '../src/campaigns/model';
+import { queuedCampaignLimit, queuedCampaignWindowDecision } from '../src/campaigns/queue-window';
 import { createCampaignRouter } from '../src/campaigns/router';
 import { MemoryCampaignStorage } from '../src/campaigns/storage';
 
@@ -115,4 +118,158 @@ test('campaign media immutable upload and draft gate', async () => {
   } finally {
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
   }
+});
+
+test('campaign media bounded retention preserves exact repeats and existing drafts', async () => {
+  const marker = randomUUID();
+  const bytes = await sharp({ create: { width: 2, height: 2, channels: 3, background: '#246' } }).png().toBuffer();
+  const fileName = 'bounded-' + marker + '.png';
+  assert.deepEqual(resolveCampaignMediaStorageLimits({}), defaultCampaignMediaStorageLimits);
+  assert.deepEqual(resolveCampaignMediaStorageLimits({
+    CAMPAIGN_MEDIA_STORAGE_MAX_BYTES: String(bytes.length),
+    CAMPAIGN_MEDIA_STORAGE_MAX_ASSETS: '1',
+  }), { maxBytes: bytes.length, maxAssets: 1 });
+  for (const invalid of ['', '0', '-1', 'NaN', ' 1', '1.5', String(defaultCampaignMediaStorageLimits.maxBytes + 1)]) {
+    assert.equal(resolveCampaignMediaStorageLimits({ CAMPAIGN_MEDIA_STORAGE_MAX_BYTES: invalid }), undefined);
+  }
+  assert.equal(resolveCampaignMediaStorageLimits({ CAMPAIGN_MEDIA_STORAGE_MAX_ASSETS: '513' }), undefined);
+
+  class FixtureStore extends MemoryCampaignStorage {
+    capacityReadable = true;
+    async campaignMediaCapacity() {
+      return this.capacityReadable ? super.campaignMediaCapacity() : undefined;
+    }
+  }
+  const storage = new FixtureStore({ maxBytes: bytes.length, maxAssets: 1 });
+  const auth = { apikey: 'synthetic-only' };
+  const headers = { ...auth, 'Content-Type': 'application/json' };
+  const app = express();
+  app.use(express.json());
+  app.use('/campaigns', createCampaignRouter(storage, {
+    snapshot: async () => ({ recipients: [], contexts: new Map(), senders: [] }),
+  }, (req, res, next) => req.get('apikey') === 'synthetic-only' ? next() : res.sendStatus(401)));
+  const server = app.listen(0, '127.0.0.1');
+  function form(name: string) {
+    const data = new FormData();
+    data.append('type', 'image');
+    data.append('file', new Blob([Uint8Array.from(bytes)], { type: 'image/png' }), name);
+    return data;
+  }
+  try {
+    await once(server, 'listening');
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const endpoint = 'http://127.0.0.1:' + address.port + '/campaigns';
+    const upload = (name: string) => fetch(endpoint + '/media', { method:'POST', headers:auth, body:form(name) });
+    const first = await upload(fileName);
+    assert.equal(first.status, 201);
+    const { media } = await first.json() as { media: NonNullable<CampaignDefinition['templates'][string]['media']> };
+    const repeated = await upload(fileName);
+    assert.equal(repeated.status, 201);
+    assert.deepEqual(await repeated.json(), { media }, 'exact repeat at full capacity returns original immutable ref');
+    const distinctName = await upload('other-' + fileName);
+    assert.equal(distinctName.status, 507, 'different name is a distinct reference, not silently normalized');
+    assert.deepEqual(await distinctName.json(), {
+      message: 'Campaign media storage capacity reached', reason:'campaign_media_capacity_reached',
+    });
+    const policy = await (await fetch(endpoint + '/media/policy', { headers:auth })).json();
+    assert.equal(policy.uploadAvailable, true);
+    assert.equal(policy.dispatchAvailable, false);
+    assert.deepEqual(policy.storageCapacity, {
+      maxBytes:bytes.length,maxAssets:1,usedBytes:bytes.length,assetCount:1,newAssetsAvailable:false,
+    });
+    assert.deepEqual(await storage.getCampaignMedia(media.id), { reference:media, bytes });
+
+    // An unavailable *new-upload* budget must never hide/delete existing assets
+    // or prevent a draft from referring to the original validated descriptor.
+    storage.capacityReadable = false;
+    const unavailable = await (await fetch(endpoint + '/media/policy', { headers:auth })).json();
+    assert.equal(unavailable.uploadAvailable, false);
+    assert.equal(unavailable.storageCapacity, null);
+    assert.equal((await upload(fileName)).status, 503);
+    const metadata = await fetch(endpoint + '/media/' + media.id, { headers:auth });
+    assert.equal(metadata.status, 200);
+    assert.deepEqual(await metadata.json(), { media });
+    const draft = await fetch(endpoint + '/create', { method:'POST',headers,body:JSON.stringify({
+      name:'Synthetic capacity draft',audience:{sources:['imported'],combine:'OR'},
+      templates:{en:{type:'image',media,text:'Hello'}},variableDefaults:{},fallbackLanguage:'en',
+      participatingInstances:'all',defaultDailyCap:20,routingRules:[],cooldownDays:0,optOutKeywords:{},
+    }) });
+    assert.equal(draft.status, 201);
+    const id = (await draft.json() as CampaignDefinition).id;
+    assert.equal(await storage.deleteDraft(id), true);
+    assert.deepEqual(await storage.getCampaignMedia(media.id), { reference:media, bytes });
+    assert.deepEqual(await storage.listSends(id), []);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  }
+});
+
+test('campaign media mixed definition exact text queue selection and retained revision', async () => {
+  const bytes = await sharp({ create: { width: 2,height: 2,channels: 3,background: '#123' } }).png().toBuffer();
+  const asset = await validateCampaignMediaUpload({ type:'image',fileName:'fixture.png',mimeType:'image/png',bytes });
+  assert.ok(asset);
+  const old = randomUUID();
+  const current = randomUUID();
+  const at = '2026-01-05T12:00:00.000Z';
+  const definition: CampaignDefinition = {
+    id: 'synthetic-mixed',name:'Synthetic mixed languages',audience:{sources:['imported'],combine:'OR'},
+    templates:{
+      en:{text:'New text'},he:{type:'image',media:asset.reference,text:'New caption'},
+    },
+    inboundTrigger:{delayMinutes:5,existing:true,newRecipients:true,messageMode:'different',templates:{
+      en:{type:'image',media:asset.reference,text:'Alternate caption'},he:{text:'Alternate text'},
+    }},
+    contentRevision:current,
+    contentHistory:[{
+      revision:old,replacedAt:at,templates:{en:'Old text',he:'Old caption'},
+      inboundTemplates:{en:'Old alternate caption',he:'Old alternate text'},optOutLines:{},selectedOptOutLines:{},
+    }],
+    variableDefaults:{},fallbackLanguage:'en',participatingInstances:'all',enrolledInstanceIds:['synthetic-sender'],
+    defaultDailyCap:20,routingRules:[],cooldownDays:0,optOutKeywords:{},
+  };
+  const send: CampaignSendRecord = {
+    id:'synthetic-send',campaignId:definition.id,phone:'+12025550186',instanceId:'synthetic-sender',
+    language:'en',contentRevision:current,state:'uncertain',queueId:'synthetic-queue',createdAt:at,updatedAt:at,
+  };
+  assert.equal(campaignQueuedTextEligible(definition,send),true);
+  assert.equal(campaignQueuedTextEligible(definition,{...send,contentRevision:old}),true,'retained admitted body revision');
+  assert.equal(campaignQueuedTextEligible(definition,{...send,language:'he',source:'inbound-trigger'}),true);
+  for (const invalid of [
+    {...send,language:'he'}, {...send,language:'en',source:'inbound-trigger' as const},
+    {...send,source:'retro-matched' as const}, {...send,language:'el'},
+    {...send,campaignId:'another'}, {...send,contentRevision:'unknown'},
+    {...send,contentRevision:undefined}, {...send,mediaReferenceId:asset.reference.id},
+    {...send,mediaSha256:asset.reference.sha256},
+  ])
+    assert.equal(campaignQueuedTextEligible(definition,invalid),false);
+  assert.equal(campaignQueuedTextEligible({
+    ...definition,inboundTrigger:{delayMinutes:5,existing:true,newRecipients:true,messageMode:'none'},
+  }, {...send,source:'inbound-trigger'}),false);
+  const malformed = {
+    ...definition,templates:{...definition.templates,en:{text:'text',type:'unknown'}},
+  } as unknown as CampaignDefinition;
+  assert.equal(campaignQueuedTextEligible(malformed,send),false);
+  const interactive = {
+    ...definition,templates:{...definition.templates,en:{text:'Interactive',buttons:[{id:'choice',label:'Choice'}]}},
+  };
+  assert.equal(campaignQueuedTextEligible(interactive,send),false,'direct-only buttons never degrade to queued text');
+  assert.equal(campaignQueuedTextEligible({...definition,contentHistory:{} as never},{...send,contentRevision:old}),false);
+
+  // The actual lifecycle review gate is intentionally still false, even for
+  // a correctly selected text locale in a mixed definition.
+  const recipient: CampaignRecipient = {
+    campaignId:definition.id,phone:send.phone,sources:['imported'],variables:{},
+    timezone:'Europe/Athens',location:{latitude:37.9838,longitude:23.7275},
+  };
+  const storage = {
+    findQueuedSend:async () => send,
+    getCampaign:async () => definition,
+    getLifecycle:async () => 'running' as const,
+    listRecipients:async () => [recipient],
+  };
+  assert.deepEqual(await queuedCampaignWindowDecision(storage,send.instanceId,send.queueId!,new Date(at),true),{kind:'hold'});
+  assert.deepEqual(await queuedCampaignLimit(storage,send.instanceId,send.queueId!),{kind:'hold'});
+  const legacy = {...definition,templates:{en:{text:'Text only'}},inboundTrigger:undefined};
+  assert.equal((await queuedCampaignLimit({...storage,getCampaign:async () => legacy},send.instanceId,send.queueId!)).kind,'campaign');
 });

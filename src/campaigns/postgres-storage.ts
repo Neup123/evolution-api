@@ -10,11 +10,24 @@ import {
   campaignMediaDispatchEnabled,
   campaignMediaReferenceForSend,
   campaignMediaReferencesValid,
+  campaignQueuedTextEligible,
+  campaignSendRevisionKnown,
+  campaignTemplateForSend,
   isValidatedCampaignMediaAsset,
   sameCampaignMediaReference,
   validCampaignMediaReference,
   verifyCampaignMediaAsset,
 } from './media';
+import {
+  campaignMediaCapacityAllows,
+  CampaignMediaCapacityError,
+  type CampaignMediaStorageCapacity,
+  campaignMediaStorageCapacity,
+  type CampaignMediaStorageLimits,
+  CampaignMediaStorageUnavailableError,
+  resolveCampaignMediaStorageLimits,
+  verifiedCampaignMediaStorageLimits,
+} from './media-capacity';
 import {
   CampaignDefinition,
   CampaignIdempotencyRecord,
@@ -70,7 +83,7 @@ export interface CampaignDatabase {
   $executeRawUnsafe(sql: string, ...args: unknown[]): Promise<number>;
   $transaction?<T>(
     action: (tx: CampaignDatabase) => Promise<T>,
-    options?: { timeout?: number; maxWait?: number },
+    options?: { timeout?: number; maxWait?: number; isolationLevel?: 'ReadCommitted' },
   ): Promise<T>;
 }
 
@@ -89,8 +102,37 @@ function campaignMediaPresentSql(payload: 'payload' | 'd.payload' | 'campaigns.d
 const mediaColumns =
   'id, media_type AS type, mime_type AS "mimeType", file_name AS "fileName", size_bytes AS "sizeBytes", sha256';
 
+async function readMediaCapacity(
+  db: CampaignDatabase,
+  limits: CampaignMediaStorageLimits | undefined,
+): Promise<CampaignMediaStorageCapacity | undefined> {
+  const [usage] = await db.$queryRawUnsafe<{ usedBytes: bigint; assetCount: bigint; valid: boolean }[]>(
+    `SELECT COALESCE(SUM(octet_length(content)),0)::bigint AS "usedBytes", COUNT(*)::bigint AS "assetCount",
+       COALESCE(bool_and(size_bytes=octet_length(content)),true) AS valid
+       FROM campaigns.media_assets`,
+  );
+  if (
+    !usage ||
+    usage.valid !== true ||
+    typeof usage.usedBytes !== 'bigint' ||
+    usage.usedBytes < 0n ||
+    usage.usedBytes > BigInt(Number.MAX_SAFE_INTEGER) ||
+    typeof usage.assetCount !== 'bigint' ||
+    usage.assetCount < 0n ||
+    usage.assetCount > BigInt(Number.MAX_SAFE_INTEGER)
+  )
+    return undefined;
+  return campaignMediaStorageCapacity(limits, Number(usage.usedBytes), Number(usage.assetCount));
+}
+
 export class PostgresCampaignStorage implements CampaignStorage {
-  constructor(private readonly db: CampaignDatabase) {}
+  private readonly mediaStorageLimits: Readonly<CampaignMediaStorageLimits> | undefined;
+  constructor(
+    private readonly db: CampaignDatabase,
+    mediaStorageLimits = resolveCampaignMediaStorageLimits(),
+  ) {
+    this.mediaStorageLimits = verifiedCampaignMediaStorageLimits(mediaStorageLimits);
+  }
 
   async withOutcomeLock<T>(
     campaignId: string,
@@ -120,42 +162,97 @@ export class PostgresCampaignStorage implements CampaignStorage {
   }
 
   async campaignMediaAvailable(): Promise<boolean> {
-    const [row] = await this.db.$queryRawUnsafe<{ available: boolean }[]>(
-      "SELECT to_regclass('campaigns.media_assets') IS NOT NULL AS available",
-    );
-    return row?.available === true;
+    try {
+      const [row] = await this.db.$queryRawUnsafe<{ available: boolean }[]>(
+        `SELECT CASE WHEN relation IS NULL THEN false ELSE has_table_privilege(relation,'SELECT') END AS available
+           FROM (SELECT to_regclass('campaigns.media_assets') AS relation) media_relation`,
+      );
+      return row?.available === true;
+    } catch {
+      return false;
+    }
+  }
+
+  async campaignMediaCapacity(): Promise<CampaignMediaStorageCapacity | undefined> {
+    if (!this.db.$transaction || !this.mediaStorageLimits) return undefined;
+    try {
+      // The upload transaction requires SELECT + INSERT and authority to take
+      // SHARE ROW EXCLUSIVE (owner, superuser, UPDATE, DELETE or TRUNCATE).
+      // Never grant privileges or mistake read-only access for upload availability.
+      const [row] = await this.db.$queryRawUnsafe<{ available: boolean }[]>(
+        `SELECT CASE WHEN relation IS NULL THEN false ELSE
+             has_table_privilege(relation,'SELECT') AND has_table_privilege(relation,'INSERT') AND
+             (has_table_privilege(relation,'UPDATE') OR has_table_privilege(relation,'DELETE') OR has_table_privilege(relation,'TRUNCATE'))
+           END AS available FROM (SELECT to_regclass('campaigns.media_assets') AS relation) media_relation`,
+      );
+      return row?.available === true ? await readMediaCapacity(this.db, this.mediaStorageLimits) : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   async saveCampaignMedia(asset: CampaignMediaAsset): Promise<CampaignMediaReference> {
     if (!isValidatedCampaignMediaAsset(asset)) throw new Error('Invalid campaign media asset');
-    const { reference, bytes } = asset;
-    // A repeat upload retrieves the original immutable reference, never replaces its bytes.
-    await this.db.$executeRawUnsafe(
-      `INSERT INTO campaigns.media_assets(id,media_type,mime_type,file_name,size_bytes,sha256,content)
-       VALUES ($1,$2,$3,$4,$5,$6,$7::bytea) ON CONFLICT DO NOTHING`,
-      reference.id,
-      reference.type,
-      reference.mimeType,
-      reference.fileName,
-      reference.sizeBytes,
-      reference.sha256,
-      Buffer.from(bytes),
-    );
-    const [existing] = await this.db.$queryRawUnsafe<CampaignMediaReference[]>(
-      `SELECT ${mediaColumns} FROM campaigns.media_assets
-       WHERE media_type=$1 AND mime_type=$2 AND file_name=$3 AND sha256=$4`,
-      reference.type,
-      reference.mimeType,
-      reference.fileName,
-      reference.sha256,
-    );
-    if (
-      !validCampaignMediaReference(existing) ||
-      !sameCampaignMediaReference(existing, { ...reference, id: existing.id }) ||
-      !(await this.getCampaignMedia(existing.id))
-    )
-      throw new Error('Campaign media integrity failure');
-    return existing;
+    const limits = this.mediaStorageLimits;
+    if (!this.db.$transaction || !limits) throw new CampaignMediaStorageUnavailableError();
+    const reference = { ...asset.reference };
+    const bytes = Buffer.from(asset.bytes);
+    let result: { outcome: 'stored'; media: CampaignMediaReference } | { outcome: 'full' };
+    try {
+      result = await this.db.$transaction(
+        async (tx) => {
+          // First statement: one admission transaction at a time, conflicting
+          // with ordinary table writers. Readers remain available. No provider
+          // call or decoding while locked; no quota counter to drift from rows.
+          await tx.$executeRawUnsafe('LOCK TABLE campaigns.media_assets IN SHARE ROW EXCLUSIVE MODE');
+          const readback = new PostgresCampaignStorage(tx, limits);
+          const [existing] = await tx.$queryRawUnsafe<CampaignMediaReference[]>(
+            `SELECT ${mediaColumns} FROM campaigns.media_assets
+           WHERE media_type=$1 AND mime_type=$2 AND file_name=$3 AND sha256=$4`,
+            reference.type,
+            reference.mimeType,
+            reference.fileName,
+            reference.sha256,
+          );
+          // Exact repeats are allowed at/above capacity and preserve original
+          // identity, name, bytes and any historical definition/send reference.
+          if (existing) {
+            if (
+              !validCampaignMediaReference(existing) ||
+              !sameCampaignMediaReference(existing, { ...reference, id: existing.id }) ||
+              !(await readback.getCampaignMedia(existing.id))
+            )
+              throw new CampaignMediaStorageUnavailableError();
+            return { outcome: 'stored', media: existing } as const;
+          }
+          const capacity = await readMediaCapacity(tx, limits);
+          if (!capacity) throw new CampaignMediaStorageUnavailableError();
+          if (!campaignMediaCapacityAllows(capacity, reference.sizeBytes)) return { outcome: 'full' } as const;
+          const changed = await tx.$executeRawUnsafe(
+            `INSERT INTO campaigns.media_assets(id,media_type,mime_type,file_name,size_bytes,sha256,content)
+           VALUES ($1,$2,$3,$4,$5,$6,$7::bytea)`,
+            reference.id,
+            reference.type,
+            reference.mimeType,
+            reference.fileName,
+            reference.sizeBytes,
+            reference.sha256,
+            bytes,
+          );
+          const stored = changed === 1 ? await readback.getCampaignMedia(reference.id) : undefined;
+          if (!stored || !sameCampaignMediaReference(reference, stored.reference))
+            throw new CampaignMediaStorageUnavailableError();
+          return { outcome: 'stored', media: stored.reference } as const;
+        },
+        { timeout: 30000, maxWait: 10000, isolationLevel: 'ReadCommitted' },
+      );
+    } catch {
+      // An unavailable or uncertain transaction is never permission to insert
+      // outside the lock or erase existing bytes. Do not expose SQL details.
+      throw new CampaignMediaStorageUnavailableError();
+    }
+    if (result.outcome === 'full') throw new CampaignMediaCapacityError();
+    return result.media;
   }
 
   async getCampaignMediaReference(id: string): Promise<CampaignMediaReference | undefined> {
@@ -185,11 +282,13 @@ export class PostgresCampaignStorage implements CampaignStorage {
        FROM campaigns.definitions WHERE payload->>'lifecycle'='running'
          AND jsonb_typeof(payload->'inboundTrigger')='object'
          AND COALESCE(payload->'inboundTrigger'->>'messageMode','same') <> 'none'
+         AND ($5::boolean OR NOT ${campaignMediaPresentSql('payload')})
        ON CONFLICT(campaign_id,phone) DO NOTHING`,
       event.phone,
       event.instanceId,
       event.messageId,
       event.receivedAt,
+      campaignMediaDispatchEnabled(),
     );
   }
 
@@ -1287,7 +1386,16 @@ export class PostgresCampaignStorage implements CampaignStorage {
         )
           return false;
         if (mediaSnapshot || current?.hasMedia) {
-          const expected = current && campaignMediaReferenceForSend(current.payload, value);
+          if (
+            !current ||
+            expectedContentRevision === undefined ||
+            current.lifecycle !== 'running' ||
+            !campaignSendRevisionKnown(current.payload, value)
+          )
+            return false;
+          const template = campaignTemplateForSend(current.payload, value);
+          if (!template) return false;
+          const expected = template.media;
           if (mediaSnapshot || expected) {
             if (
               !expected ||
@@ -1405,7 +1513,10 @@ export class PostgresCampaignStorage implements CampaignStorage {
     const mediaSnapshot = send.mediaReferenceId !== undefined || send.mediaSha256 !== undefined;
     if (!campaignMediaDispatchEnabled() && (mediaSnapshot || campaignHasMedia(campaign))) return 'hold';
     if (mediaSnapshot || campaignHasMedia(campaign)) {
-      const expected = campaignMediaReferenceForSend(campaign, send);
+      if (!campaignSendRevisionKnown(campaign, send)) return 'hold';
+      const template = campaignTemplateForSend(campaign, send);
+      if (!template) return 'hold';
+      const expected = template.media;
       if (mediaSnapshot || expected) {
         if (!expected || expected.id !== send.mediaReferenceId || expected.sha256 !== send.mediaSha256) return 'hold';
       }
@@ -1465,6 +1576,7 @@ export class PostgresCampaignStorage implements CampaignStorage {
       !campaign ||
       (await this.getLifecycle(send.campaignId)) !== 'running' ||
       !campaign.enrolledInstanceIds?.includes(instanceId) ||
+      !campaignSendRevisionKnown(campaign, send) ||
       !sameCampaignMediaReference(reference, campaignMediaReferenceForSend(campaign, send)) ||
       !sameCampaignMediaReference(reference, await this.getCampaignMediaReference(reference.id))
     )
@@ -1486,6 +1598,35 @@ export class PostgresCampaignStorage implements CampaignStorage {
 
   async recordQueueAdmission(id: string, queueId: string, at: string): Promise<boolean> {
     if (!queueId) return false;
+    if (campaignMediaDispatchEnabled()) {
+      // Text locales of a mixed campaign may use the existing text queue.
+      // Compare the exact verified definition and send in the mutation itself,
+      // locking the definition for the same statement/outer queue transaction.
+      const [row] = await this.db.$queryRawUnsafe<{ send: CampaignSendRecord; campaign: CampaignDefinition }[]>(
+        `SELECT s.payload AS send,d.payload AS campaign FROM campaigns.sends s
+           JOIN campaigns.definitions d ON d.id=s.campaign_id WHERE s.id=$1`,
+        id,
+      );
+      if (!row) return false;
+      if (campaignHasMedia(row.campaign)) {
+        if (row.send.state !== 'dispatching' || !campaignQueuedTextEligible(row.campaign, row.send)) return false;
+        const changed = await this.db.$executeRawUnsafe(
+          `WITH locked_definition AS MATERIALIZED (
+             SELECT id FROM campaigns.definitions WHERE id=$3 AND payload=$4::jsonb FOR SHARE
+           )
+           UPDATE campaigns.sends AS s SET payload=s.payload || $2::jsonb
+           FROM locked_definition d WHERE s.id=$1 AND s.campaign_id=d.id AND s.payload=$5::jsonb
+             AND s.payload->>'state'='dispatching'
+             AND NOT (s.payload ? 'mediaReferenceId' OR s.payload ? 'mediaSha256')`,
+          id,
+          JSON.stringify({ state: 'uncertain', queueId, updatedAt: at }),
+          row.send.campaignId,
+          JSON.stringify(row.campaign),
+          JSON.stringify(row.send),
+        );
+        return changed === 1;
+      }
+    }
     const changed = await this.db.$executeRawUnsafe(
       `UPDATE campaigns.sends AS s SET payload=s.payload || $2::jsonb
        WHERE s.id=$1 AND s.payload->>'state'='dispatching'

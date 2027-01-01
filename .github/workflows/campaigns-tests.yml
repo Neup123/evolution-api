@@ -45,8 +45,8 @@ jobs:
       - name: Campaign unit tests
         run: |
           if [ "$GITHUB_HEAD_REF" = "dot-evo-192-media-draft" ]; then
-            echo "Owner-requested minimal media draft smoke: authenticated immutable asset/draft gate and private guarded native path; other cases remain in normal CI"
-            npx tsx --test --test-name-pattern='campaign media immutable upload and draft gate|real Baileys campaign media uses one safety admission, exact guarded native forward and no media queue' test/campaigns-media.test.ts test/campaigns-media-baileys.test.ts
+            echo "Owner-requested new media draft smoke only: bounded retained capacity, exact mixed-text selection and same-admission revalidation; prior smoke groups remain in normal CI"
+            npx tsx --test --test-name-pattern='campaign media bounded retention preserves exact repeats and existing drafts|campaign media mixed definition exact text queue selection and retained revision|campaign media revalidates the same admission after preparation and pacing without legacy accounting changes' test/campaigns-media.test.ts test/campaigns-media-baileys.test.ts
           elif [ "$GITHUB_HEAD_REF" = "dot-evo-5610-optout" ]; then
             echo "Owner-requested focused opt-out evidence, recipient suppression and measured sender pause verification"
             npx tsx --test test/outbound-safety.test.ts
@@ -64,8 +64,8 @@ jobs:
       - name: Campaign PostgreSQL integration tests
         run: |
           if [ "$GITHUB_HEAD_REF" = "dot-evo-192-media-draft" ]; then
-            echo "Owner-requested single disposable media draft immutable storage and activation gate; full PostgreSQL regression remains in normal CI"
-            npx tsx --test --test-concurrency=1 --test-name-pattern='campaign media immutable draft storage and activation gate' test/campaigns-link-preview.postgres.test.ts
+            echo "Owner-requested new disposable concurrent media capacity/deduplication smoke only; prior gate and full PostgreSQL regression remain in normal CI"
+            npx tsx --test --test-concurrency=1 --test-name-pattern='campaign media storage capacity atomically admits one concurrent asset and retains duplicates' test/campaigns-link-preview.postgres.test.ts
           elif [ "$GITHUB_HEAD_REF" = "dot-evo-5610-optout" ]; then
             npx tsx --test --test-concurrency=1 --test-name-pattern='sender receipt inbox survives early arrival and requires a unique sender audit|sender opt-out threshold uses default 5 percent|unmatched suppression requires exact canonical phone JID|sender opt-out evidence advisories preserve recipient suppression and real measured threshold pause|genuine unattributed opt-outs require matching archived evidence|individual false positives are audited|missing message IDs remain|inbound STOP pauses only its sender and holds a claimed campaign queue item before delivery' test/campaigns-storage.postgres.test.ts test/campaigns-inbound-delivery.postgres.test.ts
           elif [ "$GITHUB_HEAD_REF" = "fix/sender-protection-569-3112" ]; then

@@ -12,6 +12,8 @@ import { OutboundMessageQueueService } from '../src/api/services/outbound-messag
 import { OutboundSafetyService } from '../src/api/services/outbound-safety.service';
 import { SettingsTemplateService } from '../src/api/services/settings-template.service';
 import { CampaignDispatcher } from '../src/campaigns/dispatch';
+import { validateCampaignMediaUpload } from '../src/campaigns/media';
+import { CampaignMediaCapacityError, defaultCampaignMediaStorageLimits } from '../src/campaigns/media-capacity';
 import type { CampaignDefinition, CampaignRecipient } from '../src/campaigns/model';
 import { PostgresCampaignStorage } from '../src/campaigns/postgres-storage';
 import { bindCampaignService, createCoreCampaignTransport, productionCampaignPolicy } from '../src/campaigns/production-dispatch';
@@ -395,6 +397,84 @@ test('campaign media immutable draft storage and activation gate', async (t) => 
       if (senderId) await db.instance.delete({ where: { id: senderId } });
     } finally {
       await Promise.all([db.$disconnect(), reader.$disconnect()]);
+    }
+  }
+});
+
+test('campaign media storage capacity atomically admits one concurrent asset and retains duplicates', async () => {
+  const database = process.env.CAMPAIGNS_TEST_DATABASE_URL;
+  assert.ok(database, 'CAMPAIGNS_TEST_DATABASE_URL is required');
+  assert.equal(process.env.DATABASE_CONNECTION_URI, database, 'Only the disposable CI database may be used');
+  assert.equal(process.env.DATABASE_PROVIDER, 'postgresql');
+  const db = new PrismaClient({ datasourceUrl: database });
+  const reader = new PrismaClient({ datasourceUrl: database });
+  const marker = randomUUID();
+  const bytes = await sharp({ create: { width: 2, height: 2, channels: 3, background: '#456' } }).png().toBuffer();
+  const assets = await Promise.all(['a','b'].map(suffix => validateCampaignMediaUpload({
+    type:'image',fileName:'bounded-'+marker+'-'+suffix+'.png',mimeType:'image/png',bytes,
+  })));
+  assert.ok(assets.every(asset => !!asset));
+  const syntheticIds = assets.map(asset => asset!.reference.id);
+  let campaignId: string | undefined;
+  try {
+    const baseline = await new PostgresCampaignStorage(db).campaignMediaCapacity();
+    assert.ok(baseline);
+    const limits = { maxBytes: baseline.usedBytes + bytes.length, maxAssets: baseline.assetCount + 1 };
+    assert.ok(limits.maxBytes <= defaultCampaignMediaStorageLimits.maxBytes && limits.maxAssets <= defaultCampaignMediaStorageLimits.maxAssets);
+    const first = new PostgresCampaignStorage(db,limits);
+    const second = new PostgresCampaignStorage(reader,limits);
+
+    // Independent clients contend for exactly one remaining retained source
+    // asset. The actual PostgreSQL lock/aggregate/insert path decides once.
+    const results = await Promise.allSettled([first.saveCampaignMedia(assets[0]!),second.saveCampaignMedia(assets[1]!)]);
+    const accepted = results.filter(result => result.status === 'fulfilled');
+    const rejected = results.filter(result => result.status === 'rejected');
+    assert.equal(accepted.length,1);
+    assert.equal(rejected.length,1);
+    assert.ok(rejected[0].reason instanceof CampaignMediaCapacityError);
+    const winner = accepted[0].value;
+    assert.ok(syntheticIds.includes(winner.id));
+    assert.deepEqual(await second.campaignMediaCapacity(),{
+      ...limits,usedBytes:limits.maxBytes,assetCount:limits.maxAssets,newAssetsAvailable:false,
+    });
+    const exactRepeat = await validateCampaignMediaUpload({
+      type:'image',fileName:winner.fileName,mimeType:'image/png',bytes,
+    });
+    assert.ok(exactRepeat);
+    assert.notEqual(exactRepeat.reference.id,winner.id);
+    assert.deepEqual(await second.saveCampaignMedia(exactRepeat),winner,'dedup under full budget preserves original ID/name');
+    assert.deepEqual(await first.getCampaignMedia(winner.id),{reference:winner,bytes});
+
+    // Tightening below the already-retained bytes cannot delete or rewrite
+    // historical assets; new uploads fail while exact repeats/readback work.
+    const tightened = new PostgresCampaignStorage(reader,{maxBytes:1,maxAssets:1});
+    const overBudget = await tightened.campaignMediaCapacity();
+    assert.ok(overBudget && overBudget.usedBytes>overBudget.maxBytes);
+    assert.equal(overBudget.newAssetsAvailable,false);
+    assert.deepEqual(await tightened.saveCampaignMedia(exactRepeat),winner);
+    const loser = assets.find(asset=>asset?.reference.fileName!==winner.fileName)!;
+    await assert.rejects(tightened.saveCampaignMedia(loser),CampaignMediaCapacityError);
+    assert.deepEqual(await tightened.getCampaignMediaReference(winner.id),winner);
+
+    campaignId=randomUUID();
+    await tightened.saveCampaign({
+      id:campaignId,name:'Synthetic retention draft',audience:{sources:['imported'],combine:'OR'},
+      templates:{en:{type:'image',media:winner,text:'Synthetic caption'}},variableDefaults:{},fallbackLanguage:'en',
+      participatingInstances:'all',defaultDailyCap:20,routingRules:[],cooldownDays:0,optOutKeywords:{},
+    });
+    assert.equal(await tightened.deleteDraft(campaignId),true);
+    assert.deepEqual(await first.getCampaignMedia(winner.id),{reference:winner,bytes});
+    assert.deepEqual(await first.listSends(campaignId),[]);
+    assert.deepEqual(await second.campaignMediaCapacity(),{
+      ...limits,usedBytes:limits.maxBytes,assetCount:limits.maxAssets,newAssetsAvailable:false,
+    });
+  } finally {
+    try {
+      if(campaignId) await db.$executeRaw`DELETE FROM campaigns.definitions WHERE id=${campaignId}`;
+      // Fixture-only cleanup; there is deliberately no runtime deletion path.
+      for(const id of syntheticIds) await db.$executeRaw`DELETE FROM campaigns.media_assets WHERE id=${id}`;
+    } finally {
+      await Promise.all([db.$disconnect(),reader.$disconnect()]);
     }
   }
 });

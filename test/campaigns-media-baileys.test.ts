@@ -13,7 +13,10 @@ import { CampaignQueueWindowError } from '../src/campaigns/pre-transport-error';
 import { CampaignPreparedMediaCache } from '../src/campaigns/prepared-media';
 import { NativeSendGate } from '../src/utils/native-send-gate';
 
-const png = () => sharp({ create: { width: 2, height: 2, channels: 3, background: { r: 1, g: 2, b: 3 } } }).png().toBuffer();
+const png = () =>
+  sharp({ create: { width: 2, height: 2, channels: 3, background: { r: 1, g: 2, b: 3 } } })
+    .png()
+    .toBuffer();
 const mp4Box = (kind: string, data: Buffer) => {
   const size = Buffer.alloc(4);
   size.writeUInt32BE(data.length + 8);
@@ -47,13 +50,20 @@ async function asset(kind: 'image' | 'video' | 'document', sequence: number) {
 
 test('campaign media prepared cache is immutable, bounded and exact socket/account/reference scoped', async () => {
   const { reference } = await asset('image', 1);
-  const scope = { socket: {}, instanceId: 'synthetic-instance', socketAccount: 'sender-a', instanceAccount: 'sender-a' };
+  const scope = {
+    socket: {},
+    instanceId: 'synthetic-instance',
+    socketAccount: 'sender-a',
+    instanceAccount: 'sender-a',
+  };
   const cache = new CampaignPreparedMediaCache(2, 8);
   let uploads = 0;
   let finish: (bytes: Uint8Array) => void;
   const upload = () => {
     uploads++;
-    return new Promise<Uint8Array>((resolve) => { finish = resolve; });
+    return new Promise<Uint8Array>((resolve) => {
+      finish = resolve;
+    });
   };
   const first = cache.prepare(scope, reference, upload);
   const second = cache.prepare(scope, reference, upload);
@@ -64,26 +74,37 @@ test('campaign media prepared cache is immutable, bounded and exact socket/accou
   assert.deepEqual(a, b);
   a[0] = 9;
   assert.deepEqual(b, Uint8Array.from([1, 2, 3]));
-  assert.deepEqual(await cache.prepare(scope, reference, async () => { throw new Error('must not re-upload'); }), b);
+  assert.deepEqual(
+    await cache.prepare(scope, reference, async () => {
+      throw new Error('must not re-upload');
+    }),
+    b,
+  );
   await assert.rejects(cache.prepare({ ...scope, socketAccount: 'sender-b' }, reference, upload));
   assert.equal(uploads, 1, 'never reuse media metadata on a changed same-socket owner');
   const another = (await asset('document', 2)).reference;
   let rejectedUploads = 0;
-  const reject = async () => { rejectedUploads++; throw new Error('synthetic provider prep failure'); };
+  const reject = async () => {
+    rejectedUploads++;
+    throw new Error('synthetic provider prep failure');
+  };
   await assert.rejects(cache.prepare(scope, another, reject));
   await assert.rejects(cache.prepare(scope, another, reject));
   assert.equal(rejectedUploads, 1, 'unknown/failed preparation is held, not per-recipient re-uploaded');
   await assert.rejects(cache.prepare(scope, (await asset('video', 3)).reference, upload));
   assert.equal(uploads, 1, 'bounded cache holds rather than evicts/loops');
   const nextSocket = { ...scope, socket: {} };
-  assert.deepEqual(await cache.prepare(nextSocket, reference, async () => {
-    uploads++;
-    return Uint8Array.from([8]);
-  }), Uint8Array.from([8]));
+  assert.deepEqual(
+    await cache.prepare(nextSocket, reference, async () => {
+      uploads++;
+      return Uint8Array.from([8]);
+    }),
+    Uint8Array.from([8]),
+  );
   assert.equal(uploads, 2, 'new exact socket may perform one fresh preparation; not an eternal provider cache');
 });
 
-test('real Baileys campaign media uses one safety admission, exact guarded native forward and no media queue', async () => {
+async function exerciseNativeMedia(revalidationOnly: boolean) {
   const originalLoad = (Module as any)._load;
   const OriginalDate = Date;
   const originalSetTimeout = globalThis.setTimeout;
@@ -101,22 +122,45 @@ test('real Baileys campaign media uses one safety admission, exact guarded nativ
   };
   let now = Date.parse('2026-01-05T12:00:00.000Z');
   const FakeDate = class extends OriginalDate {
-    constructor(...args: any[]) { super(...(args.length ? args : [now]) as [any]); }
-    static now() { return now; }
+    constructor(...args: any[]) {
+      super(...((args.length ? args : [now]) as [any]));
+    }
+    static now() {
+      return now;
+    }
   };
-  (Module as any)._load = function(request: string, ...args: any[]) {
+  (Module as any)._load = function (request: string, ...args: any[]) {
     if (request === 'minio' || request.endsWith('/server.module')) return {};
     if (request.endsWith('/campaigns/postgres-storage'))
-      return { PostgresCampaignStorage: class { constructor() { return storage; } } };
+      return {
+        PostgresCampaignStorage: class {
+          constructor() {
+            return storage;
+          }
+        },
+      };
     const result = originalLoad.call(this, request, ...args);
-    if (request === 'baileys') return { ...result, delay: async (ms: number) => { now += ms; } };
+    if (request === 'baileys')
+      return {
+        ...result,
+        delay: async (ms: number) => {
+          now += ms;
+        },
+      };
     return result;
   };
   let BaileysStartupService: any;
+  // Each named group must receive its own synthetic service/clock/storage
+  // even when normal CI runs both groups in one process.
+  const servicePath = require.resolve('../src/api/integrations/channel/whatsapp/whatsapp.baileys.service');
+  const previousService = require.cache[servicePath];
+  delete require.cache[servicePath];
   try {
-    ({ BaileysStartupService } = require('../src/api/integrations/channel/whatsapp/whatsapp.baileys.service'));
+    ({ BaileysStartupService } = require(servicePath));
   } finally {
     (Module as any)._load = originalLoad;
+    if (previousService) require.cache[servicePath] = previousService;
+    else delete require.cache[servicePath];
   }
 
   process.env.DATABASE_PROVIDER = 'postgresql';
@@ -124,7 +168,10 @@ test('real Baileys campaign media uses one safety admission, exact guarded nativ
   Object.defineProperty(globalThis, 'performance', { configurable: true, value: { now: () => 1 } });
   // Synthetic native cooldown/timing only. No actual provider network or real wait.
   (globalThis as any).setTimeout = (fn: () => void, ms: number) => {
-    if (ms < 10000) { now += ms; queueMicrotask(fn); }
+    if (ms < 10000) {
+      now += ms;
+      queueMicrotask(fn);
+    }
     return {};
   };
   (globalThis as any).clearTimeout = () => {};
@@ -141,47 +188,137 @@ test('real Baileys campaign media uses one safety admission, exact guarded nativ
       optOutLine: footer,
     });
     let protection: 'allowed' | 'hold' = 'allowed';
-    let hardHourly = 10, hourlyCount = 0, protectionChecks = 0, lockCalls = 0;
-    let roomAfterTyping = true, replaceSocket = false, alternate = false, unknown = false;
-    let ordinaryPreparation = false, engaged = true, outreachCount = 0;
-    let typed = false, preparationCalls = 0, enqueues = 0, workers = 0, guardCalls = 0;
+    let hardHourly = 10,
+      hardMinute = 60,
+      protectionChecks = 0,
+      lockCalls = 0;
+    let roomAfterTyping = true,
+      replaceSocket = false,
+      alternate = false,
+      unknown = false;
+    let afterPrepare: (() => void) | undefined, afterTyping: (() => void) | undefined;
+    let quietStart: string | undefined,
+      currentScopeReads = 0;
+    let warmupCap = 5,
+      duringRecheck: (() => void) | undefined;
+    let ordinaryPreparation = false,
+      engaged = true,
+      outreachCount = 0;
+    let typed = false,
+      preparationCalls = 0,
+      enqueues = 0,
+      workers = 0,
+      guardCalls = 0;
     const nativeCalls: Array<{ recipient: string; caption: string; kind: string; mediaKey: number }> = [];
     const auditRows: any[] = [];
-    const lookupInputs: string[][] = [], policyRecipients: string[] = [];
+    const lookupInputs: string[][] = [],
+      policyRecipients: string[] = [];
+    const scopedSettings = () => ({
+      automationSafety: {
+        typing: { minMs: 1000, maxMs: 1000, applyToMediaCaptions: true },
+        rateLimit: { instancePerMinute: 60 },
+        ...(quietStart ? { quietHours: { enabled: true, start: quietStart, end: '23:59', timeZone: 'UTC' } } : {}),
+      },
+    });
+    let outsideSequence = 0,
+      auditSequence = 0;
+    const externalAudit = (fields: Record<string, unknown> = {}) => {
+      const row = {
+        id: 'outside-audit-' + ++outsideSequence,
+        instanceId,
+        recipient: '12025550183@s.whatsapp.net',
+        status: 'SENT',
+        messageType: 'text',
+        requestedAt: new Date(),
+        sentAt: new Date(),
+        ...fields,
+      };
+      auditRows.push(row);
+      return row;
+    };
+    const removeExternal = (row: any) => {
+      auditRows.splice(auditRows.indexOf(row), 1);
+    };
+    // Match the actual Prisma count predicates, including the media-only
+    // requestedAt/sentAt union, recipient, strict status and own-audit exclusion.
+    const matchesAudit = (row: any, where: any): boolean =>
+      Object.entries(where).every(([key, expected]: [string, any]) => {
+        if (key === 'OR') return expected.some((part: any) => matchesAudit(row, part));
+        const actual = row[key];
+        if (expected && typeof expected === 'object' && !(expected instanceof Date)) {
+          return (
+            (!('not' in expected) || actual !== expected.not) &&
+            (!('in' in expected) || expected.in.includes(actual)) &&
+            (!('gte' in expected) || (actual != null && actual >= expected.gte)) &&
+            (!('lt' in expected) || (actual != null && actual < expected.lt))
+          );
+        }
+        return actual === expected;
+      });
     const tx = {
       $queryRawUnsafe: async (sql: string) => {
         if (sql.includes('pg_advisory_xact_lock')) lockCalls++;
         return [];
       },
       settingsTemplateBinding: {
-        findUnique: async () => ({ Template: { settings: {
-          campaigns: { allowed: true, dailyCap: 10, warmup: { startedAt: '2026-01-05T00:00:00.000Z', dailyCaps: [5] } },
-          automationSafety: { rateLimit: { instancePerHour: hardHourly, instancePerMinute: 60 } },
-        } } }),
+        findUnique: async ({ where }: any) => {
+          const key = where.instanceId_scope_target;
+          if (key.scope === 'contact') {
+            currentScopeReads++;
+            policyRecipients.push(key.target);
+            return { Template: { settings: scopedSettings() } };
+          }
+          return {
+            Template: {
+              settings: {
+                campaigns: {
+                  allowed: true,
+                  dailyCap: 10,
+                  warmup: { startedAt: '2026-01-05T00:00:00.000Z', dailyCaps: [warmupCap] },
+                },
+                automationSafety: { rateLimit: { instancePerHour: hardHourly, instancePerMinute: hardMinute } },
+              },
+            },
+          };
+        },
       },
       recipientEngagement: {
-        findUnique: async () => engaged ? { lastInboundAt: new Date(now - 1000) } : null,
+        findUnique: async () => (engaged ? { lastInboundAt: new Date(now - 1000) } : null),
         count: async () => outreachCount,
         findFirst: async () => null,
       },
       outboundMessageAudit: {
         deleteMany: async () => ({ count: 0 }),
-        count: async ({ where }: any) => where.OR ? hourlyCount : 0,
+        count: async ({ where }: any) => {
+          const count = auditRows.filter((row) => matchesAudit(row, where)).length;
+          if (where.id?.not && duringRecheck) {
+            const change = duringRecheck;
+            duringRecheck = undefined;
+            change();
+          }
+          return count;
+        },
         findFirst: async () => null,
         findMany: async () => [],
-        findUnique: async ({ where }: any) => auditRows.find(row => row.id === where.id),
+        findUnique: async ({ where }: any) => auditRows.find((row) => row.id === where.id),
         create: async ({ data }: any) => {
-          const row = { ...data, id: 'media-audit-' + auditRows.length, requestedAt: new Date() };
-          auditRows.push(row); return row;
+          const row = { ...data, id: 'media-audit-' + ++auditSequence, requestedAt: new Date() };
+          auditRows.push(row);
+          return row;
         },
         update: async ({ where, data }: any) => {
-          const row = auditRows.find(candidate => candidate.id === where.id);
-          assert.ok(row); Object.assign(row, data); return row;
+          const row = auditRows.find((candidate) => candidate.id === where.id);
+          assert.ok(row);
+          Object.assign(row, data);
+          return row;
         },
       },
     };
     const repository: any = { ...tx, $transaction: async (action: any) => action(tx) };
-    const safety = new OutboundSafetyService(repository, async () => { protectionChecks++; return protection; });
+    const safety = new OutboundSafetyService(repository, async () => {
+      protectionChecks++;
+      return protection;
+    });
     const service: any = Object.create(BaileysStartupService.prototype);
     function makeSocket() {
       return {
@@ -190,6 +327,7 @@ test('real Baileys campaign media uses one safety admission, exact guarded nativ
         sendPresenceUpdate: async (value: string) => {
           if (value === 'paused') {
             typed = true;
+            afterTyping?.();
             if (replaceSocket) service.client = makeSocket();
           }
         },
@@ -199,7 +337,7 @@ test('real Baileys campaign media uses one safety admission, exact guarded nativ
           assert.equal(content.forward.key.fromMe, true);
           assert.equal(content.forward.key.remoteJid, owner);
           const outgoing = content.forward.message;
-          const kind = ['imageMessage', 'videoMessage', 'documentMessage'].find(key => outgoing[key]);
+          const kind = ['imageMessage', 'videoMessage', 'documentMessage'].find((key) => outgoing[key]);
           assert.ok(kind);
           const component = outgoing[kind];
           nativeCalls.push({ recipient, caption: component.caption, kind, mediaKey: component.mediaKey[0] });
@@ -207,86 +345,291 @@ test('real Baileys campaign media uses one safety admission, exact guarded nativ
           // Deliberately mutate this recipient's decoded component. A future
           // cached prepared payload must remain untouched.
           component.mediaKey[0] = 99;
-          return { key: { id: 'synthetic-media-ack-' + nativeCalls.length, remoteJid: recipient }, message: outgoing, messageTimestamp: 1 };
+          return {
+            key: { id: 'synthetic-media-ack-' + nativeCalls.length, remoteJid: recipient },
+            message: outgoing,
+            messageTimestamp: 1,
+          };
         },
       };
     }
     Object.assign(service, {
       instance: { id: instanceId, wuid: owner, name: 'synthetic-instance' },
-      stateConnection: { state: 'open' }, nativeSendGate: new NativeSendGate(),
+      stateConnection: { state: 'open' },
+      nativeSendGate: new NativeSendGate(),
       campaignPreparedMedia: new CampaignPreparedMediaCache(),
-      prismaRepository: repository, localSettings: {}, localWebhook: {}, localChatwoot: {},
+      prismaRepository: repository,
+      localSettings: {},
+      localWebhook: {},
+      localChatwoot: {},
       logger: { info: () => {}, verbose: () => {}, warn: () => {}, error: () => {} },
-      configService: { get: (name: string) => name === 'DATABASE' ? { SAVE_DATA: { NEW_MESSAGE: false } } : { ENABLED: false } },
-      settingsTemplates: { resolve: async (_id: string, recipient: string) => {
-        policyRecipients.push(recipient);
-        return { automationSafety: { typing: { minMs: 1000, maxMs: 1000, applyToMediaCaptions: true },
-          rateLimit: { instancePerMinute: 60 } } };
-      } },
+      configService: {
+        get: (name: string) => (name === 'DATABASE' ? { SAVE_DATA: { NEW_MESSAGE: false } } : { ENABLED: false }),
+      },
+      settingsTemplates: {
+        resolve: async (_id: string, recipient: string) => {
+          policyRecipients.push(recipient);
+          return scopedSettings();
+        },
+      },
       outboundSafety: safety,
       whatsappNumber: async ({ numbers }: { numbers: string[] }) => {
         lookupInputs.push([...numbers]);
-        return [{ exists: true, jid: alternate ? '12025550181@s.whatsapp.net' :
-          numbers[0].includes('@') ? numbers[0] : numbers[0] + '@s.whatsapp.net' }];
+        return [
+          {
+            exists: true,
+            jid: alternate
+              ? '12025550181@s.whatsapp.net'
+              : numbers[0].includes('@')
+                ? numbers[0]
+                : numbers[0] + '@s.whatsapp.net',
+          },
+        ];
       },
       client: makeSocket(),
-      prepareMediaMessage: async (data: { mediatype: string; media: string; mimetype: string; fileName: string; caption?: string }) => {
+      prepareMediaMessage: async (data: {
+        mediatype: string;
+        media: string;
+        mimetype: string;
+        fileName: string;
+        caption?: string;
+      }) => {
         preparationCalls++;
         // The actual admission is already pending before the existing
         // individual media preparation seam, not a pre-admission upload.
         if (ordinaryPreparation) assert.notEqual(auditRows.at(-1)?.status, 'PENDING');
         else assert.equal(auditRows.at(-1)?.status, 'PENDING');
-        const fixture = assets.find(candidate => candidate.reference.type === data.mediatype)!;
+        const fixture = assets.find((candidate) => candidate.reference.type === data.mediatype)!;
         assert.equal(data.media, fixture.bytes.toString('base64'));
         assert.equal(data.mimetype, data.mediatype === 'image' ? 'image/jpeg' : fixture.reference.mimeType);
         assert.equal(data.fileName, data.mediatype === 'image' ? 'campaign-image.jpg' : fixture.reference.fileName);
         assert.equal(data.caption, undefined, 'provider prep has no recipient caption');
+        afterPrepare?.();
         const kind = data.mediatype + 'Message';
-        return { message: { [kind]: { mediaKey: Uint8Array.from(Buffer.alloc(32, 1)),
-          fileSha256: Uint8Array.from(Buffer.alloc(32, 2)), fileEncSha256: Uint8Array.from(Buffer.alloc(32, 3)),
-          directPath: '/synthetic-no-network', mimetype: data.mimetype, fileName: data.fileName, fileLength: 3 } } };
+        return {
+          message: {
+            [kind]: {
+              mediaKey: Uint8Array.from(Buffer.alloc(32, 1)),
+              fileSha256: Uint8Array.from(Buffer.alloc(32, 2)),
+              fileEncSha256: Uint8Array.from(Buffer.alloc(32, 3)),
+              directPath: '/synthetic-no-network',
+              mimetype: data.mimetype,
+              fileName: data.fileName,
+              fileLength: 3,
+            },
+          },
+        };
       },
-      outboundMessageQueue: { enqueueText: async () => { enqueues++; throw new Error('Media must not queue'); } },
-      startOutboundQueueWorker: () => { workers++; },
-      prepareMessage: (message: any) => message, sendDataWebhook: () => {},
+      outboundMessageQueue: {
+        enqueueText: async () => {
+          enqueues++;
+          throw new Error('Media must not queue');
+        },
+      },
+      startOutboundQueueWorker: () => {
+        workers++;
+      },
+      prepareMessage: (message: any) => message,
+      sendDataWebhook: () => {},
     });
     const guard = async () => {
       guardCalls++;
       if (typed && !roomAfterTyping) throw new CampaignQueueWindowError({ kind: 'hold' });
     };
-    const privateSend = async (target: string, value: CampaignTemplate, daily = 5, hourly = 2) => {
+    const privateSend = async (target: string, value: CampaignTemplate, daily = 5, hourly = 10) => {
       typed = false;
       return service.sendCampaignMediaMessage(target, value, daily, guard, hourly);
     };
 
+    if (revalidationOnly) {
+      // The exact same media admission, provider-preparation and native
+      // callback as the prior transport journey; only new recheck cases here.
+      const assertKnownHold = async (label: string, before: number, nativeBefore: number) => {
+        await assert.rejects(
+          privateSend(phone, template('image', label)),
+          (error) => error instanceof CampaignQueueWindowError,
+        );
+        assert.equal(auditRows.length, before + 1, 'one original admitted audit, no second audit');
+        assert.equal(auditRows[before]?.status, 'FAILED');
+        assert.equal(auditRows[before]?.reason, 'send_failed');
+        assert.equal(nativeCalls.length, nativeBefore, 'known pre-native hold, no provider send');
+      };
+
+      // Change the real number's hard cap during the existing provider prep.
+      afterPrepare = () => {
+        hardHourly = 1;
+      };
+      await assertKnownHold('Changed hard policy during prep', auditRows.length, nativeCalls.length);
+      afterPrepare = undefined;
+      assert.equal(preparationCalls, 1);
+      assert.equal(nativeCalls.length, 0);
+
+      // Slot one is the existing exact PENDING audit, not a second slot.
+      // Same cached immutable asset, no second provider preparation.
+      hardMinute = 1;
+      const beforeExactSelf = auditRows.length;
+      assert.deepEqual(await privateSend(phone, template('image', 'Own one slot')), {
+        messageId: 'synthetic-media-ack-1',
+      });
+      assert.equal(auditRows.length, beforeExactSelf + 1);
+      assert.equal(auditRows.at(-1)?.status, 'SENT');
+      assert.equal(preparationCalls, 1);
+      assert.equal(assetReads, 1);
+      hardHourly = 10;
+      hardMinute = 60;
+
+      // Current exact contact scope and warm-up cannot change behind a prepared send.
+      afterTyping = () => {
+        quietStart = '00:00';
+      };
+      await assertKnownHold('Changed scoped policy', auditRows.length, nativeCalls.length);
+      afterTyping = undefined;
+      quietStart = undefined;
+      afterTyping = () => {
+        warmupCap = 4;
+      };
+      await assertKnownHold('Changed warm-up cap', auditRows.length, nativeCalls.length);
+      afterTyping = undefined;
+      warmupCap = 5;
+
+      // Same settings, but actual quiet hours begin while pacing.
+      quietStart = '12:01';
+      now = Date.parse('2026-01-05T12:00:59.500Z');
+      await assertKnownHold('Quiet hour crossing', auditRows.length, nativeCalls.length);
+      quietStart = undefined;
+
+      // A late new/dormant classification cannot acquire a second outreach
+      // claim after the existing admission, even with room under the cap.
+      afterTyping = () => {
+        engaged = false;
+      };
+      await assertKnownHold('Recipient needs new claim', auditRows.length, nativeCalls.length);
+      afterTyping = undefined;
+      engaged = true;
+
+      // A config edit during the read-only counts still fails the last exact
+      // scope/number snapshot; no stale policy is used after that check.
+      duringRecheck = () => {
+        hardMinute = 59;
+      };
+      await assertKnownHold('Changed policy during final queries', auditRows.length, nativeCalls.length);
+      assert.equal(duringRecheck, undefined);
+      hardMinute = 60;
+
+      // Actual late activity occupies the final minute slot after original
+      // admission. Other caps, sender, scope and window remain allowed.
+      now = Date.parse('2026-01-05T12:02:30.000Z');
+      hardMinute = 1;
+      const beforeLateCount = auditRows.length,
+        nativeBeforeLate = nativeCalls.length;
+      let lateSend: any;
+      afterTyping = () => {
+        lateSend = externalAudit({ messageType: 'media', requestedAt: new Date(now - 120000) });
+      };
+      await assert.rejects(
+        privateSend(phone, template('image', 'New actual minute cap activity')),
+        (error) => error instanceof CampaignQueueWindowError,
+      );
+      afterTyping = undefined;
+      assert.ok(lateSend);
+      assert.equal(
+        auditRows.length,
+        beforeLateCount + 2,
+        'one admitted audit plus one independent send, not a second admission',
+      );
+      assert.equal(auditRows[beforeLateCount]?.reason, 'send_failed');
+      assert.equal(lateSend.status, 'SENT');
+      assert.equal(nativeCalls.length, nativeBeforeLate);
+      removeExternal(lateSend);
+
+      // No broad reinterpretation of existing ordinary-media history: legacy
+      // request-time minute/day policy remains exactly as it was. Cross-route
+      // campaign-media actual-time accounting needs durable provenance first.
+      const separateInstance = 'synthetic-legacy-media-accounting';
+      const oldRequest = externalAudit({
+        instanceId: separateInstance,
+        messageType: 'media',
+        requestedAt: new Date(now - 120000),
+      });
+      const oldUnknown = externalAudit({
+        instanceId: separateInstance,
+        messageType: 'media',
+        status: 'FAILED',
+        reason: 'delivery_unknown',
+        requestedAt: new Date(now - 120000),
+        sentAt: undefined,
+      });
+      const ordinary = await safety.begin(separateInstance, expectedPn, {
+        conversation: 'Ordinary after historical media',
+      });
+      assert.equal(ordinary.allowed, true);
+      if (ordinary.allowed) await safety.failed(separateInstance, ordinary.auditId, undefined, true);
+      removeExternal(oldRequest);
+      removeExternal(oldUnknown);
+      hardMinute = 60;
+      assert.ok(currentScopeReads >= 8, 'actual transaction-scoped contact resolution re-read');
+      assert.equal(preparationCalls, 1);
+      assert.equal(assetReads, 1);
+      assert.equal(enqueues, 0);
+      assert.equal(workers, 0);
+      assert.equal(nativeCalls.length, 1);
+      return;
+    }
+
     // Normal production entry is explicitly disabled, including when a
     // valid draft asset and a worker-fence callback are supplied.
     assert.equal(campaignMediaDispatchEnabled(), false);
-    await assert.rejects(service.sendCampaignMessage(phone, template('image', 'Blocked draft'), 'synthetic-send', 5, 2, guard),
-      error => error instanceof CampaignQueueWindowError);
-    assert.equal(preparationCalls, 0); assert.equal(guardCalls, 0); assert.equal(auditRows.length, 0);
+    await assert.rejects(
+      service.sendCampaignMessage(phone, template('image', 'Blocked draft'), 'synthetic-send', 5, 2, guard),
+      (error) => error instanceof CampaignQueueWindowError,
+    );
+    assert.equal(preparationCalls, 0);
+    assert.equal(guardCalls, 0);
+    assert.equal(auditRows.length, 0);
 
     // Known protected sender/hard cap/alternate recipient refuse before
     // provider preparation. Campaign media has NO manual-reply exemption.
     protection = 'hold';
-    await assert.rejects(privateSend(phone, template('image', 'Held sender')), error => error instanceof CampaignQueueWindowError);
-    assert.equal(protectionChecks, 1); assert.equal(preparationCalls, 0); assert.equal(nativeCalls.length, 0);
+    await assert.rejects(
+      privateSend(phone, template('image', 'Held sender')),
+      (error) => error instanceof CampaignQueueWindowError,
+    );
+    assert.equal(protectionChecks, 1);
+    assert.equal(preparationCalls, 0);
+    assert.equal(nativeCalls.length, 0);
     protection = 'allowed';
-    hardHourly = 1; hourlyCount = 1;
-    await assert.rejects(privateSend(phone, template('image', 'Hard hourly cap')), error => error instanceof CampaignQueueWindowError);
+    hardHourly = 1;
+    const occupied = externalAudit();
+    await assert.rejects(
+      privateSend(phone, template('image', 'Hard hourly cap')),
+      (error) => error instanceof CampaignQueueWindowError,
+    );
     assert.equal(auditRows.at(-1)?.status, 'BLOCKED');
     assert.equal(auditRows.at(-1)?.reason, 'instance_hourly_limit');
-    assert.equal(preparationCalls, 0); assert.equal(nativeCalls.length, 0);
-    hardHourly = 10; hourlyCount = 0;
-    engaged = false; outreachCount = 5;
-    await assert.rejects(privateSend(phone, template('image', 'Number warm-up cap'), 10, 2), error => error instanceof CampaignQueueWindowError);
+    assert.equal(preparationCalls, 0);
+    assert.equal(nativeCalls.length, 0);
+    removeExternal(occupied);
+    hardHourly = 10;
+    engaged = false;
+    outreachCount = 5;
+    await assert.rejects(
+      privateSend(phone, template('image', 'Number warm-up cap'), 10, 2),
+      (error) => error instanceof CampaignQueueWindowError,
+    );
     assert.equal(auditRows.at(-1)?.reason, 'outreach_recipient_limit', 'number ramp 5 tightens campaign cap 10');
-    assert.equal(preparationCalls, 0); assert.equal(nativeCalls.length, 0);
-    engaged = true; outreachCount = 0;
+    assert.equal(preparationCalls, 0);
+    assert.equal(nativeCalls.length, 0);
+    engaged = true;
+    outreachCount = 0;
     alternate = true;
     const admissions = auditRows.length;
-    await assert.rejects(privateSend(phone, template('image', 'Wrong recipient')), error => error instanceof CampaignQueueWindowError);
-    assert.equal(auditRows.length, admissions); assert.equal(preparationCalls, 0); assert.equal(nativeCalls.length, 0);
+    await assert.rejects(
+      privateSend(phone, template('image', 'Wrong recipient')),
+      (error) => error instanceof CampaignQueueWindowError,
+    );
+    assert.equal(auditRows.length, admissions);
+    assert.equal(preparationCalls, 0);
+    assert.equal(nativeCalls.length, 0);
     alternate = false;
     // A restriction disappears between preflight and admission: the shared
     // real safety owner allows one PENDING audit, but media must release it
@@ -294,25 +637,39 @@ test('real Baileys campaign media uses one safety admission, exact guarded nativ
     const realPreflight = safety.preflightBlockCode.bind(safety);
     const beforeRace = auditRows.length;
     (safety as any).preflightBlockCode = () => 'quiet_hours';
-    await assert.rejects(privateSend(phone, template('image', 'Changed preflight')), error => error instanceof CampaignQueueWindowError);
+    await assert.rejects(
+      privateSend(phone, template('image', 'Changed preflight')),
+      (error) => error instanceof CampaignQueueWindowError,
+    );
     (safety as any).preflightBlockCode = realPreflight;
     assert.equal(auditRows.length, beforeRace + 1);
     assert.equal(auditRows.at(-1)?.status, 'FAILED');
     assert.equal(auditRows.at(-1)?.reason, 'send_failed');
-    assert.equal(preparationCalls, 0); assert.equal(nativeCalls.length, 0);
+    assert.equal(preparationCalls, 0);
+    assert.equal(nativeCalls.length, 0);
 
-    const first = template('image', 'First recipient body'), second = template('image', 'Second recipient body');
-    const exactMx = '+5215550000000', exactMxPn = exactMx.slice(1) + '@s.whatsapp.net';
-    for (const invalid of [{ ...first, linkPreview: true }, { ...first, text: first.text + '\n' + footer }])
-      await assert.rejects(privateSend(phone, invalid), error => error instanceof CampaignQueueWindowError);
-    assert.equal(preparationCalls, 0); assert.equal(nativeCalls.length, 0);
+    const first = template('image', 'First recipient body'),
+      second = template('image', 'Second recipient body');
+    const exactMx = '+5215550000000',
+      exactMxPn = exactMx.slice(1) + '@s.whatsapp.net';
+    for (const invalid of [
+      { ...first, linkPreview: true },
+      { ...first, text: first.text + '\n' + footer },
+    ])
+      await assert.rejects(privateSend(phone, invalid), (error) => error instanceof CampaignQueueWindowError);
+    assert.equal(preparationCalls, 0);
+    assert.equal(nativeCalls.length, 0);
+
     assert.deepEqual(await privateSend(phone, first), { messageId: 'synthetic-media-ack-1' });
     assert.deepEqual(await privateSend(exactMx, second), { messageId: 'synthetic-media-ack-2' });
-    assert.equal(preparationCalls, 1); assert.equal(assetReads, 1);
+    assert.equal(preparationCalls, 1);
+    assert.equal(assetReads, 1);
     assert.equal(nativeCalls[0].recipient, expectedPn);
     assert.equal(nativeCalls[1].recipient, exactMxPn, 'no country-specific rewrite for a campaign media recipient');
-    assert.equal(nativeCalls[0].caption, first.text); assert.equal(nativeCalls[1].caption, second.text);
-    assert.equal(nativeCalls[0].mediaKey, 1); assert.equal(nativeCalls[1].mediaKey, 1, 'recipient mutation did not poison cache');
+    assert.equal(nativeCalls[0].caption, first.text);
+    assert.equal(nativeCalls[1].caption, second.text);
+    assert.equal(nativeCalls[0].mediaKey, 1);
+    assert.equal(nativeCalls[1].mediaKey, 1, 'recipient mutation did not poison cache');
     assert.equal(auditRows.at(-1)?.status, 'SENT');
     assert.equal(auditRows.at(-1)?.messageType, 'media');
     assert.equal(auditRows.at(-1)?.providerMessageId, 'synthetic-media-ack-2');
@@ -325,20 +682,31 @@ test('real Baileys campaign media uses one safety admission, exact guarded nativ
       assert.equal(nativeCalls.at(-1)?.kind, kind + 'Message');
       assert.equal(nativeCalls.at(-1)?.caption, value.text);
     }
-    assert.equal(preparationCalls, 3); assert.equal(assetReads, 3);
+    assert.equal(preparationCalls, 3);
+    assert.equal(assetReads, 3);
 
     // The existing actual forward branch must run the final callback after
     // typing/native cooldown. A newly blocked recipient/window is not sent.
     roomAfterTyping = false;
-    const admittedBeforeHold = auditRows.length, sendsBeforeHold = nativeCalls.length;
-    await assert.rejects(privateSend(phone, template('image', 'Late window hold')), error => error instanceof CampaignQueueWindowError);
-    assert.equal(typed, true); assert.equal(nativeCalls.length, sendsBeforeHold); assert.equal(preparationCalls, 3);
+    const admittedBeforeHold = auditRows.length,
+      sendsBeforeHold = nativeCalls.length;
+    await assert.rejects(
+      privateSend(phone, template('image', 'Late window hold')),
+      (error) => error instanceof CampaignQueueWindowError,
+    );
+    assert.equal(typed, true);
+    assert.equal(nativeCalls.length, sendsBeforeHold);
+    assert.equal(preparationCalls, 3);
     assert.equal(auditRows.length, admittedBeforeHold + 1);
-    assert.equal(auditRows.at(-1)?.status, 'FAILED'); assert.equal(auditRows.at(-1)?.reason, 'send_failed');
+    assert.equal(auditRows.at(-1)?.status, 'FAILED');
+    assert.equal(auditRows.at(-1)?.reason, 'send_failed');
     roomAfterTyping = true;
 
     replaceSocket = true;
-    await assert.rejects(privateSend(phone, template('image', 'Socket replacement hold')), error => error instanceof CampaignQueueWindowError);
+    await assert.rejects(
+      privateSend(phone, template('image', 'Socket replacement hold')),
+      (error) => error instanceof CampaignQueueWindowError,
+    );
     assert.equal(nativeCalls.length, sendsBeforeHold);
     assert.equal(auditRows.at(-1)?.reason, 'send_failed');
     replaceSocket = false;
@@ -346,23 +714,38 @@ test('real Baileys campaign media uses one safety admission, exact guarded nativ
     // New socket may prepare the exact ref once. A post-native unknown stays
     // ambiguous rather than returning a replayable known-not-sent hold.
     unknown = true;
-    await assert.rejects(privateSend(phone, template('image', 'Unknown native result')),
-      (error: any) => !(error instanceof CampaignQueueWindowError) && error?.message?.[0]?.code === 'delivery_unknown');
+    await assert.rejects(
+      privateSend(phone, template('image', 'Unknown native result')),
+      (error: any) => !(error instanceof CampaignQueueWindowError) && error?.message?.[0]?.code === 'delivery_unknown',
+    );
     assert.equal(nativeCalls.length, sendsBeforeHold + 1);
-    assert.equal(preparationCalls, 4); assert.equal(assetReads, 4);
+    assert.equal(preparationCalls, 4);
+    assert.equal(assetReads, 4);
     assert.equal(auditRows.at(-1)?.reason, 'delivery_unknown');
     unknown = false;
 
     // Ordinary individual media still uses the original forward path with
     // no campaign guard or new queue behavior.
-    const beforeOrdinary = guardCalls;
+    const beforeOrdinary = guardCalls,
+      beforeOrdinaryCurrentScope = currentScopeReads;
     ordinaryPreparation = true;
-    const ordinary = await service.mediaMessage({ number: phone.slice(1), mediatype: 'image',
-      media: assets[0].bytes.toString('base64'), mimetype: 'image/jpeg', fileName: 'campaign-image.jpg' });
+    const ordinary = await service.mediaMessage({
+      number: phone.slice(1),
+      mediatype: 'image',
+      media: assets[0].bytes.toString('base64'),
+      mimetype: 'image/jpeg',
+      fileName: 'campaign-image.jpg',
+    });
     assert.ok(ordinary.key.id);
     assert.equal(guardCalls, beforeOrdinary);
+    assert.equal(
+      currentScopeReads,
+      beforeOrdinaryCurrentScope,
+      'ordinary media does not run campaign-only final revalidation',
+    );
     assert.equal(preparationCalls, 5);
-    assert.equal(enqueues, 0); assert.equal(workers, 0);
+    assert.equal(enqueues, 0);
+    assert.equal(workers, 0);
     assert.ok(lockCalls >= 8, 'real common per-number PostgreSQL admission/failure locks');
   } finally {
     (globalThis as any).Date = OriginalDate;
@@ -372,4 +755,9 @@ test('real Baileys campaign media uses one safety admission, exact guarded nativ
     if (originalProvider === undefined) delete process.env.DATABASE_PROVIDER;
     else process.env.DATABASE_PROVIDER = originalProvider;
   }
-});
+}
+
+test('real Baileys campaign media uses one safety admission, exact guarded native forward and no media queue', () =>
+  exerciseNativeMedia(false));
+test('campaign media revalidates the same admission after preparation and pacing without legacy accounting changes', () =>
+  exerciseNativeMedia(true));

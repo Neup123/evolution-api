@@ -174,18 +174,104 @@ export async function campaignMediaReferencesValid(
   return true;
 }
 
+/** Exact already-selected source and locale, never infer a fallback at transport/queue admission. */
+export function campaignTemplateForSend(
+  campaign: CampaignDefinition,
+  send: Pick<CampaignSendRecord, 'source' | 'language'>,
+): CampaignTemplate | undefined {
+  if (
+    (send.source !== undefined && send.source !== 'inbound-trigger') ||
+    typeof send.language !== 'string' ||
+    !send.language.trim()
+  )
+    return undefined;
+  if (send.source === 'inbound-trigger' && (!campaign.inboundTrigger || campaign.inboundTrigger.messageMode === 'none'))
+    return undefined;
+  const templates =
+    send.source === 'inbound-trigger' && campaign.inboundTrigger?.templates
+      ? campaign.inboundTrigger.templates
+      : campaign.templates;
+  if (!record(templates) || !own(templates, send.language)) return undefined;
+  const template = templates[send.language];
+  if (!validCampaignTemplateMedia(template) || typeof template.text !== 'string' || !template.text.trim())
+    return undefined;
+  if (!template.media) {
+    // Existing legacy text behavior is unchanged outside media campaigns. In a
+    // mixed definition, a malformed persisted template isn't text authority.
+    if (
+      Object.keys(template).some((key) => !['type', 'text', 'linkPreview', 'buttons', 'optOutLine'].includes(key)) ||
+      (own(template, 'linkPreview') && typeof template.linkPreview !== 'boolean') ||
+      (own(template, 'optOutLine') && !validRenderedCampaignMediaCaption(template.optOutLine)) ||
+      (own(template, 'buttons') &&
+        (!Array.isArray(template.buttons) ||
+          !template.buttons.every(
+            (button) =>
+              record(button) &&
+              typeof button.id === 'string' &&
+              !!button.id.trim() &&
+              typeof button.label === 'string' &&
+              !!button.label.trim(),
+          ))) ||
+      (template.linkPreview === true && !!template.buttons?.length)
+    )
+      return undefined;
+  }
+  return template;
+}
+
+/** Type/reference are sealed; an old admitted body revision remains valid only if still explicitly retained. */
+export function campaignSendRevisionKnown(
+  campaign: CampaignDefinition,
+  send: Pick<CampaignSendRecord, 'source' | 'language' | 'contentRevision'>,
+): boolean {
+  if (!campaignTemplateForSend(campaign, send)) return false;
+  const revision = send.contentRevision ?? null;
+  if (revision !== null && (typeof revision !== 'string' || !revision.trim())) return false;
+  if (revision === (campaign.contentRevision ?? null)) return true;
+  return (
+    Array.isArray(campaign.contentHistory) &&
+    campaign.contentHistory.some((entry) => {
+      if (!record(entry) || entry.revision !== revision) return false;
+      const bodies =
+        send.source === 'inbound-trigger' && campaign.inboundTrigger?.templates
+          ? entry.inboundTemplates
+          : entry.templates;
+      return (
+        !!bodies &&
+        own(bodies, send.language) &&
+        typeof bodies[send.language] === 'string' &&
+        !!bodies[send.language].trim()
+      );
+    })
+  );
+}
+
+/** Existing text queue, never a media queue. Callers independently enforce lifecycle and the media activation gate. */
+export function campaignQueuedTextEligible(
+  campaign: CampaignDefinition,
+  send: Pick<
+    CampaignSendRecord,
+    'campaignId' | 'source' | 'language' | 'contentRevision' | 'mediaReferenceId' | 'mediaSha256'
+  >,
+): boolean {
+  const template = campaignTemplateForSend(campaign, send);
+  return (
+    !!template &&
+    !template.media &&
+    !template.buttons?.length &&
+    send.campaignId === campaign.id &&
+    send.mediaReferenceId === undefined &&
+    send.mediaSha256 === undefined &&
+    campaignSendRevisionKnown(campaign, send)
+  );
+}
+
 /** An admitted template's transport kind/reference never follows a later body revision or locale fallback. */
 export function campaignMediaReferenceForSend(
   campaign: CampaignDefinition,
   send: Pick<CampaignSendRecord, 'source' | 'language'>,
 ): CampaignMediaReference | undefined {
-  if (send.source === 'inbound-trigger' && campaign.inboundTrigger?.messageMode === 'none') return undefined;
-  const templates =
-    send.source === 'inbound-trigger' && campaign.inboundTrigger?.templates
-      ? campaign.inboundTrigger.templates
-      : campaign.templates;
-  const template = templates?.[send.language];
-  return validCampaignTemplateMedia(template) && template.media ? template.media : undefined;
+  return campaignTemplateForSend(campaign, send)?.media;
 }
 
 function mp4Structure(bytes: Buffer): boolean {

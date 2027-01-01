@@ -38,8 +38,59 @@ export type NormalizedAutomationSafety = typeof DEFAULT_AUTOMATION_SAFETY;
 export const CHECKED_MANUAL_CAMPAIGN_REPLY = Symbol('checked-manual-campaign-reply');
 
 export type OutboundSafetyDecision =
-  | { allowed: true; auditId: string; delayMs: number; presence: 'composing' | 'recording' }
+  | {
+      allowed: true;
+      auditId: string;
+      delayMs: number;
+      presence: 'composing' | 'recording';
+      /** Internal media-only proof of the actual admitted safety policy. */
+      mediaPolicyFingerprint?: string;
+    }
   | { allowed: false; code: string; retryAfterSeconds?: number };
+
+type NumberSafetySettings =
+  | {
+      automationSafety?: AutomationSafetySettings;
+      campaigns?: { dailyCap?: number; warmup?: unknown };
+    }
+  | null
+  | undefined;
+
+function canonicalSafetyPolicy(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalSafetyPolicy);
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(
+    Object.keys(value)
+      .sort()
+      .map((key) => [key, canonicalSafetyPolicy((value as Record<string, unknown>)[key])]),
+  );
+}
+
+/** Internal semantic snapshot; never log or expose the underlying recipient policy. */
+export function campaignMediaPolicyFingerprint(value: unknown): string {
+  return createHash('sha256')
+    .update(JSON.stringify(canonicalSafetyPolicy(value) ?? null))
+    .digest('hex');
+}
+
+function admittedMediaPolicyFingerprint(
+  scoped: AutomationSafetySettings | null | undefined,
+  number: NumberSafetySettings,
+  effective: AutomationSafetySettings | null | undefined,
+  numberCap: number | undefined,
+  campaignCap: number,
+  campaignHourlyCap?: number,
+): string {
+  return campaignMediaPolicyFingerprint({
+    scoped: normalizeAutomationSafety(scoped ?? number?.automationSafety),
+    hard: normalizeAutomationSafety(number?.automationSafety),
+    effective: normalizeAutomationSafety(effective),
+    numberCampaigns: number?.campaigns,
+    numberCap,
+    campaignCap,
+    campaignHourlyCap,
+  });
+}
 
 const inFlightByInstance = new Map<string, number>();
 const lastCleanupByInstance = new Map<string, number>();
@@ -329,6 +380,17 @@ export class OutboundSafetyService {
     return null;
   }
 
+  private async numberSafetySettings(instanceId: string): Promise<NumberSafetySettings> {
+    const binding =
+      typeof this.repository.settingsTemplateBinding?.findUnique === 'function'
+        ? await this.repository.settingsTemplateBinding.findUnique({
+            where: { instanceId_scope_target: { instanceId, scope: 'instance', target: '' } },
+            include: { Template: true },
+          })
+        : undefined;
+    return binding?.Template?.settings as NumberSafetySettings;
+  }
+
   public async begin(
     instanceId: string,
     recipient: string,
@@ -337,7 +399,18 @@ export class OutboundSafetyService {
     campaignCap?: number,
     campaignHourlyCap?: number,
     manualCampaignReply?: typeof CHECKED_MANUAL_CAMPAIGN_REPLY,
+    captureCampaignMediaPolicy = false,
   ): Promise<OutboundSafetyDecision> {
+    if (
+      captureCampaignMediaPolicy &&
+      (campaignCap === undefined ||
+        manualCampaignReply !== undefined ||
+        !messageHasMedia(message) ||
+        (process.env.DATABASE_PROVIDER ?? 'postgresql') !== 'postgresql' ||
+        typeof this.repository.$transaction !== 'function' ||
+        !this.senderProtection)
+    )
+      return { allowed: false, code: 'campaign_safety_disabled' };
     // This exception belongs to a verified direct/manual reply, not to an ordinary
     // send, a campaign dispatch or any queued delivery. It changes only the
     // campaign sender-protection gate; all number/recipient policies and audit locks remain.
@@ -354,20 +427,7 @@ export class OutboundSafetyService {
     beginLocksByInstance.set(instanceId, queued);
     await previous;
     try {
-      const binding =
-        typeof this.repository.settingsTemplateBinding?.findUnique === 'function'
-          ? await this.repository.settingsTemplateBinding.findUnique({
-              where: { instanceId_scope_target: { instanceId, scope: 'instance', target: '' } },
-              include: { Template: true },
-            })
-          : undefined;
-      const numberSettings = binding?.Template?.settings as
-        | {
-            automationSafety?: AutomationSafetySettings;
-            campaigns?: { dailyCap?: number; warmup?: unknown };
-          }
-        | null
-        | undefined;
+      const numberSettings = await this.numberSafetySettings(instanceId);
       // Campaign accounting depends on the number-level tracker being active.
       // Do not let a campaign cap bypass explicitly disabled outreach tracking.
       if (campaignCap !== undefined) {
@@ -377,13 +437,29 @@ export class OutboundSafetyService {
           return { allowed: false, code: 'campaign_safety_disabled' };
         if (!campaignNumberReady(numberSettings)) return { allowed: false, code: 'campaign_number_not_ready' };
       }
+      const numberCap = numberCapWithWarmup(
+        numberSettings?.campaigns?.dailyCap,
+        numberSettings?.campaigns?.warmup,
+        new Date(),
+      );
       const effectivePolicy = applyNumberOutreachLimit(
         rawPolicy,
         numberSettings?.automationSafety,
-        numberCapWithWarmup(numberSettings?.campaigns?.dailyCap, numberSettings?.campaigns?.warmup, new Date()),
+        numberCap,
         campaignCap,
         campaignHourlyCap,
       );
+      const mediaPolicyFingerprint =
+        captureCampaignMediaPolicy && campaignCap !== undefined
+          ? admittedMediaPolicyFingerprint(
+              rawPolicy,
+              numberSettings,
+              effectivePolicy,
+              numberCap,
+              campaignCap,
+              campaignHourlyCap,
+            )
+          : undefined;
       if (
         (process.env.DATABASE_PROVIDER ?? 'postgresql') !== 'postgresql' ||
         typeof this.repository.$transaction !== 'function'
@@ -412,7 +488,7 @@ export class OutboundSafetyService {
               numberSettings?.automationSafety,
             );
             pendingAudit = decision.allowed && Boolean(decision.auditId);
-            return decision;
+            return decision.allowed && mediaPolicyFingerprint ? { ...decision, mediaPolicyFingerprint } : decision;
           },
           { timeout: 15000 },
         );
@@ -423,6 +499,127 @@ export class OutboundSafetyService {
     } finally {
       unlock();
       if (beginLocksByInstance.get(instanceId) === queued) beginLocksByInstance.delete(instanceId);
+    }
+  }
+
+  /**
+   * Final direct-media check on the SAME pending admission, under the same per-number
+   * advisory lock as begin/known failure. No second audit, cleanup, claim, delay or send.
+   * Any policy/ramp change holds the attempted media, even when a change might loosen it.
+   */
+  public async revalidateCampaignMediaAdmission(input: {
+    instanceId: string;
+    recipient: string;
+    admissionMessage: unknown;
+    auditId: string;
+    admittedPolicyFingerprint: string;
+    campaignCap: number;
+    campaignHourlyCap?: number;
+    resolveCurrentPolicy: (repository: PrismaRepository) => Promise<AutomationSafetySettings | null | undefined>;
+    signal: AbortSignal;
+    timeoutMs: number;
+  }): Promise<boolean> {
+    const {
+      instanceId,
+      recipient,
+      auditId,
+      admittedPolicyFingerprint,
+      campaignCap,
+      campaignHourlyCap,
+      signal,
+      timeoutMs,
+    } = input;
+    if (
+      (process.env.DATABASE_PROVIDER ?? 'postgresql') !== 'postgresql' ||
+      typeof this.repository.$transaction !== 'function' ||
+      !this.senderProtection ||
+      !auditId ||
+      !/^[0-9a-f]{64}$/.test(admittedPolicyFingerprint) ||
+      !/^[1-9][0-9]{1,14}@s\.whatsapp\.net$/.test(recipient) ||
+      !messageHasMedia(input.admissionMessage) ||
+      !Number.isSafeInteger(timeoutMs) ||
+      timeoutMs < 1 ||
+      signal.aborted
+    )
+      return false;
+    const deadline = Date.now() + timeoutMs;
+    const assertActive = () => {
+      if (signal.aborted || Date.now() >= deadline) throw new Error('Campaign media safety deadline expired');
+    };
+    try {
+      return await this.repository.$transaction(
+        async (tx) => {
+          assertActive();
+          await tx.$queryRawUnsafe(
+            "SELECT set_config('statement_timeout', $1, true)",
+            `${Math.max(1, deadline - Date.now() - 50)}ms`,
+          );
+          await tx.$queryRawUnsafe('SELECT pg_advisory_xact_lock(hashtextextended($1, 1689002))::text', instanceId);
+          assertActive();
+          const repository = tx as unknown as PrismaRepository;
+          const owner = new OutboundSafetyService(repository);
+          const readCurrentPolicy = async () => {
+            assertActive();
+            const rawPolicy = await input.resolveCurrentPolicy(repository);
+            const numberSettings = await owner.numberSafetySettings(instanceId);
+            const numberPolicy = normalizeAutomationSafety(numberSettings?.automationSafety);
+            const scopedPolicy = rawPolicy == null ? numberPolicy : normalizeAutomationSafety(rawPolicy);
+            if (
+              !scopedPolicy.outreach.enabled ||
+              !numberPolicy.outreach.enabled ||
+              !campaignNumberReady(numberSettings)
+            )
+              return undefined;
+            const numberCap = numberCapWithWarmup(
+              numberSettings?.campaigns?.dailyCap,
+              numberSettings?.campaigns?.warmup,
+              new Date(),
+            );
+            const effectivePolicy = applyNumberOutreachLimit(
+              rawPolicy,
+              numberSettings?.automationSafety,
+              numberCap,
+              campaignCap,
+              campaignHourlyCap,
+            );
+            if (
+              admittedMediaPolicyFingerprint(
+                rawPolicy,
+                numberSettings,
+                effectivePolicy,
+                numberCap,
+                campaignCap,
+                campaignHourlyCap,
+              ) !== admittedPolicyFingerprint
+            )
+              return undefined;
+            assertActive();
+            return { effectivePolicy, hardPolicy: numberSettings?.automationSafety };
+          };
+          const current = await readCurrentPolicy();
+          if (!current || (await this.senderProtection!(instanceId, repository)) !== 'allowed') return false;
+          const decision = await owner.evaluate(
+            instanceId,
+            recipient,
+            input.admissionMessage,
+            current.effectivePolicy,
+            current.hardPolicy,
+            auditId,
+          );
+          if (!decision.allowed || decision.auditId !== auditId) return false;
+          // Counts and scope reads can take time. Re-read the same exact scope
+          // and warm-up policy after them, then check quiet hours at actual now.
+          const latest = await readCurrentPolicy();
+          return Boolean(
+            latest &&
+              !owner.preflightBlockCode(recipient, latest.effectivePolicy) &&
+              !owner.preflightBlockCode(recipient, latest.hardPolicy),
+          );
+        },
+        { maxWait: timeoutMs, timeout: timeoutMs },
+      );
+    } catch {
+      return false;
     }
   }
 
@@ -464,6 +661,7 @@ export class OutboundSafetyService {
     message: unknown,
     rawPolicy?: AutomationSafetySettings | null,
     numberPolicy?: AutomationSafetySettings | null,
+    admittedAuditId?: string,
   ): Promise<OutboundSafetyDecision> {
     const policy = normalizeAutomationSafety(rawPolicy);
     const normalizedRecipient = normalizeRecipient(recipient);
@@ -472,18 +670,40 @@ export class OutboundSafetyService {
     const messageFingerprint = text ? createSimilarityFingerprint(text) : null;
     const messageType = messageHasMedia(message) ? 'media' : text ? 'text' : 'other';
 
-    await this.cleanup(instanceId, policy);
+    const recheck = admittedAuditId !== undefined;
+    const deny = (...args: Parameters<OutboundSafetyService['block']>): Promise<OutboundSafetyDecision> =>
+      recheck ? Promise.resolve({ allowed: false, code: args[4], retryAfterSeconds: args[5] }) : this.block(...args);
+    const otherAudit = recheck ? { id: { not: admittedAuditId } } : {};
+    if (recheck) {
+      // The exact original PENDING media audit is the one already consuming a
+      // slot. Exclude only it from the fresh count, never another recipient's hold.
+      const audit = await this.repository.outboundMessageAudit.findUnique({ where: { id: admittedAuditId } });
+      if (
+        !audit ||
+        audit.id !== admittedAuditId ||
+        audit.instanceId !== instanceId ||
+        audit.recipient !== normalizedRecipient ||
+        audit.status !== 'PENDING' ||
+        audit.messageType !== 'media' ||
+        messageType !== 'media' ||
+        audit.messageHash !== messageHash ||
+        audit.messageFingerprint !== messageFingerprint
+      )
+        return { allowed: false, code: 'campaign_media_admission_unavailable' };
+      if (await this.repository.outboundMessageAudit.count({ where: { instanceId, status: 'PENDING', ...otherAudit } }))
+        return { allowed: false, code: 'concurrency_limit' };
+    } else await this.cleanup(instanceId, policy);
 
     const preflightBlockCode =
       this.preflightBlockCode(normalizedRecipient, policy) ??
       this.preflightBlockCode(normalizedRecipient, numberPolicy);
     if (preflightBlockCode) {
-      return this.block(instanceId, normalizedRecipient, messageHash, messageType, preflightBlockCode);
+      return deny(instanceId, normalizedRecipient, messageHash, messageType, preflightBlockCode);
     }
 
     const active = inFlightByInstance.get(instanceId) ?? 0;
-    if (active >= policy.rateLimit.maxConcurrentSends) {
-      return this.block(instanceId, normalizedRecipient, messageHash, messageType, 'concurrency_limit', 1);
+    if (recheck ? active !== 1 : active >= policy.rateLimit.maxConcurrentSends) {
+      return deny(instanceId, normalizedRecipient, messageHash, messageType, 'concurrency_limit', 1);
     }
 
     const now = new Date();
@@ -496,6 +716,22 @@ export class OutboundSafetyService {
     )
       throw new Error('Invalid hourly message limit');
     const countable = { in: ['PENDING', 'SENT'] };
+    // Ordinary admission retains its exact existing request-time windows.
+    // The disabled media path can conservatively recheck actual recent sends
+    // and all potentially delivered reservations after a long preparation.
+    // Cross-route durable campaign-media provenance remains an activation gate.
+    const rateWindow = (since: Date) =>
+      recheck
+        ? {
+            ...otherAudit,
+            OR: [
+              { requestedAt: { gte: since }, status: countable },
+              { status: 'SENT', sentAt: { gte: since } },
+              { status: 'PENDING' },
+              { status: 'FAILED', reason: 'delivery_unknown' },
+            ],
+          }
+        : { requestedAt: { gte: since }, status: countable };
     const engagement = isDirectRecipient(normalizedRecipient)
       ? await this.repository.recipientEngagement.findUnique({
           where: { instanceId_recipient: { instanceId, recipient: normalizedRecipient } },
@@ -511,16 +747,16 @@ export class OutboundSafetyService {
     const [instanceMinute, instanceDay, recipientMinute, recipientDay, lastSent, duplicateCandidates, recentFailures] =
       await Promise.all([
         this.repository.outboundMessageAudit.count({
-          where: { instanceId, requestedAt: { gte: minuteAgo }, status: countable },
+          where: { instanceId, ...rateWindow(minuteAgo) },
         }),
         this.repository.outboundMessageAudit.count({
-          where: { instanceId, requestedAt: { gte: dayAgo }, status: countable },
+          where: { instanceId, ...rateWindow(dayAgo) },
         }),
         this.repository.outboundMessageAudit.count({
-          where: { instanceId, recipient: normalizedRecipient, requestedAt: { gte: minuteAgo }, status: countable },
+          where: { instanceId, recipient: normalizedRecipient, ...rateWindow(minuteAgo) },
         }),
         this.repository.outboundMessageAudit.count({
-          where: { instanceId, recipient: normalizedRecipient, requestedAt: { gte: dayAgo }, status: countable },
+          where: { instanceId, recipient: normalizedRecipient, ...rateWindow(dayAgo) },
         }),
         this.repository.outboundMessageAudit.findFirst({
           where: { instanceId, recipient: normalizedRecipient, status: 'SENT' },
@@ -552,7 +788,7 @@ export class OutboundSafetyService {
     ) {
       const resumeAt = recentFailures[0].requestedAt.getTime() + policy.failurePause.pauseSeconds * 1000;
       if (resumeAt > now.getTime()) {
-        return this.block(
+        return deny(
           instanceId,
           normalizedRecipient,
           messageHash,
@@ -569,7 +805,7 @@ export class OutboundSafetyService {
         orderBy: { requestedAt: 'asc' },
         select: { requestedAt: true },
       });
-      return this.block(
+      return deny(
         instanceId,
         normalizedRecipient,
         messageHash,
@@ -585,6 +821,7 @@ export class OutboundSafetyService {
       const hourly = await this.repository.outboundMessageAudit.count({
         where: {
           instanceId,
+          ...otherAudit,
           OR: [
             { status: 'PENDING' },
             { status: 'SENT', sentAt: { gte: hourAgo } },
@@ -598,7 +835,7 @@ export class OutboundSafetyService {
           orderBy: { sentAt: 'asc' },
           select: { sentAt: true },
         });
-        return this.block(
+        return deny(
           instanceId,
           normalizedRecipient,
           messageHash,
@@ -615,7 +852,7 @@ export class OutboundSafetyService {
         orderBy: { requestedAt: 'asc' },
         select: { requestedAt: true },
       });
-      return this.block(
+      return deny(
         instanceId,
         normalizedRecipient,
         messageHash,
@@ -636,7 +873,7 @@ export class OutboundSafetyService {
         orderBy: { requestedAt: 'asc' },
         select: { requestedAt: true },
       });
-      return this.block(
+      return deny(
         instanceId,
         normalizedRecipient,
         messageHash,
@@ -657,7 +894,7 @@ export class OutboundSafetyService {
         orderBy: { requestedAt: 'asc' },
         select: { requestedAt: true },
       });
-      return this.block(
+      return deny(
         instanceId,
         normalizedRecipient,
         messageHash,
@@ -670,7 +907,7 @@ export class OutboundSafetyService {
     if (lastSent?.sentAt && policy.rateLimit.minimumIntervalMs > 0) {
       const remaining = policy.rateLimit.minimumIntervalMs - (now.getTime() - lastSent.sentAt.getTime());
       if (remaining > 0) {
-        return this.block(
+        return deny(
           instanceId,
           normalizedRecipient,
           messageHash,
@@ -691,7 +928,7 @@ export class OutboundSafetyService {
             policy.duplicate.similarityThresholdPercent),
     );
     if (duplicate) {
-      return this.block(
+      return deny(
         instanceId,
         normalizedRecipient,
         messageHash,
@@ -706,7 +943,16 @@ export class OutboundSafetyService {
     let outreachClaim: { claimedAt: Date; previousAt: Date | null } | undefined;
     if (policy.outreach.enabled && (recipientCategory === 'NEW' || recipientCategory === 'DORMANT')) {
       const alreadyCounted = engagement?.lastOutreachAt && engagement.lastOutreachAt >= dayAgo;
-      if (!alreadyCounted) {
+      if (recheck) {
+        // A new/dormant recipient needs an existing current claim. Revalidation
+        // cannot add or move one after admission. The existing claim is already
+        // included in this number's count, so exactly the cap remains allowed.
+        const outreachCount = await this.repository.recipientEngagement.count({
+          where: { instanceId, lastOutreachAt: { gte: dayAgo } },
+        });
+        if (!alreadyCounted || outreachCount > policy.outreach.newOrDormantRecipientsPerDay)
+          return deny(instanceId, normalizedRecipient, messageHash, messageType, 'outreach_recipient_limit');
+      } else if (!alreadyCounted) {
         const outreachCount = await this.repository.recipientEngagement.count({
           where: { instanceId, lastOutreachAt: { gte: dayAgo } },
         });
@@ -716,7 +962,7 @@ export class OutboundSafetyService {
             orderBy: { lastOutreachAt: 'asc' },
             select: { lastOutreachAt: true },
           });
-          return this.block(
+          return deny(
             instanceId,
             normalizedRecipient,
             messageHash,
@@ -734,6 +980,8 @@ export class OutboundSafetyService {
         outreachClaim = { claimedAt: now, previousAt: engagement?.lastOutreachAt ?? null };
       }
     }
+
+    if (recheck) return { allowed: true, auditId: admittedAuditId, delayMs: 0, presence: policy.typing.presence };
 
     const delayMs = normalizedRecipient.includes('@broadcast')
       ? 0
