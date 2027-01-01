@@ -238,7 +238,7 @@ export class ChatwootService {
         inboxId,
         false,
         organization ? organization : 'EvolutionAPI',
-        logo ? logo : 'https://evolution-api.com/files/evolution-api-favicon.png',
+        logo || undefined,
       )) as any);
 
     if (!contact) {
