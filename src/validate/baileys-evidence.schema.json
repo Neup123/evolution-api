@@ -370,6 +370,30 @@
     ],
     "additionalProperties": false
   },
+  "publicationCapabilities": {
+    "type": "object",
+    "description": "Reviewed checked publication route support on this Baileys instance, independent of current send readiness or recipient eligibility. Omitted on unknown or unsupported providers.",
+    "properties": {
+      "checkedTextPoll": {
+        "type": "boolean",
+        "description": "The checked individual POST /message/sendTypedPoll route and its reviewed provider method are supported."
+      },
+      "checkedEvent": {
+        "type": "boolean",
+        "description": "The checked individual POST /message/sendEvent route and its reviewed provider method are supported."
+      },
+      "pollAddOption": {
+        "type": "boolean",
+        "description": "The checked text poll creation route supports explicitly enabling add-option. Requires checkedTextPoll. This does not authorize an archived poll mutation."
+      }
+    },
+    "required": [
+      "checkedTextPoll",
+      "checkedEvent",
+      "pollAddOption"
+    ],
+    "additionalProperties": false
+  },
   "groupMetadataBatchRequest": {
     "type": "object",
     "properties": {

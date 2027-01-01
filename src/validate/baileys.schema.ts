@@ -6,6 +6,7 @@ import {
   BaileysMessageEvidence,
   BaileysPollVoteStoredDto,
   BaileysPollVoteStoredResponse,
+  BaileysPublicationCapabilities,
   BaileysReadStoredMessagesDto,
   BaileysStoredInteractiveResult,
   BaileysStoredMessageReadDto,
@@ -35,6 +36,7 @@ export const baileysReadStoredMessagesSchema = evidenceSchemas.readStoredMessage
 export const baileysStoredInteractiveResultSchema = evidenceSchemas.interactiveResult as JSONSchema7;
 export const baileysMessageEvidenceSchema = evidenceSchemas.messageEvidence as JSONSchema7;
 export const baileysConnectionEvidenceSchema = evidenceSchemas.connectionEvidence as JSONSchema7;
+export const baileysPublicationCapabilitiesSchema = evidenceSchemas.publicationCapabilities as JSONSchema7;
 export const baileysGroupMetadataBatchRequestSchema = evidenceSchemas.groupMetadataBatchRequest as JSONSchema7;
 export const baileysGroupMetadataBatchResponseSchema = evidenceSchemas.groupMetadataBatchResponse as JSONSchema7;
 export const baileysPollVoteStoredRequestSchema = evidenceSchemas.pollVoteStoredRequest as JSONSchema7;
@@ -128,6 +130,16 @@ export function checkedBaileysConnectionEvidence(value: unknown): BaileysConnect
     (result.sendReady &&
       (result.nativeSocketStatus !== 'open' || result.loginFailure !== null || result.passkeyRequired === true))
   )
+    return undefined;
+  return result;
+}
+
+/** Unknown/unsupported publication support is absent, not a guessed signal
+ * from the provider version or connectionState. The controller also verifies
+ * the actual selected Baileys integration and advertised method availability. */
+export function checkedBaileysPublicationCapabilities(value: unknown): BaileysPublicationCapabilities | undefined {
+  const result = checkedJson(value, baileysPublicationCapabilitiesSchema) as BaileysPublicationCapabilities | undefined;
+  if (!result || (!result.checkedTextPoll && !result.checkedEvent) || (result.pollAddOption && !result.checkedTextPoll))
     return undefined;
   return result;
 }

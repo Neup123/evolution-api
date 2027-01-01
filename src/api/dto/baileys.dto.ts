@@ -84,6 +84,16 @@ export type BaileysConnectionEvidence = {
   passkeyRequired: true | null;
 };
 
+/** Checked publication route support on this instance's reviewed provider.
+ * Capability is independent of send readiness or a particular recipient.
+ * pollAddOption describes poll creation with allowAddOption, not an archived
+ * poll mutation. Missing/unsupported capability is omitted from the response. */
+export type BaileysPublicationCapabilities = {
+  checkedTextPoll: boolean;
+  checkedEvent: boolean;
+  pollAddOption: boolean;
+};
+
 /** Exact explicit group JIDs only; no implicit account-wide list or suffix inference. */
 export class BaileysGroupMetadataBatchDto {
   jids: string[];

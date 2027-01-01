@@ -1,4 +1,4 @@
-import type { SendEventDto, SendPollDto } from '@api/dto/sendMessage.dto';
+import type { SendEventDto, SendPollDto, SendTypedPollDto } from '@api/dto/sendMessage.dto';
 
 import { MAX_TYPING_DURATION_MS } from './typing-duration';
 
@@ -33,6 +33,16 @@ const advancedPollFields = new Set([
   'allowAddOption',
   'correctAnswer',
   'contentType',
+  'delay',
+  'settingsTemplateId',
+]);
+
+const checkedTextPollFields = new Set([
+  'number',
+  'name',
+  'selectableCount',
+  'values',
+  'allowAddOption',
   'delay',
   'settingsTemplateId',
 ]);
@@ -200,6 +210,60 @@ export function buildTypedPollContent(value: unknown) {
       ...(value.correctAnswer !== undefined ? { correctAnswer: value.correctAnswer } : {}),
     },
   };
+}
+
+// An unpaired surrogate would be replaced during native UTF-8 conversion.
+// In a new checked poll, distinct malformed JS labels must not collapse to
+// the same bytes (and thus the same native option hash). Keep legacy unchanged.
+function wellFormedUtf16(value: string): boolean {
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      if (++index >= value.length) return false;
+      const low = value.charCodeAt(index);
+      if (low < 0xdc00 || low > 0xdfff) return false;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Closed, checked standard or add-option text poll. Unlike the legacy route,
+ * omitted/false allowAddOption still uses the checked exact-recipient lane.
+ * Reuse the common bounded labels/count and native poll content checks without
+ * carrying legacy metadata, a quiz, image/linked fields or a caller secret.
+ */
+export function parseTypedTextPollRequest(value: unknown): Readonly<SendTypedPollDto> {
+  const data = requestRecord(value, true);
+  if (!data || Object.keys(data).some((key) => !checkedTextPollFields.has(key) || data[key] === undefined))
+    invalidPoll();
+
+  validateTypedPollRequest(data);
+  if (
+    !isTypedOrdinaryRecipient(data.number) ||
+    !typedMetadataValid(data) ||
+    !wellFormedUtf16(data.name) ||
+    data.values.some((label) => !wellFormedUtf16(label)) ||
+    (data.settingsTemplateId !== undefined && !wellFormedUtf16(data.settingsTemplateId))
+  )
+    invalidPoll();
+
+  const values = [...data.values];
+  Object.freeze(values);
+  return Object.freeze({
+    number: data.number,
+    name: data.name,
+    selectableCount: data.selectableCount,
+    values,
+    ...(data.allowAddOption !== undefined ? { allowAddOption: data.allowAddOption } : {}),
+    ...(data.delay !== undefined ? { delay: data.delay } : {}),
+    ...(data.settingsTemplateId !== undefined ? { settingsTemplateId: data.settingsTemplateId } : {}),
+  });
+}
+
+export function buildTypedTextPollContent(value: unknown) {
+  return buildTypedPollContent(parseTypedTextPollRequest(value));
 }
 
 /** Explicit RFC3339 zone, whole-second instant, real Gregorian date.
