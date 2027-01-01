@@ -1,5 +1,7 @@
 # Baileys 7.2.2 / Evolution 5.6.1 upgrade
 
+> **Historical upgrade record (7.2.2 / Evolution 5.6.1).** The package pin, generated-method counts, run IDs and acceptance procedure below describe that earlier candidate, not the present lock. See the [Baileys 7.4 security-core draft](baileys-740-security-core.md) and its [exact dependency closure](baileys/7.4.0-security-dependency-closure.md). Retain the original evidence; do not infer new release or connected acceptance.
+
 Upstream: [Baileys v7.2.2](https://github.com/WhiskeySockets/Baileys/releases/tag/v7.2.2) (security release, 2026-12-14).
 The exact npm package is pinned in the lockfile. Upstream reports backward-compatible auth state; connected acceptance remains a separate requirement. The upstream tag comparison from v7.2.1 to v7.2.2 has 97 commits and no groups.ts delta. Group participant removal still uses the existing Evolution adapter for PN/LID addressing-mode resolution.
 

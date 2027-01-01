@@ -12,8 +12,22 @@ Regenerate the webhook contract after event changes with `npm run generate:webho
 npx @asyncapi/cli generate fromTemplate docs/asyncapi.yaml @asyncapi/html-template@3.5.4 --output docs/webhooks --param singleFile=true --force-write --no-interactive
 ```
 
-- [Baileys 7.2.4 upgrade and acceptance](./baileys-7.2.4-upgrade.md)
-- [Baileys 7.2.2 upgrade and acceptance](./baileys-7.2.2-upgrade.md)
+## Upgrade and verification records
+
+Current review (draft only, no release authorization):
+
+- [Baileys 7.4 security-core draft (#196)](./baileys-740-security-core.md)
+- [Exact 7.4 security dependency closure](./baileys/7.4.0-security-dependency-closure.md)
+- [Benchmark methods, measured dependency-only comparison and limitations](./baileys-benchmark.md)
+- [Proof-only cleanup audit (#197)](./baileys-740-cleanup-audit.md)
+
+Historical version-specific records (not the present dependency pin, workflow target or acceptance evidence):
+
+- [Baileys 7.2.4 / Evolution 5.6.2 upgrade](./baileys-7.2.4-upgrade.md)
+- [Baileys 7.2.2 / Evolution 5.6.1 upgrade](./baileys-7.2.2-upgrade.md)
+- [Baileys 7.2.1 acceptance](./baileys-7.2.1-acceptance.md) and [remaining acceptance ledger](./baileys-7.2.1-release-blockers.md)
+- [Historical 7.2.0 clean rollback candidate](./clean-v5.5.2-acceptance-matrix.md)
+- [Historical staging/rollback evidence and retained safeguards](./baileys-staging-rollback.md)
 
 See the [campaign dispatch guide](./campaign-dispatch.md) for scheduling, location requirements, verification and current limits.
 

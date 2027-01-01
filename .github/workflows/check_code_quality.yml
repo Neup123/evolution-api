@@ -57,6 +57,13 @@ jobs:
     - name: Baileys 7.4 focused smoke prior evidence
       if: github.event_name == 'pull_request' && github.head_ref == 'dot-evo-baileys-740-core'
       run: echo "Focused smoke already passed on 8742dd7736514d5721bb47dcaea5e1ae4ab0db49; this core draft head is formatting only; no repeat"
+
+    # Separate #197 proof-cleanup draft: only the two actual source changes.
+    - name: Baileys 7.4 proof-cleanup focused smoke
+      if: github.event_name == 'pull_request' && github.head_ref == 'dot-evo-baileys-740-cleanup-proof'
+      run: |
+        node --test --test-name-pattern='^stable media transport selects the matching agent and rejects unsupported older layouts$' test/baileys-stable-pairing.test.mjs
+        npx --no-install tsx --test --test-name-pattern='^obsolete generic messages and untracked scheduling fail before a transport attempt$' test/native-send-service.test.ts
     
     - name: Check linting
       run: npm run lint:check

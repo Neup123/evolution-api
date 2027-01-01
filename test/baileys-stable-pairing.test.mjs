@@ -107,8 +107,30 @@ test('7.4 media and catalog guards retain proxy selection and private completed 
   assert.equal(patchCatalogMedia(catalog), catalog);
 });
 
-test('stable media transport selects the matching Node agent and remains idempotent', () => {
+test('stable media transport selects the matching agent and rejects unsupported older layouts', () => {
   const source = [
+    'if (isFetchDispatcher(params.agent)) return uploadWithDispatcher(params);',
+    'return uploadWithNodeHttp(params);',
+    'return uploadWithFetch(params);',
+    'export const getWAUploadToServer = ({ customUploadHosts, fetchAgent, logger, options }, refreshMediaConn) => {',
+    '  const agent = fetchAgent ?? options?.agent;',
+    '  assertUsableAgent(agent);',
+    '  uploadMedia({',
+    '    agent',
+    '  }, logger);',
+    '};',
+    'const getMediaRetryKey = (key) => key;',
+  ].join('\n');
+  const patched = patchStableMediaTransport(source);
+  assert.match(patched, /customUploadHosts, agent, fetchAgent/);
+  assert.ok(patched.includes('const uploadAgent = fetchAgent ?? agent ?? options?.agent;'));
+  assert.ok(patched.includes('assertUsableAgent(uploadAgent)'));
+  assert.ok(patched.includes('agent: uploadAgent'));
+  assert.equal(patchStableMediaTransport(patched),patched);
+  assert.throws(()=>patchStableMediaTransport(source.replace('assertUsableAgent(agent)','assertUsableAgent(undefined)')), /anchor/);
+  assert.throws(()=>patchStableMediaTransport(source.replace('return uploadWithNodeHttp(params);','')), /transport/);
+
+  const obsoleteLayout = [
     'return uploadWithNodeHttp(params);',
     'return uploadWithFetch(params);',
     'export const getWAUploadToServer = ({ customUploadHosts, fetchAgent, logger, options }, refreshMediaConn) => {',
@@ -116,12 +138,7 @@ test('stable media transport selects the matching Node agent and remains idempot
     '};',
     'const getMediaRetryKey = (key) => key;',
   ].join('\n');
-  const patched = patchStableMediaTransport(source);
-  assert.match(patched, /customUploadHosts, agent, fetchAgent/);
-  assert.ok(patched.includes('agent: isNodeRuntime() ? (agent ?? fetchAgent) : fetchAgent'));
-  assert.equal(patchStableMediaTransport(patched),patched);
-  assert.throws(()=>patchStableMediaTransport(source.replace('agent: fetchAgent','agent: undefined')), /anchor/);
-  assert.throws(()=>patchStableMediaTransport(source.replace('return uploadWithNodeHttp(params);','')), /transport/);
+  assert.throws(()=>patchStableMediaTransport(obsoleteLayout), /Unsupported stable media upload agent layout/);
 });
 
 test('stable revoke target shares the existing native secret retention identity resolver', () => {

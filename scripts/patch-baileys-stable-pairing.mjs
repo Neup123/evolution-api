@@ -75,19 +75,10 @@ export function patchStableMediaTransport(source) {
     if (!patched.includes(config730) || !patched.includes('agent: uploadAgent')) throw new Error('Unexpected stable upload agent anchor');
     return source.slice(0, start) + patched + source.slice(end);
   }
-  const oldConfig = /\{\s*customUploadHosts,\s*fetchAgent,\s*logger,\s*options\s*\}/;
-  const newConfig = /\{\s*customUploadHosts,\s*agent,\s*fetchAgent,\s*logger,\s*options\s*\}/;
-  const oldAgent = 'agent: fetchAgent';
-  const newAgent = 'agent: isNodeRuntime() ? (agent ?? fetchAgent) : fetchAgent';
-  if (!source.includes('return uploadWithNodeHttp(params)') || !source.includes('return uploadWithFetch(params)')) {
-    throw new Error('Unsupported stable media upload transport');
-  }
-  if (newConfig.test(body) && body.split(newAgent).length === 2 && !body.includes(oldAgent)) return source;
-  if (!oldConfig.test(body) || body.split(oldAgent).length !== 2 || body.includes(newAgent)) {
-    throw new Error('Unexpected stable upload agent anchor');
-  }
-  return source.slice(0, start) + body.replace(oldConfig, '{ customUploadHosts, agent, fetchAgent, logger, options }')
-    .replace(oldAgent, newAgent) + source.slice(end);
+  // Supported stable packages (7.3.1 and 7.4.0) use the dispatcher-aware
+  // uploader above. An older or unexpectedly changed layout is not a
+  // supported fallback; fail closed rather than silently patching it.
+  throw new Error('Unsupported stable media upload agent layout');
 }
 
 // The native secret-store revoke already resolves the original author.

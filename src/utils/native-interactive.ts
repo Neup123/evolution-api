@@ -72,26 +72,77 @@ export function nativeList(data: any) {
   };
 }
 
-/** Inspect outbound protocol content, not quoted historical messages. */
-export function hasRemovedButtonsMessage(value: unknown): boolean {
+// Exact content-bearing wrappers recognized by Baileys 7.4.0's
+// Utils/future-proof-message.js and device/forward paths. Do not descend into
+// arbitrary properties, contextInfo/quotedMessage, or historical quote options.
+const OUTBOUND_CONTENT_WRAPPERS = [
+  'ephemeralMessage',
+  'viewOnceMessage',
+  'documentWithCaptionMessage',
+  'viewOnceMessageV2',
+  'viewOnceMessageV2Extension',
+  'editedMessage',
+  'groupMentionedMessage',
+  'botInvokeMessage',
+  'lottieStickerMessage',
+  'associatedChildMessage',
+  'pollCreationOptionImageMessage',
+  'pollCreationMessageV4',
+  'groupStatusMessage',
+  'groupStatusMessageV2',
+  'limitSharingMessage',
+  'questionMessage',
+  'botForwardedMessage',
+  'questionReplyMessage',
+  'newsletterAdminProfileMessage',
+  'spoilerMessage',
+  'newsletterAdminProfileStatusMessage',
+  'newsletterScheduledMessage',
+  'acp2SettingMessage',
+  'audioStickerMessage',
+  'botGroupParticipantMessage',
+  'audioStickerPackMessage',
+  'forwardedInteractiveA2UiMessage',
+  'deviceSentMessage',
+  'forward',
+] as const;
+
+function removedOutgoingFields(value: unknown): { buttons: boolean; list: boolean } {
   const pending = [value];
   const seen = new Set<object>();
+  let buttons = false;
+  let list = false;
   while (pending.length) {
     const item = pending.pop();
     if (!item || typeof item !== 'object' || seen.has(item)) continue;
     seen.add(item);
     const content = item as Record<string, any>;
-    if (content.buttonsMessage != null) return true;
-    for (const wrapper of [
-      'viewOnceMessage',
-      'viewOnceMessageV2',
-      'viewOnceMessageV2Extension',
-      'ephemeralMessage',
-      'documentWithCaptionMessage',
-      'forward',
-    ]) {
-      pending.push(content[wrapper]?.message);
-    }
+    buttons ||= content.buttonsMessage != null;
+    list ||= content.listMessage != null;
+    if (buttons && list) break;
+    for (const wrapper of OUTBOUND_CONTENT_WRAPPERS) pending.push(content[wrapper]?.message);
+    // Native edit relays carry replacement content directly at this path, not
+    // in the quote or an arbitrary nested object.
+    pending.push(content.protocolMessage?.editedMessage);
   }
-  return false;
+  return { buttons, list };
+}
+
+/** Inspect outbound protocol content, not quoted historical messages. */
+export function hasRemovedButtonsMessage(value: unknown): boolean {
+  return removedOutgoingFields(value).buttons;
+}
+
+/** Migration error for the existing generic send/relay ingress only. */
+export function outgoingInteractiveError(method: 'sendMessage' | 'relayMessage', value: unknown): string | undefined {
+  // 7.4 adds an unreviewed content.raw path *before* its native buttons guard.
+  // The generic JSON schema is permissive for typed content, so reject this
+  // new option explicitly rather than accidentally expanding our public API.
+  if (method === 'sendMessage' && value && typeof value === 'object' && Object.hasOwn(value, 'raw'))
+    return 'raw is not an approved sendMessage option; use typed content such as replyButtons, interactive or list';
+  const { buttons, list } = removedOutgoingFields(value);
+  if (buttons) return 'buttonsMessage is no longer sent; use replyButtons or interactive';
+  if (list)
+    return 'Raw listMessage is not accepted; use typed list or interactive, or the existing /message/sendList route';
+  return undefined;
 }

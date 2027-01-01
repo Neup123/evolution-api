@@ -163,7 +163,7 @@ import {
 import { buildLinkedQueuePayload, readLinkedQueuePayload } from '@utils/linked-publication-queue';
 import { makeProxyAgent, makeProxyAgentUndici } from '@utils/makeProxyAgent';
 import { normalizeVideoGifOptions } from '@utils/media-gif-options';
-import { hasRemovedButtonsMessage, nativeButtons, nativeList } from '@utils/native-interactive';
+import { nativeButtons, nativeList, outgoingInteractiveError } from '@utils/native-interactive';
 import {
   DELIVERY_UNKNOWN,
   DeliveryUnknownError,
@@ -7834,6 +7834,12 @@ export class BaileysStartupService extends ChannelStartupService {
 
     if (method === 'rejectCall' && this.nativeVoiceRequested())
       throw new BadRequestException('Native voice owns call rejection for this instance');
+    // Reject deprecated/unadmitted outbound content before socket access,
+    // safety admission or provider work. Historical quote options are separate.
+    if (method === 'sendMessage' || method === 'relayMessage') {
+      const migrationError = outgoingInteractiveError(method, args[1]);
+      if (migrationError) throw new BadRequestException(migrationError);
+    }
     const socket = this.client;
     const socketMethod = socket?.[method] as unknown;
     if (typeof socketMethod !== 'function') {
@@ -7841,12 +7847,6 @@ export class BaileysStartupService extends ChannelStartupService {
     }
 
     const normalizedArgs = args.map((argument) => this.deserializeBaileysApiValue(argument));
-    if (
-      (method === 'sendMessage' || method === 'relayMessage') &&
-      normalizedArgs[1] &&
-      hasRemovedButtonsMessage(normalizedArgs[1])
-    )
-      throw new BadRequestException('buttonsMessage is no longer sent; use replyButtons or interactive');
     if (
       method === 'sendMessage' &&
       normalizedArgs[2] &&
