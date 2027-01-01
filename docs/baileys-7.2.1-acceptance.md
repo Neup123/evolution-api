@@ -1,5 +1,7 @@
 # Baileys 7.2.1 candidate acceptance
 
+> **Historical version-specific evidence (7.2.1).** The target, “current” checkpoints, exact dependency pins, and acceptance claims below describe the original 7.2.1 candidate only. Do not apply those pins, claims, or historical run commands to the current upgrade. See the [Baileys 7.4 security-core draft](baileys-740-security-core.md) and [cleanup proof ledger](baileys-740-cleanup-audit.md); no release approval or connected acceptance is implied.
+
 Target: exact Baileys 7.2.1 in draft PR #117. The tested 7.2.0 head `b42e0653f9317d9f5a96e271da8f8b307742b6b9` is retained as a historical comparator and rollback checkpoint only. There is no separate 7.2.0 release prerequisite. Earlier acceptance ledger and evidence retain their original source, lock and versions.
 
 ## Current final-lock checkpoint (2026-12-13)

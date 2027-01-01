@@ -16,7 +16,7 @@ import { applyMistakesToMessage } from '../src/api/services/mistakes-generator.s
 import { CumulativeMistakesService } from '../src/api/services/cumulative-mistakes.service';
 import { normalizeVideoGifOptions } from '../src/utils/media-gif-options';
 import { nativeMediaIdleTimeout } from '../src/utils/native-send-gate';
-import { hasRemovedButtonsMessage, nativeButtons, nativeList } from '../src/utils/native-interactive';
+import { nativeButtons, nativeList, outgoingInteractiveError } from '../src/utils/native-interactive';
 import { fixtureClass } from './helpers/production-method-fixture';
 
 class ApiError extends Error {
@@ -38,7 +38,7 @@ function fixture() {
   };
   const Fixture=fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts','BaileysStartupService',[
     'nativeSendGate','sendDeadlineMs','instanceMinimumGapMs','runNativeTransport','sendBaileysMessage','sendBaileysMessageAfterCheck','relayBaileysMessage','relayBaileysMessageAfterCheck','baileysSendNode','baileysInvoke'
-  ],{process:{env},BAILEYS_VERSION:'7.3.1',NativeSendGate,DeliveryUnknownError,PreTransportTimeoutError,SendBusyError,DELIVERY_UNKNOWN,isGatedApiTransport,queryFailureCode, hasRemovedButtonsMessage,
+  ],{process:{env},BAILEYS_VERSION:'7.3.1',NativeSendGate,DeliveryUnknownError,PreTransportTimeoutError,SendBusyError,DELIVERY_UNKNOWN,isGatedApiTransport,queryFailureCode, outgoingInteractiveError,
     BadRequestException:ApiError,TooManyRequestsException:ApiError,isBaileysApiMethod:(m:string)=>Object.hasOwn(socket,m),BAILEYS_METHOD_METADATA:{}});
   const service=Object.assign(new Fixture(),{client:socket,endSession:false,nativeStopping:false,localSettings:{automationSafety:{enabled:false}},
     nativeVoiceRequested:()=>false,deserializeBaileysApiValue:(x:unknown)=>x,serializeBaileysApiValue:(x:unknown)=>x});
@@ -235,10 +235,55 @@ test('accepted send followed by archive failure is never reported as retryable o
 test('obsolete generic messages and untracked scheduling fail before a transport attempt', async () => {
   const f = fixture();
   const jid = '123@lid';
-  for (const method of ['sendMessage', 'relayMessage']) {
-    await assert.rejects(f.service.baileysInvoke(method, [jid, { buttonsMessage: {} }]), /buttonsMessage is no longer sent/);
-    await assert.rejects(f.service.baileysInvoke(method, [jid, { viewOnceMessage: { message: { buttonsMessage: {} } } }]), /buttonsMessage is no longer sent/);
+  const rejected = {
+    buttonsMessage: /buttonsMessage is no longer sent; use replyButtons or interactive/,
+    listMessage: /Raw listMessage is not accepted; use typed list or interactive/,
+  };
+  for (const method of ['sendMessage', 'relayMessage'] as const) {
+    for (const [field, guidance] of Object.entries(rejected)) {
+      const message = { [field]: {} };
+      for (const content of [
+        message,
+        { viewOnceMessage: { message } },
+        { forward: { message: { ephemeralMessage: { message } } } },
+        { editedMessage: { message } },
+        { deviceSentMessage: { message } },
+        { protocolMessage: { editedMessage: message } },
+        { associatedChildMessage: { message } },
+      ]) {
+        await assert.rejects(f.service.baileysInvoke(method, [jid, content]), (e: ApiError) => e instanceof ApiError && guidance.test(e.message));
+      }
+    }
   }
+  // 7.4's new native raw shortcut precedes its own deprecated-buttons guard;
+  // reject the unadmitted option itself, even if its value is null or ordinary.
+  for (const raw of [null, { conversation: 'synthetic' }, { buttonsMessage: {} }, { listMessage: {} }]) {
+    await assert.rejects(f.service.baileysInvoke('sendMessage', [jid, { raw }]), /raw is not an approved sendMessage option; use typed content/);
+  }
+  // A clear migration error is independent of whether the sender is open.
+  f.service.client = undefined;
+  await assert.rejects(f.service.baileysInvoke('sendMessage', [jid, { listMessage: {} }]), /Raw listMessage is not accepted/);
+  f.service.client = f.socket;
   await assert.rejects(f.service.baileysInvoke('sendMessage', [jid, { text: 'fixture' }, { scheduledTimestamp: 123 }]), /scheduling lifecycle/);
   assert.deepEqual(f.calls, []);
+
+  // Historical quote metadata is not the outgoing message. Typed list/buttons
+  // still reach the existing safety adapter with the original content/options.
+  const quote = { key: { id: 'synthetic-quote', remoteJid: jid }, message: { listMessage: {} } };
+  const quotedBody = { text: 'fixture', contextInfo: { quotedMessage: { buttonsMessage: {} } } };
+  assert.equal(outgoingInteractiveError('relayMessage', { extendedTextMessage: { text: 'fixture', contextInfo: { quotedMessage: quote.message } } }), undefined);
+  const typed = [
+    nativeList({ title: 'Choose', buttonText: 'Open', sections: [{ title: 'Options', rows: [{ rowId: 'a', title: 'A' }] }] }),
+    nativeButtons({ title: 'Choose', buttons: [{ type: 'reply', id: 'a', displayText: 'A' }] }),
+    { replyButtons: { body: 'Choose', buttons: [{ id: 'a', text: 'A' }] } },
+    quotedBody,
+  ];
+  const admitted: unknown[][] = [];
+  f.service.sendRawBaileysMessageWithSafety = async (...args: unknown[]) => { admitted.push(args); return 'synthetic-accepted'; };
+  for (const content of typed) {
+    const result = await f.service.baileysInvoke('sendMessage', [jid, content, { quoted: quote }]);
+    assert.equal(result.result, 'synthetic-accepted');
+  }
+  assert.deepEqual(admitted, typed.map(content => [jid, content, { quoted: quote }]));
+  assert.deepEqual(f.calls, []); // no native provider method invoked by this guard fixture
 });

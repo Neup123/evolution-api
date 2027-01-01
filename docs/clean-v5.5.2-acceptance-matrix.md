@@ -1,5 +1,7 @@
 # Stable Baileys 7.2.0 clean rollback candidate: acceptance ledger
 
+> **Historical rollback and acceptance record (v5.5.2 / Baileys 7.2.0).** All branch, production-state, version and gate statements below refer to the original recovery candidate and its dated evidence. Retain the exact source and fixture record for rollback/reproduction, not as evidence of the current deployment or the [Baileys 7.4 security-core draft](baileys-740-security-core.md).
+
 **Do not release or merge.** PR #117 is stacked on recovery PR #116, restoring the exact v5.5.2 tree (ddc6e9c65d429bf53adffff6866916cabc06925d). The archived v5.5.7-based PR #115 is reference only. The production container remains unchanged. No production auth, DB, WhatsApp account, pairing, message, call or release operation was used.
 
 ## Reproducible evidence
