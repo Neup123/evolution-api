@@ -121,3 +121,33 @@ export type BaileysGroupMetadataBatchResponse = {
     missing: string[];
   };
 };
+
+/** Current authenticated account only; no caller-supplied target or live switch. */
+export type BaileysAccountSelfDiagnosticDto = Record<string, never>;
+
+export type BaileysDefaultDisappearingModeEvidence = {
+  duration: number;
+  timestamp: number;
+};
+
+export type BaileysDefaultDisappearingModeResponse = {
+  method: 'fetchDefaultDisappearingMode';
+  result: BaileysDefaultDisappearingModeEvidence;
+};
+
+/** Observations only, not a local send limit, remaining amount or eligibility. */
+export type BaileysNewChatThreadCapEvidence = {
+  total_quota?: number;
+  used_quota?: number;
+  cycle_start_timestamp?: string;
+  cycle_end_timestamp?: string;
+  server_sent_timestamp?: string;
+  capping_status?: 'NONE' | 'FIRST_WARNING' | 'SECOND_WARNING' | 'CAPPED';
+  ote_status?: 'NOT_ELIGIBLE' | 'ELIGIBLE' | 'ACTIVE_IN_CURRENT_CYCLE' | 'EXHAUSTED';
+  mv_status?: 'NOT_ELIGIBLE' | 'NOT_ACTIVE' | 'ACTIVE' | 'ACTIVE_UPGRADE_AVAILABLE';
+};
+
+export type BaileysNewChatThreadCapResponse = {
+  method: 'fetchNewChatThreadCap';
+  result: BaileysNewChatThreadCapEvidence;
+};

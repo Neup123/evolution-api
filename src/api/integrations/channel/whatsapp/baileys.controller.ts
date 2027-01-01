@@ -13,6 +13,7 @@ import {
   supportsLocalRead,
 } from '@api/services/local-read.service';
 import { WAMonitoringService } from '@api/services/monitor.service';
+import { Integration } from '@api/types/wa.types';
 import { Logger } from '@config/logger.config';
 import {
   BadRequestException,
@@ -21,10 +22,13 @@ import {
   TooManyRequestsException,
 } from '@exceptions';
 import {
+  baileysAccountSelfDiagnosticErrorDetail,
   baileysGroupBatchErrorDetail,
   baileysStoredPollVoteErrorDetail,
+  checkedBaileysDefaultDisappearingModeResponse,
   checkedBaileysGroupMetadataBatchResponse,
   checkedBaileysMessageEvidence,
+  checkedBaileysNewChatThreadCapResponse,
   checkedBaileysPollVoteStoredResponse,
   checkedBaileysStoredInteractiveResult,
   parseBaileysPollVoteStored,
@@ -199,6 +203,54 @@ export class BaileysController {
     }
   }
 
+  private async accountSelfDiagnostic(
+    instanceName: string,
+    method: 'fetchDefaultDisappearingMode' | 'fetchNewChatThreadCap',
+  ) {
+    const serviceMethod =
+      method === 'fetchDefaultDisappearingMode'
+        ? 'baileysFetchDefaultDisappearingMode'
+        : 'baileysFetchNewChatThreadCap';
+    const instance = this.storedMessageInstance(instanceName);
+    if (instance?.integration !== Integration.WHATSAPP_BAILEYS || typeof instance[serviceMethod] !== 'function')
+      throw new BadRequestException(baileysAccountSelfDiagnosticErrorDetail('account_self_diagnostic_unavailable'));
+
+    const isCurrent = () =>
+      this.storedMessageInstance(instanceName) === instance && instance.integration === Integration.WHATSAPP_BAILEYS;
+    const ownerChanged = () => ({
+      status: 409,
+      error: 'Conflict',
+      message: [baileysAccountSelfDiagnosticErrorDetail('account_self_diagnostic_owner_changed')],
+    });
+    try {
+      // The service binds one live native observation to the exact current
+      // socket and account. This route never selects a cached snapshot.
+      const response = await instance[serviceMethod]();
+      if (!isCurrent()) throw ownerChanged();
+      return method === 'fetchDefaultDisappearingMode'
+        ? checkedBaileysDefaultDisappearingModeResponse(response)
+        : checkedBaileysNewChatThreadCapResponse(response);
+    } catch (error) {
+      const code = error?.message?.[0]?.code;
+      if (!isCurrent() || (error?.status === 409 && code === 'account_self_diagnostic_owner_changed'))
+        throw ownerChanged();
+      if (
+        error?.status === 400 &&
+        (code === 'account_self_diagnostic_unavailable' || code === 'account_self_diagnostic_unverified')
+      )
+        throw new BadRequestException(baileysAccountSelfDiagnosticErrorDetail(code));
+      throw new BadRequestException(baileysAccountSelfDiagnosticErrorDetail('account_self_diagnostic_unavailable'));
+    }
+  }
+
+  public async fetchDefaultDisappearingMode({ instanceName }: InstanceDto) {
+    return this.accountSelfDiagnostic(instanceName, 'fetchDefaultDisappearingMode');
+  }
+
+  public async fetchNewChatThreadCap({ instanceName }: InstanceDto) {
+    return this.accountSelfDiagnostic(instanceName, 'fetchNewChatThreadCap');
+  }
+
   public async onWhatsapp({ instanceName }: InstanceDto, body: any, live = false) {
     const read = await this.localReadService.execute({
       instanceName,
@@ -288,6 +340,8 @@ export class BaileysController {
         readStoredMessages: '/baileys/messages/readStoredMessages/:instanceName',
         pollVoteStored: '/baileys/messages/pollVoteStored/:instanceName',
         groupMetadataBatch: '/baileys/groups/groupMetadataBatch/:instanceName',
+        fetchDefaultDisappearingMode: '/baileys/account/fetchDefaultDisappearingMode/:instanceName',
+        fetchNewChatThreadCap: '/baileys/account/fetchNewChatThreadCap/:instanceName',
         onWhatsapp: '/baileys/account/onWhatsapp/:instanceName',
         profilePictureUrl: '/baileys/account/profilePictureUrl/:instanceName',
         assertSessions: '/baileys/advanced/assertSessions/:instanceName',
