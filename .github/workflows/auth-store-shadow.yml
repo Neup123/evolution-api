@@ -4,6 +4,7 @@ on:
     paths:
       - 'test/auth-store-shadow.mjs'
       - 'test/auth-store-crash.mjs'
+      - 'test/auth-store-restore.mjs'
       - '.github/workflows/auth-store-shadow.yml'
 permissions:
   contents: read
@@ -37,3 +38,16 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: node test/auth-store-shadow.mjs
       - run: node test/auth-store-crash.mjs
+      - name: Restore synthetic backup into a separate disposable database
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          docker exec "$POSTGRES_CONTAINER" pg_dump -U shadow_test -Fc shadow_test > "$RUNNER_TEMP/auth-shadow.dump"
+          docker exec "$POSTGRES_CONTAINER" createdb -U shadow_test shadow_restore
+          docker exec -i "$POSTGRES_CONTAINER" pg_restore -U shadow_test --exit-on-error -d shadow_restore < "$RUNNER_TEMP/auth-shadow.dump"
+          rm -f "$RUNNER_TEMP/auth-shadow.dump"
+      - name: Verify restored synthetic state
+        env:
+          AUTH_SHADOW_RESTORE_URL: postgresql://shadow_test@127.0.0.1:5432/shadow_restore
+        run: node test/auth-store-restore.mjs
