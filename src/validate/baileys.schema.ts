@@ -137,7 +137,12 @@ export function checkedBaileysStoredInteractiveResult(
   messageId: string,
 ): BaileysStoredInteractiveResult {
   const result = checkedJson(value, baileysStoredInteractiveResultSchema) as BaileysStoredInteractiveResult | undefined;
-  if (!result || result.messageId !== messageId)
+  if (
+    !result ||
+    result.messageId !== messageId ||
+    (result.parentMessageId !== undefined &&
+      (result.parentMessageId === messageId || !result.response || !('id' in result.response)))
+  )
     throw new InternalServerErrorException('Stored message evidence unavailable.');
   return result;
 }

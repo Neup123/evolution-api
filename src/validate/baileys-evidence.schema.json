@@ -143,13 +143,36 @@
             "additionalProperties": false
           }
         ]
+      },
+      "parentMessageId": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{1,128}$",
+        "not": {
+          "pattern": "\\s"
+        },
+        "description": "Optional distinct outgoing archive primary row ID matched to the actual stored selected-choice quote in the same direct conversation (parent recorded no later than reply). Omission means unverified; not a native quote ID, choice membership, delivery, campaign outcome or current-account attribution."
       }
     },
     "required": [
       "messageId",
       "response"
     ],
-    "additionalProperties": false
+    "additionalProperties": false,
+    "if": {
+      "required": [
+        "parentMessageId"
+      ]
+    },
+    "then": {
+      "properties": {
+        "response": {
+          "type": "object",
+          "required": [
+            "id"
+          ]
+        }
+      }
+    }
   },
   "messageEvidence": {
     "type": "object",
