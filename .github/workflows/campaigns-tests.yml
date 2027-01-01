@@ -44,7 +44,10 @@ jobs:
         run: npm run db:deploy
       - name: Campaign unit tests
         run: |
-          if [ "$GITHUB_HEAD_REF" = "dot-evo-5610-optout" ]; then
+          if [ "$GITHUB_HEAD_REF" = "dot-evo-baileys-740-core" ]; then
+            echo "Owner-requested correction scope after initial full unit pass on 5872155; only sender-readiness adapter regression is repeated"
+            npx --no-install tsx --test --test-name-pattern='^production worker looks up imported-recipient stickiness and binds campaign transport$' test/campaigns-production-dispatch.test.ts
+          elif [ "$GITHUB_HEAD_REF" = "dot-evo-5610-optout" ]; then
             echo "Owner-requested focused opt-out evidence, recipient suppression and measured sender pause verification"
             npx tsx --test test/outbound-safety.test.ts
             npx tsx --test --test-name-pattern='sender opt-out threshold resolver validates missing|sender opt-out evidence assessment rejects malformed database counts|campaign HTTP routes validate, authorize, persist and preview without reservations|campaign opt-out tag is exact-instance internal evidence and global campaign suppression remains|campaign reply HTTP endpoints enforce scope, original sender and transport acknowledgement' test/campaigns-storage.test.ts test/campaigns-api.test.ts
@@ -60,7 +63,10 @@ jobs:
           fi
       - name: Campaign PostgreSQL integration tests
         run: |
-          if [ "$GITHUB_HEAD_REF" = "dot-evo-5610-optout" ]; then
+          if [ "$GITHUB_HEAD_REF" = "dot-evo-baileys-740-core" ]; then
+            echo "Owner-requested correction scope: repeat only the failed synthetic PostgreSQL preview/start/send group from initial 5872155"
+            npx --no-install tsx --test --test-concurrency=1 --test-name-pattern='^PostgreSQL preview then add sender and recipient, start and send once$' test/campaigns-storage.postgres.test.ts
+          elif [ "$GITHUB_HEAD_REF" = "dot-evo-5610-optout" ]; then
             npx tsx --test --test-concurrency=1 --test-name-pattern='sender receipt inbox survives early arrival and requires a unique sender audit|sender opt-out threshold uses default 5 percent|unmatched suppression requires exact canonical phone JID|sender opt-out evidence advisories preserve recipient suppression and real measured threshold pause|genuine unattributed opt-outs require matching archived evidence|individual false positives are audited|missing message IDs remain|inbound STOP pauses only its sender and holds a claimed campaign queue item before delivery' test/campaigns-storage.postgres.test.ts test/campaigns-inbound-delivery.postgres.test.ts
           elif [ "$GITHUB_HEAD_REF" = "fix/sender-protection-569-3112" ]; then
             npx tsx --test --test-concurrency=1 --test-name-pattern='sender opt-out threshold uses default 5 percent|unmatched suppression requires exact canonical phone JID|real Baileys queue and typing recheck' test/campaigns-storage.postgres.test.ts test/campaigns-baileys-window.test.ts
