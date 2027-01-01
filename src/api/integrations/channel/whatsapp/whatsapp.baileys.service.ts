@@ -60,11 +60,13 @@ import {
   SendPollDto,
   SendPtvDto,
   SendReactionDto,
+  SendRequestLocationDto,
   SendStatusDto,
   SendStickerDto,
   SendTextDto,
   SendTypedPollDto,
   StatusMessage,
+  StoredLocationRequestAcceptance,
   TypeButton,
   TypedMessageAcceptance,
 } from '@api/dto/sendMessage.dto';
@@ -108,7 +110,13 @@ import {
   OutboundQueueWaitTooLongError,
   QUEUEABLE_OUTBOUND_SAFETY_CODES,
 } from '@api/services/outbound-message-queue.service';
-import { CHECKED_MANUAL_CAMPAIGN_REPLY, OutboundSafetyService } from '@api/services/outbound-safety.service';
+import {
+  CHECKED_MANUAL_CAMPAIGN_REPLY,
+  CHECKED_STORED_LOCATION_REQUEST,
+  isStoredLocationNativeMessageId,
+  OutboundSafetyService,
+  StoredLocationRequestAdmission,
+} from '@api/services/outbound-safety.service';
 import {
   executeScopedGroupMetadataBatch,
   hasCurrentCommunityAdmin,
@@ -116,6 +124,11 @@ import {
   scopedGroupBatchPublicError,
 } from '@api/services/scoped-group-metadata-batch.service';
 import { SettingsTemplateService } from '@api/services/settings-template.service';
+import {
+  prepareStoredLocationRequestProof,
+  StoredLocationRequestProofError,
+  verifyStoredLocationRequestProof,
+} from '@api/services/stored-location-request-proof.service';
 import {
   observeStoredPollContentDigest,
   prepareStoredPollVoteProof,
@@ -128,12 +141,16 @@ import {
   verifyStoredPollVoteProof,
 } from '@api/services/stored-poll-vote-proof.service';
 import {
+  captureStoredLocationInboundEvidence,
   CurrentStoredReceiptEvidence,
   executeStoredMessageReceipt,
+  StoredLocationInboundObservation,
+  StoredLocationRequestScope,
   sameStoredReceiptScope,
   StoredReceiptMethod,
   storedReceiptPublicError,
   StoredReceiptScope,
+  StoredReceiptRow,
 } from '@api/services/stored-message-receipt.service';
 import { Events, MessageSubtype, TypeMediaMessage, wa } from '@api/types/wa.types';
 import { CacheEngine } from '@cache/cacheengine';
@@ -162,9 +179,12 @@ import {
   baileysCommunityAdminReadErrorDetail,
   baileysPrivacyExceptionReadErrorDetail,
   baileysStatusMuteObservationErrorDetail,
+  baileysStoredLocationRequestErrorDetail,
+  BaileysStoredLocationRequestErrorCode,
   parseBaileysCommunitySubgroupCounts,
   parseBaileysObservedStatusMutes,
   parseBaileysPrivacyExceptions,
+  parseBaileysStoredLocationRequest,
 } from '@validate/baileys.schema';
 import ffmpegPath from '@ffmpeg-installer/ffmpeg';
 import { Boom } from '@hapi/boom';
@@ -380,6 +400,17 @@ const groupMetadataCache = new CacheService(new CacheEngine(configService, 'grou
 // Only the closed checked text-poll method can issue this internal capability.
 // A plain poll with no advanced flag retains the legacy route and response.
 const CHECKED_TYPED_TEXT_POLL = Symbol('checked-typed-text-poll');
+
+/** This private execution context never crosses a route DTO. The selected
+ * current inbound archive proof owns the derived exact recipient. */
+type CheckedStoredLocationExecution = {
+  admission: StoredLocationRequestAdmission;
+  recipient: string;
+  nativeParentId: string;
+  assertParent: () => void;
+  verifyParent: (signal: AbortSignal) => Promise<void>;
+  onNativeInvocation: () => void;
+};
 
 // Keep getVideoDuration near the beginning of the file.
 async function getVideoDuration(input: Buffer | string | Readable): Promise<number> {
@@ -2990,8 +3021,16 @@ export class BaileysStartupService extends ChannelStartupService {
       // The raw message/key object is also shared with integrations. Retain
       // only a copied identity of this physical incoming event, not a mutable
       // key that an awaited handler could redirect. The WeakMap is batch-local.
+      const locationScope = receiptScope ? this.statusMuteObservationScope?.(socket, readinessGeneration) : undefined;
       const receiptKeys = receiptScope
-        ? new WeakMap<WAMessage, { key: ReturnType<typeof projectObservedMessageKey>; pollDigest?: string }>()
+        ? new WeakMap<
+            WAMessage,
+            {
+              key: ReturnType<typeof projectObservedMessageKey>;
+              pollDigest?: string;
+              locationObservation?: StoredLocationInboundObservation;
+            }
+          >()
         : undefined;
       if (receiptKeys) {
         for (const received of events['messages.upsert'].messages) {
@@ -3002,6 +3041,11 @@ export class BaileysStartupService extends ChannelStartupService {
               // Compare the actual direct standard poll content before mutable
               // integrations, not a digest manufactured from an archived row.
               pollDigest: this.captureStoredPollContentDigest?.(received.message),
+              // Compare the actual current incoming PN key, raw self LID
+              // and provider time before archive/integration awaits.
+              locationObservation: locationScope
+                ? this.captureStoredLocationInboundObservation?.(received, locationScope.selfLid)
+                : undefined,
             });
         }
       }
@@ -3126,7 +3170,22 @@ export class BaileysStartupService extends ChannelStartupService {
                           observation.pollDigest && observation.pollDigest === persistedDigest
                             ? observation.pollDigest
                             : undefined;
-                        this.storedReceiptEvidence.remember(receiptScope, row, observation.key, pollDigest);
+                        const currentLocationScope = observation.locationObservation
+                          ? this.statusMuteObservationScope?.(socket, readinessGeneration)
+                          : undefined;
+                        if (
+                          observation.locationObservation &&
+                          sameStoredReceiptScope(locationScope, currentLocationScope) &&
+                          currentLocationScope?.selfLid === locationScope?.selfLid
+                        )
+                          this.storedReceiptEvidence.remember(
+                            receiptScope,
+                            row,
+                            observation.key,
+                            pollDigest,
+                            observation.locationObservation,
+                          );
+                        else this.storedReceiptEvidence.remember(receiptScope, row, observation.key, pollDigest);
                       } catch {
                         this.logger.warn('Stored receipt owner proof unavailable');
                       }
@@ -3591,6 +3650,7 @@ export class BaileysStartupService extends ChannelStartupService {
     contextInfo?: any,
     beforeTransport?: (signal: AbortSignal) => Promise<void>,
     assertNativeInvocation?: () => void,
+    storedLocationMarker?: typeof CHECKED_STORED_LOCATION_REQUEST,
     // participants?: GroupParticipant[],
   ) {
     sender = sender.toLowerCase();
@@ -3613,6 +3673,20 @@ export class BaileysStartupService extends ChannelStartupService {
       ? { beforeOperation: beforeTransport, assertNativeInvocation }
       : beforeTransport;
 
+    if (storedLocationMarker !== undefined && storedLocationMarker === CHECKED_STORED_LOCATION_REQUEST) {
+      // Both native versions treat even a non-nullish false property as a
+      // request. Only this verified private lane emits the literal true,
+      // never a forwarded raw protobuf, caller location or invented text.
+      if (
+        BAILEYS_VERSION !== TARGET_NATIVE_BAILEYS_VERSION ||
+        !assertNativeInvocation ||
+        !/^[1-9][0-9]{1,14}@s\.whatsapp\.net$/.test(sender) ||
+        message?.requestLocation !== true ||
+        Reflect.ownKeys(message).length !== 1
+      )
+        return this.failStoredLocationRequest('stored_location_request_unavailable');
+      return this.sendBaileysMessageAfterCheck(typedNativeCheck, sender, { requestLocation: true }, {});
+    }
     if (message.event) {
       // A high-level event is native content, not a received protobuf to
       // forward. It reaches the same final transport guard as other messages.
@@ -3791,10 +3865,16 @@ export class BaileysStartupService extends ChannelStartupService {
     campaignHourlyCap?: number,
     manualCampaignReply?: typeof CHECKED_MANUAL_CAMPAIGN_REPLY,
     checkedTextPoll?: typeof CHECKED_TYPED_TEXT_POLL,
+    storedLocation?: CheckedStoredLocationExecution,
   ) {
     const content = message as { event?: unknown; poll?: { allowAddOption?: boolean } };
     const checkedPoll = checkedTextPoll !== undefined && checkedTextPoll === CHECKED_TYPED_TEXT_POLL;
-    const exactTypedRecipient = !!content?.event || content?.poll?.allowAddOption === true || checkedPoll;
+    const checkedLocation =
+      storedLocation !== undefined && storedLocation.admission?.marker === CHECKED_STORED_LOCATION_REQUEST;
+    if (storedLocation && !checkedLocation)
+      return this.failStoredLocationRequest('stored_location_request_unavailable');
+    const exactTypedRecipient =
+      !!content?.event || content?.poll?.allowAddOption === true || checkedPoll || checkedLocation;
     const typedSocket = exactTypedRecipient ? this.client : undefined;
     const typedGeneration = this.sendReadinessGeneration;
     const typedScope = exactTypedRecipient ? this.storedReceiptScope(typedSocket, typedGeneration) : undefined;
@@ -3844,6 +3924,8 @@ export class BaileysStartupService extends ChannelStartupService {
         });
       }
     };
+    if (checkedLocation && (number !== storedLocation.recipient || !/^[1-9][0-9]{1,14}@s\.whatsapp\.net$/.test(number)))
+      return this.failStoredLocationRequest('stored_location_request_target_unverified');
     if (exactTypedRecipient && !isTypedOrdinaryRecipient(number))
       throw new BadRequestException({
         code: 'typed_recipient_unverified',
@@ -3889,18 +3971,25 @@ export class BaileysStartupService extends ChannelStartupService {
     const effectiveSafety = templateSettings?.automationSafety ?? this.localSettings.automationSafety;
     const effectiveMistakes = templateSettings?.mistakesGenerator ?? this.localSettings.mistakesGenerator;
     if (exactTypedRecipient) assertTypedScope();
-    const preflightBlockCode = this.outboundSafety.preflightBlockCode(requestedRecipient, effectiveSafety);
-    if (preflightBlockCode) {
-      const preflight = await this.outboundSafety.begin(
+    const beginSafety = (target: string) => {
+      const args = [
         typedInstanceId ?? this.instanceId,
-        requestedRecipient,
+        target,
         message,
         effectiveSafety,
         campaignDailyCap,
         campaignHourlyCap,
         manualCampaignReply,
-      );
+      ] as const;
+      return checkedLocation
+        ? this.outboundSafety.begin(...args, storedLocation.admission)
+        : this.outboundSafety.begin(...args);
+    };
+    const preflightBlockCode = this.outboundSafety.preflightBlockCode(requestedRecipient, effectiveSafety);
+    if (preflightBlockCode) {
+      const preflight = await beginSafety(requestedRecipient);
       if (preflight.allowed === false) {
+        if (checkedLocation) this.checkStoredLocationAdmissionFailure(preflight.code);
         if (
           campaignDailyCap !== undefined &&
           ['campaign_number_not_ready', 'campaign_safety_disabled', 'sender_protection_hold'].includes(preflight.code)
@@ -3912,6 +4001,21 @@ export class BaileysStartupService extends ChannelStartupService {
           message: 'Outbound message blocked by the instance automation safety policy.',
         });
       }
+      if (checkedLocation) {
+        // A preflight block may become allowed during the awaited admission.
+        // This lane cannot leave the first PENDING reservation and begin again.
+        try {
+          await this.outboundSafety.failed(
+            typedInstanceId,
+            preflight.auditId,
+            'Stored location request stopped before native transport',
+            true,
+          );
+        } catch {
+          this.logger.warn('Stored location request reservation remains unresolved');
+        }
+        return this.failStoredLocationRequest('stored_location_request_unavailable');
+      }
     }
 
     const resolutionSocket = checkedManual ? this.client : undefined;
@@ -3921,6 +4025,7 @@ export class BaileysStartupService extends ChannelStartupService {
       // LID creation is deliberately not admitted until a current-owner
       // authoritative mapping read is available.
       assertTypedScope();
+      if (checkedLocation) storedLocation.assertParent();
       if (isJidGroup(requestedRecipient)) {
         await readTypedGroup(requestedRecipient);
         isWA = { exists: true, jid: requestedRecipient } as OnWhatsAppDto;
@@ -3988,16 +4093,10 @@ export class BaileysStartupService extends ChannelStartupService {
     }
 
     if (exactTypedRecipient) assertTypedScope();
-    const safety = await this.outboundSafety.begin(
-      typedInstanceId ?? this.instanceId,
-      sender,
-      message,
-      effectiveSafety,
-      campaignDailyCap,
-      campaignHourlyCap,
-      manualCampaignReply,
-    );
+    if (checkedLocation) storedLocation.assertParent();
+    const safety = await beginSafety(sender);
     if (safety.allowed === false) {
+      if (checkedLocation) this.checkStoredLocationAdmissionFailure(safety.code);
       if (
         campaignDailyCap !== undefined &&
         ['campaign_number_not_ready', 'campaign_safety_disabled', 'sender_protection_hold'].includes(safety.code)
@@ -4013,13 +4112,64 @@ export class BaileysStartupService extends ChannelStartupService {
     const pacingPresence = options?.presence ?? safety.presence;
     let deliveryRecorded = false;
     let transportStarted = false;
+    let locationNativeInvoked = false;
+    let locationFinalizeAttempted = false;
+    let locationDeadline = safety.storedLocationEngagementDeadline;
+    let assertTypedInvocation = exactTypedRecipient ? assertTypedScope : undefined;
     let mistakeReservation: { token: string } | undefined;
     const cumulativeMistakes = new CumulativeMistakesService(this.prismaRepository as any);
 
     this.logger.verbose(exactTypedRecipient ? 'Sending typed native publication' : `Sending message to ${sender}`);
 
     try {
-      if (effectiveMistakes?.enabled && effectiveMistakes.mode === 'cumulative') {
+      if (checkedLocation) {
+        if (
+          !Number.isSafeInteger(locationDeadline) ||
+          typeof this.outboundSafety.finalizeStoredLocationRequest !== 'function'
+        )
+          return this.failStoredLocationRequest('stored_location_request_unavailable');
+        storedLocation.assertParent();
+        const existingGuard = beforeTransport;
+        beforeTransport = async (signal) => {
+          await existingGuard?.(signal);
+          signal.throwIfAborted();
+          assertTypedScope();
+          // Re-resolve the existing effective scoped template, then use the
+          // authoritative common safety owner to tighten the actual deadline.
+          const latestTemplate = await this.settingsTemplates.resolve(typedInstanceId, sender, undefined);
+          signal.throwIfAborted();
+          assertTypedScope();
+          const latestDeadline = await this.outboundSafety.verifyStoredLocationRequestEngagement(
+            typedInstanceId,
+            sender,
+            storedLocation.admission,
+            locationDeadline,
+            latestTemplate?.automationSafety ?? this.localSettings.automationSafety,
+          );
+          signal.throwIfAborted();
+          assertTypedScope();
+          if (!Number.isSafeInteger(latestDeadline))
+            return this.failStoredLocationRequest('stored_location_request_engagement_unproven');
+          locationDeadline = latestDeadline;
+          // Re-read and prove the same stored parent as the last awaited
+          // operation before the existing synchronous native owner fence.
+          await storedLocation.verifyParent(signal);
+          signal.throwIfAborted();
+          assertTypedScope();
+          storedLocation.assertParent();
+        };
+        assertTypedInvocation = () => {
+          assertTypedScope();
+          storedLocation.assertParent();
+          if (!Number.isSafeInteger(locationDeadline) || locationDeadline < Date.now())
+            return this.failStoredLocationRequest('stored_location_request_engagement_unproven');
+          // This callback runs in the actual native operation, immediately
+          // before socket.sendMessage. Error class alone never proves no send.
+          locationNativeInvoked = true;
+          storedLocation.onNativeInvocation();
+        };
+      }
+      if (!checkedLocation && effectiveMistakes?.enabled && effectiveMistakes.mode === 'cumulative') {
         if ((process.env.DATABASE_PROVIDER ?? 'postgresql') !== 'postgresql')
           throw new Error('Cumulative mistakes require PostgreSQL');
         const prepared = await cumulativeMistakes.prepare(
@@ -4031,7 +4181,7 @@ export class BaileysStartupService extends ChannelStartupService {
         );
         message = prepared.message;
         mistakeReservation = prepared;
-      } else {
+      } else if (!checkedLocation) {
         message = applyMistakesToMessage(message, effectiveMistakes, protectedSuffix);
       }
       await this.applyOutboundPresence(
@@ -4105,7 +4255,7 @@ export class BaileysStartupService extends ChannelStartupService {
           group?.ephemeralDuration,
           undefined,
           beforeTransport,
-          exactTypedRecipient ? assertTypedScope : undefined,
+          assertTypedInvocation,
           // group?.participants,
         );
       } else {
@@ -4131,7 +4281,8 @@ export class BaileysStartupService extends ChannelStartupService {
           undefined,
           contextInfo,
           beforeTransport,
-          exactTypedRecipient ? assertTypedScope : undefined,
+          assertTypedInvocation,
+          ...(checkedLocation ? ([CHECKED_STORED_LOCATION_REQUEST] as const) : []),
         );
       }
 
@@ -4152,6 +4303,28 @@ export class BaileysStartupService extends ChannelStartupService {
             ].includes(messageSent?.status)
           )
             throw new DeliveryUnknownError();
+          if (checkedLocation) {
+            storedLocation.assertParent();
+            const nativeContent = messageSent?.message;
+            const nativeKey = messageSent?.key;
+            if (
+              !locationNativeInvoked ||
+              !isStoredLocationNativeMessageId(receipt.key.id) ||
+              receipt.key.id === storedLocation.nativeParentId ||
+              nativeKey?.participant != null ||
+              nativeKey?.participantAlt != null ||
+              (nativeKey?.addressingMode != null && nativeKey.addressingMode !== 'pn') ||
+              !nativeContent ||
+              !Object.hasOwn(nativeContent, 'requestLocationMessage') ||
+              !nativeContent.requestLocationMessage ||
+              typeof nativeContent.requestLocationMessage !== 'object' ||
+              Array.isArray(nativeContent.requestLocationMessage) ||
+              Object.entries(nativeContent).some(
+                ([key, value]) => value != null && key !== 'requestLocationMessage' && key !== 'messageContextInfo',
+              )
+            )
+              throw new DeliveryUnknownError();
+          }
           // The exact native key is copied before mutable archive/integration
           // processing and before an ambiguous result can be counted as SENT.
           typedAcceptance = receipt;
@@ -4159,20 +4332,22 @@ export class BaileysStartupService extends ChannelStartupService {
           throw new DeliveryUnknownError();
         }
       }
-      deliveryRecorded = true;
+      if (!checkedLocation) deliveryRecorded = true;
       try {
         if (mistakeReservation)
           await cumulativeMistakes.finish(typedInstanceId ?? this.instanceId, sender, mistakeReservation.token, true);
       } finally {
-        try {
-          await this.outboundSafety.sent(
-            typedInstanceId ?? this.instanceId,
-            safety.auditId,
-            typedAcceptance?.key.id ?? messageSent?.key?.id,
-          );
-        } catch (auditError) {
-          if (exactTypedRecipient) this.logger.warn('Could not update typed native publication audit');
-          else this.logger.warn(['Could not update outbound delivery audit', auditError?.message]);
+        if (!checkedLocation) {
+          try {
+            await this.outboundSafety.sent(
+              typedInstanceId ?? this.instanceId,
+              safety.auditId,
+              typedAcceptance?.key.id ?? messageSent?.key?.id,
+            );
+          } catch (auditError) {
+            if (exactTypedRecipient) this.logger.warn('Could not update typed native publication audit');
+            else this.logger.warn(['Could not update outbound delivery audit', auditError?.message]);
+          }
         }
       }
 
@@ -4315,13 +4490,34 @@ export class BaileysStartupService extends ChannelStartupService {
         });
       }
 
+      if (checkedLocation) {
+        // Keep the durable semantic PENDING reservation through all awaited
+        // local processing, then finalize once under its existing PG lock.
+        assertTypedScope();
+        storedLocation.assertParent();
+        if (!typedAcceptance || typeof this.outboundSafety.finalizeStoredLocationRequest !== 'function')
+          throw new DeliveryUnknownError();
+        locationFinalizeAttempted = true;
+        await this.outboundSafety.finalizeStoredLocationRequest(
+          typedInstanceId,
+          sender,
+          safety.auditId,
+          typedAcceptance.key.id,
+          () => {
+            assertTypedScope();
+            storedLocation.assertParent();
+          },
+        );
+        deliveryRecorded = true;
+      }
       if (exactTypedRecipient) assertTypedScope();
       return typedAcceptance ?? messageRaw;
     } catch (caughtError) {
       let error = caughtError;
       // A queue guard rejects before socket.sendMessage, even if the native gate was entered.
       if (error instanceof PreTransportTimeoutError) error = new CampaignQueueWindowError({ kind: 'hold' });
-      if (
+      if (checkedLocation) transportStarted = locationNativeInvoked;
+      else if (
         (error instanceof CampaignQueueWindowError && (!exactTypedRecipient || !deliveryRecorded)) ||
         (exactTypedRecipient && error instanceof SendBusyError && !deliveryRecorded)
       )
@@ -4333,9 +4529,9 @@ export class BaileysStartupService extends ChannelStartupService {
           this.logger.warn('Cumulative mistake stream requires reconciliation');
         }
       }
-      if (!deliveryRecorded) {
+      if (!deliveryRecorded && !(checkedLocation && locationFinalizeAttempted)) {
         try {
-          if (error instanceof DeliveryUnknownError || transportStarted)
+          if (transportStarted || (!checkedLocation && error instanceof DeliveryUnknownError))
             await this.outboundSafety.uncertain(typedInstanceId ?? this.instanceId, safety.auditId);
           else
             await this.outboundSafety.failed(
@@ -4359,12 +4555,21 @@ export class BaileysStartupService extends ChannelStartupService {
           retryable: false,
         });
       }
-      if (error instanceof DeliveryUnknownError || transportStarted)
+      if (transportStarted || (!checkedLocation && error instanceof DeliveryUnknownError))
         throw new BadRequestException({
           code: DELIVERY_UNKNOWN,
           message: new DeliveryUnknownError().message,
           retryable: false,
         });
+      if (checkedLocation) {
+        if (error instanceof StoredLocationRequestProofError) throw error;
+        const code = error?.message?.[0]?.code;
+        if (
+          (error?.status === 400 && code === 'stored_location_request_unavailable') ||
+          (error?.status === 409 && code === 'stored_location_request_engagement_unproven')
+        )
+          throw error;
+      }
       if (error instanceof CampaignQueueWindowError) throw error;
       if (error instanceof SendBusyError)
         throw new TooManyRequestsException({ code: error.code, retryAfterSeconds: 1, message: error.message });
@@ -5448,6 +5653,183 @@ export class BaileysStartupService extends ChannelStartupService {
         'Typed publication refused or unavailable. Verify the selected recipient, account and policy before any retry.',
       retryable: false,
     });
+  }
+
+  private failStoredLocationRequest(code: BaileysStoredLocationRequestErrorCode): never {
+    const status =
+      code === 'stored_location_request_target_unverified'
+        ? 404
+        : [
+              'stored_owner_unproven',
+              'stored_location_request_parent_changed',
+              'stored_location_request_engagement_unproven',
+              'stored_location_request_reconciliation_required',
+            ].includes(code)
+          ? 409
+          : 400;
+    throw {
+      status,
+      error: status === 404 ? 'Not Found' : status === 409 ? 'Conflict' : 'Bad Request',
+      message: [baileysStoredLocationRequestErrorDetail(code)],
+    };
+  }
+
+  private checkStoredLocationAdmissionFailure(code: string): void {
+    if (
+      code === 'stored_location_request_unavailable' ||
+      code === 'stored_location_request_engagement_unproven' ||
+      code === 'stored_location_request_reconciliation_required'
+    )
+      this.failStoredLocationRequest(code);
+  }
+
+  /** An individual voluntary-share request, never a coordinate pin or
+   * location lookup. The exact current incoming parent derives the PN;
+   * neither a caller address nor a retained historical contact can grant it. */
+  public async requestLocationMessage(data: SendRequestLocationDto): Promise<StoredLocationRequestAcceptance> {
+    let nativeInvoked = false;
+    const socket = this.client;
+    const generation = this.sendReadinessGeneration;
+    const scope = this.statusMuteObservationScope(socket, generation);
+    const currentScope = (): StoredLocationRequestScope | undefined => {
+      const current = this.statusMuteObservationScope(socket, generation);
+      return sameStoredReceiptScope(scope, current) &&
+        scope?.selfLid === current?.selfLid &&
+        this.isSendReady(socket, generation)
+        ? current
+        : undefined;
+    };
+    const requireCurrent = (final = false) => {
+      const current = currentScope();
+      if (!current)
+        throw new StoredLocationRequestProofError(
+          final ? 'stored_location_request_parent_changed' : 'stored_owner_unproven',
+        );
+      return current;
+    };
+    const readPrimary = async (id: string, signal: AbortSignal, final = false) => {
+      signal.throwIfAborted();
+      requireCurrent(final);
+      const row = await this.prismaRepository.message.findFirst({
+        where: { id, instanceId: scope.instanceId },
+        select: {
+          id: true,
+          instanceId: true,
+          key: true,
+          waMessageId: true,
+          status: true,
+          archiveOrigin: true,
+          archiveState: true,
+          statusKind: true,
+          remoteJid: true,
+          remoteJidAlt: true,
+          messageTimestamp: true,
+        },
+      });
+      signal.throwIfAborted();
+      requireCurrent(final);
+      return row ?? undefined;
+    };
+    try {
+      const request = parseBaileysStoredLocationRequest(data);
+      // A PN-only owner also permits an exact nonself check without guessing
+      // any LID/PN equivalence. There is no lookup or fallback for another owner.
+      if (
+        BAILEYS_VERSION !== TARGET_NATIVE_BAILEYS_VERSION ||
+        !scope ||
+        !/^[1-9][0-9]{1,14}@s\.whatsapp\.net$/.test(scope.ownerJid) ||
+        typeof socket?.sendMessage !== 'function' ||
+        typeof this.outboundSafety.finalizeStoredLocationRequest !== 'function'
+      )
+        return this.failStoredLocationRequest('stored_location_request_unavailable');
+      requireCurrent();
+      const initial = await boundedRead(
+        async (signal) => {
+          const row = await readPrimary(request.messageId, signal);
+          const proof = prepareStoredLocationRequestProof(request, requireCurrent(), row, this.storedReceiptEvidence);
+          if (proof.recipient === scope.ownerJid)
+            throw new StoredLocationRequestProofError('stored_location_request_target_unverified');
+          return { row, proof };
+        },
+        Math.min(this.sendDeadlineMs(), 60_000),
+        'Stored location parent proof deadline exceeded',
+      );
+      const original = initial.proof;
+      let latestRow: StoredReceiptRow | undefined = initial.row;
+      const assertParent = () => {
+        verifyStoredLocationRequestProof(original, requireCurrent(true), latestRow, this.storedReceiptEvidence);
+      };
+      const execution: CheckedStoredLocationExecution = {
+        admission: Object.freeze({
+          marker: CHECKED_STORED_LOCATION_REQUEST,
+          inboundTimestamp: original.inboundTimestamp,
+        }),
+        recipient: original.recipient,
+        nativeParentId: original.nativeParentId,
+        assertParent,
+        verifyParent: async (signal) => {
+          const row = await readPrimary(request.messageId, signal, true);
+          verifyStoredLocationRequestProof(original, requireCurrent(true), row, this.storedReceiptEvidence);
+          latestRow = row;
+          signal.throwIfAborted();
+          assertParent();
+        },
+        onNativeInvocation: () => {
+          nativeInvoked = true;
+        },
+      };
+      assertParent();
+      const result = await this.sendMessageWithTyping(
+        original.recipient,
+        { requestLocation: true },
+        { presence: 'composing' },
+        false,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        execution,
+      );
+      // The exact native acceptance was already checked before the location
+      // audit finalized. Never return the recipient, native key or location.
+      assertParent();
+      const receipt = this.typedPublicationReceipt(result, original.recipient);
+      if (
+        !nativeInvoked ||
+        !isStoredLocationNativeMessageId(receipt.key.id) ||
+        receipt.key.id === original.nativeParentId
+      )
+        return this.failStoredLocationRequest('stored_location_request_outcome_unknown');
+      return { nativeMessageId: receipt.key.id, submitted: true, deliveryVerified: false };
+    } catch (error) {
+      // Only a private synchronous invocation boundary can establish no
+      // native operation. No post-invocation error/status is a retry hint.
+      if (nativeInvoked) return this.failStoredLocationRequest('stored_location_request_outcome_unknown');
+      if (error instanceof StoredLocationRequestProofError) return this.failStoredLocationRequest(error.code);
+      if (error instanceof CampaignQueueWindowError)
+        return this.failStoredLocationRequest('stored_location_request_parent_changed');
+      const detail = error?.message?.[0];
+      if (error?.status === 400 && detail?.code === 'typed_recipient_unverified')
+        return this.failStoredLocationRequest('stored_location_request_target_unverified');
+      if (
+        (error?.status === 400 &&
+          ['stored_location_request_invalid_request', 'stored_location_request_unavailable'].includes(detail?.code)) ||
+        (error?.status === 404 && detail?.code === 'stored_location_request_target_unverified') ||
+        (error?.status === 409 &&
+          [
+            'stored_owner_unproven',
+            'stored_location_request_parent_changed',
+            'stored_location_request_engagement_unproven',
+            'stored_location_request_reconciliation_required',
+          ].includes(detail?.code))
+      )
+        return this.failStoredLocationRequest(detail.code);
+      if (error?.status === 429 && detail?.code !== 'send_busy' && detail?.code !== 'baileys_send_busy') throw error;
+      return this.failStoredLocationRequest('stored_location_request_unavailable');
+    }
   }
 
   public async eventMessage(data: SendEventDto): Promise<TypedMessageAcceptance> {
@@ -9224,6 +9606,12 @@ export class BaileysStartupService extends ChannelStartupService {
     } catch (error) {
       throw storedReceiptPublicError(error);
     }
+  }
+
+  private captureStoredLocationInboundObservation(message: WAMessage, selfLid: string | null) {
+    const raw = message?.messageTimestamp;
+    const timestamp = typeof raw === 'number' ? raw : Long.isLong(raw) ? raw.toNumber() : undefined;
+    return captureStoredLocationInboundEvidence(message?.key, timestamp, selfLid);
   }
 
   /** Capture only a digest of the physical standard poll, before any await. */

@@ -225,3 +225,18 @@ export class SendReactionDto {
   key: proto.IMessageKey;
   reaction: string;
 }
+
+/** Explicit location-sharing request bound to a verified current incoming archived message.
+ * The service derives the recipient; no caller address or native payload is accepted.
+ */
+export class SendRequestLocationDto {
+  messageId: string;
+  confirmRequest: true;
+}
+
+/** Actual native submission ID only; not delivery or receipt of a location. */
+export type StoredLocationRequestAcceptance = {
+  nativeMessageId: string;
+  submitted: true;
+  deliveryVerified: false;
+};

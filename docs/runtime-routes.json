@@ -57757,6 +57757,996 @@
   },
   {
     "method": "post",
+    "path": "/message/requestLocation/{instanceName}",
+    "source": "src/api/routes/sendMessage.router.ts",
+    "schemaName": "requestLocationMessageSchema",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "messageId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,128}$",
+          "not": {
+            "pattern": "\\s"
+          },
+          "description": "Exact Evolution archived Message.id of an eligible current incoming direct message; not a provider key or recipient address."
+        },
+        "confirmRequest": {
+          "type": "boolean",
+          "enum": [
+            true
+          ],
+          "description": "Explicit operator confirmation of a request to share location; never a native message flag or automatic consent."
+        }
+      },
+      "required": [
+        "messageId",
+        "confirmRequest"
+      ],
+      "additionalProperties": false
+    },
+    "multipart": false,
+    "runtimeStatus": "CREATED",
+    "operation": {
+      "tags": [
+        "Messages"
+      ],
+      "summary": "Request voluntary location sharing in one verified current direct conversation",
+      "description": "JSON-only closed explicit individual request with no query parameters. Supply the exact Evolution archived incoming Message.id primary key and confirmRequest:true (operator intent, not recipient consent). Only verified actual current native incoming PN evidence, same current physical account/socket/generation/instance, exact retained parent and current eligible engaged recipient are admitted. No caller JID, number, aliases, group/LID, history or old owner, text, coordinates, tracking, quotes, raw fields, settings override, cold or campaign queue. The native content is the exact supported location request, not a location pin or location read. The new lane uses existing hard outbound safety, current parent/recipient recheck and exact synchronous native-owner fence, with dedicated non-text semantic duplicate protection and no automatic retry of uncertain submission. A matching native message ID is submission proof only, not a provider ACK, recipient display, location sharing or independent delivery. Existing sendLocation pin and legacy generic requestLocation behavior are unchanged.",
+      "operationId": "post_message_requestLocation",
+      "parameters": [
+        {
+          "name": "instanceName",
+          "in": "path",
+          "required": true,
+          "description": "Evolution API instance name.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "201": {
+          "description": "Exact matching native location request submission ID only. No provider/recipient delivery, location or consent evidence.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "nativeMessageId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100,
+                    "not": {
+                      "pattern": "[\\s\\u0000-\\u001f\\u007f-\\u009f]"
+                    },
+                    "description": "Actual matching native submitted location-request key ID, distinct from the original message. Not delivery or a shared location."
+                  },
+                  "submitted": {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
+                  },
+                  "deliveryVerified": {
+                    "type": "boolean",
+                    "enum": [
+                      false
+                    ]
+                  }
+                },
+                "required": [
+                  "nativeMessageId",
+                  "submitted",
+                  "deliveryVerified"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "400": {
+          "description": "Invalid/unavailable before invocation, or unknown outcome after possible native invocation. Do not retry unknown outcomes automatically.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "status",
+                  "error",
+                  "response"
+                ],
+                "properties": {
+                  "status": {
+                    "const": 400
+                  },
+                  "error": {
+                    "const": "Bad Request"
+                  },
+                  "response": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "message"
+                    ],
+                    "properties": {
+                      "message": {
+                        "oneOf": [
+                          {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 1,
+                            "items": {
+                              "oneOf": [
+                                {
+                                  "type": "object",
+                                  "additionalProperties": false,
+                                  "required": [
+                                    "code",
+                                    "message",
+                                    "retryable"
+                                  ],
+                                  "properties": {
+                                    "code": {
+                                      "const": "stored_location_request_invalid_request"
+                                    },
+                                    "message": {
+                                      "const": "Supply only one archived messageId and confirmRequest: true."
+                                    },
+                                    "retryable": {
+                                      "const": false
+                                    }
+                                  }
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": false,
+                                  "required": [
+                                    "code",
+                                    "message",
+                                    "retryable"
+                                  ],
+                                  "properties": {
+                                    "code": {
+                                      "const": "stored_location_request_unavailable"
+                                    },
+                                    "message": {
+                                      "const": "Current location request unavailable. No request was sent."
+                                    },
+                                    "retryable": {
+                                      "const": false
+                                    }
+                                  }
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": false,
+                                  "required": [
+                                    "code",
+                                    "message",
+                                    "retryable"
+                                  ],
+                                  "properties": {
+                                    "code": {
+                                      "const": "stored_location_request_outcome_unknown"
+                                    },
+                                    "message": {
+                                      "const": "The location request outcome is unknown. Reconcile before any retry."
+                                    },
+                                    "retryable": {
+                                      "const": false
+                                    }
+                                  }
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "401": {
+          "description": "Missing or invalid existing instance API authorization.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "status",
+                  "error",
+                  "response"
+                ],
+                "properties": {
+                  "status": {
+                    "type": "integer"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "response": {
+                    "type": "object",
+                    "required": [
+                      "message"
+                    ],
+                    "properties": {
+                      "message": {
+                        "oneOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "oneOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": true
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": true
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "404": {
+          "description": "Neutral missing, deleted, other-instance, wrong-direction, or unverifiable target. Existing instance guard also applies.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "status",
+                  "error",
+                  "response"
+                ],
+                "properties": {
+                  "status": {
+                    "const": 404
+                  },
+                  "error": {
+                    "const": "Not Found"
+                  },
+                  "response": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "message"
+                    ],
+                    "properties": {
+                      "message": {
+                        "oneOf": [
+                          {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 1,
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "code",
+                                "message",
+                                "retryable"
+                              ],
+                              "properties": {
+                                "code": {
+                                  "const": "stored_location_request_target_unverified"
+                                },
+                                "message": {
+                                  "const": "The selected incoming message or its exact recipient could not be verified."
+                                },
+                                "retryable": {
+                                  "const": false
+                                }
+                              }
+                            }
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "409": {
+          "description": "Current incoming owner, parent or eligible warm engagement could not be established, or an earlier request remains unresolved. No alternate recipient or automatic retry.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "status",
+                  "error",
+                  "response"
+                ],
+                "properties": {
+                  "status": {
+                    "const": 409
+                  },
+                  "error": {
+                    "const": "Conflict"
+                  },
+                  "response": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "message"
+                    ],
+                    "properties": {
+                      "message": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 1,
+                        "items": {
+                          "oneOf": [
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "code",
+                                "message",
+                                "retryable"
+                              ],
+                              "properties": {
+                                "code": {
+                                  "const": "stored_owner_unproven"
+                                },
+                                "message": {
+                                  "const": "The selected incoming message was not verified from the current connected account and connection generation. No request was sent."
+                                },
+                                "retryable": {
+                                  "const": false
+                                }
+                              }
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "code",
+                                "message",
+                                "retryable"
+                              ],
+                              "properties": {
+                                "code": {
+                                  "const": "stored_location_request_parent_changed"
+                                },
+                                "message": {
+                                  "const": "The selected incoming message or its current owner proof changed. No request was sent."
+                                },
+                                "retryable": {
+                                  "const": false
+                                }
+                              }
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "code",
+                                "message",
+                                "retryable"
+                              ],
+                              "properties": {
+                                "code": {
+                                  "const": "stored_location_request_engagement_unproven"
+                                },
+                                "message": {
+                                  "const": "Current eligible inbound engagement could not be verified. No request was sent."
+                                },
+                                "retryable": {
+                                  "const": false
+                                }
+                              }
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "code",
+                                "message",
+                                "retryable"
+                              ],
+                              "properties": {
+                                "code": {
+                                  "const": "stored_location_request_reconciliation_required"
+                                },
+                                "message": {
+                                  "const": "An earlier location request has an unresolved outcome. Reconcile it before another request."
+                                },
+                                "retryable": {
+                                  "const": false
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Request validation failed.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "status",
+                  "error",
+                  "response"
+                ],
+                "properties": {
+                  "status": {
+                    "type": "integer"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "response": {
+                    "type": "object",
+                    "required": [
+                      "message"
+                    ],
+                    "properties": {
+                      "message": {
+                        "oneOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "oneOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": true
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": true
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "429": {
+          "description": "Existing approved hard outbound or semantic duplicate gate refused the request before submission. No setting or hard limit bypass.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "status",
+                  "error",
+                  "response"
+                ],
+                "properties": {
+                  "status": {
+                    "const": 429
+                  },
+                  "error": {
+                    "const": "Too Many Requests"
+                  },
+                  "response": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "message"
+                    ],
+                    "properties": {
+                      "message": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 1,
+                        "items": {
+                          "oneOf": [
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "code",
+                                "message",
+                                "retryable"
+                              ],
+                              "properties": {
+                                "code": {
+                                  "const": "recipient_suppressed"
+                                },
+                                "message": {
+                                  "const": "Outbound message blocked by the instance automation safety policy."
+                                },
+                                "retryable": {
+                                  "const": false
+                                },
+                                "retryAfterSeconds": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              }
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "code",
+                                "message",
+                                "retryable"
+                              ],
+                              "properties": {
+                                "code": {
+                                  "const": "recipient_not_allowed"
+                                },
+                                "message": {
+                                  "const": "Outbound message blocked by the instance automation safety policy."
+                                },
+                                "retryable": {
+                                  "const": false
+                                },
+                                "retryAfterSeconds": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              }
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "code",
+                                "message",
+                                "retryable"
+                              ],
+                              "properties": {
+                                "code": {
+                                  "const": "quiet_hours"
+                                },
+                                "message": {
+                                  "const": "Outbound message blocked by the instance automation safety policy."
+                                },
+                                "retryable": {
+                                  "const": false
+                                },
+                                "retryAfterSeconds": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              }
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "code",
+                                "message",
+                                "retryable"
+                              ],
+                              "properties": {
+                                "code": {
+                                  "const": "sender_protection_hold"
+                                },
+                                "message": {
+                                  "const": "Outbound message blocked by the instance automation safety policy."
+                                },
+                                "retryable": {
+                                  "const": false
+                                },
+                                "retryAfterSeconds": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              }
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "code",
+                                "message",
+                                "retryable"
+                              ],
+                              "properties": {
+                                "code": {
+                                  "const": "concurrency_limit"
+                                },
+                                "message": {
+                                  "const": "Outbound message blocked by the instance automation safety policy."
+                                },
+                                "retryable": {
+                                  "const": false
+                                },
+                                "retryAfterSeconds": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              }
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "code",
+                                "message",
+                                "retryable"
+                              ],
+                              "properties": {
+                                "code": {
+                                  "const": "failure_circuit_open"
+                                },
+                                "message": {
+                                  "const": "Outbound message blocked by the instance automation safety policy."
+                                },
+                                "retryable": {
+                                  "const": false
+                                },
+                                "retryAfterSeconds": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              }
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "code",
+                                "message",
+                                "retryable"
+                              ],
+                              "properties": {
+                                "code": {
+                                  "const": "instance_rate_limit"
+                                },
+                                "message": {
+                                  "const": "Outbound message blocked by the instance automation safety policy."
+                                },
+                                "retryable": {
+                                  "const": false
+                                },
+                                "retryAfterSeconds": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              }
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "code",
+                                "message",
+                                "retryable"
+                              ],
+                              "properties": {
+                                "code": {
+                                  "const": "instance_hourly_limit"
+                                },
+                                "message": {
+                                  "const": "Outbound message blocked by the instance automation safety policy."
+                                },
+                                "retryable": {
+                                  "const": false
+                                },
+                                "retryAfterSeconds": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              }
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "code",
+                                "message",
+                                "retryable"
+                              ],
+                              "properties": {
+                                "code": {
+                                  "const": "instance_daily_limit"
+                                },
+                                "message": {
+                                  "const": "Outbound message blocked by the instance automation safety policy."
+                                },
+                                "retryable": {
+                                  "const": false
+                                },
+                                "retryAfterSeconds": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              }
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "code",
+                                "message",
+                                "retryable"
+                              ],
+                              "properties": {
+                                "code": {
+                                  "const": "recipient_rate_limit"
+                                },
+                                "message": {
+                                  "const": "Outbound message blocked by the instance automation safety policy."
+                                },
+                                "retryable": {
+                                  "const": false
+                                },
+                                "retryAfterSeconds": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              }
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "code",
+                                "message",
+                                "retryable"
+                              ],
+                              "properties": {
+                                "code": {
+                                  "const": "recipient_daily_limit"
+                                },
+                                "message": {
+                                  "const": "Outbound message blocked by the instance automation safety policy."
+                                },
+                                "retryable": {
+                                  "const": false
+                                },
+                                "retryAfterSeconds": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              }
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "code",
+                                "message",
+                                "retryable"
+                              ],
+                              "properties": {
+                                "code": {
+                                  "const": "minimum_interval"
+                                },
+                                "message": {
+                                  "const": "Outbound message blocked by the instance automation safety policy."
+                                },
+                                "retryable": {
+                                  "const": false
+                                },
+                                "retryAfterSeconds": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              }
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "code",
+                                "message",
+                                "retryable"
+                              ],
+                              "properties": {
+                                "code": {
+                                  "const": "duplicate_message"
+                                },
+                                "message": {
+                                  "const": "Outbound message blocked by the instance automation safety policy."
+                                },
+                                "retryable": {
+                                  "const": false
+                                },
+                                "retryAfterSeconds": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              }
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "code",
+                                "message",
+                                "retryable"
+                              ],
+                              "properties": {
+                                "code": {
+                                  "const": "outreach_recipient_limit"
+                                },
+                                "message": {
+                                  "const": "Outbound message blocked by the instance automation safety policy."
+                                },
+                                "retryable": {
+                                  "const": false
+                                },
+                                "retryAfterSeconds": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "500": {
+          "description": "Unexpected server failure; reconcile prior outcome before retrying.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "status",
+                  "error",
+                  "response"
+                ],
+                "properties": {
+                  "status": {
+                    "type": "integer"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "response": {
+                    "type": "object",
+                    "required": [
+                      "message"
+                    ],
+                    "properties": {
+                      "message": {
+                        "oneOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "oneOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": true
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": true
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "requestBody": {
+        "required": true,
+        "description": "Closed JSON-only stored incoming message and explicit operator confirmation.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "messageId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_-]{1,128}$",
+                  "not": {
+                    "pattern": "\\s"
+                  },
+                  "description": "Exact Evolution archived Message.id of an eligible current incoming direct message; not a provider key or recipient address."
+                },
+                "confirmRequest": {
+                  "type": "boolean",
+                  "enum": [
+                    true
+                  ],
+                  "description": "Explicit operator confirmation of a request to share location; never a native message flag or automatic consent."
+                }
+              },
+              "required": [
+                "messageId",
+                "confirmRequest"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "x-validation-schema": "requestLocationMessageSchema",
+      "x-source": "src/api/routes/sendMessage.router.ts"
+    }
+  },
+  {
+    "method": "post",
     "path": "/message/sendButtons/{instanceName}",
     "source": "src/api/routes/sendMessage.router.ts",
     "schemaName": "buttonsMessageSchema",

@@ -4,6 +4,7 @@ import { v4 } from 'uuid';
 
 import { TYPED_EVENT_DATE_PATTERN, TYPED_ORDINARY_RECIPIENT_PATTERN } from '../utils/typed-poll-event';
 import { MAX_TYPING_DURATION_MS } from '../utils/typing-duration';
+import evidenceSchemas from './baileys-evidence.schema.json';
 
 const isNotEmpty = (...propertyNames: string[]): JSONSchema7 => {
   const properties = {};
@@ -291,6 +292,9 @@ export const stickerMessageSchema: JSONSchema7 = {
   },
   required: ['number'],
 };
+
+/** Stored incoming message target; distinct from sending a geographic pin. */
+export const requestLocationMessageSchema = evidenceSchemas.storedLocationRequest as JSONSchema7;
 
 export const locationMessageSchema: JSONSchema7 = {
   $id: v4(),

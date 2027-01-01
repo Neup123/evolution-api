@@ -36,6 +36,10 @@ export type StoredReceiptRow = {
   status?: string | null;
   archiveOrigin?: string | null;
   archiveState?: string | null;
+  messageTimestamp?: number | null;
+  remoteJid?: string | null;
+  remoteJidAlt?: string | null;
+  statusKind?: string | null;
 };
 
 /** A private local observation, not an API input or persisted account claim. */
@@ -211,6 +215,156 @@ const keyDigest = (key: StoredReceiptKey) =>
     .update(JSON.stringify([key.remoteJid, key.id, key.fromMe, key.participant ?? null, key.participantAlt ?? null]))
     .digest('hex');
 
+/** Private, current physical notify evidence for the checked location request.
+ * No alternate identities or provider timestamps from caller input. */
+export type StoredLocationRequestScope = StoredReceiptScope & { selfLid: string | null };
+export type StoredLocationInboundObservation = Readonly<{
+  keyDigest: string;
+  timestamp: number;
+  selfLid: string | null;
+}>;
+
+type StoredLocationInboundIdentity = {
+  recipient: string;
+  nativeParentId: string;
+  inboundTimestamp: number;
+  keyDigest: string;
+};
+
+const locationPn = /^[1-9][0-9]{1,14}@s\.whatsapp\.net$/;
+const locationLid = /^[1-9][0-9]{0,79}@lid$/;
+const privateLocationLid = /^[1-9][0-9]{0,79}(?::(0|[1-9][0-9]{0,2}))?@lid$/;
+const invalidLocationKeyField = Symbol('Invalid location key field');
+
+function locationOwnData(value: object, key: string): unknown {
+  const descriptor = Object.getOwnPropertyDescriptor(value, key);
+  if (!descriptor) return undefined;
+  return descriptor.enumerable && 'value' in descriptor ? descriptor.value : invalidLocationKeyField;
+}
+
+function canonicalLocationJid(value: unknown, pattern: RegExp): value is string {
+  return typeof value === 'string' && value.length <= 100 && !/\s/.test(value) && pattern.test(value);
+}
+
+function locationSelfLidValid(value: unknown): value is string | null {
+  if (value === null) return true;
+  if (!canonicalLocationJid(value, privateLocationLid)) return false;
+  const device = privateLocationLid.exec(value)?.[1];
+  return device === undefined || Number(device) <= 255;
+}
+
+function validLocationInboundTimestamp(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && Number.isSafeInteger(value * 1000);
+}
+
+function exactLocationIncomingKey(value: unknown) {
+  if (!record(value)) return undefined;
+  const id = locationOwnData(value, 'id');
+  const remoteJid = locationOwnData(value, 'remoteJid');
+  const fromMe = locationOwnData(value, 'fromMe');
+  const participant = locationOwnData(value, 'participant');
+  const participantAlt = locationOwnData(value, 'participantAlt');
+  const remoteJidAlt = locationOwnData(value, 'remoteJidAlt');
+  const addressingMode = locationOwnData(value, 'addressingMode');
+  const device = locationOwnData(value, 'device');
+  const deleted = locationOwnData(value, 'deleted');
+  if (
+    typeof id !== 'string' ||
+    !validMessageKeyId(id) ||
+    /[\u007f-\u009f]/.test(id) ||
+    Buffer.from(id, 'utf8').toString('utf8') !== id ||
+    !canonicalLocationJid(remoteJid, locationPn) ||
+    fromMe !== false ||
+    participant != null ||
+    participantAlt != null ||
+    (remoteJidAlt != null && !canonicalLocationJid(remoteJidAlt, locationLid)) ||
+    (addressingMode != null && addressingMode !== 'pn') ||
+    (device != null && (typeof device !== 'number' || !Number.isSafeInteger(device) || device < 0)) ||
+    (deleted != null && deleted !== false)
+  )
+    return undefined;
+  return {
+    id,
+    remoteJid,
+    remoteJidAlt: remoteJidAlt ?? null,
+    keyDigest: createHash('sha256')
+      // Incidental native alias/device evidence is compared exactly in
+      // private. It is not a recipient candidate or returned to the caller.
+      .update(JSON.stringify([id, remoteJid, false, remoteJidAlt ?? null, addressingMode ?? null, device ?? null]))
+      .digest('hex'),
+  };
+}
+
+/** Called only at the synchronous physical notify event-entry boundary, on
+ * the actual raw key, actual provider timestamp converted without fallback,
+ * and exact observed current owner LID (null only if absent). The observed
+ * key digest must independently match the later persisted row. */
+export function captureStoredLocationInboundEvidence(
+  rawKey: unknown,
+  providerTimestamp: unknown,
+  selfLid: unknown,
+): StoredLocationInboundObservation | undefined {
+  try {
+    const key = exactLocationIncomingKey(rawKey);
+    if (!key || !validLocationInboundTimestamp(providerTimestamp) || !locationSelfLidValid(selfLid)) return undefined;
+    return Object.freeze({ keyDigest: key.keyDigest, timestamp: providerTimestamp, selfLid });
+  } catch {
+    return undefined;
+  }
+}
+
+/** Strict ordinary primary-PN archive identity. The persisted columns must
+ * match the exact raw key, including any incidental alternate metadata we
+ * never use as an address. Only current notify evidence in the ledger grants
+ * authority: a suitable historical row alone is insufficient. */
+export function storedLocationInboundIdentity(
+  row: StoredReceiptRow | undefined,
+): StoredLocationInboundIdentity | undefined {
+  try {
+    if (
+      !row ||
+      !validStoredId(row.id) ||
+      !row.instanceId ||
+      row.archiveOrigin !== 'WHATSAPP_EVENT' ||
+      !['AUTHORITATIVE', 'SERVER_ACCEPTED', 'DELIVERED', 'READ', 'PLAYED'].includes(row.archiveState ?? '') ||
+      row.status === 'ERROR' ||
+      row.status === 'FAILED' ||
+      isArchivedMessageDeleted(row) ||
+      row.statusKind !== null ||
+      !validLocationInboundTimestamp(row.messageTimestamp)
+    )
+      return undefined;
+    const key = exactLocationIncomingKey(row.key);
+    if (!key || row.waMessageId !== key.id || row.remoteJid !== key.remoteJid || row.remoteJidAlt !== key.remoteJidAlt)
+      return undefined;
+    return {
+      recipient: key.remoteJid,
+      nativeParentId: key.id,
+      inboundTimestamp: row.messageTimestamp,
+      keyDigest: key.keyDigest,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+function storedLocationObservationDigest(identity: StoredLocationInboundIdentity, selfLid: string | null): string {
+  return createHash('sha256')
+    .update(JSON.stringify([identity.keyDigest, identity.inboundTimestamp, selfLid]))
+    .digest('hex');
+}
+
+function matchingLocationObservation(
+  row: StoredReceiptRow,
+  observation?: StoredLocationInboundObservation,
+): string | undefined {
+  if (!observation || !locationSelfLidValid(observation.selfLid)) return undefined;
+  const identity = storedLocationInboundIdentity(row);
+  return identity && observation.keyDigest === identity.keyDigest && observation.timestamp === identity.inboundTimestamp
+    ? storedLocationObservationDigest(identity, observation.selfLid)
+    : undefined;
+}
+
 /**
  * Proof that an exact persisted incoming row was observed in the currently
  * connected native owner/generation. The archive has no durable receiving
@@ -222,7 +376,13 @@ export class CurrentStoredReceiptEvidence {
   private scope?: StoredReceiptScope;
   private readonly rows = new Map<
     string,
-    { keyDigest: string; pollContentDigest?: string; pollContentConflict?: boolean }
+    {
+      keyDigest: string;
+      pollContentDigest?: string;
+      pollContentConflict?: boolean;
+      locationObservationDigest?: string;
+      locationObservationConflict?: boolean;
+    }
   >();
 
   constructor(private readonly capacity = maxCurrentStoredReceiptEvidence) {
@@ -240,6 +400,7 @@ export class CurrentStoredReceiptEvidence {
     row: StoredReceiptRow,
     observedKey: unknown,
     pollContentDigest?: string,
+    locationObservation?: StoredLocationInboundObservation,
   ): boolean {
     if (!validScope(scope)) return false;
     const archived = archivedReceiptKey(row, scope.instanceId);
@@ -269,11 +430,24 @@ export class CurrentStoredReceiptEvidence {
       previous?.pollContentConflict === true ||
       (previous !== undefined && previous.keyDigest !== digest) ||
       (previous?.pollContentDigest !== undefined && previous.pollContentDigest !== normalizedPollDigest);
+    // Independent location-request observation, without changing ordinary
+    // receipt/poll proof or retaining the raw alternate/account LID. A
+    // conflicting later notify cannot silently refresh a parent's timestamp.
+    const normalizedLocationDigest = matchingLocationObservation(row, locationObservation);
+    const locationObservationConflict =
+      previous?.locationObservationConflict === true ||
+      (previous !== undefined && previous.keyDigest !== digest) ||
+      (previous?.locationObservationDigest !== undefined &&
+        previous.locationObservationDigest !== normalizedLocationDigest);
     this.rows.delete(row.id);
     this.rows.set(row.id, {
       keyDigest: digest,
       ...(normalizedPollDigest && !pollContentConflict ? { pollContentDigest: normalizedPollDigest } : {}),
       ...(pollContentConflict ? { pollContentConflict: true } : {}),
+      ...(normalizedLocationDigest && !locationObservationConflict
+        ? { locationObservationDigest: normalizedLocationDigest }
+        : {}),
+      ...(locationObservationConflict ? { locationObservationConflict: true } : {}),
     });
     if (this.rows.size > this.capacity) {
       const oldest = this.rows.keys().next().value;
@@ -286,6 +460,19 @@ export class CurrentStoredReceiptEvidence {
     if (!sameStoredReceiptScope(this.scope, scope)) return false;
     const archived = archivedReceiptKey(row, scope.instanceId);
     return !!archived && this.rows.get(row.id)?.keyDigest === keyDigest(archived);
+  }
+
+  hasStoredLocationInboundObservation(scope: StoredLocationRequestScope, row: StoredReceiptRow): boolean {
+    const entry = this.rows.get(row.id);
+    const identity = storedLocationInboundIdentity(row);
+    return (
+      locationSelfLidValid(scope.selfLid) &&
+      (canonicalLocationJid(scope.ownerJid, locationPn) || canonicalLocationJid(scope.ownerJid, locationLid)) &&
+      !!identity &&
+      !entry?.locationObservationConflict &&
+      entry?.locationObservationDigest === storedLocationObservationDigest(identity, scope.selfLid) &&
+      this.has(scope, row)
+    );
   }
 
   hasPollContentDigest(scope: StoredReceiptScope, row: StoredReceiptRow, digest: string): boolean {

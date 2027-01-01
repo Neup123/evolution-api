@@ -67,6 +67,32 @@ const typedIndividualError = (description) => jsonResponse(description, {
     } },
   },
 });
+// Closed details from the dedicated stored-location controller. Ordinary
+// existing guard/validator string errors remain compatible on 400/404.
+const storedLocationError = (status, errorName, entries, description, allowGuardString = false, retryDelay = false) => {
+  const details = Object.entries(entries).map(([code, message]) => ({
+    type: 'object', additionalProperties: false, required: ['code', 'message', 'retryable'],
+    properties: {
+      code: { const: code }, message: { const: message }, retryable: { const: false },
+      ...(retryDelay ? { retryAfterSeconds: { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER } } : {}),
+    },
+  }));
+  const coded = { type: 'array', minItems: 1, maxItems: 1, items: details.length === 1 ? details[0] : { oneOf: details } };
+  return jsonResponse(description, {
+    type: 'object', additionalProperties: false, required: ['status', 'error', 'response'],
+    properties: {
+      status: { const: status }, error: { const: errorName },
+      response: { type: 'object', additionalProperties: false, required: ['message'],
+        properties: { message: allowGuardString ? { oneOf: [coded, { type: 'array', items: { type: 'string' } }] } : coded } },
+    },
+  });
+};
+const storedLocationSafetyMessages = Object.fromEntries([
+  'recipient_suppressed', 'recipient_not_allowed', 'quiet_hours', 'sender_protection_hold',
+  'concurrency_limit', 'failure_circuit_open', 'instance_rate_limit', 'instance_hourly_limit',
+  'instance_daily_limit', 'recipient_rate_limit', 'recipient_daily_limit', 'minimum_interval',
+  'duplicate_message', 'outreach_recipient_limit',
+].map(code => [code, 'Outbound message blocked by the instance automation safety policy.']));
 const limit = { ...integer, minimum: 1, maximum: 1000 };
 const eventsQuery = {
   limit,
@@ -240,6 +266,32 @@ export const overrides = {
       500: typedIndividualError('Unexpected server failure; inspect prior outcome before retrying.'),
     },
   },
+  'post /message/requestLocation/{instanceName}': {
+    summary: 'Request voluntary location sharing in one verified current direct conversation',
+    description: 'JSON-only closed explicit individual request with no query parameters. Supply the exact Evolution archived incoming Message.id primary key and confirmRequest:true (operator intent, not recipient consent). Only verified actual current native incoming PN evidence, same current physical account/socket/generation/instance, exact retained parent and current eligible engaged recipient are admitted. No caller JID, number, aliases, group/LID, history or old owner, text, coordinates, tracking, quotes, raw fields, settings override, cold or campaign queue. The native content is the exact supported location request, not a location pin or location read. The new lane uses existing hard outbound safety, current parent/recipient recheck and exact synchronous native-owner fence, with dedicated non-text semantic duplicate protection and no automatic retry of uncertain submission. A matching native message ID is submission proof only, not a provider ACK, recipient display, location sharing or independent delivery. Existing sendLocation pin and legacy generic requestLocation behavior are unchanged.',
+    responses: {
+      201: jsonResponse('Exact matching native location request submission ID only. No provider/recipient delivery, location or consent evidence.', loadBaileysEvidenceSchemas().storedLocationRequestAcceptance),
+      400: storedLocationError(400, 'Bad Request', {
+        stored_location_request_invalid_request: 'Supply only one archived messageId and confirmRequest: true.',
+        stored_location_request_unavailable: 'Current location request unavailable. No request was sent.',
+        stored_location_request_outcome_unknown: 'The location request outcome is unknown. Reconcile before any retry.',
+      }, 'Invalid/unavailable before invocation, or unknown outcome after possible native invocation. Do not retry unknown outcomes automatically.', true),
+      401: typedIndividualError('Missing or invalid existing instance API authorization.'),
+      404: storedLocationError(404, 'Not Found', {
+        stored_location_request_target_unverified: 'The selected incoming message or its exact recipient could not be verified.',
+      }, 'Neutral missing, deleted, other-instance, wrong-direction, or unverifiable target. Existing instance guard also applies.', true),
+      409: storedLocationError(409, 'Conflict', {
+        stored_owner_unproven: 'The selected incoming message was not verified from the current connected account and connection generation. No request was sent.',
+        stored_location_request_parent_changed: 'The selected incoming message or its current owner proof changed. No request was sent.',
+        stored_location_request_engagement_unproven: 'Current eligible inbound engagement could not be verified. No request was sent.',
+        stored_location_request_reconciliation_required: 'An earlier location request has an unresolved outcome. Reconcile it before another request.',
+      }, 'Current incoming owner, parent or eligible warm engagement could not be established, or an earlier request remains unresolved. No alternate recipient or automatic retry.'),
+      422: typedIndividualError('Request validation failed.'),
+      429: storedLocationError(429, 'Too Many Requests', storedLocationSafetyMessages,
+        'Existing approved hard outbound or semantic duplicate gate refused the request before submission. No setting or hard limit bypass.', false, true),
+      500: typedIndividualError('Unexpected server failure; reconcile prior outcome before retrying.'),
+    },
+  },
   'post /message/sendEvent/{instanceName}': {
     summary: 'Create one individual native event message',
     description: 'JSON-only closed typed request for one full canonical PN JID or ordinary group JID, not a LID or unresolved number. Supply explicit offset-aware RFC3339 start and optional end date (whole seconds, valid calendar, known offset up to 14 hours; unknown -00:00 and implicit timezone are rejected). End must not precede start. New group publication requires fresh exact current self-membership in an explicitly ordinary group, never community/announcement or unknown group type. Optional reminder duration is seconds before the event; no location, call link, cancel/edit, caller message key/secret or campaign queue. Existing hard outbound safety applies. Native acceptance does not prove recipient delivery, reminder delivery or attendance.',
@@ -326,6 +378,10 @@ export const overrides = {
 export const applyOverride = (route, operation) => {
   let x = overrides[`${route.method} ${route.path}`];
   if (route.path.startsWith('/archive/')) x = withArchiveHeader(x ?? {});
+  if (route.method === 'post' && route.path === '/message/requestLocation/{instanceName}') {
+    x = { ...x, requestBody: { required: true, description: 'Closed JSON-only stored incoming message and explicit operator confirmation.',
+      content: { 'application/json': { schema: operation.requestBody.content['application/json'].schema } } } };
+  }
   if (route.method === 'post' && route.path === '/message/sendEvent/{instanceName}') {
     // The actual new individual event route accepts JSON only. Do not expose a
     // guided form that the runtime explicitly rejects or invent a second DTO.
