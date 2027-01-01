@@ -153,6 +153,7 @@ test('campaign media immutable primary and inbound guarded native journey', asyn
   app.use('/campaigns', createCampaignRouter(store, source, (req, res, next) =>
     req.get('apikey') === 'synthetic-only' ? next() : res.sendStatus(401)));
   const server = app.listen(0, '127.0.0.1');
+  let testFailed = false;
   try {
     await once(server, 'listening');
     const address = server.address();
@@ -441,12 +442,16 @@ test('campaign media immutable primary and inbound guarded native journey', asyn
     const readback = (await reopened.listSends(campaignId)).find(row => row.id === confirmed.id)!;
     assert.equal(readback.state, 'delivered');
     assert.equal(readback.messageId, confirmed.messageId);
+  } catch (error) {
+    testFailed = true;
+    throw error;
   } finally {
-    server.close();
-    t.mock.timers.reset();
-    if (originalDispatch === undefined) delete process.env.CAMPAIGN_DISPATCH_ENABLED;
-    else process.env.CAMPAIGN_DISPATCH_ENABLED = originalDispatch;
+    let cleanupError: unknown;
     try {
+      server.close();
+      t.mock.timers.reset();
+      if (originalDispatch === undefined) delete process.env.CAMPAIGN_DISPATCH_ENABLED;
+      else process.env.CAMPAIGN_DISPATCH_ENABLED = originalDispatch;
       if (senderId) {
         await db.$executeRawUnsafe('DELETE FROM campaigns.receipt_inbox WHERE instance_id=$1', senderId);
         await db.$executeRawUnsafe('DELETE FROM campaigns.sender_receipt_inbox WHERE instance_id=$1', senderId);
@@ -458,13 +463,25 @@ test('campaign media immutable primary and inbound guarded native journey', asyn
         await db.$executeRawUnsafe('DELETE FROM campaigns.inbound_triggers WHERE campaign_id=$1', campaignId);
         await db.$executeRawUnsafe('DELETE FROM campaigns.sends WHERE campaign_id=$1', campaignId);
         await db.$executeRawUnsafe('DELETE FROM campaigns.recipients WHERE campaign_id=$1', campaignId);
+        // Stable start/import requests own a FK to this exact synthetic campaign.
+        await db.$executeRawUnsafe('DELETE FROM campaigns.requests WHERE campaign_id=$1', campaignId);
         await db.$executeRawUnsafe('DELETE FROM campaigns.definitions WHERE id=$1', campaignId);
       }
       for (const id of assetIds) await db.$executeRawUnsafe('DELETE FROM campaigns.media_assets WHERE id=$1', id);
       if (senderId) await db.instance.delete({ where: { id: senderId } });
       if (templateId) await db.settingsTemplate.delete({ where: { id: templateId } });
+    } catch (error) {
+      cleanupError = error;
     } finally {
-      await Promise.all([db.$disconnect(), reader.$disconnect(), pool.end()]);
+      try {
+        await Promise.all([db.$disconnect(), reader.$disconnect(), pool.end()]);
+      } catch (error) {
+        cleanupError ??= error;
+      }
+    }
+    if (cleanupError !== undefined) {
+      if (testFailed) t.diagnostic('Synthetic fixture cleanup also failed; original test failure retained.');
+      else throw cleanupError;
     }
   }
 });

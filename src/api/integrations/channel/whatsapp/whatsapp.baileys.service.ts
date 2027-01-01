@@ -3462,6 +3462,7 @@ export class BaileysStartupService extends ChannelStartupService {
       }
 
       deliveryRecorded = true;
+      let mediaAuditSettlementFailed = false;
       try {
         if (mistakeReservation)
           await cumulativeMistakes.finish(this.instanceId, sender, mistakeReservation.token, true);
@@ -3470,10 +3471,11 @@ export class BaileysStartupService extends ChannelStartupService {
           await this.outboundSafety.sent(this.instanceId, safety.auditId, messageSent?.key?.id, campaignMediaAdmission);
         } catch (auditError) {
           this.logger.warn(['Could not update outbound delivery audit', auditError?.message]);
-          if (campaignMediaAdmission)
-            throw new Error('Campaign media accepted; audit settlement requires reconciliation');
+          mediaAuditSettlementFailed = Boolean(campaignMediaAdmission);
         }
       }
+      if (mediaAuditSettlementFailed)
+        throw new Error('Campaign media accepted; audit settlement requires reconciliation');
 
       if (Long.isLong(messageSent?.messageTimestamp)) {
         messageSent.messageTimestamp = messageSent.messageTimestamp?.toNumber();
