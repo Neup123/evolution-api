@@ -1,0 +1,37 @@
+name: Synthetic auth store shadow
+on:
+  pull_request:
+    paths:
+      - 'test/auth-store-shadow.mjs'
+      - '.github/workflows/auth-store-shadow.yml'
+permissions:
+  contents: read
+jobs:
+  shadow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: shadow_test
+          POSTGRES_DB: shadow_test
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U shadow_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      AUTH_SHADOW_URL: postgresql://shadow_test@127.0.0.1:5432/shadow_test
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts
+      - run: node test/auth-store-shadow.mjs
