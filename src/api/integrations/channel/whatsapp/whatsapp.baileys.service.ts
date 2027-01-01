@@ -635,6 +635,85 @@ export class BaileysStartupService extends ChannelStartupService {
     };
   }
 
+  private sendReadinessGeneration = 0;
+  private pendingNotificationsSocket?: WASocket;
+  private observedPendingNotificationsSocket?: WASocket;
+  private failedCatchupGeneration?: number;
+
+  /** Application outbound admission, not a provider delivery acknowledgement. */
+  public isSendReady(socket = this.client, generation = this.sendReadinessGeneration): boolean {
+    if (BAILEYS_VERSION !== '7.4.0') return this.stateConnection.state === 'open';
+    if (
+      !socket ||
+      socket !== this.client ||
+      !Number.isSafeInteger(generation) ||
+      generation < 0 ||
+      generation !== this.sendReadinessGeneration ||
+      this.pendingNotificationsSocket !== socket ||
+      this.endSession ||
+      this.nativeStopping ||
+      this.stateConnection.state !== 'open'
+    )
+      return false;
+    try {
+      return socket.getStatus() === 'open';
+    } catch {
+      return false;
+    }
+  }
+
+  private invalidateSendReadiness() {
+    this.sendReadinessGeneration = (this.sendReadinessGeneration ?? 0) + 1;
+    this.pendingNotificationsSocket = undefined;
+    this.observedPendingNotificationsSocket = undefined;
+    this.failedCatchupGeneration = undefined;
+    this.stopOutboundQueueWorker();
+  }
+
+  private observeSendReadiness(socket: WASocket, generation: number, update: Partial<ConnectionState>) {
+    if (
+      socket !== this.client ||
+      generation !== this.sendReadinessGeneration ||
+      this.failedCatchupGeneration === generation ||
+      this.endSession ||
+      this.nativeStopping ||
+      update.connection === 'connecting' ||
+      update.connection === 'close' ||
+      update.receivedPendingNotifications === false
+    )
+      return;
+    if (update.receivedPendingNotifications === true) {
+      // A late signal from a socket that is already closed cannot certify a
+      // later connection, even if its owner object is reused.
+      try {
+        const status = socket.getStatus();
+        if (status !== 'connecting' && status !== 'open') return;
+      } catch {
+        return;
+      }
+      this.observedPendingNotificationsSocket = socket;
+    }
+    // The marker is promoted only after the serialized batch has finished
+    // processing its inbound events, not while connectionUpdate sets open.
+    // Open and catch-up can arrive separately; neither alone is sufficient.
+    if (
+      this.observedPendingNotificationsSocket === socket &&
+      this.stateConnection.state === 'open'
+    ) {
+      try {
+        if (socket.getStatus() !== 'open') return;
+      } catch {
+        return;
+      }
+      this.pendingNotificationsSocket = socket;
+    }
+    if (this.isSendReady(socket, generation)) this.startOutboundQueueWorker();
+  }
+
+  private assertSendReady(socket: WASocket, generation: number) {
+    if (!this.isSendReady(socket, generation)) throw new CampaignQueueWindowError({ kind: 'hold' });
+  }
+
   private async connectionUpdate({ qr, connection, lastDisconnect }: Partial<ConnectionState>) {
     if (qr) {
       const qrSocket = this.client;
@@ -812,7 +891,7 @@ export class BaileysStartupService extends ChannelStartupService {
     if (connection === 'open') {
       const openSocket = this.client;
       if (this.nativeLifecycleEnabled()) this.instance.qrcode = { count: 0 };
-      else this.startOutboundQueueWorker();
+      else if (BAILEYS_VERSION !== '7.4.0') this.startOutboundQueueWorker();
       this.instance.wuid = this.client.user.id.replace(/:\d+/, '');
       try {
         const profilePic = await this.profilePicture(this.instance.wuid);
@@ -826,7 +905,7 @@ export class BaileysStartupService extends ChannelStartupService {
         (openSocket !== this.client || this.endSession || this.nativeStopping || openSocket.getStatus() !== 'open')
       )
         return;
-      if (this.nativeLifecycleEnabled()) this.startOutboundQueueWorker();
+      if (this.nativeLifecycleEnabled() && BAILEYS_VERSION !== '7.4.0') this.startOutboundQueueWorker();
       const formattedWuid = this.instance.wuid.split('@')[0].padEnd(30, ' ');
       const formattedName = this.instance.name;
       this.logger.info(
@@ -882,7 +961,17 @@ export class BaileysStartupService extends ChannelStartupService {
   }
 
   private async getMessage(key: MessageKeyLike, full = false, requireCompleteIdentity = false) {
-    if (!key?.id || (requireCompleteIdentity && (!key.remoteJid || typeof key.fromMe !== 'boolean'))) {
+    if (
+      !key?.id ||
+      (requireCompleteIdentity &&
+        (!key.remoteJid ||
+          typeof key.fromMe !== 'boolean' ||
+          // A protocol lookup for another group member's message also needs
+          // their exact participant. A matching message ID alone is not proof.
+          (key.remoteJid.endsWith('@g.us') &&
+            key.fromMe === false &&
+            (typeof key.participant !== 'string' || !key.participant.trim()))))
+    ) {
       return undefined;
     }
     try {
@@ -1053,6 +1142,7 @@ export class BaileysStartupService extends ChannelStartupService {
       throw new BadRequestException('Native socket lifecycle cannot share ownership with legacy WA VoIP');
     const voiceOwner = await this.prepareNativeVoice();
     if (this.nativeLifecycleEnabled() && this.nativeStopping) throw new Error('Instance is stopping');
+    if (BAILEYS_VERSION === '7.4.0') this.invalidateSendReadiness();
     this.client = makeWASocket(
       this.nativeLifecycleEnabled()
         ? {
@@ -1436,7 +1526,7 @@ export class BaileysStartupService extends ChannelStartupService {
       progress?: number;
       syncType?: proto.HistorySync.HistorySyncType;
       lidPnMappings?: { pn: string; lid: string }[];
-    }) => {
+    }, onFailure?: () => void) => {
       try {
         if (lidPnMappings?.length) {
           await saveOnWhatsappCache(
@@ -1469,12 +1559,12 @@ export class BaileysStartupService extends ChannelStartupService {
           const date = new Date();
           timestampLimitToImport = new Date(date.setDate(date.getDate() - daysLimitToImport)).getTime() / 1000;
 
-          const maxBatchTimestamp = Math.max(...messages.map((message) => message.messageTimestamp as number));
-
-          const processBatch = maxBatchTimestamp >= timestampLimitToImport;
-
-          if (!processBatch) {
-            return;
+          // Resumed history may report chats/contacts without any messages.
+          // Keep the existing message-age cutoff for nonempty message batches.
+          if (messages.length > 0) {
+            const maxBatchTimestamp = Math.max(...messages.map((message) => message.messageTimestamp as number));
+            const processBatch = maxBatchTimestamp >= timestampLimitToImport;
+            if (!processBatch) return;
           }
         }
 
@@ -1602,13 +1692,17 @@ export class BaileysStartupService extends ChannelStartupService {
         messages = undefined;
         chats = undefined;
       } catch (error) {
-        this.logger.error(error);
+        if (onFailure) {
+          onFailure();
+          this.logger.warn('WhatsApp history batch failed');
+        } else this.logger.error(error);
       }
     },
 
     'messages.upsert': async (
       { messages, type }: { messages: WAMessage[]; type: MessageUpsertType; requestId?: string },
       settings: any,
+      onFailure?: () => void,
     ) => {
       try {
         for (const received of messages) {
@@ -1646,12 +1740,17 @@ export class BaileysStartupService extends ChannelStartupService {
                   await this.messageHandle['messages.update'](
                     [{ key: row.key, update: { message: null, key: received.key }, protocol }],
                     settings,
+                    onFailure,
                   );
                 }
               } else if (protocol.key?.id && protocol.editedMessage) {
-                const timestamp = protocol.timestampMs
-                  ? Math.floor(Number(protocol.timestampMs) / 1000)
-                  : received.messageTimestamp;
+                const protocolTimestampMs = Number(protocol.timestampMs);
+                const editTimestampMs =
+                  Number.isSafeInteger(protocolTimestampMs) && protocolTimestampMs > 0
+                    ? protocolTimestampMs
+                    : undefined;
+                const timestamp =
+                  editTimestampMs === undefined ? received.messageTimestamp : Math.floor(editTimestampMs / 1000);
                 await this.baileysCache.set(
                   `protocol_${this.instanceId}_${received.key.id}`,
                   protocol.key.id,
@@ -1664,11 +1763,15 @@ export class BaileysStartupService extends ChannelStartupService {
                       update: {
                         message: { editedMessage: { message: protocol.editedMessage } },
                         messageTimestamp: timestamp,
+                        // Baileys 7.4 emits the same exact timestamp on its native
+                        // edit update. Older native updates only carry seconds.
+                        ...(BAILEYS_VERSION === '7.4.0' && editTimestampMs !== undefined ? { editTimestampMs } : {}),
                       },
                       protocol,
                     },
                   ],
                   settings,
+                  onFailure,
                 );
               }
               continue;
@@ -1996,17 +2099,26 @@ export class BaileysStartupService extends ChannelStartupService {
               });
           } catch {
             // A malformed/failed item must not suppress the rest of an offline batch.
+            onFailure?.();
             this.logger.warn('WhatsApp inbound item failed; continuing remaining batch');
           }
         }
       } catch (error) {
-        this.logger.error(error);
+        if (onFailure) {
+          onFailure();
+          this.logger.warn('WhatsApp inbound batch failed');
+        } else this.logger.error(error);
       }
     },
 
     'messages.update': async (
-      args: { update: Partial<WAMessage>; key: WAMessageKey; protocol?: proto.Message.IProtocolMessage }[],
+      args: {
+        update: Partial<WAMessage> & { editTimestampMs?: number };
+        key: WAMessageKey;
+        protocol?: proto.Message.IProtocolMessage;
+      }[],
       settings: any,
+      onFailure?: () => void,
     ) => {
       this.logger.verbose(`Update message batch: ${args.length} items`);
 
@@ -2016,6 +2128,18 @@ export class BaileysStartupService extends ChannelStartupService {
         try {
           if (settings?.groupsIgnore && key.remoteJid?.includes('@g.us')) continue;
           if (!key.id || !key.remoteJid || typeof key.fromMe !== 'boolean') continue;
+
+          // 7.4 can emit a content-only poll option update. It is not a
+          // transport acknowledgement; option projection is not enabled here.
+          if (
+            'pollAddOption' in update &&
+            (typeof update.status !== 'number' || status[update.status] === undefined) &&
+            update.message === undefined &&
+            !update.pollUpdates &&
+            !update.eventResponses
+          ) {
+            continue;
+          }
 
           if (!protocol && this.pendingLinkedParentAcks?.defer(this.client, key, update)) continue;
           const configDatabaseData = this.configService.get<Database>('DATABASE').SAVE_DATA;
@@ -2032,6 +2156,13 @@ export class BaileysStartupService extends ChannelStartupService {
           const canonical = (findMessage?.key ?? key) as WAMessageKey;
           const publicationKind = statusKind(findMessage) ?? statusKind({ ...update, key: canonical });
           const edited = update.message?.editedMessage?.message;
+          const editTimestampMs =
+            edited &&
+            typeof update.editTimestampMs === 'number' &&
+            Number.isSafeInteger(update.editTimestampMs) &&
+            update.editTimestampMs > 0
+              ? update.editTimestampMs
+              : undefined;
           const deleted = update.message === null && update.status === undefined;
           const contentUpdate = Boolean(edited || update.pollUpdates || update.eventResponses || update.message);
           const resolvedStatus = deleted ? 'DELETED' : edited ? 'EDITED' : (status[update.status] ?? 'SERVER_ACK');
@@ -2044,7 +2175,9 @@ export class BaileysStartupService extends ChannelStartupService {
               ? ['delete']
               : [
                   resolvedStatus,
-                  update.messageTimestamp,
+                  // Keep legacy seconds-only identity unchanged; an exact edit
+                  // observation must distinguish multiple edits in one second.
+                  editTimestampMs === undefined ? update.messageTimestamp : ['edit-ms', editTimestampMs],
                   update.message,
                   update.pollUpdates,
                   update.eventResponses,
@@ -2239,11 +2372,12 @@ export class BaileysStartupService extends ChannelStartupService {
           }
 
           if (edited) {
+            const timestampMs = editTimestampMs ?? Number(update.messageTimestamp) * 1000;
             const editEvent = protocol ?? {
               key: canonical,
               editedMessage: edited,
               type: proto.Message.ProtocolMessage.Type.MESSAGE_EDIT,
-              ...(Number(update.messageTimestamp) > 0 ? { timestampMs: Number(update.messageTimestamp) * 1000 } : {}),
+              ...(Number.isSafeInteger(timestampMs) && timestampMs > 0 ? { timestampMs } : {}),
             };
             await this.sendDataWebhook(Events.MESSAGES_EDITED, editEvent);
             if (
@@ -2282,6 +2416,7 @@ export class BaileysStartupService extends ChannelStartupService {
             }
           }
         } catch {
+          onFailure?.();
           this.logger.warn('WhatsApp message update failed; continuing remaining batch');
         }
       }
@@ -2428,6 +2563,29 @@ export class BaileysStartupService extends ChannelStartupService {
     const socket = this.client;
     const authState = this.instance.authState;
     socket.ev.process(async (events) => {
+      const connection = events['connection.update'];
+      const catchupGate = BAILEYS_VERSION === '7.4.0';
+      // Fence immediately, before this batch waits behind an earlier listener.
+      if (
+        connection &&
+        catchupGate &&
+        socket === this.client &&
+        (connection.connection === 'connecting' ||
+          connection.connection === 'close' ||
+          connection.receivedPendingNotifications === false)
+      ) {
+        this.invalidateSendReadiness();
+      }
+      const readinessGeneration = this.sendReadinessGeneration;
+      const noteCatchupFailure = () => {
+        if (
+          catchupGate &&
+          socket === this.client &&
+          readinessGeneration === this.sendReadinessGeneration &&
+          this.pendingNotificationsSocket !== socket
+        )
+          this.failedCatchupGeneration = readinessGeneration;
+      };
       this.eventProcessingQueue = this.eventProcessingQueue.then(async () => {
         try {
           if (!this.endSession) {
@@ -2462,23 +2620,42 @@ export class BaileysStartupService extends ChannelStartupService {
               }
             }
 
-            if (events['connection.update']) {
-              if (this.nativeLifecycleEnabled()) await this.connectionUpdate(events['connection.update']);
-              else this.connectionUpdate(events['connection.update']);
+            if (connection) {
+              if (catchupGate) {
+                try {
+                  await this.connectionUpdate(connection);
+                } catch {
+                  noteCatchupFailure();
+                  this.logger.warn('WhatsApp connection update handler failed');
+                }
+              } else if (this.nativeLifecycleEnabled()) await this.connectionUpdate(connection);
+              else this.connectionUpdate(connection);
             }
 
             if (socket !== this.client || this.endSession) return;
 
             if (events['creds.update']) {
-              if (this.nativeLifecycleEnabled()) await authState.saveCreds();
-              else this.instance.authState.saveCreds();
-              this.sendDataWebhook(Events.CREDS_UPDATE, { instance: this.instance.name });
+              if (catchupGate) {
+                try {
+                  await authState.saveCreds();
+                  if (socket === this.client && !this.endSession)
+                    await this.sendDataWebhook(Events.CREDS_UPDATE, { instance: this.instance.name });
+                } catch {
+                  noteCatchupFailure();
+                  this.logger.warn('WhatsApp credentials update handler failed');
+                }
+              } else {
+                if (this.nativeLifecycleEnabled()) await authState.saveCreds();
+                else this.instance.authState.saveCreds();
+                this.sendDataWebhook(Events.CREDS_UPDATE, { instance: this.instance.name });
+              }
             }
+            if (socket !== this.client || this.endSession) return;
 
             if (events['messaging-history.set']) {
               const payload = events['messaging-history.set'];
               this.sendDataWebhook(Events.MESSAGING_HISTORY_SET, payload);
-              await this.messageHandle['messaging-history.set'](payload);
+              await this.messageHandle['messaging-history.set'](payload, catchupGate ? noteCatchupFailure : undefined);
             }
 
             if (events['messaging-history.status']) {
@@ -2503,12 +2680,12 @@ export class BaileysStartupService extends ChannelStartupService {
               const payload = events['messages.upsert'];
 
               // this.messageProcessor.processMessage(payload, settings);
-              await this.messageHandle['messages.upsert'](payload, settings);
+              await this.messageHandle['messages.upsert'](payload, settings, catchupGate ? noteCatchupFailure : undefined);
             }
 
             if (events['messages.update']) {
               const payload = events['messages.update'];
-              await this.messageHandle['messages.update'](payload, settings);
+              await this.messageHandle['messages.update'](payload, settings, catchupGate ? noteCatchupFailure : undefined);
             }
 
             if (events['messages.media-update']) {
@@ -2526,6 +2703,7 @@ export class BaileysStartupService extends ChannelStartupService {
                   await this.sendDataWebhook(Events.MESSAGES_REACTION, [{ ...event, key: canonical }]);
                   if (replayKey) this.inboundReplay.remember(replayKey);
                 } catch {
+                  noteCatchupFailure();
                   this.logger.warn('WhatsApp reaction webhook failed; continuing remaining batch');
                 }
               }
@@ -2664,6 +2842,11 @@ export class BaileysStartupService extends ChannelStartupService {
               ]);
             }
 
+            // The offline catch-up signal can share a buffered batch with
+            // inbound opt-outs/receipts. Finish their awaited handlers first.
+            if (connection && catchupGate)
+              this.observeSendReadiness(socket, readinessGeneration, connection);
+
             if (events[Events.LABELS_ASSOCIATION]) {
               const payload = events[Events.LABELS_ASSOCIATION];
               this.labelHandle[Events.LABELS_ASSOCIATION](payload, database);
@@ -2677,7 +2860,10 @@ export class BaileysStartupService extends ChannelStartupService {
             }
           }
         } catch (error) {
-          this.logger.error(error);
+          if (catchupGate) {
+            noteCatchupFailure();
+            this.logger.warn('WhatsApp event batch failed; continuing remaining batches');
+          } else this.logger.error(error);
         }
       });
     });
@@ -2877,9 +3063,13 @@ export class BaileysStartupService extends ChannelStartupService {
     socket: WASocket,
     operation: () => Promise<T>,
     beforeOperation?: (signal: AbortSignal) => Promise<void>,
+    readinessGeneration?: number,
   ) {
     return this.nativeSendGate.run(
       () => {
+        // This is the last synchronous check after the existing async policy,
+        // campaign window/suppression and native cooldown checks; no bytes sent.
+        if (readinessGeneration !== undefined) this.assertSendReady(socket, readinessGeneration);
         if (!socket || socket !== this.client || this.endSession || this.nativeStopping)
           throw new Error('Socket changed or stopping before send');
         return operation();
@@ -2900,7 +3090,12 @@ export class BaileysStartupService extends ChannelStartupService {
     ...args: Parameters<WASocket['sendMessage']>
   ) {
     const socket = this.client;
-    return this.runNativeTransport(socket, () => socket.sendMessage(...args), beforeOperation);
+    return this.runNativeTransport(
+      socket,
+      () => socket.sendMessage(...args),
+      beforeOperation,
+      BAILEYS_VERSION === '7.4.0' ? (this.sendReadinessGeneration ?? -1) : undefined,
+    );
   }
 
   private relayBaileysMessage(...args: Parameters<WASocket['relayMessage']>) {
@@ -2912,7 +3107,12 @@ export class BaileysStartupService extends ChannelStartupService {
     ...args: Parameters<WASocket['relayMessage']>
   ) {
     const socket = this.client;
-    return this.runNativeTransport(socket, () => socket.relayMessage(...args), beforeOperation);
+    return this.runNativeTransport(
+      socket,
+      () => socket.relayMessage(...args),
+      beforeOperation,
+      BAILEYS_VERSION === '7.4.0' ? (this.sendReadinessGeneration ?? -1) : undefined,
+    );
   }
 
   private async sendMessage(
@@ -2983,7 +3183,8 @@ export class BaileysStartupService extends ChannelStartupService {
       sender !== 'status@broadcast'
     ) {
       if (message['reactionMessage']) {
-        return await this.sendBaileysMessage(
+        return await this.sendBaileysMessageAfterCheck(
+          beforeTransport,
           sender,
           {
             react: {
@@ -3015,7 +3216,8 @@ export class BaileysStartupService extends ChannelStartupService {
     }
 
     if (!message['audio'] && !message['poll'] && !message['sticker'] && sender != 'status@broadcast') {
-      return await this.sendBaileysMessage(
+      return await this.sendBaileysMessageAfterCheck(
+        beforeTransport,
         sender,
         {
           forward: { key: { remoteJid: this.instance.wuid, fromMe: true }, message },
@@ -3051,7 +3253,8 @@ export class BaileysStartupService extends ChannelStartupService {
       const firstBatch = batches.shift();
 
       if (firstBatch) {
-        firstMessage = await this.sendBaileysMessage(
+        firstMessage = await this.sendBaileysMessageAfterCheck(
+          beforeTransport,
           sender,
           message['status'].content as unknown as AnyMessageContent,
           {
@@ -3068,7 +3271,8 @@ export class BaileysStartupService extends ChannelStartupService {
 
       for (const batch of batches) {
         try {
-          await this.sendBaileysMessage(
+          await this.sendBaileysMessageAfterCheck(
+            beforeTransport,
             sender,
             message['status'].content as unknown as AnyMessageContent,
             {
@@ -3086,7 +3290,8 @@ export class BaileysStartupService extends ChannelStartupService {
       return firstMessage;
     }
 
-    return await this.sendBaileysMessage(
+    return await this.sendBaileysMessageAfterCheck(
+      beforeTransport,
       sender,
       message as unknown as AnyMessageContent,
       option as unknown as MiscMessageGenerationOptions,
@@ -3112,6 +3317,17 @@ export class BaileysStartupService extends ChannelStartupService {
         message: identifierValidation.message,
         identifier: number,
       });
+    }
+    if (BAILEYS_VERSION === '7.4.0') {
+      const socket = this.client;
+      const generation = this.sendReadinessGeneration;
+      this.assertSendReady(socket, generation);
+      const existingGuard = beforeTransport;
+      beforeTransport = async (signal) => {
+        this.assertSendReady(socket, generation);
+        await existingGuard?.(signal);
+        this.assertSendReady(socket, generation);
+      };
     }
     const checkedManual = manualCampaignReply === CHECKED_MANUAL_CAMPAIGN_REPLY;
     if (checkedManual && !/^[1-9][0-9]{1,14}$/.test(number)) throw new ManualCampaignReplyIdentityError();
@@ -3544,8 +3760,10 @@ export class BaileysStartupService extends ChannelStartupService {
     if (typeof sender !== 'string' || sender.length === 0) throw new BadRequestException('A recipient JID is required');
     const recipient = sender.toLowerCase();
     const socket = this.client;
+    const generation = this.sendReadinessGeneration;
     const owner = socket?.user?.id ? jidNormalizedUser(socket.user.id) : '';
     const assertCurrentSocket = () => {
+      if (BAILEYS_VERSION === '7.4.0') this.assertSendReady(socket, generation);
       if (!socket || socket !== this.client || this.endSession || this.nativeStopping)
         throw new BadRequestException('Socket changed or stopping before native publication');
       if (
@@ -3555,6 +3773,14 @@ export class BaileysStartupService extends ChannelStartupService {
         throw new BadRequestException('Queued linked publication belongs to a different account');
     };
     assertCurrentSocket();
+    if (BAILEYS_VERSION === '7.4.0') {
+      const existingGuard = beforeTransport;
+      beforeTransport = async (signal) => {
+        this.assertSendReady(socket, generation);
+        await existingGuard?.(signal);
+        this.assertSendReady(socket, generation);
+      };
+    }
     validateStatusOptions(
       recipient,
       message,
@@ -4156,6 +4382,7 @@ export class BaileysStartupService extends ChannelStartupService {
   }
 
   private startOutboundQueueWorker() {
+    if (BAILEYS_VERSION === '7.4.0' && !this.isSendReady()) return;
     if (this.outboundQueueTimer) clearTimeout(this.outboundQueueTimer);
     this.outboundQueueTimer = setTimeout(() => {
       this.outboundQueueTimer = undefined;
@@ -4170,7 +4397,12 @@ export class BaileysStartupService extends ChannelStartupService {
   }
 
   private scheduleNextOutboundQueueRun(nextSendAt: Date | null) {
-    if (!nextSendAt || this.stateConnection.state !== 'open') return;
+    if (
+      !nextSendAt ||
+      this.stateConnection.state !== 'open' ||
+      (BAILEYS_VERSION === '7.4.0' && !this.isSendReady())
+    )
+      return;
     const delayMs = Math.min(60_000, Math.max(1000, nextSendAt.getTime() - Date.now()));
     if (this.outboundQueueTimer) clearTimeout(this.outboundQueueTimer);
     this.outboundQueueTimer = setTimeout(() => {
@@ -4194,7 +4426,14 @@ export class BaileysStartupService extends ChannelStartupService {
   }
 
   private async processOutboundQueue() {
-    if (this.outboundQueueProcessing || this.stateConnection.state !== 'open') return;
+    if (
+      this.outboundQueueProcessing ||
+      this.stateConnection.state !== 'open' ||
+      (BAILEYS_VERSION === '7.4.0' && !this.isSendReady())
+    )
+      return;
+    const queueSocket = this.client;
+    const queueGeneration = this.sendReadinessGeneration;
     this.outboundQueueProcessing = true;
     try {
       const queued = await this.outboundMessageQueue.claimNext(this.instanceId);
@@ -4301,7 +4540,7 @@ export class BaileysStartupService extends ChannelStartupService {
           // only allowed dedup source; keep its mandatory protected suffix.
           textPayload = { ...data, text: canonical.text, campaignOptOutLine: canonical.line } as SendTextDto;
         }
-        const beforeQueuedTransport =
+        const queuePolicyGuard =
           (process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql'
             ? async (signal: AbortSignal) => {
                 try {
@@ -4341,6 +4580,15 @@ export class BaileysStartupService extends ChannelStartupService {
                 }
               }
             : undefined;
+        const beforeQueuedTransport =
+          BAILEYS_VERSION === '7.4.0'
+            ? async (signal: AbortSignal) => {
+                this.assertSendReady(queueSocket, queueGeneration);
+                await queuePolicyGuard?.(signal);
+                this.assertSendReady(queueSocket, queueGeneration);
+              }
+            : queuePolicyGuard;
+        if (BAILEYS_VERSION === '7.4.0') this.assertSendReady(queueSocket, queueGeneration);
         if (payload?.kind === 'linked-publication') {
           const owner = this.client?.user?.id ? jidNormalizedUser(this.client.user.id) : '';
           const linked = readLinkedQueuePayload(payload, {

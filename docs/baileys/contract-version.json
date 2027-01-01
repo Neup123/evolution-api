@@ -1,6 +1,6 @@
 {
   "evolution": "5.6.10",
-  "baileys": "7.3.1",
+  "baileys": "7.4.0",
   "methods": [
     "addChatLabel",
     "addLabel",

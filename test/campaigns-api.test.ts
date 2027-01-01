@@ -898,6 +898,7 @@ test('manual campaign reply transport preserves safety refusal and distinguishes
   assert.equal(await storage.transition('initial', 'dispatching', 'sent', at, 'initial-ack'), true);
   let mode: 'blocked' | 'sent' | 'queued' | 'missing' | 'unknown' | 'accepted-error' | 'generic' | 'duplicate' | 'history-error' | 'committed-error' | 'mismatch' = 'blocked';
   let connected = true, supported = true;
+  let readiness: boolean | 'missing' | 'throw' = true;
   let providerCalls = 0, lookups = 0, implicitEnqueues = 0;
   const safetyError = { status: 429, error: 'Too Many Requests', message: [{
     code: 'minimum_interval', message: 'Synthetic outbound safety refusal', retryAfterSeconds: 12,
@@ -909,6 +910,10 @@ test('manual campaign reply transport preserves safety refusal and distinguishes
     lookups++; assert.equal(instanceId, 'original');
     return {
       connectionStatus: { state: connected ? 'open' : 'close' },
+      ...(readiness === 'missing' ? {} : {isSendReady: () => {
+        if (readiness === 'throw') throw new Error('Synthetic readiness unavailable');
+        return readiness === true;
+      }}),
       // A custom provider that exposes only ordinary text must never be invoked as a fallback.
       async textMessage() { implicitEnqueues++; return { queued: true, queueId: 'hidden-queue' }; },
       sendManualCampaignReply: supported ? async (recipient: string, text: string) => {
@@ -957,6 +962,13 @@ test('manual campaign reply transport preserves safety refusal and distinguishes
     const unsupported = await check(await post(), 503, 'campaign_reply_transport_unavailable');
     assert.equal(unsupported.retryable, false); assert.equal(providerCalls, 0); assert.equal(implicitEnqueues, 0);
     supported = true;
+    for (const value of [false, 'missing', 'throw'] as const) {
+      readiness = value;
+      const notReady = await check(await post(), 503, 'campaign_reply_sender_unavailable');
+      assert.equal(notReady.retryable, true);
+      assert.equal(providerCalls, 0); assert.equal(implicitEnqueues, 0);
+    }
+    readiness = true;
     const refused = await post(); assert.equal(refused.status, 429);
     assert.deepEqual((await refused.json()).response.message, safetyError.message);
     assert.equal(implicitEnqueues, 0); assert.equal(providerCalls, 1);

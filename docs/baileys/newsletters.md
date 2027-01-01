@@ -762,7 +762,63 @@ Response `result` structure:
 
 ```json
 {
-  "description": "any"
+  "type": "object",
+  "properties": {
+    "tag": {
+      "type": "string",
+      "description": "string"
+    },
+    "attrs": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "{ [key: string]: string; }"
+    },
+    "content": {
+      "anyOf": [
+        {
+          "type": "string",
+          "description": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "BinaryNode"
+          },
+          "description": "BinaryNode[]"
+        },
+        {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "$base64": {
+                  "type": "string",
+                  "format": "byte"
+                }
+              },
+              "required": [
+                "$base64"
+              ],
+              "additionalProperties": false
+            }
+          ],
+          "description": "Uint8Array<ArrayBufferLike>"
+        }
+      ],
+      "description": "string | BinaryNode[] | Uint8Array<ArrayBufferLike>"
+    }
+  },
+  "required": [
+    "tag",
+    "attrs"
+  ],
+  "additionalProperties": false,
+  "description": "BinaryNode"
 }
 ```
 

@@ -1,0 +1,1230 @@
+{
+  "sourceRevision": "bd5204e75af93fdf7176f3e0b42297f4f9f9e25e",
+  "sourceGeneratedBlob": "e09131c48fad4baf688f2bb44627813f98b1fcab",
+  "sourceBaileysVersion": "7.3.1",
+  "targetBaileysVersion": "7.4.0",
+  "requestSha256": "da6aac5990fc2e21c3578653484e426e9023f1b6ca85eef7e075e041f99d4594",
+  "requestOverrides": {
+    "communitySettingUpdate": [
+      {
+        "name": "jid",
+        "required": true,
+        "rest": false,
+        "schema": {
+          "type": "string",
+          "description": "Parent community JID ending in @g.us. A regular group or subgroup JID is not accepted unless the operation explicitly says otherwise."
+        }
+      },
+      {
+        "name": "setting",
+        "required": true,
+        "rest": false,
+        "schema": {
+          "type": "string",
+          "enum": [
+            "announcement",
+            "not_announcement",
+            "locked",
+            "unlocked"
+          ],
+          "description": "\"announcement\" | \"not_announcement\" | \"locked\" | \"unlocked\""
+        }
+      }
+    ],
+    "getOrderDetails": [
+      {
+        "name": "orderId",
+        "required": true,
+        "rest": false,
+        "schema": {
+          "type": "string",
+          "description": "string"
+        }
+      },
+      {
+        "name": "tokenBase64",
+        "required": true,
+        "rest": false,
+        "schema": {
+          "type": "string",
+          "description": "string"
+        }
+      }
+    ],
+    "updateBussinesProfile": [
+      {
+        "name": "args",
+        "required": true,
+        "rest": false,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "address": {
+              "type": "string",
+              "description": "string"
+            },
+            "websites": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "description": "string"
+              },
+              "description": "string[]"
+            },
+            "email": {
+              "type": "string",
+              "description": "string"
+            },
+            "description": {
+              "type": "string",
+              "description": "string"
+            },
+            "hours": {
+              "type": "object",
+              "properties": {
+                "timezone": {
+                  "type": "string",
+                  "description": "string"
+                },
+                "days": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "description": "HoursDay"
+                  },
+                  "description": "HoursDay[]"
+                }
+              },
+              "required": [
+                "timezone",
+                "days"
+              ],
+              "additionalProperties": false,
+              "description": "{ timezone: string; days: HoursDay[]; }"
+            }
+          },
+          "additionalProperties": false,
+          "description": "UpdateBussinesProfileProps"
+        }
+      }
+    ],
+    "sendMessageAck": [
+      {
+        "name": "node",
+        "required": true,
+        "rest": false,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "tag": {
+              "type": "string",
+              "description": "string"
+            },
+            "attrs": {
+              "type": "object",
+              "additionalProperties": true,
+              "description": "{ [key: string]: string; }"
+            },
+            "content": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "$base64": {
+                      "type": "string",
+                      "format": "byte"
+                    }
+                  },
+                  "required": [
+                    "$base64"
+                  ],
+                  "additionalProperties": false
+                }
+              ],
+              "description": "string | BinaryNode[] | Uint8Array<ArrayBufferLike>"
+            }
+          },
+          "required": [
+            "tag",
+            "attrs"
+          ],
+          "additionalProperties": false,
+          "description": "BinaryNode"
+        }
+      },
+      {
+        "name": "errorCode",
+        "required": false,
+        "rest": false,
+        "schema": {
+          "type": "number",
+          "description": "number"
+        }
+      }
+    ],
+    "sendRetryRequest": [
+      {
+        "name": "node",
+        "required": true,
+        "rest": false,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "tag": {
+              "type": "string",
+              "description": "string"
+            },
+            "attrs": {
+              "type": "object",
+              "additionalProperties": true,
+              "description": "{ [key: string]: string; }"
+            },
+            "content": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "$base64": {
+                      "type": "string",
+                      "format": "byte"
+                    }
+                  },
+                  "required": [
+                    "$base64"
+                  ],
+                  "additionalProperties": false
+                }
+              ],
+              "description": "string | BinaryNode[] | Uint8Array<ArrayBufferLike>"
+            }
+          },
+          "required": [
+            "tag",
+            "attrs"
+          ],
+          "additionalProperties": false,
+          "description": "BinaryNode"
+        }
+      },
+      {
+        "name": "forceIncludeKeys",
+        "required": false,
+        "rest": false,
+        "schema": {
+          "type": "boolean",
+          "description": "boolean"
+        }
+      },
+      {
+        "name": "statusSessionMode",
+        "required": false,
+        "rest": false,
+        "schema": {
+          "type": "number",
+          "enum": [
+            0,
+            2,
+            1,
+            3
+          ],
+          "description": "0 | 2 | 1 | 3"
+        }
+      },
+      {
+        "name": "decodedStatusKind",
+        "required": false,
+        "rest": false,
+        "schema": {
+          "type": "string",
+          "enum": [
+            "personal",
+            "group",
+            "channel"
+          ],
+          "description": "\"personal\" | \"group\" | \"channel\""
+        }
+      }
+    ],
+    "sendReceipt": [
+      {
+        "name": "jid",
+        "required": true,
+        "rest": false,
+        "schema": {
+          "type": "string",
+          "description": "Full WhatsApp JID, for example 15551234567@s.whatsapp.net or 120363000000000000@g.us."
+        }
+      },
+      {
+        "name": "participant",
+        "required": true,
+        "rest": false,
+        "schema": {
+          "type": "string",
+          "description": "Participant WhatsApp JIDs, each including the @s.whatsapp.net suffix."
+        }
+      },
+      {
+        "name": "messageIds",
+        "required": true,
+        "rest": false,
+        "schema": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "description": "string"
+          },
+          "description": "string[]"
+        }
+      },
+      {
+        "name": "type",
+        "required": true,
+        "rest": false,
+        "schema": {
+          "type": "string",
+          "enum": [
+            "read",
+            "read-self",
+            "hist_sync",
+            "peer_msg",
+            "sender",
+            "inactive",
+            "played"
+          ],
+          "description": "MessageReceiptType"
+        }
+      },
+      {
+        "name": "receiptClass",
+        "required": false,
+        "rest": false,
+        "schema": {
+          "type": "string",
+          "description": "\"status\""
+        }
+      }
+    ],
+    "sendReceipts": [
+      {
+        "name": "keys",
+        "required": true,
+        "rest": false,
+        "schema": {
+          "type": "array",
+          "items": {
+            "description": "WAMessageKey"
+          },
+          "description": "WAMessageKey[]"
+        }
+      },
+      {
+        "name": "type",
+        "required": true,
+        "rest": false,
+        "schema": {
+          "type": "string",
+          "enum": [
+            "read",
+            "read-self",
+            "hist_sync",
+            "peer_msg",
+            "sender",
+            "inactive",
+            "played"
+          ],
+          "description": "MessageReceiptType"
+        }
+      }
+    ],
+    "readMessages": [
+      {
+        "name": "keys",
+        "required": true,
+        "rest": false,
+        "schema": {
+          "type": "array",
+          "items": {
+            "description": "WAMessageKey"
+          },
+          "description": "WAMessageKey[]"
+        }
+      }
+    ],
+    "updateMemberLabel": [
+      {
+        "name": "jid",
+        "required": true,
+        "rest": false,
+        "schema": {
+          "type": "string",
+          "description": "Full WhatsApp JID, for example 15551234567@s.whatsapp.net or 120363000000000000@g.us."
+        }
+      },
+      {
+        "name": "memberLabel",
+        "required": true,
+        "rest": false,
+        "schema": {
+          "type": "string",
+          "description": "string"
+        }
+      }
+    ],
+    "sendMessage": [
+      {
+        "name": "jid",
+        "required": true,
+        "rest": false,
+        "schema": {
+          "type": "string",
+          "description": "Full WhatsApp JID, for example 15551234567@s.whatsapp.net or 120363000000000000@g.us."
+        }
+      },
+      {
+        "name": "content",
+        "required": true,
+        "rest": false,
+        "schema": {
+          "anyOf": [
+            {
+              "description": "{ text: string; linkPreview?: WAUrlInfo; } & Mentionable & Contextable & Editable & ViewOnce & AssociableMessage"
+            },
+            {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "$base64": {
+                      "type": "string",
+                      "format": "byte"
+                    }
+                  },
+                  "required": [
+                    "$base64"
+                  ],
+                  "additionalProperties": false
+                }
+              ],
+              "description": "{ image: WAMediaUpload; caption?: string; jpegThumbnail?: string; } & Mentionable & Contextable & WithDimensions & { mimetype?: string; } & Editable & AssociableMessage & { albumParentKey?: WAMessageKey; } & ViewOnce"
+            },
+            {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "$base64": {
+                      "type": "string",
+                      "format": "byte"
+                    }
+                  },
+                  "required": [
+                    "$base64"
+                  ],
+                  "additionalProperties": false
+                }
+              ],
+              "description": "{ video: WAMediaUpload; caption?: string; gifPlayback?: boolean; jpegThumbnail?: string; seconds?: number; ptv?: boolean; } & Mentionable & Contextable & WithDimensions & { mimetype?: string; } & Editable & AssociableMessage & { albumParentKey?: WAMessageKey; } & ViewOnce"
+            },
+            {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "$base64": {
+                      "type": "string",
+                      "format": "byte"
+                    }
+                  },
+                  "required": [
+                    "$base64"
+                  ],
+                  "additionalProperties": false
+                }
+              ],
+              "description": "{ audio: WAMediaUpload; ptt?: boolean; seconds?: number; } & { mimetype?: string; } & Editable & AssociableMessage & { albumParentKey?: WAMessageKey; } & ViewOnce"
+            },
+            {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "$base64": {
+                      "type": "string",
+                      "format": "byte"
+                    }
+                  },
+                  "required": [
+                    "$base64"
+                  ],
+                  "additionalProperties": false
+                }
+              ],
+              "description": "{ sticker: WAMediaUpload; isAnimated?: boolean; sound?: WAMediaUpload; } & WithDimensions & { mimetype?: string; } & Editable & AssociableMessage & { albumParentKey?: WAMessageKey; } & ViewOnce"
+            },
+            {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "$base64": {
+                      "type": "string",
+                      "format": "byte"
+                    }
+                  },
+                  "required": [
+                    "$base64"
+                  ],
+                  "additionalProperties": false
+                }
+              ],
+              "description": "{ document: WAMediaUpload; mimetype: string; fileName?: string; caption?: string; } & Contextable & { mimetype?: string; } & Editable & AssociableMessage & { albumParentKey?: WAMessageKey; } & ViewOnce"
+            },
+            {
+              "description": "{ stickerPack: StickerPackOptions; } & ViewOnce & AssociableMessage"
+            },
+            {
+              "description": "{ event: EventMessageOptions; } & ViewOnce & AssociableMessage"
+            },
+            {
+              "description": "{ poll: PollMessageOptions; } & Mentionable & Contextable & Editable & ViewOnce & AssociableMessage"
+            },
+            {
+              "description": "{ album: AlbumMessageOptions; } & Contextable & Mentionable & ViewOnce & AssociableMessage"
+            },
+            {
+              "description": "{ contacts: { displayName?: string; contacts: IContactMessage[]; }; } & ViewOnce & AssociableMessage"
+            },
+            {
+              "description": "{ location: ILocationMessage; } & ViewOnce & AssociableMessage"
+            },
+            {
+              "description": "{ react: IReactionMessage; } & ViewOnce & AssociableMessage"
+            },
+            {
+              "description": "{ buttonReply: ButtonReplyInfo; type: \"template\" | \"plain\"; } & ViewOnce & AssociableMessage"
+            },
+            {
+              "description": "{ groupInvite: GroupInviteInfo; } & ViewOnce & AssociableMessage"
+            },
+            {
+              "description": "{ replyButtons: ReplyButtonsOptions; } & Mentionable & Contextable & ViewOnce & AssociableMessage"
+            },
+            {
+              "description": "{ template: TemplateOptions; } & Mentionable & Contextable & ViewOnce & AssociableMessage"
+            },
+            {
+              "description": "{ list: ListOptions; } & Mentionable & Contextable & ViewOnce & AssociableMessage"
+            },
+            {
+              "description": "{ interactive: InteractiveMessageOptions; } & Mentionable & Contextable & ViewOnce & AssociableMessage"
+            },
+            {
+              "description": "{ nativeFlowResponse: NativeFlowResponseOptions; } & Contextable & ViewOnce & AssociableMessage"
+            },
+            {
+              "description": "{ listReply: Omit<IListResponseMessage, \"contextInfo\">; } & ViewOnce & AssociableMessage"
+            },
+            {
+              "description": "{ pin: WAMessageKey; type: Type; time?: 86400 | 604800 | 2592000; } & ViewOnce & AssociableMessage"
+            },
+            {
+              "description": "{ product: WASendableProduct; businessOwnerJid?: string; body?: string; footer?: string; } & ViewOnce & AssociableMessage"
+            },
+            {
+              "description": "SharePhoneNumber & ViewOnce & AssociableMessage"
+            },
+            {
+              "description": "RequestPhoneNumber & ViewOnce & AssociableMessage"
+            },
+            {
+              "description": "RequestLocation & ViewOnce & AssociableMessage"
+            },
+            {
+              "description": "{ forward: WAMessage; force?: boolean; } & AssociableMessage"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "delete": {
+                  "description": "WAMessageKey"
+                }
+              },
+              "required": [
+                "delete"
+              ],
+              "additionalProperties": false,
+              "description": "{ delete: WAMessageKey; }"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "addPollOption": {
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "description": "WAMessageKey"
+                    },
+                    "optionName": {
+                      "type": "string",
+                      "description": "string"
+                    },
+                    "messageSecret": {
+                      "oneOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "$base64": {
+                              "type": "string",
+                              "format": "byte"
+                            }
+                          },
+                          "required": [
+                            "$base64"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ],
+                      "description": "Uint8Array<ArrayBufferLike>"
+                    }
+                  },
+                  "required": [
+                    "key",
+                    "optionName"
+                  ],
+                  "additionalProperties": false,
+                  "description": "PollAddOptionOptions"
+                }
+              },
+              "required": [
+                "addPollOption"
+              ],
+              "additionalProperties": false,
+              "description": "{ addPollOption: PollAddOptionOptions; }"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "pollVote": {
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "description": "WAMessageKey"
+                    },
+                    "selectedOptions": {
+                      "oneOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "$base64": {
+                              "type": "string",
+                              "format": "byte"
+                            }
+                          },
+                          "required": [
+                            "$base64"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ],
+                      "description": "(string | Uint8Array<ArrayBufferLike>)[]"
+                    },
+                    "messageSecret": {
+                      "oneOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "$base64": {
+                              "type": "string",
+                              "format": "byte"
+                            }
+                          },
+                          "required": [
+                            "$base64"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ],
+                      "description": "Uint8Array<ArrayBufferLike>"
+                    }
+                  },
+                  "required": [
+                    "key",
+                    "selectedOptions"
+                  ],
+                  "additionalProperties": false,
+                  "description": "PollVoteOptions"
+                }
+              },
+              "required": [
+                "pollVote"
+              ],
+              "additionalProperties": false,
+              "description": "{ pollVote: PollVoteOptions; }"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "eventResponse": {
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "description": "WAMessageKey"
+                    },
+                    "response": {
+                      "type": "string",
+                      "enum": [
+                        "going",
+                        "notGoing",
+                        "maybe"
+                      ],
+                      "description": "\"going\" | \"notGoing\" | \"maybe\""
+                    },
+                    "extraGuestCount": {
+                      "type": "number",
+                      "description": "number"
+                    },
+                    "messageSecret": {
+                      "oneOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "$base64": {
+                              "type": "string",
+                              "format": "byte"
+                            }
+                          },
+                          "required": [
+                            "$base64"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ],
+                      "description": "Uint8Array<ArrayBufferLike>"
+                    }
+                  },
+                  "required": [
+                    "key",
+                    "response"
+                  ],
+                  "additionalProperties": false,
+                  "description": "EventResponseOptions"
+                }
+              },
+              "required": [
+                "eventResponse"
+              ],
+              "additionalProperties": false,
+              "description": "{ eventResponse: EventResponseOptions; }"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "keep": {
+                  "description": "WAMessageKey"
+                }
+              },
+              "required": [
+                "keep"
+              ],
+              "additionalProperties": false,
+              "description": "{ keep: WAMessageKey; }"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "unkeep": {
+                  "description": "WAMessageKey"
+                }
+              },
+              "required": [
+                "unkeep"
+              ],
+              "additionalProperties": false,
+              "description": "{ unkeep: WAMessageKey; }"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "disappearingMessagesInChat": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "description": "number"
+                    },
+                    {
+                      "type": "boolean",
+                      "description": "false"
+                    },
+                    {
+                      "type": "boolean",
+                      "description": "true"
+                    }
+                  ],
+                  "description": "number | boolean"
+                }
+              },
+              "required": [
+                "disappearingMessagesInChat"
+              ],
+              "additionalProperties": false,
+              "description": "{ disappearingMessagesInChat: number | boolean; }"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "limitSharing": {
+                  "type": "boolean",
+                  "description": "boolean"
+                }
+              },
+              "required": [
+                "limitSharing"
+              ],
+              "additionalProperties": false,
+              "description": "{ limitSharing: boolean; }"
+            }
+          ],
+          "description": "AnyMessageContent"
+        }
+      },
+      {
+        "name": "options",
+        "required": false,
+        "rest": false,
+        "schema": {
+          "description": "MiscMessageGenerationOptions"
+        }
+      }
+    ],
+    "newsletterFetchMessages": [
+      {
+        "name": "jid",
+        "required": true,
+        "rest": false,
+        "schema": {
+          "type": "string",
+          "description": "Full WhatsApp JID, for example 15551234567@s.whatsapp.net or 120363000000000000@g.us."
+        }
+      },
+      {
+        "name": "count",
+        "required": true,
+        "rest": false,
+        "schema": {
+          "type": "number",
+          "description": "number"
+        }
+      },
+      {
+        "name": "since",
+        "required": true,
+        "rest": false,
+        "schema": {
+          "type": "number",
+          "description": "number"
+        }
+      },
+      {
+        "name": "after",
+        "required": true,
+        "rest": false,
+        "schema": {
+          "type": "number",
+          "description": "number"
+        }
+      }
+    ],
+    "groupCreate": [
+      {
+        "name": "subject",
+        "required": true,
+        "rest": false,
+        "schema": {
+          "type": "string",
+          "description": "string"
+        }
+      },
+      {
+        "name": "participants",
+        "required": true,
+        "rest": false,
+        "schema": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "description": "string"
+          },
+          "description": "Participant WhatsApp JIDs, each including the @s.whatsapp.net suffix."
+        }
+      },
+      {
+        "name": "options",
+        "required": false,
+        "rest": false,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "memberShareGroupHistoryMode": {
+              "type": "string",
+              "enum": [
+                "admin_share",
+                "all_member_share"
+              ],
+              "description": "\"admin_share\" | \"all_member_share\""
+            }
+          },
+          "additionalProperties": false,
+          "description": "GroupCreateOptions"
+        }
+      }
+    ],
+    "groupSettingUpdate": [
+      {
+        "name": "jid",
+        "required": true,
+        "rest": false,
+        "schema": {
+          "type": "string",
+          "description": "WhatsApp group JID ending in @g.us."
+        }
+      },
+      {
+        "name": "setting",
+        "required": true,
+        "rest": false,
+        "schema": {
+          "type": "string",
+          "enum": [
+            "announcement",
+            "not_announcement",
+            "locked",
+            "unlocked"
+          ],
+          "description": "\"announcement\" | \"not_announcement\" | \"locked\" | \"unlocked\""
+        }
+      }
+    ],
+    "updateProfileStatus": [
+      {
+        "name": "status",
+        "required": true,
+        "rest": false,
+        "schema": {
+          "type": "string",
+          "description": "string"
+        }
+      }
+    ],
+    "resyncAppState": [
+      {
+        "name": "collections",
+        "required": true,
+        "rest": false,
+        "schema": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "critical_unblock_low",
+              "regular_high",
+              "regular_low",
+              "critical_block",
+              "regular"
+            ],
+            "description": "\"critical_unblock_low\" | \"regular_high\" | \"regular_low\" | \"critical_block\" | \"regular\""
+          },
+          "description": "readonly (\"critical_unblock_low\" | \"regular_high\" | \"regular_low\" | \"critical_block\" | \"regular\")[]"
+        }
+      },
+      {
+        "name": "isInitialSync",
+        "required": true,
+        "rest": false,
+        "schema": {
+          "type": "boolean",
+          "description": "boolean"
+        }
+      }
+    ],
+    "addLabel": [
+      {
+        "name": "jid",
+        "required": true,
+        "rest": false,
+        "schema": {
+          "type": "string",
+          "description": "Full WhatsApp JID, for example 15551234567@s.whatsapp.net or 120363000000000000@g.us."
+        }
+      },
+      {
+        "name": "labels",
+        "required": true,
+        "rest": false,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Stable identifier in the namespace implied by its surrounding object."
+            },
+            "name": {
+              "type": "string",
+              "description": "Human-visible name returned by WhatsApp."
+            },
+            "color": {
+              "type": "number",
+              "description": "number"
+            },
+            "deleted": {
+              "type": "boolean",
+              "description": "boolean"
+            },
+            "predefinedId": {
+              "type": "number",
+              "description": "number"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false,
+          "description": "LabelActionBody"
+        }
+      }
+    ],
+    "star": [
+      {
+        "name": "jid",
+        "required": true,
+        "rest": false,
+        "schema": {
+          "type": "string",
+          "description": "Full WhatsApp JID, for example 15551234567@s.whatsapp.net or 120363000000000000@g.us."
+        }
+      },
+      {
+        "name": "messages",
+        "required": true,
+        "rest": false,
+        "schema": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Stable identifier in the namespace implied by its surrounding object."
+              },
+              "fromMe": {
+                "type": "boolean",
+                "description": "boolean"
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "additionalProperties": false,
+            "description": "{ id: string; fromMe?: boolean; }"
+          },
+          "description": "{ id: string; fromMe?: boolean; }[]"
+        }
+      },
+      {
+        "name": "star",
+        "required": true,
+        "rest": false,
+        "schema": {
+          "type": "boolean",
+          "description": "boolean"
+        }
+      }
+    ],
+    "appPatch": [
+      {
+        "name": "patchCreate",
+        "required": true,
+        "rest": false,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "syncAction": {
+              "type": "object",
+              "additionalProperties": true,
+              "description": "ISyncActionValue"
+            },
+            "index": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "description": "string"
+              },
+              "description": "string[]"
+            },
+            "type": {
+              "type": "string",
+              "enum": [
+                "critical_unblock_low",
+                "regular_high",
+                "regular_low",
+                "critical_block",
+                "regular"
+              ],
+              "description": "\"critical_unblock_low\" | \"regular_high\" | \"regular_low\" | \"critical_block\" | \"regular\""
+            },
+            "apiVersion": {
+              "type": "number",
+              "description": "number"
+            },
+            "operation": {
+              "type": "number",
+              "enum": [
+                0,
+                1
+              ],
+              "description": "SyncdOperation"
+            }
+          },
+          "required": [
+            "syncAction",
+            "index",
+            "type",
+            "apiVersion",
+            "operation"
+          ],
+          "additionalProperties": false,
+          "description": "WAPatchCreate"
+        }
+      }
+    ],
+    "query": [
+      {
+        "name": "node",
+        "required": true,
+        "rest": false,
+        "schema": {
+          "type": "object",
+          "properties": {
+            "tag": {
+              "type": "string",
+              "description": "string"
+            },
+            "attrs": {
+              "type": "object",
+              "additionalProperties": true,
+              "description": "{ [key: string]: string; }"
+            },
+            "content": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "$base64": {
+                      "type": "string",
+                      "format": "byte"
+                    }
+                  },
+                  "required": [
+                    "$base64"
+                  ],
+                  "additionalProperties": false
+                }
+              ],
+              "description": "string | BinaryNode[] | Uint8Array<ArrayBufferLike>"
+            }
+          },
+          "required": [
+            "tag",
+            "attrs"
+          ],
+          "additionalProperties": false,
+          "description": "BinaryNode"
+        }
+      },
+      {
+        "name": "timeoutMs",
+        "required": false,
+        "rest": false,
+        "schema": {
+          "type": "number",
+          "description": "number"
+        }
+      }
+    ]
+  },
+  "responseGenericBudget": {
+    "communityAcceptInviteV4": 1,
+    "updateBussinesProfile": 1,
+    "removeCoverPhoto": 1,
+    "issuePrivacyTokens": 1,
+    "newsletterUpdate": 1,
+    "newsletterFollow": 1,
+    "newsletterUnfollow": 1,
+    "newsletterMute": 1,
+    "newsletterUnmute": 1,
+    "newsletterUpdateName": 1,
+    "newsletterUpdateDescription": 1,
+    "newsletterUpdatePicture": 1,
+    "newsletterRemovePicture": 1,
+    "newsletterFetchMessages": 1,
+    "groupAcceptInviteV4": 1,
+    "query": 1,
+    "sendWAMBuffer": 1
+  }
+}

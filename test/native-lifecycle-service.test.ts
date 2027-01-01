@@ -187,6 +187,7 @@ test('native connection events persist connecting, open and sanitized closed sta
   let staleDuringProfile = false;
   const writes: any[] = [], hooks: any[] = [], workers: string[] = [];
   const Fixture = fixtureClass(servicePath, 'BaileysStartupService', ['connectionUpdate'], {
+    BAILEYS_VERSION:'7.3.1',
     DisconnectReason: { loggedOut: 401, forbidden: 403, connectionClosed: 428 },
     Events: { CONNECTION_UPDATE: 'connection', STATUS_INSTANCE: 'status' },
   });

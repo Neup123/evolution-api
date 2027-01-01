@@ -15,7 +15,7 @@ import { ProxyAgent } from 'undici';
 
 const require=createRequire(import.meta.url);
 const root=dirname(require.resolve('baileys/package.json'));
-assert.equal(require('baileys/package.json').version,'7.3.1');
+assert.equal(require('baileys/package.json').version,'7.4.0');
 const {getWAUploadToServer}=await import(pathToFileURL(join(root,'lib/Utils/messages-media.js')).href);
 const logger={level:'silent',trace(){},debug(){},info(){},warn(detail,message){console.error('FIXTURE_UPLOAD_WARN',message,detail?.trace);},error(){},fatal(){},child(){return this;}};
 async function listen(server){
@@ -87,6 +87,13 @@ test('installed Node upload uses the configured CONNECT proxy, retries an idle h
     assert.ok(arrivals.every(x=>x.bytes.equals(bytes)&&Number(x.length)===bytes.length));
     await assert.rejects(uploader([stalled])(file,args),error=>error?.output?.statusCode===500);
     assert.deepEqual(tunnels,[stalled,healthy,stalled]);
+    // The top-level Node proxy remains mandatory when a standalone caller
+    // has no fetch dispatcher. Native 7.4 still otherwise drops this agent.
+    const nodeOnly=getWAUploadToServer({customUploadHosts:[],agent:nodeAgent,logger,options:{}},
+      async()=>({auth:'synthetic',hosts:[{hostname:'127.0.0.1:'+healthy}]}));
+    assert.equal((await nodeOnly(file,args)).directPath,'/fixture');
+    assert.deepEqual(tunnels,[stalled,healthy,stalled,healthy]);
+    assert.ok(arrivals.at(-1).bytes.equals(bytes));
   }finally{
     nodeAgent?.destroy();
     await fetchAgent?.close();

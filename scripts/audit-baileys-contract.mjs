@@ -2,8 +2,11 @@ import fs from 'node:fs';
 
 import YAML from 'yaml';
 
+import { assertReviewedResponseShapes, readGeneratedMethodMetadata, readReviewedRequestPolicy, requestFingerprint } from './baileys-request-compat.mjs';
+
 const generated = fs.readFileSync('src/api/integrations/channel/whatsapp/baileys.generated.ts', 'utf8');
-const methods = [...generated.matchAll(/^  (\w+): \{$/gm)].map((match) => match[1]);
+const metadata = readGeneratedMethodMetadata(generated);
+const methods = Object.keys(metadata);
 const openapi = YAML.parse(fs.readFileSync('docs/openapi.yaml', 'utf8'), { maxAliasCount: -1 });
 const failures = [];
 
@@ -52,6 +55,31 @@ for (const [route, required] of Object.entries(dedicatedGroupHistory)) {
   if (methods.includes(route)) failures.push(route + ': dedicated route must not be a generic socket method');
 }
 const manifest = JSON.parse(fs.readFileSync('docs/baileys/contract-version.json', 'utf8'));
+const evolution = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+const installed = JSON.parse(fs.readFileSync('node_modules/baileys/package.json', 'utf8'));
+if (evolution.dependencies.baileys !== installed.version || manifest.baileys !== installed.version ||
+    manifest.evolution !== evolution.version || openapi.info?.version !== evolution.version + '-baileys-' + installed.version)
+  failures.push('Baileys installed package, contract version and generated OpenAPI disagree');
+const registry = fs.readFileSync('src/api/integrations/channel/whatsapp/baileys.methods.ts', 'utf8');
+const registryGroups = registry.match(/export const BAILEYS_METHOD_GROUPS = \{([\s\S]*?)\n\} as const;/)?.[1];
+const unsupported = registry.match(/export const BAILEYS_UNSUPPORTED_API_METHODS = \[([\s\S]*?)\] as const;/)?.[1];
+if (!registryGroups || !unsupported) throw new Error('Public Baileys registry unavailable');
+const sorted = values => [...values].sort();
+const expected = [...registryGroups.matchAll(/'([^']+)'/g)].map(match => match[1]);
+const excluded = [...unsupported.matchAll(/'([^']+)'/g)].map(match => match[1]);
+if (new Set(expected).size !== expected.length || JSON.stringify(sorted(methods)) !== JSON.stringify(sorted(expected)) ||
+    JSON.stringify(manifest.methods) !== JSON.stringify(sorted(expected)) ||
+    JSON.stringify(manifest.unsupportedMethods) !== JSON.stringify(sorted(excluded)) ||
+    expected.some(method => excluded.includes(method)))
+  failures.push('Generated public Baileys methods/unsupported list differ from the explicit registry');
+if (installed.version === '7.4.0') {
+  const review = readReviewedRequestPolicy(process.cwd());
+  if (requestFingerprint(metadata) !== review.requestSha256)
+    failures.push('Reviewed Baileys 7.4 public request schema drift');
+  try { assertReviewedResponseShapes(metadata, review); }
+  catch (error) { failures.push(error.message); }
+}
+
 for (const method of ['sendGroupHistory', 'importGroupHistoryBundle', 'groupHistoryToggle', 'groupMemberShareHistoryMode']) {
   if (manifest.methods.includes(method) || !manifest.unsupportedMethods.includes(method))
     failures.push(method + ': direct native history method must stay outside the generic contract');

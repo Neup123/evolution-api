@@ -26,8 +26,10 @@ COPY ./scripts/patch-baileys-stable-pairing.mjs ./scripts/patch-baileys-stable-p
 COPY ./scripts/patch-baileys-business-catalog.mjs ./scripts/patch-baileys-business-catalog.mjs
 COPY ./scripts/patch-minio-query-decoder.mjs ./scripts/patch-minio-query-decoder.mjs
 COPY ./scripts/patch-minio-notification-parser.mjs ./scripts/patch-minio-notification-parser.mjs
+COPY ./scripts/check-baileys-runtime-versions.mjs ./scripts/check-baileys-runtime-versions.mjs
 
-RUN npm ci --silent
+RUN npm ci --silent && \
+    node scripts/check-baileys-runtime-versions.mjs
 
 COPY ./src ./src
 COPY ./public ./public
@@ -82,6 +84,7 @@ COPY --from=builder /evolution/runWithProvider.js ./runWithProvider.js
 COPY --from=builder /evolution/scripts/deploy-database.mjs ./scripts/deploy-database.mjs
 COPY --from=builder /evolution/scripts/prepare-mysql-migration-tree.mjs ./scripts/prepare-mysql-migration-tree.mjs
 COPY --from=builder /evolution/scripts/check-mysql-migration-history.mjs ./scripts/check-mysql-migration-history.mjs
+COPY --from=builder /evolution/scripts/check-baileys-runtime-versions.mjs ./scripts/check-baileys-runtime-versions.mjs
 COPY --from=builder /evolution/tsup.config.ts ./tsup.config.ts
 
 ENV DOCKER_ENV=true

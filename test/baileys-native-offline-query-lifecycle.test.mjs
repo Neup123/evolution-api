@@ -7,7 +7,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 const require = createRequire(import.meta.url);
 const root = dirname(require.resolve('baileys/package.json'));
 const lib = name => pathToFileURL(join(root, 'lib', name)).href;
-assert.equal(require('baileys/package.json').version, '7.3.1');
+assert.equal(require('baileys/package.json').version, '7.4.0');
 const { AbstractSocketClient } = await import(lib('Socket/Client/types.js'));
 let nextFrames = [];
 class FakeSocket extends AbstractSocketClient {
@@ -287,7 +287,7 @@ test('installed app-state decoder keeps valid records around a corrupted record'
   assert.deepEqual(seen,[['archive','123@lid'],['archive','456@lid']]);
 });
 
-test('installed prekey upload coalesces concurrent calls and retries the same durable key range', async (t) => {
+test('installed prekey upload coalesces concurrent calls and retries an explicitly refused durable range', async (t) => {
   const {UPLOAD_TIMEOUT, INITIAL_PREKEY_COUNT} = await import(lib('Defaults/index.js'));
   assert.equal(INITIAL_PREKEY_COUNT,812);
   // Upstream leaves its 30s watchdog timer alive after success. Unref only
@@ -325,20 +325,28 @@ test('installed prekey upload coalesces concurrent calls and retries the same du
     void settled.catch(()=>{});
     const first=await waitUpload(1);
     assert.equal(creds.nextPreKeyId,start+812);
-    assert.equal(creds.firstUnuploadedPreKeyId,initialUnuploaded);
+    // 7.4 marks the range attempted before the IQ; a pending marker retains
+    // uncertainty until the exact confirmation or explicit server refusal.
+    assert.equal(creds.firstUnuploadedPreKeyId,start+812);
+    assert.ok(creds.pendingPreKeyUpload);
     assert.equal(list(first).length,812);
     const ids=Array.from({length:812},(_,i)=>String(start+i));
     const stored=await f.sock.authState.keys.get('pre-key',ids);
     assert.equal(Object.keys(stored).length,812);
     assert.equal(new Set(Object.values(stored).map(k=>Buffer.from(k.public).toString('base64'))).size,812);
-    await f.receive([{tag:'iq',attrs:{id:first.attrs.id,from:'s.whatsapp.net',type:'error'},content:[{tag:'error',attrs:{code:'500',text:'fixture'}}]}],30);
+    // 7.4 only reuses a range when the server explicitly reports it
+    // could not process the keys; an ambiguous 500 is not a retry signal.
+    await f.receive([{tag:'iq',attrs:{id:first.attrs.id,from:'s.whatsapp.net',type:'error'},content:[{tag:'error',attrs:{code:'503',text:'fixture'}}]}],30);
     assert.equal(creds.firstUnuploadedPreKeyId,initialUnuploaded);
     const retry=await waitUpload(2);
     assert.deepEqual(list(retry),list(first));
     assert.equal(creds.nextPreKeyId,start+812);
+    assert.equal(creds.firstUnuploadedPreKeyId,start+812);
+    assert.ok(creds.pendingPreKeyUpload);
     await f.receive([{tag:'iq',attrs:{id:retry.attrs.id,from:'s.whatsapp.net',type:'result'}}],30);
     await settled;
     assert.equal(creds.firstUnuploadedPreKeyId,start+812);
+    assert.equal(creds.pendingPreKeyUpload,false);
     assert.equal((await uploads()).length,2);
   }finally{await f.sock.end(undefined);if(one||two)await Promise.allSettled([one,two]);}
 });
@@ -434,6 +442,9 @@ test('installed prekey count notifications acknowledge independently and reuse p
   creds.me={id:'15550000001:1@s.whatsapp.net',name:'Synthetic'};
   creds.nextPreKeyId=101;
   creds.firstUnuploadedPreKeyId=1;
+  // This is a known pending 7.4 allocation, not an earlier release's
+  // unconfirmed range, whose reuse would be ambiguous.
+  creds.pendingPreKeyUpload={};
   const keys={};
   for(let id=1;id<=100;id++)keys[id]=Curve.generateKeyPair();
   await f.sock.authState.keys.set({'pre-key':keys});
@@ -452,12 +463,14 @@ test('installed prekey count notifications acknowledge independently and reuse p
     const sent=await uploads();
     assert.equal(sent.length,1,diagnostic.join('; '));
     assert.equal(creds.nextPreKeyId,813);
-    assert.equal(creds.firstUnuploadedPreKeyId,1);
+    assert.equal(creds.firstUnuploadedPreKeyId,813);
+    assert.ok(creds.pendingPreKeyUpload);
     const stored=await f.sock.authState.keys.get('pre-key',Array.from({length:812},(_,i)=>String(i+1)));
     assert.equal(Object.keys(stored).length,812);
     for(let i=1;i<=100;i++)assert.deepEqual(Buffer.from(stored[i].public),Buffer.from(keys[i].public));
     await f.receive([{tag:'iq',attrs:{id:sent[0].attrs.id,type:'result',from:S_WHATSAPP_NET}}],100);
     assert.equal(creds.firstUnuploadedPreKeyId,813);
+    assert.equal(creds.pendingPreKeyUpload,false);
     assert.equal((await uploads()).length,1);
   }finally{await f.sock.end(undefined);}
 });
@@ -587,18 +600,105 @@ test('installed prekey deadline retains upload ownership, prevents late retry an
     await rejected;
     const creds=f.sock.authState.creds;
     assert.equal(creds.nextPreKeyId,5);
-    assert.equal(creds.firstUnuploadedPreKeyId,1);
+    assert.equal(creds.firstUnuploadedPreKeyId,5);
+    assert.ok(creds.pendingPreKeyUpload);
     await assert.rejects(f.sock.uploadPreKeys(4),/Pre-key upload timeout/);
     assert.equal((await fixtureEncryptQueries(f,'set')).length,1);
     await f.receive([{tag:'iq',attrs:{id:sent.attrs.id,type:'error',from:'s.whatsapp.net'},content:[{tag:'error',attrs:{code:'500',text:'fixture'}}]}],30);
-    assert.equal(creds.firstUnuploadedPreKeyId,1);
+    assert.equal(creds.firstUnuploadedPreKeyId,5);
+    assert.ok(creds.pendingPreKeyUpload);
+    // No implicit retry of a timed-out/ambiguous IQ; a deliberate fresh
+    // request after physical settlement uses new IDs, never the old range.
+    await sleep(1050);
+    assert.equal((await fixtureEncryptQueries(f,'set')).length,1);
     const retry=f.sock.uploadPreKeys(4);
     const retryNode=await waitEncryptQuery(f,'set',2);
-    assert.deepEqual(prekeyList(retryNode),prekeyList(sent));
+    assert.notDeepEqual(prekeyList(retryNode),prekeyList(sent));
+    assert.equal(creds.nextPreKeyId,9);
+    assert.equal(creds.firstUnuploadedPreKeyId,9);
     await f.receive([iqResult(retryNode.attrs.id)],10);
     await retry;
-    assert.equal(creds.firstUnuploadedPreKeyId,5);
+    assert.equal(creds.firstUnuploadedPreKeyId,9);
+    assert.equal(creds.pendingPreKeyUpload,false);
     await sleep(1050);
+    assert.equal((await fixtureEncryptQueries(f,'set')).length,2);
+  } finally {await f.sock.end(undefined);}
+});
+
+
+test('installed 7.4 prekey slow store cannot issue an expired first query or release its physical owner',async(t)=>{
+  const {UPLOAD_TIMEOUT}=await import(lib('Defaults/index.js'));
+  const timer=globalThis.setTimeout;
+  t.mock.method(globalThis,'setTimeout',(fn,ms,...args)=>timer(fn,ms===UPLOAD_TIMEOUT?200:ms,...args));
+  const values=new Map();
+  let unblock,entered,stored,blockedWrites=0;
+  const writeGate=new Promise(resolve=>{unblock=resolve;});
+  const writeEntered=new Promise(resolve=>{entered=resolve;});
+  const writeStored=new Promise(resolve=>{stored=resolve;});
+  const keys={
+    async get(type,ids){return Object.fromEntries(ids.filter(id=>values.has(type+':'+id)).map(id=>[id,values.get(type+':'+id)]));},
+    async set(data){
+      if(data['pre-key']&&Object.keys(data['pre-key']).length&&++blockedWrites===1){
+        entered();await writeGate;
+      }
+      for(const [type,records] of Object.entries(data))for(const [id,value] of Object.entries(records)){
+        if(value==null)values.delete(type+':'+id);else values.set(type+':'+id,value);
+      }
+      if(blockedWrites===1)stored();
+    },
+  };
+  const f=setup(true,makeSocket,{auth:{creds:initAuthCreds(),keys},defaultQueryTimeoutMs:5000});
+  try {
+    const first=f.sock.uploadPreKeys(4);
+    const expired=assert.rejects(first,/Pre-key upload timeout/);
+    await writeEntered;
+    await expired;
+    await assert.rejects(f.sock.uploadPreKeys(4),/Pre-key upload timeout/);
+    assert.equal(blockedWrites,1);
+    assert.equal((await fixtureEncryptQueries(f,'set')).length,0);
+    unblock();
+    // Let the already allocated durable keys settle. The expired owner
+    // cannot emit an IQ even after its slow storage promise resolves.
+    await writeStored;
+    await sleep(50);
+    assert.equal((await fixtureEncryptQueries(f,'set')).length,0);
+    // A genuinely new explicit request is allowed only after settlement;
+    // it alone may publish an IQ.
+    const next=f.sock.uploadPreKeys(4);
+    const sent=await waitEncryptQuery(f,'set');
+    await f.receive([iqResult(sent.attrs.id)],10);
+    await next;
+    assert.equal((await fixtureEncryptQueries(f,'set')).length,1);
+  } finally {unblock();await f.sock.end(undefined);}
+});
+
+test('installed 7.4 prekey late ACK commits only the current physical upload',async(t)=>{
+  const {UPLOAD_TIMEOUT}=await import(lib('Defaults/index.js'));
+  const timer=globalThis.setTimeout;
+  t.mock.method(globalThis,'setTimeout',(fn,ms,...args)=>timer(fn,ms===UPLOAD_TIMEOUT?200:ms,...args));
+  const f=setup(true,makeSocket,{defaultQueryTimeoutMs:5000});
+  try {
+    const first=f.sock.uploadPreKeys(4);
+    const expired=assert.rejects(first,/Pre-key upload timeout/);
+    const sent=await waitEncryptQuery(f,'set');
+    await expired;
+    await assert.rejects(f.sock.uploadPreKeys(4),/Pre-key upload timeout/);
+    const creds=f.sock.authState.creds;
+    assert.ok(creds.pendingPreKeyUpload);
+    assert.equal((await fixtureEncryptQueries(f,'set')).length,1);
+    // Exact late ACK while physical ownership is still retained may clear
+    // uncertainty. A later duplicate ACK cannot clear the subsequent owner.
+    await f.receive([iqResult(sent.attrs.id)],30);
+    assert.equal(creds.pendingPreKeyUpload,false);
+    const next=f.sock.uploadPreKeys(4);
+    const nextNode=await waitEncryptQuery(f,'set',2);
+    assert.ok(creds.pendingPreKeyUpload);
+    await f.receive([iqResult(sent.attrs.id)],10);
+    assert.ok(creds.pendingPreKeyUpload);
+    await f.receive([iqResult(nextNode.attrs.id)],10);
+    await next;
+    assert.equal(creds.pendingPreKeyUpload,false);
+    assert.equal(creds.nextPreKeyId,9);
     assert.equal((await fixtureEncryptQueries(f,'set')).length,2);
   } finally {await f.sock.end(undefined);}
 });
@@ -616,21 +716,24 @@ test('installed missing last uploaded prekey triggers refill despite high server
     const old=await f.sock.authState.keys.get('pre-key',['4']);
     assert.ok(!old['4']);
     assert.equal(creds.nextPreKeyId,817);
-    assert.equal(creds.firstUnuploadedPreKeyId,5);
+    assert.equal(creds.firstUnuploadedPreKeyId,817);
+    assert.ok(creds.pendingPreKeyUpload);
     await f.receive([iqResult(upload.attrs.id)],10);
     await refill;
     assert.equal(creds.firstUnuploadedPreKeyId,817);
+    assert.equal(creds.pendingPreKeyUpload,false);
   }finally{await f.sock.end(undefined);}
 });
 
-test('installed prekey retry after socket replacement reuses persisted unacknowledged range',async()=>{
+test('installed prekey retry after socket replacement does not reuse an uncertain transmitted range',async()=>{
   const f=setup(true,makeSocket,{defaultQueryTimeoutMs:5000});
   let previous,first;
   try {
     first=f.sock.uploadPreKeys(4);
     void first.catch(()=>{});
     previous=await waitEncryptQuery(f,'set');
-    assert.equal(f.sock.authState.creds.firstUnuploadedPreKeyId,1);
+    assert.equal(f.sock.authState.creds.firstUnuploadedPreKeyId,5);
+    assert.ok(f.sock.authState.creds.pendingPreKeyUpload);
     await f.sock.end(undefined);
     await assert.rejects(first);
   }finally{await f.sock.end(undefined);}
@@ -638,11 +741,14 @@ test('installed prekey retry after socket replacement reuses persisted unacknowl
   try{
     const pending=next.sock.uploadPreKeys(4);
     const sent=await waitEncryptQuery(next,'set');
-    assert.deepEqual(prekeyList(sent),prekeyList(previous));
-    assert.equal(next.sock.authState.creds.nextPreKeyId,5);
+    assert.notDeepEqual(prekeyList(sent),prekeyList(previous));
+    assert.equal(next.sock.authState.creds.nextPreKeyId,9);
+    assert.equal(next.sock.authState.creds.firstUnuploadedPreKeyId,9);
+    assert.ok(next.sock.authState.creds.pendingPreKeyUpload);
     await next.receive([iqResult(sent.attrs.id)],10);
     await pending;
-    assert.equal(next.sock.authState.creds.firstUnuploadedPreKeyId,5);
+    assert.equal(next.sock.authState.creds.firstUnuploadedPreKeyId,9);
+    assert.equal(next.sock.authState.creds.pendingPreKeyUpload,false);
   }finally{await next.sock.end(undefined);}
 });
 

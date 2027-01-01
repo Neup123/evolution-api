@@ -1,6 +1,6 @@
 # Optional native VoIP (#80)
 
-Experimental incoming direct audio calling via the existing Baileys 7.2.0 socket. Disabled by default; do not activate on production until disposable connected-device acceptance passes. Exact optional dependencies: baileys-voip 0.1.1 and node-datachannel 0.33.6. No second socket, auto-answer, recording, remote media URL, group/video answer or outbound dialing.
+Experimental incoming direct audio calling via the existing, exclusively owned native Baileys socket. The 7.4.0 security-upgrade candidate pins optional `baileys-voip` 0.1.4 and retains `node-datachannel` 0.33.6. The VoIP upgrade closes its old WebSocket dependency path; it does not enable any new calling feature. Disabled by default; do not activate on production until disposable connected-device acceptance passes. No second socket, auto-answer, recording, remote media URL, group/video answer or outbound dialing.
 
 ## Installation and enablement
 
@@ -27,6 +27,8 @@ For live audio receive, POST `/call/nativeReceive/{instanceName}` with `{"id":"C
 
 Only a direct incoming audio offer can be answered. Group and video offers are visible but unsupported for answer; explicit reject remains possible. Outbound native call attempts are rejected rather than returning a simulated ID. The existing legacy offer endpoint behavior on nonselected instances is unchanged.
 
+The upstream 7.4.0/VoIP 0.1.4 libraries also contain newer voice-chat and relay-dialer capabilities. This fork does not expose group voice-chat start/join/wave, change the existing default native relay dialer, add an outbound call API or broaden consent/ownership. The exact native lifecycle target must match the installed Baileys version; the previous 7.3.1 opt-in target is not accepted by the new candidate.
+
 ## Ownership and transitions
 
 | Current state | Event | Next state | Owner and side effects |
@@ -49,6 +51,9 @@ Only a direct incoming audio offer can be answered. Group and video offers are v
 
 - [Synthetic adapter and owner evidence](../test/evidence/clean-v5.5.2-voip-owner.json): prior 11/11 tests; newer service/route fixtures require their own exact-commit results.
 - [Alpine native engine evidence](../test/evidence/clean-v5.5.2-voip-native-runtime.json): pinned packages installed; actual WASM manager initialized, native PeerConnection export loaded, transport close and destruction removed listeners and stanza hook; zero network operations. This is not a call, relay connection or device rendering test.
+- The 7.4.0 / VoIP 0.1.4 dependency archives were independently checked against the exact registry and lockfile hashes; that is dependency integrity evidence, not native runtime or connected-device acceptance. See [security dependency closure](baileys/7.4.0-security-dependency-closure.md).
 - Require full candidate build/contract, API authorization and disposable consenting-device tests before enabling. Verify ringing, answer, reject, hangup, audio send/receive, timeout/disconnect/reconnect and cleanup. Group/video/outbound are explicitly unsupported. No release or live account certification.
 
-Sources: [v7.2.0 call documentation](https://github.com/WhiskeySockets/Baileys/blob/v7.2.0/docs/calls/overview.mdx), [package manifest](https://github.com/WhiskeySockets/Baileys/blob/v7.2.0/packages/voip/package.json), [CallManager](https://github.com/WhiskeySockets/Baileys/blob/v7.2.0/packages/voip/src/manager.ts), [receiver](https://github.com/WhiskeySockets/Baileys/blob/v7.2.0/packages/voip/src/receiver.ts).
+Current upstream references: [Baileys v7.4.0 release](https://github.com/WhiskeySockets/Baileys/releases/tag/v7.4.0), [VoIP 0.1.4 registry manifest](https://registry.npmjs.org/baileys-voip/0.1.4).
+
+Historical implementation sources: [v7.2.0 call documentation](https://github.com/WhiskeySockets/Baileys/blob/v7.2.0/docs/calls/overview.mdx), [package manifest](https://github.com/WhiskeySockets/Baileys/blob/v7.2.0/packages/voip/package.json), [CallManager](https://github.com/WhiskeySockets/Baileys/blob/v7.2.0/packages/voip/src/manager.ts), [receiver](https://github.com/WhiskeySockets/Baileys/blob/v7.2.0/packages/voip/src/receiver.ts).

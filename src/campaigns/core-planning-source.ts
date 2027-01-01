@@ -5,14 +5,15 @@ import { campaignNumberReady, validateOutreachWarmup } from '../utils/outreach-w
 import { readOutreachSnapshot } from './outreach-adapter';
 import { CoreCampaignPlanningSource } from './planning-source';
 import { readSenderPause } from './sender-protection-adapter';
+import { isCampaignSenderReady, type CampaignSenderReadinessService } from './sender-readiness';
 
 export function createCoreCampaignPlanningSource(
   prisma: PrismaRepository,
-  monitor: { waInstances: Record<string, { connectionStatus?: { state?: string } } | undefined> },
+  monitor: { waInstances: Record<string, CampaignSenderReadinessService | undefined> },
 ) {
   return new CoreCampaignPlanningSource(
     prisma,
-    (name) => monitor.waInstances[name]?.connectionStatus?.state === 'open',
+    (name) => isCampaignSenderReady(monitor.waInstances[name]),
     async (instanceId) => {
       const binding = await prisma.settingsTemplateBinding.findUnique({
         where: { instanceId_scope_target: { instanceId, scope: 'instance', target: '' } },
