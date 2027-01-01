@@ -6,6 +6,7 @@ on:
       - 'test/auth-store-crash.mjs'
       - 'test/auth-store-restore.mjs'
       - 'test/auth-store-privileges.mjs'
+      - 'test/auth-store-metrics.mjs'
       - '.github/workflows/auth-store-shadow.yml'
 permissions:
   contents: read
@@ -40,6 +41,7 @@ jobs:
       - run: node test/auth-store-shadow.mjs
       - run: node test/auth-store-crash.mjs
       - run: node test/auth-store-privileges.mjs
+      - run: node test/auth-store-metrics.mjs
       - name: Restore synthetic backup into a separate disposable database
         env:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
