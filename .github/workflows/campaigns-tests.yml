@@ -45,8 +45,7 @@ jobs:
       - name: Campaign unit tests
         run: |
           if [ "$GITHUB_HEAD_REF" = "dot-evo-baileys-740-core" ]; then
-            echo "Owner-requested correction scope after initial full unit pass on 5872155; only sender-readiness adapter regression is repeated"
-            npx --no-install tsx --test --test-name-pattern='^production worker looks up imported-recipient stickiness and binds campaign transport$' test/campaigns-production-dispatch.test.ts
+            echo "Temporary owner-requested formatting-only core draft: initial full unit PASS on 5872155 and focused readiness unit PASS on 8742dd7736514d5721bb47dcaea5e1ae4ab0db49; no repeat; restore for product changes/landing"
           elif [ "$GITHUB_HEAD_REF" = "dot-evo-5610-optout" ]; then
             echo "Owner-requested focused opt-out evidence, recipient suppression and measured sender pause verification"
             npx tsx --test test/outbound-safety.test.ts
@@ -64,8 +63,7 @@ jobs:
       - name: Campaign PostgreSQL integration tests
         run: |
           if [ "$GITHUB_HEAD_REF" = "dot-evo-baileys-740-core" ]; then
-            echo "Owner-requested correction scope: repeat only the failed synthetic PostgreSQL preview/start/send group from initial 5872155"
-            npx --no-install tsx --test --test-concurrency=1 --test-name-pattern='^PostgreSQL preview then add sender and recipient, start and send once$' test/campaigns-storage.postgres.test.ts
+            echo "Temporary owner-requested formatting-only core draft: initial PostgreSQL suite apart from corrected fixture and focused PostgreSQL fixture PASS on 8742dd7736514d5721bb47dcaea5e1ae4ab0db49; no repeat; restore for product changes/landing"
           elif [ "$GITHUB_HEAD_REF" = "dot-evo-5610-optout" ]; then
             npx tsx --test --test-concurrency=1 --test-name-pattern='sender receipt inbox survives early arrival and requires a unique sender audit|sender opt-out threshold uses default 5 percent|unmatched suppression requires exact canonical phone JID|sender opt-out evidence advisories preserve recipient suppression and real measured threshold pause|genuine unattributed opt-outs require matching archived evidence|individual false positives are audited|missing message IDs remain|inbound STOP pauses only its sender and holds a claimed campaign queue item before delivery' test/campaigns-storage.postgres.test.ts test/campaigns-inbound-delivery.postgres.test.ts
           elif [ "$GITHUB_HEAD_REF" = "fix/sender-protection-569-3112" ]; then

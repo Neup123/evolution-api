@@ -7,7 +7,7 @@ import { latestPriorCampaignTimes, outreachCategory, selectAudience } from './di
 import type { InboundTrigger } from './inbound-trigger';
 import { CampaignQueueWindowError } from './pre-transport-error';
 import type { CampaignPlanningSource } from './router';
-import { isCampaignSenderReady, type CampaignSenderReadinessService } from './sender-readiness';
+import { type CampaignSenderReadinessService, isCampaignSenderReady } from './sender-readiness';
 import { isShabbatBlocked } from './shabbat-calendar';
 import type { CampaignStorage } from './storage';
 
@@ -318,15 +318,17 @@ export function startCampaignDispatchWorker(
 }
 
 /** Bind the live sender without dropping campaign limits. */
-export function bindCampaignService(service: CampaignSenderReadinessService & {
-  sendCampaignMessage: (
-    phone: string,
-    template: import('./model').CampaignTemplate,
-    sendId: string,
-    campaignDailyCap: number,
-    campaignHourlyCap?: number,
-  ) => Promise<import('./dispatch').DispatchReceipt>;
-}) {
+export function bindCampaignService(
+  service: CampaignSenderReadinessService & {
+    sendCampaignMessage: (
+      phone: string,
+      template: import('./model').CampaignTemplate,
+      sendId: string,
+      campaignDailyCap: number,
+      campaignHourlyCap?: number,
+    ) => Promise<import('./dispatch').DispatchReceipt>;
+  },
+) {
   return {
     get connected() {
       return isCampaignSenderReady(service);

@@ -696,10 +696,7 @@ export class BaileysStartupService extends ChannelStartupService {
     // The marker is promoted only after the serialized batch has finished
     // processing its inbound events, not while connectionUpdate sets open.
     // Open and catch-up can arrive separately; neither alone is sufficient.
-    if (
-      this.observedPendingNotificationsSocket === socket &&
-      this.stateConnection.state === 'open'
-    ) {
+    if (this.observedPendingNotificationsSocket === socket && this.stateConnection.state === 'open') {
       try {
         if (socket.getStatus() !== 'open') return;
       } catch {
@@ -1510,23 +1507,26 @@ export class BaileysStartupService extends ChannelStartupService {
   }
 
   private readonly messageHandle = {
-    'messaging-history.set': async ({
-      messages,
-      chats,
-      contacts,
-      isLatest,
-      progress,
-      syncType,
-      lidPnMappings,
-    }: {
-      chats: Chat[];
-      contacts: Contact[];
-      messages: WAMessage[];
-      isLatest?: boolean;
-      progress?: number;
-      syncType?: proto.HistorySync.HistorySyncType;
-      lidPnMappings?: { pn: string; lid: string }[];
-    }, onFailure?: () => void) => {
+    'messaging-history.set': async (
+      {
+        messages,
+        chats,
+        contacts,
+        isLatest,
+        progress,
+        syncType,
+        lidPnMappings,
+      }: {
+        chats: Chat[];
+        contacts: Contact[];
+        messages: WAMessage[];
+        isLatest?: boolean;
+        progress?: number;
+        syncType?: proto.HistorySync.HistorySyncType;
+        lidPnMappings?: { pn: string; lid: string }[];
+      },
+      onFailure?: () => void,
+    ) => {
       try {
         if (lidPnMappings?.length) {
           await saveOnWhatsappCache(
@@ -2680,12 +2680,20 @@ export class BaileysStartupService extends ChannelStartupService {
               const payload = events['messages.upsert'];
 
               // this.messageProcessor.processMessage(payload, settings);
-              await this.messageHandle['messages.upsert'](payload, settings, catchupGate ? noteCatchupFailure : undefined);
+              await this.messageHandle['messages.upsert'](
+                payload,
+                settings,
+                catchupGate ? noteCatchupFailure : undefined,
+              );
             }
 
             if (events['messages.update']) {
               const payload = events['messages.update'];
-              await this.messageHandle['messages.update'](payload, settings, catchupGate ? noteCatchupFailure : undefined);
+              await this.messageHandle['messages.update'](
+                payload,
+                settings,
+                catchupGate ? noteCatchupFailure : undefined,
+              );
             }
 
             if (events['messages.media-update']) {
@@ -2844,8 +2852,7 @@ export class BaileysStartupService extends ChannelStartupService {
 
             // The offline catch-up signal can share a buffered batch with
             // inbound opt-outs/receipts. Finish their awaited handlers first.
-            if (connection && catchupGate)
-              this.observeSendReadiness(socket, readinessGeneration, connection);
+            if (connection && catchupGate) this.observeSendReadiness(socket, readinessGeneration, connection);
 
             if (events[Events.LABELS_ASSOCIATION]) {
               const payload = events[Events.LABELS_ASSOCIATION];
@@ -4397,11 +4404,7 @@ export class BaileysStartupService extends ChannelStartupService {
   }
 
   private scheduleNextOutboundQueueRun(nextSendAt: Date | null) {
-    if (
-      !nextSendAt ||
-      this.stateConnection.state !== 'open' ||
-      (BAILEYS_VERSION === '7.4.0' && !this.isSendReady())
-    )
+    if (!nextSendAt || this.stateConnection.state !== 'open' || (BAILEYS_VERSION === '7.4.0' && !this.isSendReady()))
       return;
     const delayMs = Math.min(60_000, Math.max(1000, nextSendAt.getTime() - Date.now()));
     if (this.outboundQueueTimer) clearTimeout(this.outboundQueueTimer);

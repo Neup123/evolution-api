@@ -1,5 +1,5 @@
 import type { CampaignReplyTransport } from './router';
-import { isCampaignSenderReady, type CampaignSenderReadinessService } from './sender-readiness';
+import { type CampaignSenderReadinessService, isCampaignSenderReady } from './sender-readiness';
 
 export type CampaignReplyFailureCode =
   | 'campaign_reply_sender_unavailable'

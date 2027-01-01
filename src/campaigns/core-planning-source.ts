@@ -5,7 +5,7 @@ import { campaignNumberReady, validateOutreachWarmup } from '../utils/outreach-w
 import { readOutreachSnapshot } from './outreach-adapter';
 import { CoreCampaignPlanningSource } from './planning-source';
 import { readSenderPause } from './sender-protection-adapter';
-import { isCampaignSenderReady, type CampaignSenderReadinessService } from './sender-readiness';
+import { type CampaignSenderReadinessService, isCampaignSenderReady } from './sender-readiness';
 
 export function createCoreCampaignPlanningSource(
   prisma: PrismaRepository,
