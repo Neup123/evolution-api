@@ -1,0 +1,21 @@
+name: Vendor connection guard
+on:
+  pull_request:
+    paths:
+      - 'src/utils/sendTelemetry.ts'
+      - 'src/config/env.config.ts'
+      - 'src/api/integrations/chatbot/chatwoot/services/chatwoot.service.ts'
+      - 'test/vendor-telemetry-disabled.test.ts'
+      - '.github/workflows/vendor-disconnected.yml'
+permissions:
+  contents: read
+jobs:
+  vendor-telemetry:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npx tsx --test test/vendor-telemetry-disabled.test.ts

@@ -415,11 +415,6 @@ export type Metrics = {
   ALLOWED_IPS?: string;
 };
 
-export type Telemetry = {
-  ENABLED: boolean;
-  URL?: string;
-};
-
 export type Proxy = {
   HOST?: string;
   PORT?: string;
@@ -482,7 +477,6 @@ export interface Env {
   S3?: S3;
   AUTHENTICATION: Auth;
   METRICS: Metrics;
-  TELEMETRY: Telemetry;
   PROXY: Proxy;
   AUDIO_CONVERTER: AudioConverter;
   FACEBOOK: Facebook;
@@ -1014,10 +1008,6 @@ export class ConfigService {
         USER: process.env?.METRICS_USER,
         PASSWORD: process.env?.METRICS_PASSWORD,
         ALLOWED_IPS: process.env?.METRICS_ALLOWED_IPS,
-      },
-      TELEMETRY: {
-        ENABLED: process.env?.TELEMETRY_ENABLED === undefined || process.env?.TELEMETRY_ENABLED === 'true',
-        URL: process.env?.TELEMETRY_URL,
       },
       PROXY: {
         HOST: process.env?.PROXY_HOST,
