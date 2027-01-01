@@ -5,6 +5,8 @@ import { HttpStatus } from '@api/routes/index.router';
 import { baileysController } from '@api/server.module';
 import { BadRequestException } from '@exceptions';
 import {
+  baileysGroupBatchErrorDetail,
+  parseBaileysGroupMetadataBatch,
   parseBaileysMarkPlayed,
   parseBaileysReadStoredMessages,
   parseBaileysStoredMessageRead,
@@ -115,6 +117,15 @@ export class BaileysRouter extends RouterBroker {
 
         res.status(HttpStatus.OK).json(response);
       });
+
+    this.router.post('/groups/groupMetadataBatch/:instanceName', ...guards, async (req, res) => {
+      if (Object.keys(req.query).length !== 0)
+        throw new BadRequestException(baileysGroupBatchErrorDetail('group_batch_invalid_request'));
+      const data = parseBaileysGroupMetadataBatch(req.body);
+      const response = await baileysController.groupMetadataBatch({ instanceName: req.params.instanceName }, data);
+      res.setHeader('X-Evolution-Data-Source', 'live');
+      res.status(HttpStatus.OK).json(response);
+    });
 
     this.router.post('/groups/shareSelectedHistory/:instanceName', ...guards, async (req, res) => {
       const response = await this.dataValidate<InstanceDto>({

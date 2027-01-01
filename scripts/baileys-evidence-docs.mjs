@@ -6,11 +6,45 @@ import path from 'node:path';
 // the native provider or a controller/server module from a docs generator.
 export function loadBaileysEvidenceSchemas(root = process.cwd()) {
   const schemas = JSON.parse(fs.readFileSync(path.join(root, 'src/validate/baileys-evidence.schema.json'), 'utf8'));
-  for (const name of ['storedMessageRead', 'readStoredMessages', 'interactiveResult', 'messageEvidence', 'connectionEvidence']) {
+  for (const name of ['storedMessageRead', 'readStoredMessages', 'interactiveResult', 'messageEvidence', 'connectionEvidence', 'groupMetadataBatchRequest', 'groupMetadataBatchResponse']) {
     if (schemas[name]?.type !== 'object' || schemas[name]?.additionalProperties !== false)
       throw new Error('Missing closed Baileys evidence contract: ' + name);
   }
   return schemas;
+}
+
+// The native USyncQueryResultList index signature hides the selected protocol's
+// exact fields from the declaration walker. For the pinned 7.4.0 provider this
+// existing route selects only StatusData (WAUSync/Protocols/USyncStatusProtocol)
+// and may return undefined, which Evolution's existing serializer maps to null.
+// This is a response correction only: keep the frozen generic request unchanged.
+export function baileys74AboutStatusResponse(nativeSchema) {
+  const item = nativeSchema?.items;
+  if (nativeSchema?.type !== 'array' || item?.type !== 'object' ||
+      item.properties?.id?.type !== 'string' || item.properties?.pn?.type !== 'string' ||
+      !item.required?.includes('id') || Object.keys(item.properties).sort().join(',') !== 'id,pn')
+    throw new Error('Review the exact native fetchStatus response declaration before projecting StatusData');
+  return {
+    ...structuredClone(nativeSchema),
+    type: ['array', 'null'],
+    description: 'Provider About-text results (not status posts or audience). Null means the provider returned no result. Existing local snapshots may omit newer optional fields.',
+    items: {
+      ...structuredClone(item),
+      properties: {
+        ...structuredClone(item.properties),
+        status: {
+          type: ['object', 'null'], additionalProperties: false,
+          description: 'Optional observed About record. Missing or null does not establish a visible status, audience, online state or expiry.',
+          properties: {
+            status: { type: ['string', 'null'], description: 'About text; empty string or null when absent or hidden.' },
+            setAt: { type: 'string', format: 'date-time', description: 'Native Date serialized to ISO. Unix epoch sentinel is not proof of an observed About update time.' },
+            emoji: { type: 'string', description: 'Optional emoji actually returned by the provider.' },
+            duration: { type: 'number', exclusiveMinimum: 0, description: 'Reported duration in seconds after setAt; not seconds remaining or proof of expiry. Omitted if unknown or nonexpiring.' },
+          },
+        },
+      },
+    },
+  };
 }
 
 const withoutNull = (schema) => {
@@ -150,5 +184,53 @@ export function baileysEvidenceOperations(schemas, instanceParameter) {
       schemas.readStoredMessages,
       { 200: success('Native read operation completed; delivery and local status are not independently confirmed.', 'readMessages', { type: 'null' }), ...receiptErrors() },
     ),
+  };
+}
+
+const groupBatchError = (status, errorName, entries, description, allowGuardString = false) => {
+  const details = Object.entries(entries).map(([code, message]) => ({
+    type: 'object', additionalProperties: false, required: ['code', 'message', 'retryable'],
+    properties: { code: { const: code }, message: { const: message }, retryable: { const: false } },
+  }));
+  const messages = { type: 'array', minItems: 1, maxItems: 1, items: details.length === 1 ? details[0] : { oneOf: details } };
+  return {
+    description,
+    content: { 'application/json': { schema: {
+      type: 'object', additionalProperties: false, required: ['status', 'error', 'response'],
+      properties: {
+        status: { const: status }, error: { const: errorName },
+        response: { type: 'object', additionalProperties: false, required: ['message'], properties: {
+          message: allowGuardString ? { oneOf: [messages, { type: 'array', items: { type: 'string' } }] } : messages,
+        } },
+      },
+    } } },
+  };
+};
+
+// A narrow manual provider-read contract; the native group batch type also
+// carries raw membership and internal details which are deliberately not exposed.
+export function baileysGroupBatchOperations(schemas, instanceParameter) {
+  return {
+    '/baileys/groups/groupMetadataBatch/{instanceName}': { post: {
+      tags: ['Groups'], operationId: 'groupMetadataBatch', summary: 'Read verified metadata for selected groups',
+      description: 'Explicit instance-authorized live provider read for 1–20 distinct exact full group JIDs. No query options, live/cache switch, global group listing, raw payload or participant output. Every requested group must have recent (at most one hour) verified membership evidence for this exact current connected owner before the batch is requested; only complete returned metadata with fresh self-membership proof may enter the minimized groups array. Missing, provider-error and truncated results remain separate, without guessed counts or partial membership claims. A positive size is included only from complete verified evidence, and unknown or native-default PN addressing mode is omitted. Each requested JID appears exactly once across groups, errors, truncated and missing, in request order within its category. Never infer ownership from matching digits in PN and LID. No local response or broader fallback; a successful request may naturally update the native provider cache/identity mappings. No sending, joining, membership change or delivery claim.',
+      parameters: [instanceParameter], requestBody: { required: true, content: { 'application/json': { schema: structuredClone(schemas.groupMetadataBatchRequest) } } },
+      responses: {
+        ...commonErrors(),
+        200: {
+          description: 'Minimized fresh group summaries and explicit result gaps. A summary proves the connected account membership for this returned group; it is not a full membership roster.',
+          headers: { 'X-Evolution-Data-Source': { description: 'Actual successful native provider batch read, never a local snapshot.', schema: { type: 'string', const: 'live' } } },
+          content: { 'application/json': { schema: structuredClone(schemas.groupMetadataBatchResponse) } },
+        },
+        400: groupBatchError(400, 'Bad Request', {
+          group_batch_invalid_request: 'Supply 1 to 20 distinct full group JIDs.',
+          group_batch_unavailable: 'Group metadata batch unavailable.',
+          group_batch_unverified: 'Group metadata result could not be verified.',
+        }, 'Invalid body/query, unavailable operation or unverifiable provider result. No automatic retry or alternative provider operation.', true),
+        404: error('Existing instance guard could not identify an authorized instance.'),
+        409: groupBatchError(409, 'Conflict', { group_membership_unproven: 'Current group membership could not be verified.' },
+          'Current instance/owner membership proof missing before native invocation; no query or group details returned.'),
+      },
+    } },
   };
 }

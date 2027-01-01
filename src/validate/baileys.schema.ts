@@ -1,5 +1,7 @@
 import {
   BaileysConnectionEvidence,
+  BaileysGroupMetadataBatchDto,
+  BaileysGroupMetadataBatchResponse,
   BaileysMarkPlayedDto,
   BaileysMessageEvidence,
   BaileysReadStoredMessagesDto,
@@ -31,6 +33,8 @@ export const baileysReadStoredMessagesSchema = evidenceSchemas.readStoredMessage
 export const baileysStoredInteractiveResultSchema = evidenceSchemas.interactiveResult as JSONSchema7;
 export const baileysMessageEvidenceSchema = evidenceSchemas.messageEvidence as JSONSchema7;
 export const baileysConnectionEvidenceSchema = evidenceSchemas.connectionEvidence as JSONSchema7;
+export const baileysGroupMetadataBatchRequestSchema = evidenceSchemas.groupMetadataBatchRequest as JSONSchema7;
+export const baileysGroupMetadataBatchResponseSchema = evidenceSchemas.groupMetadataBatchResponse as JSONSchema7;
 
 // Snapshot only ordinary JSON data. Do not let an accessor, inherited property,
 // toJSON hook, unexpected raw payload or oversized nested structure reach the response.
@@ -122,4 +126,54 @@ export function checkedBaileysConnectionEvidence(value: unknown): BaileysConnect
   )
     return undefined;
   return result;
+}
+
+const GROUP_BATCH_ERROR_MESSAGES = {
+  group_batch_invalid_request: 'Supply 1 to 20 distinct full group JIDs.',
+  group_batch_unavailable: 'Group metadata batch unavailable.',
+  group_batch_unverified: 'Group metadata result could not be verified.',
+  group_membership_unproven: 'Current group membership could not be verified.',
+} as const;
+
+export function baileysGroupBatchErrorDetail(code: keyof typeof GROUP_BATCH_ERROR_MESSAGES) {
+  return { code, retryable: false, message: GROUP_BATCH_ERROR_MESSAGES[code] };
+}
+
+export function parseBaileysGroupMetadataBatch(value: unknown): BaileysGroupMetadataBatchDto {
+  const result = checkedJson(value, baileysGroupMetadataBatchRequestSchema) as BaileysGroupMetadataBatchDto | undefined;
+  if (!result) throw new BadRequestException(baileysGroupBatchErrorDetail('group_batch_invalid_request'));
+  return result;
+}
+
+export function checkedBaileysGroupMetadataBatchResponse(
+  value: unknown,
+  requestedJids: readonly string[],
+): BaileysGroupMetadataBatchResponse {
+  const response = checkedJson(value, baileysGroupMetadataBatchResponseSchema) as
+    | BaileysGroupMetadataBatchResponse
+    | undefined;
+  if (!response) throw new BadRequestException(baileysGroupBatchErrorDetail('group_batch_unverified'));
+
+  const { groups, errors, truncated, missing } = response.result;
+  const categories = [
+    groups.map((group) => group.id),
+    errors.map((error) => error.jid),
+    truncated.map((group) => group.jid),
+    missing,
+  ];
+  const positions = new Map(requestedJids.map((jid, index) => [jid, index]));
+  const seen = new Set<string>();
+  for (const category of categories) {
+    let previous = -1;
+    for (const jid of category) {
+      const index = positions.get(jid);
+      if (index === undefined || index <= previous || seen.has(jid))
+        throw new BadRequestException(baileysGroupBatchErrorDetail('group_batch_unverified'));
+      seen.add(jid);
+      previous = index;
+    }
+  }
+  if (seen.size !== requestedJids.length || positions.size !== requestedJids.length)
+    throw new BadRequestException(baileysGroupBatchErrorDetail('group_batch_unverified'));
+  return response;
 }

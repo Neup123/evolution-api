@@ -6,7 +6,7 @@ import YAML from 'yaml';
 import prettier from 'prettier';
 
 import { applyReviewedRequests, assertReviewedResponseShapes, readReviewedRequestPolicy } from './baileys-request-compat.mjs';
-import { baileysEvidenceOperations, loadBaileysEvidenceSchemas } from './baileys-evidence-docs.mjs';
+import { baileys74AboutStatusResponse, baileysEvidenceOperations, baileysGroupBatchOperations, loadBaileysEvidenceSchemas } from './baileys-evidence-docs.mjs';
 
 const root = process.cwd();
 const checkOnly = process.argv.includes('--check');
@@ -455,6 +455,12 @@ signatures.getCatalog.parameters[0].schema.properties.limit = { type: 'integer',
 signatures.getCatalog.parameters[0].schema.properties.jid = { type: 'string', pattern: '^$|^\\d+(?::\\d+)?@(s\\.whatsapp\\.net|lid)$|^\\d+$', description: 'Full PN/LID JID or digits-only phone number; omit or leave empty for self.' };
 signatures.getCollections.parameters[0].schema = {...signatures.getCatalog.parameters[0].schema.properties.jid};
 
+// The generic response walker cannot see the selected native USync StatusData.
+// The public request, local-read behavior and provider invocation are unchanged.
+if (installed.version === '7.4.0') {
+  signatures.fetchStatus.response = baileys74AboutStatusResponse(signatures.fetchStatus.response);
+}
+
 // API-only presentation option handled before invoking the upstream socket.
 signatures.groupFetchAllParticipating.parameters.push({
   name: 'includeParticipants',
@@ -563,8 +569,10 @@ const paths = {
 
 // Dedicated archived-message evidence/actions deliberately stay outside the
 // reviewed 135 native method metadata and its request compatibility digest.
-const dedicatedEvidencePaths = baileysEvidenceOperations(loadBaileysEvidenceSchemas(root), instanceParameter);
-Object.assign(paths, dedicatedEvidencePaths);
+const evidenceSchemas = loadBaileysEvidenceSchemas(root);
+const dedicatedEvidencePaths = baileysEvidenceOperations(evidenceSchemas, instanceParameter);
+const dedicatedGroupBatchPaths = baileysGroupBatchOperations(evidenceSchemas, instanceParameter);
+Object.assign(paths, dedicatedEvidencePaths, dedicatedGroupBatchPaths);
 
 const localFirstMethods = new Set([
   'communityMetadata',
@@ -1168,6 +1176,16 @@ for (const [group, groupMethods] of Object.entries(groups)) {
     lines.push('## Dedicated archived-message evidence and receipts', '',
       'These four instance-authorized routes use Evolution archive primary IDs and the shared runtime schema, not the generic native method registry.', '');
     for (const [route, definition] of Object.entries(dedicatedEvidencePaths)) {
+      const operation = definition.post;
+      lines.push(`### ${operation.summary}`, '', `\`POST ${route}\``, '', operation.description, '',
+        'Request body:', '', renderSchema(operation.requestBody.content['application/json'].schema), '',
+        'Success response:', '', renderSchema(operation.responses[200].content['application/json'].schema), '');
+    }
+  }
+  if (group === 'groups') {
+    lines.push('## Dedicated bounded group metadata batch', '',
+      'This explicitly instance-authorized provider read uses a closed shared request/response contract and is not part of the generic native method registry.', '');
+    for (const [route, definition] of Object.entries(dedicatedGroupBatchPaths)) {
       const operation = definition.post;
       lines.push(`### ${operation.summary}`, '', `\`POST ${route}\``, '', operation.description, '',
         'Request body:', '', renderSchema(operation.requestBody.content['application/json'].schema), '',
