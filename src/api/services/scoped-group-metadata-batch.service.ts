@@ -67,7 +67,7 @@ export class ScopedGroupBatchError extends Error {
 
 export function scopedGroupBatchPublicError(error: unknown) {
   const code =
-    error instanceof ScopedGroupBatchError && Object.hasOwn(failures, error.code)
+    error instanceof ScopedGroupBatchError && Object.prototype.hasOwnProperty.call(failures, error.code)
       ? error.code
       : 'group_batch_unavailable';
   const failure = failures[code];
@@ -96,7 +96,7 @@ function groupBatchRequest(data: unknown): string[] {
   if (
     !record(data) ||
     Object.keys(data).length !== 1 ||
-    !Object.hasOwn(data, 'jids') ||
+    !Object.prototype.hasOwnProperty.call(data, 'jids') ||
     !Array.isArray(data.jids) ||
     data.jids.length < 1 ||
     data.jids.length > maxScopedGroupMetadataBatch ||
@@ -107,7 +107,7 @@ function groupBatchRequest(data: unknown): string[] {
   return [...data.jids];
 }
 
-function admittedMember(member: unknown): member is { id: string } {
+function admittedMember(member: unknown): member is { id: string } & Record<string, unknown> {
   return (
     record(member) &&
     !member.error &&
@@ -201,7 +201,7 @@ export function hasCurrentCommunityAdmin(metadata: unknown, parentJid: string, s
       !validGroupJid(parentJid) ||
       !record(metadata) ||
       !['id', 'isCommunity', 'isCommunityAnnounce', 'missingParticipantIdentification', 'participants'].every((key) =>
-        Object.hasOwn(metadata, key),
+        Object.prototype.hasOwnProperty.call(metadata, key),
       ) ||
       metadata.id !== parentJid ||
       metadata.isCommunity !== true ||
@@ -224,8 +224,8 @@ export function hasCurrentCommunityAdmin(metadata: unknown, parentJid: string, s
       // resolve as a current admin merely because some other row says so.
       if (
         seen.has(member) ||
-        !Object.hasOwn(participant, 'id') ||
-        !Object.hasOwn(participant, 'admin') ||
+        !Object.prototype.hasOwnProperty.call(participant, 'id') ||
+        !Object.prototype.hasOwnProperty.call(participant, 'admin') ||
         !admittedMember(participant) ||
         participant.error != null ||
         !absentOrFalse(participant.joinRequestPending) ||
@@ -285,7 +285,7 @@ export function hasScopedCachedCommunityAdmin(
       !nonnegativeInteger(now) ||
       now === 0 ||
       !record(cached) ||
-      !Object.hasOwn(cached, 'nativeOwnerScope') ||
+      !Object.prototype.hasOwnProperty.call(cached, 'nativeOwnerScope') ||
       !expected ||
       expected.ownerJid !== ownerJid ||
       !sameAdminCacheOwner(cached.nativeOwnerScope, expected)

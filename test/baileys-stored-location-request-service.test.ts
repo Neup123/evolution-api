@@ -167,6 +167,7 @@ function fixture() {
       'assertSendReady',
       'storedReceiptScope',
       'sendBaileysMessageAfterCheck',
+      'sendBaileysMessageAfterChecks',
       'sendMessage',
       'sendMessageWithTyping',
       'typedPublicationReceipt',

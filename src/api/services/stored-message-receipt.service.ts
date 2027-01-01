@@ -90,11 +90,11 @@ export class StoredReceiptError extends Error {
  * Never expose the provider's error body, recipient, message ID, or raw key. */
 export function storedReceiptPublicError(error: unknown) {
   const safe =
-    error instanceof StoredReceiptError && Object.hasOwn(failures, error.code)
+    error instanceof StoredReceiptError && Object.prototype.hasOwnProperty.call(failures, error.code)
       ? failures[error.code]
       : failures.baileys_receipt_outcome_unknown;
   const code =
-    error instanceof StoredReceiptError && Object.hasOwn(failures, error.code)
+    error instanceof StoredReceiptError && Object.prototype.hasOwnProperty.call(failures, error.code)
       ? error.code
       : 'baileys_receipt_outcome_unknown';
   return {
@@ -112,24 +112,24 @@ const validStoredId = (value: unknown): value is string => typeof value === 'str
 function receiptRequest(method: StoredReceiptMethod, data: unknown): { ids: string[]; perChat?: boolean } {
   if (!record(data)) throw new StoredReceiptError('baileys_receipt_invalid_request');
   if (method === 'markPlayed') {
-    if (Object.keys(data).length !== 1 || !Object.hasOwn(data, 'messageId') || !validStoredId(data.messageId))
+    if (Object.keys(data).length !== 1 || !Object.prototype.hasOwnProperty.call(data, 'messageId') || !validStoredId(data.messageId))
       throw new StoredReceiptError('baileys_receipt_invalid_request');
     return { ids: [data.messageId] };
   }
   if (
     method !== 'readMessages' ||
     Object.keys(data).some((key) => key !== 'messageIds' && key !== 'perChat') ||
-    !Object.hasOwn(data, 'messageIds') ||
+    !Object.prototype.hasOwnProperty.call(data, 'messageIds') ||
     !Array.isArray(data.messageIds) ||
     !data.messageIds.length ||
     data.messageIds.length > maxStoredReceiptBatchSize ||
     !data.messageIds.every(validStoredId) ||
     new Set(data.messageIds).size !== data.messageIds.length ||
-    (Object.hasOwn(data, 'perChat') && typeof data.perChat !== 'boolean')
+    (Object.prototype.hasOwnProperty.call(data, 'perChat') && typeof data.perChat !== 'boolean')
   )
     throw new StoredReceiptError('baileys_receipt_invalid_request');
 
-  return { ids: [...data.messageIds], ...(Object.hasOwn(data, 'perChat') ? { perChat: data.perChat as boolean } : {}) };
+  return { ids: [...data.messageIds], ...(Object.prototype.hasOwnProperty.call(data, 'perChat') ? { perChat: data.perChat as boolean } : {}) };
 }
 
 export function sameStoredReceiptScope(left?: StoredReceiptScope, right?: StoredReceiptScope): boolean {

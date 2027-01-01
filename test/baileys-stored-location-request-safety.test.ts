@@ -189,6 +189,7 @@ function fixture(duplicateWindow = 1, dormantAfterDays = 2) {
         return [];
       }
       requireLock();
+      if (sql.includes("to_regclass('campaigns.media_audit_provenance')")) return [{ available: false }];
       if (sql.includes('FROM "OutboundOutreachClaim"')) return [];
       assert.fail('Unexpected SQL in stored location fixture');
     },

@@ -5,6 +5,7 @@ import type { Pool, PoolClient } from 'pg';
 import { CampaignDispatcher, DispatchPolicy, DispatchTransport } from './dispatch';
 import { latestPriorCampaignTimes, outreachCategory, selectAudience } from './distribution';
 import type { InboundTrigger } from './inbound-trigger';
+import { campaignHasMedia, campaignMediaDispatchEnabled } from './media';
 import { CampaignQueueWindowError } from './pre-transport-error';
 import type { CampaignPlanningSource } from './router';
 import { type CampaignSenderReadinessService, isCampaignSenderReady } from './sender-readiness';
@@ -15,7 +16,7 @@ import type { CampaignStorage } from './storage';
 export class CampaignDispatchWorker {
   private running = false;
   private readonly dispatcher: CampaignDispatcher;
-  private fenceGuard: () => Promise<void> = async () => {};
+  private fenceGuard?: () => Promise<void>;
 
   constructor(
     private readonly storage: CampaignStorage & {
@@ -30,9 +31,19 @@ export class CampaignDispatchWorker {
     this.dispatcher = new CampaignDispatcher(
       storage,
       {
-        send: async (...args) => {
-          await this.fenceGuard();
-          return transport.send(...args);
+        send: async (instanceId, phone, template, sendId, dailyCap, hourlyCap) => {
+          const guard = this.fenceGuard;
+          if (template.media || (template.type !== undefined && template.type !== 'text')) {
+            if (!guard) throw new CampaignQueueWindowError({ kind: 'hold' });
+            try {
+              await guard();
+            } catch {
+              throw new CampaignQueueWindowError({ kind: 'hold' });
+            }
+            return transport.send(instanceId, phone, template, sendId, dailyCap, hourlyCap, guard);
+          }
+          await guard?.();
+          return transport.send(instanceId, phone, template, sendId, dailyCap, hourlyCap);
         },
       },
       policy,
@@ -42,7 +53,7 @@ export class CampaignDispatchWorker {
     );
   }
 
-  async tick(guard: () => Promise<void> = async () => {}): Promise<void> {
+  async tick(guard?: () => Promise<void>): Promise<void> {
     if (this.running) return;
     this.running = true;
     this.fenceGuard = guard;
@@ -52,6 +63,7 @@ export class CampaignDispatchWorker {
       const campaigns = await this.storage.listCampaigns();
       for (const campaign of campaigns) {
         if ((await this.storage.getLifecycle(campaign.id)) !== 'running') continue;
+        if (campaignHasMedia(campaign) && !campaignMediaDispatchEnabled()) continue;
         const snapshot = await this.source.snapshot(campaign);
         // Legacy running campaigns without a start snapshot must be explicitly enrolled.
         snapshot.senders = snapshot.senders.filter((sender) => campaign.enrolledInstanceIds?.includes(sender.id));
@@ -176,7 +188,7 @@ export class CampaignDispatchWorker {
       }
     } finally {
       this.running = false;
-      this.fenceGuard = async () => {};
+      this.fenceGuard = undefined;
     }
   }
 }
@@ -326,6 +338,7 @@ export function bindCampaignService(
       sendId: string,
       campaignDailyCap: number,
       campaignHourlyCap?: number,
+      transportFence?: () => Promise<void>,
     ) => Promise<import('./dispatch').DispatchReceipt>;
   },
 ) {
@@ -339,7 +352,11 @@ export function bindCampaignService(
       sendId: string,
       campaignDailyCap: number,
       campaignHourlyCap?: number,
-    ) => service.sendCampaignMessage(phone, template, sendId, campaignDailyCap, campaignHourlyCap),
+      transportFence?: () => Promise<void>,
+    ) =>
+      transportFence
+        ? service.sendCampaignMessage(phone, template, sendId, campaignDailyCap, campaignHourlyCap, transportFence)
+        : service.sendCampaignMessage(phone, template, sendId, campaignDailyCap, campaignHourlyCap),
   };
 }
 
@@ -354,20 +371,24 @@ export function createCoreCampaignTransport(
           sendId: string,
           campaignDailyCap: number,
           campaignHourlyCap?: number,
+          transportFence?: () => Promise<void>,
         ): Promise<import('./dispatch').DispatchReceipt>;
       }
     | undefined
   >,
 ): DispatchTransport {
   return {
-    send: async (instanceId, phone, template, sendId, campaignDailyCap, campaignHourlyCap) => {
+    send: async (instanceId, phone, template, sendId, campaignDailyCap, campaignHourlyCap, transportFence) => {
+      const media = template.media || (template.type !== undefined && template.type !== 'text');
+      if (media && !transportFence) throw new CampaignQueueWindowError({ kind: 'hold' });
       const service = await resolve(instanceId);
       if (!service) throw new Error('Campaign sending instance unavailable');
       const connected = service.connected;
-      // A present sender's explicit false is known before any provider call.
-      // An absent service, failed lookup or ambiguous result remains uncertain.
+      // An explicit false is known before transport; missing or ambiguous evidence remains uncertain.
       if (connected === false) throw new CampaignQueueWindowError({ kind: 'hold' });
       if (connected !== true) throw new Error('Campaign sending instance unavailable');
+      if (media)
+        return service.sendCampaignMessage(phone, template, sendId, campaignDailyCap, campaignHourlyCap, transportFence);
       return service.sendCampaignMessage(phone, template, sendId, campaignDailyCap, campaignHourlyCap);
     },
   };

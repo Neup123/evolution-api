@@ -2,11 +2,39 @@ import { randomUUID } from 'node:crypto';
 
 import { numberCapWithWarmup } from '../utils/outreach-warmup';
 import { applyCampaignContentEdit, type CampaignContentEdit } from './content-edit';
+import { campaignWindowAllowed } from './dispatch';
 import type { InboundTrigger } from './inbound-trigger';
 import { CampaignCommand, CampaignState, lifecycleWebhookEvents, nextCampaignState } from './lifecycle';
 import {
+  campaignHasMedia,
+  CampaignMediaAssetUnavailableError,
+  campaignMediaDispatchEnabled,
+  campaignMediaReferenceForSend,
+  campaignMediaReferencesReady,
+  campaignMediaReferencesValid,
+  campaignQueuedTextEligible,
+  campaignSendRevisionKnown,
+  campaignTemplateForSend,
+  isValidatedCampaignMediaAsset,
+  sameCampaignMediaReference,
+  validCampaignMediaReference,
+  verifyCampaignMediaAsset,
+} from './media';
+import {
+  campaignMediaCapacityAllows,
+  CampaignMediaCapacityError,
+  type CampaignMediaStorageCapacity,
+  campaignMediaStorageCapacity,
+  type CampaignMediaStorageLimits,
+  CampaignMediaStorageUnavailableError,
+  resolveCampaignMediaStorageLimits,
+  verifiedCampaignMediaStorageLimits,
+} from './media-capacity';
+import {
   CampaignDefinition,
   CampaignIdempotencyRecord,
+  CampaignMediaAsset,
+  CampaignMediaReference,
   CampaignOptOut,
   CampaignOptOutEvidence,
   CampaignOutcomeChange,
@@ -29,6 +57,7 @@ import {
   resolveSenderOptOutThreshold,
 } from './opt-out-rate';
 import { campaignOptOutTagSummary } from './opt-out-tag';
+import { productionCampaignPolicy } from './production-dispatch';
 import type { CampaignReceipt, PendingCampaignReceipt } from './receipt-correlation';
 import {
   countUnattributedSuppressions,
@@ -56,12 +85,56 @@ export interface CampaignDatabase {
   $executeRawUnsafe(sql: string, ...args: unknown[]): Promise<number>;
   $transaction?<T>(
     action: (tx: CampaignDatabase) => Promise<T>,
-    options?: { timeout?: number; maxWait?: number },
+    options?: { timeout?: number; maxWait?: number; isolationLevel?: 'ReadCommitted' },
   ): Promise<T>;
 }
 
+/** The same explicit media markers as campaignHasMedia, in a current locked JSON row.
+ * Only constant SQL aliases are interpolated; every caller value remains a parameter. */
+function campaignMediaPresentSql(payload: 'payload' | 'd.payload' | 'campaigns.definitions.payload') {
+  const hasMedia = (templates: string) => `EXISTS (
+    SELECT 1 FROM jsonb_each(CASE WHEN jsonb_typeof(${templates})='object'
+      THEN ${templates} ELSE '{}'::jsonb END) AS media_template(language, template)
+    WHERE jsonb_typeof(template)='object' AND
+      (template ? 'media' OR (template ? 'type' AND template->>'type' IS DISTINCT FROM 'text'))
+  )`;
+  return `(${hasMedia(`${payload}->'templates'`)} OR ${hasMedia(`${payload}->'inboundTrigger'->'templates'`)})`;
+}
+
+const mediaColumns =
+  'id, media_type AS type, mime_type AS "mimeType", file_name AS "fileName", size_bytes AS "sizeBytes", sha256';
+
+async function readMediaCapacity(
+  db: CampaignDatabase,
+  limits: CampaignMediaStorageLimits | undefined,
+): Promise<CampaignMediaStorageCapacity | undefined> {
+  const [usage] = await db.$queryRawUnsafe<{ usedBytes: bigint; assetCount: bigint; valid: boolean }[]>(
+    `SELECT COALESCE(SUM(octet_length(content)),0)::bigint AS "usedBytes", COUNT(*)::bigint AS "assetCount",
+       COALESCE(bool_and(size_bytes=octet_length(content)),true) AS valid
+       FROM campaigns.media_assets`,
+  );
+  if (
+    !usage ||
+    usage.valid !== true ||
+    typeof usage.usedBytes !== 'bigint' ||
+    usage.usedBytes < 0n ||
+    usage.usedBytes > BigInt(Number.MAX_SAFE_INTEGER) ||
+    typeof usage.assetCount !== 'bigint' ||
+    usage.assetCount < 0n ||
+    usage.assetCount > BigInt(Number.MAX_SAFE_INTEGER)
+  )
+    return undefined;
+  return campaignMediaStorageCapacity(limits, Number(usage.usedBytes), Number(usage.assetCount));
+}
+
 export class PostgresCampaignStorage implements CampaignStorage {
-  constructor(private readonly db: CampaignDatabase) {}
+  private readonly mediaStorageLimits: Readonly<CampaignMediaStorageLimits> | undefined;
+  constructor(
+    private readonly db: CampaignDatabase,
+    mediaStorageLimits = resolveCampaignMediaStorageLimits(),
+  ) {
+    this.mediaStorageLimits = verifiedCampaignMediaStorageLimits(mediaStorageLimits);
+  }
 
   async withOutcomeLock<T>(
     campaignId: string,
@@ -90,6 +163,159 @@ export class PostgresCampaignStorage implements CampaignStorage {
     return rows.map((row) => row.payload);
   }
 
+  async campaignMediaAvailable(): Promise<boolean> {
+    try {
+      const [row] = await this.db.$queryRawUnsafe<{ available: boolean }[]>(
+        `SELECT CASE WHEN relation IS NULL THEN false ELSE has_table_privilege(relation,'SELECT') END AS available
+           FROM (SELECT to_regclass('campaigns.media_assets') AS relation) media_relation`,
+      );
+      return row?.available === true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Read-only migration/privilege proof; no upload budget or recipient data. */
+  async campaignMediaDispatchReady(): Promise<boolean> {
+    try {
+      const [row] = await this.db.$queryRawUnsafe<{ available: boolean }[]>(
+        `SELECT CASE WHEN asset_rel IS NULL OR provenance_rel IS NULL THEN false ELSE
+             has_schema_privilege('campaigns','USAGE') AND
+             has_table_privilege(asset_rel,'SELECT') AND has_any_column_privilege(asset_rel,'UPDATE') AND
+             has_table_privilege(provenance_rel,'SELECT') AND has_table_privilege(provenance_rel,'INSERT') AND
+             has_any_column_privilege(provenance_rel,'UPDATE')
+           END AS available FROM (
+             SELECT to_regclass('campaigns.media_assets') AS asset_rel,
+               to_regclass('campaigns.media_audit_provenance') AS provenance_rel
+           ) media_relations`,
+      );
+      if (row?.available !== true) return false;
+      // Resolve the exact private migration columns without reading a single
+      // row. Inside lifecycle/reservation transactions this also holds the
+      // relation's read lock, so it cannot disappear before the write.
+      await this.db.$queryRawUnsafe(
+        `SELECT send_id,audit_id,instance_id,media_reference_id,media_sha256,created_at
+           FROM campaigns.media_audit_provenance WHERE false`,
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async campaignMediaCapacity(): Promise<CampaignMediaStorageCapacity | undefined> {
+    if (!this.db.$transaction || !this.mediaStorageLimits) return undefined;
+    try {
+      // The upload transaction requires SELECT + INSERT and authority to take
+      // SHARE ROW EXCLUSIVE (owner, superuser, UPDATE, DELETE or TRUNCATE).
+      // Never grant privileges or mistake read-only access for upload availability.
+      const [row] = await this.db.$queryRawUnsafe<{ available: boolean }[]>(
+        `SELECT CASE WHEN relation IS NULL THEN false ELSE
+             has_table_privilege(relation,'SELECT') AND has_table_privilege(relation,'INSERT') AND
+             (has_table_privilege(relation,'UPDATE') OR has_table_privilege(relation,'DELETE') OR has_table_privilege(relation,'TRUNCATE'))
+           END AS available FROM (SELECT to_regclass('campaigns.media_assets') AS relation) media_relation`,
+      );
+      return row?.available === true ? await readMediaCapacity(this.db, this.mediaStorageLimits) : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  async saveCampaignMedia(asset: CampaignMediaAsset): Promise<CampaignMediaReference> {
+    if (!isValidatedCampaignMediaAsset(asset)) throw new Error('Invalid campaign media asset');
+    const limits = this.mediaStorageLimits;
+    if (!this.db.$transaction || !limits) throw new CampaignMediaStorageUnavailableError();
+    const reference = { ...asset.reference };
+    const bytes = Buffer.from(asset.bytes);
+    let result: { outcome: 'stored'; media: CampaignMediaReference } | { outcome: 'full' };
+    try {
+      result = await this.db.$transaction(
+        async (tx) => {
+          // First statement: one admission transaction at a time, conflicting
+          // with ordinary table writers. Readers remain available. No provider
+          // call or decoding while locked; no quota counter to drift from rows.
+          await tx.$executeRawUnsafe('LOCK TABLE campaigns.media_assets IN SHARE ROW EXCLUSIVE MODE');
+          const readback = new PostgresCampaignStorage(tx, limits);
+          const [existing] = await tx.$queryRawUnsafe<CampaignMediaReference[]>(
+            `SELECT ${mediaColumns} FROM campaigns.media_assets
+           WHERE media_type=$1 AND mime_type=$2 AND file_name=$3 AND sha256=$4`,
+            reference.type,
+            reference.mimeType,
+            reference.fileName,
+            reference.sha256,
+          );
+          // Exact repeats are allowed at/above capacity and preserve original
+          // identity, name, bytes and any historical definition/send reference.
+          if (existing) {
+            if (
+              !validCampaignMediaReference(existing) ||
+              !sameCampaignMediaReference(existing, { ...reference, id: existing.id }) ||
+              !(await readback.getCampaignMedia(existing.id))?.bytes.equals(bytes)
+            )
+              throw new CampaignMediaStorageUnavailableError();
+            return { outcome: 'stored', media: existing } as const;
+          }
+          const capacity = await readMediaCapacity(tx, limits);
+          if (!capacity) throw new CampaignMediaStorageUnavailableError();
+          if (!campaignMediaCapacityAllows(capacity, reference.sizeBytes)) return { outcome: 'full' } as const;
+          const changed = await tx.$executeRawUnsafe(
+            `INSERT INTO campaigns.media_assets(id,media_type,mime_type,file_name,size_bytes,sha256,content)
+           VALUES ($1,$2,$3,$4,$5,$6,$7::bytea)`,
+            reference.id,
+            reference.type,
+            reference.mimeType,
+            reference.fileName,
+            reference.sizeBytes,
+            reference.sha256,
+            bytes,
+          );
+          const stored = changed === 1 ? await readback.getCampaignMedia(reference.id) : undefined;
+          if (!stored || !sameCampaignMediaReference(reference, stored.reference))
+            throw new CampaignMediaStorageUnavailableError();
+          return { outcome: 'stored', media: stored.reference } as const;
+        },
+        { timeout: 30000, maxWait: 10000, isolationLevel: 'ReadCommitted' },
+      );
+    } catch {
+      // An unavailable or uncertain transaction is never permission to insert
+      // outside the lock or erase existing bytes. Do not expose SQL details.
+      throw new CampaignMediaStorageUnavailableError();
+    }
+    if (result.outcome === 'full') throw new CampaignMediaCapacityError();
+    return result.media;
+  }
+
+  async getCampaignMediaReference(id: string): Promise<CampaignMediaReference | undefined> {
+    return this.readCampaignMediaReference(id);
+  }
+
+  private async readCampaignMediaReference(id: string, lockRow = false): Promise<CampaignMediaReference | undefined> {
+    // PostgreSQL's native SHA-256 hashes the actual BYTEA, not the declared
+    // digest or just its length. Only the exact indexed asset is inspected.
+    const [reference] = await this.db.$queryRawUnsafe<CampaignMediaReference[]>(
+      `SELECT ${mediaColumns} FROM campaigns.media_assets WHERE id=$1 AND octet_length(content)=size_bytes
+         AND encode(sha256(content),'hex')=sha256${lockRow ? ' FOR SHARE' : ''}`,
+      id,
+    );
+    return validCampaignMediaReference(reference) && reference.id === id ? reference : undefined;
+  }
+
+  async getCampaignMedia(id: string): Promise<CampaignMediaAsset | undefined> {
+    return this.readCampaignMedia(id);
+  }
+
+  private async readCampaignMedia(id: string, lockRow = false): Promise<CampaignMediaAsset | undefined> {
+    const [row] = await this.db.$queryRawUnsafe<(CampaignMediaReference & { content: Uint8Array })[]>(
+      `SELECT ${mediaColumns},content FROM campaigns.media_assets WHERE id=$1 AND octet_length(content)=size_bytes
+         ${lockRow ? ' FOR SHARE' : ''}`,
+      id,
+    );
+    if (!row || !(row.content instanceof Uint8Array)) return undefined;
+    const { content, ...reference } = row;
+    const asset = { reference, bytes: Buffer.from(content) };
+    return reference.id === id && verifyCampaignMediaAsset(asset) ? asset : undefined;
+  }
+
   async scheduleInboundTrigger(event: Omit<InboundTrigger, 'campaignId' | 'dueAt'>): Promise<void> {
     await this.db.$executeRawUnsafe(
       `INSERT INTO campaigns.inbound_triggers(campaign_id,phone,instance_id,message_id,received_at,due_at)
@@ -98,11 +324,13 @@ export class PostgresCampaignStorage implements CampaignStorage {
        FROM campaigns.definitions WHERE payload->>'lifecycle'='running'
          AND jsonb_typeof(payload->'inboundTrigger')='object'
          AND COALESCE(payload->'inboundTrigger'->>'messageMode','same') <> 'none'
+         AND ($5::boolean OR NOT ${campaignMediaPresentSql('payload')})
        ON CONFLICT(campaign_id,phone) DO NOTHING`,
       event.phone,
       event.instanceId,
       event.messageId,
       event.receivedAt,
+      campaignMediaDispatchEnabled(),
     );
   }
 
@@ -863,11 +1091,19 @@ export class PostgresCampaignStorage implements CampaignStorage {
   }
 
   async saveCampaign(value: CampaignDefinition) {
-    await this.db.$executeRawUnsafe(
-      "INSERT INTO campaigns.definitions(id,payload) VALUES ($1,$2::jsonb) ON CONFLICT(id) DO UPDATE SET payload=EXCLUDED.payload || jsonb_build_object('lifecycle', COALESCE(campaigns.definitions.payload->>'lifecycle', 'draft'), 'startKey', campaigns.definitions.payload->>'startKey', 'startOrder', campaigns.definitions.payload->'startOrder', 'enrolledInstanceIds', campaigns.definitions.payload->'enrolledInstanceIds', 'outcomeHistory', COALESCE(campaigns.definitions.payload->'outcomeHistory', '[]'::jsonb), 'outcomeLabelClaims', COALESCE(campaigns.definitions.payload->'outcomeLabelClaims', '{}'::jsonb), 'outcomeLabelResolutions', COALESCE(campaigns.definitions.payload->'outcomeLabelResolutions', '[]'::jsonb))",
+    if (!(await campaignMediaReferencesValid(value, (id) => this.getCampaignMediaReference(id))))
+      throw new Error('Invalid campaign media reference');
+    const changed = await this.db.$executeRawUnsafe(
+      `INSERT INTO campaigns.definitions(id,payload)
+       SELECT $1,$2::jsonb WHERE NOT $3::boolean OR COALESCE($2::jsonb->>'lifecycle','draft')='draft'
+       ON CONFLICT(id) DO UPDATE SET payload=EXCLUDED.payload || jsonb_build_object('lifecycle', COALESCE(campaigns.definitions.payload->>'lifecycle', 'draft'), 'startKey', campaigns.definitions.payload->>'startKey', 'startOrder', campaigns.definitions.payload->'startOrder', 'enrolledInstanceIds', campaigns.definitions.payload->'enrolledInstanceIds', 'outcomeHistory', COALESCE(campaigns.definitions.payload->'outcomeHistory', '[]'::jsonb), 'outcomeLabelClaims', COALESCE(campaigns.definitions.payload->'outcomeLabelClaims', '{}'::jsonb), 'outcomeLabelResolutions', COALESCE(campaigns.definitions.payload->'outcomeLabelResolutions', '[]'::jsonb))
+       WHERE COALESCE(campaigns.definitions.payload->>'lifecycle','draft')='draft' OR
+       (NOT ${campaignMediaPresentSql('campaigns.definitions.payload')} AND NOT $3::boolean)`,
       value.id,
       JSON.stringify(value),
+      campaignHasMedia(value),
     );
+    if (changed !== 1) throw new Error('Campaign media definition is sealed');
   }
 
   async listCampaigns() {
@@ -886,6 +1122,7 @@ export class PostgresCampaignStorage implements CampaignStorage {
   }
 
   async updateDraft(value: CampaignDefinition, expected: CampaignDefinition): Promise<boolean> {
+    if (!(await campaignMediaReferencesValid(value, (id) => this.getCampaignMediaReference(id)))) return false;
     if (
       outcomeStatusConfigChanged(expected, value) &&
       changedUsedOutcomeStatusIds(expected, value, await this.listUsedOutcomeStatusIds(value.id)).length
@@ -949,12 +1186,93 @@ export class PostgresCampaignStorage implements CampaignStorage {
     return rows[0]?.state;
   }
 
+  /**
+   * Only a media lifecycle fallback enters this boundary. Lock the actual
+   * current definition, verify all distinct immutable asset rows and keep
+   * their row-share locks until the exact existing lifecycle write/receipt.
+   */
+  private async withLockedMediaLifecycle<T>(
+    id: string,
+    missing: T,
+    ineligible: T,
+    eligible: (state: CampaignState, startKey: string | null) => boolean,
+    mutate: (storage: PostgresCampaignStorage, allowVerifiedMedia: boolean) => Promise<T>,
+  ): Promise<T> {
+    if (!campaignMediaDispatchEnabled()) return ineligible;
+    if (!this.db.$transaction) throw new CampaignMediaStorageUnavailableError();
+    let result: { outcome: 'result'; value: T } | { outcome: 'invalid' } | { outcome: 'unavailable' };
+    try {
+      result = await this.db.$transaction(
+        async (tx) => {
+          const [row] = await tx.$queryRawUnsafe<
+            {
+              payload: CampaignDefinition;
+              state: CampaignState;
+              startKey: string | null;
+              hasMedia: boolean;
+            }[]
+          >(
+            `SELECT payload,COALESCE(payload->>'lifecycle','draft') AS state,
+               payload->>'startKey' AS "startKey",${campaignMediaPresentSql('payload')} AS "hasMedia"
+               FROM campaigns.definitions WHERE id=$1 AND COALESCE(payload->>'lifecycle','draft')<>'deleted' FOR UPDATE`,
+            id,
+          );
+          if (!row) return { outcome: 'result', value: missing } as const;
+          if (!eligible(row.state, row.startKey)) return { outcome: 'result', value: ineligible } as const;
+          const storage = new PostgresCampaignStorage(tx, this.mediaStorageLimits);
+          const hasMedia = campaignHasMedia(row.payload);
+          if (hasMedia !== row.hasMedia || row.payload.id !== id) return { outcome: 'invalid' } as const;
+          if (hasMedia) {
+            if (!campaignMediaDispatchEnabled()) return { outcome: 'result', value: ineligible } as const;
+            if (!(await storage.campaignMediaDispatchReady())) return { outcome: 'unavailable' } as const;
+            if (
+              !(await campaignMediaReferencesReady(row.payload, (mediaId) => storage.readCampaignMedia(mediaId, true)))
+            )
+              return { outcome: 'invalid' } as const;
+          }
+          return { outcome: 'result', value: await mutate(storage, hasMedia) } as const;
+        },
+        { timeout: 30000, maxWait: 10000, isolationLevel: 'ReadCommitted' },
+      );
+    } catch {
+      // Unavailable storage/locking is not permission or a fabricated missing
+      // asset. Do not retry the lifecycle write outside this transaction.
+      throw new CampaignMediaStorageUnavailableError();
+    }
+    if (result.outcome === 'invalid') throw new CampaignMediaAssetUnavailableError();
+    if (result.outcome === 'unavailable') throw new CampaignMediaStorageUnavailableError();
+    return result.value;
+  }
+
   /** Compare-and-set: concurrent commands cannot both advance the same state. */
   async transitionLifecycle(
     id: string,
     expected: CampaignState,
     command: CampaignCommand,
     enrolled: readonly string[] = [],
+  ): Promise<boolean> {
+    if (!nextCampaignState(expected, command)) return false;
+    // Keep the original one-statement text path. It can never admit media.
+    if (await this.transitionLifecycleMutation(id, expected, command, enrolled, false)) return true;
+    if ((command !== 'start' && command !== 'resume') || !campaignMediaDispatchEnabled()) return false;
+    const current = await this.getCampaign(id);
+    if (!current || !campaignHasMedia(current)) return false;
+    return this.withLockedMediaLifecycle<boolean>(
+      id,
+      false,
+      false,
+      (state) => state === expected,
+      (storage, allowVerifiedMedia) =>
+        storage.transitionLifecycleMutation(id, expected, command, enrolled, allowVerifiedMedia),
+    );
+  }
+
+  private async transitionLifecycleMutation(
+    id: string,
+    expected: CampaignState,
+    command: CampaignCommand,
+    enrolled: readonly string[],
+    allowVerifiedMedia: boolean,
   ): Promise<boolean> {
     const next = nextCampaignState(expected, command);
     if (!next) return false;
@@ -967,6 +1285,7 @@ export class PostgresCampaignStorage implements CampaignStorage {
              CASE WHEN $7::text = 'start' THEN jsonb_build_object('startOrder', nextval('campaigns.start_order')::text, 'enrolledInstanceIds', $8::jsonb)
                ELSE '{}'::jsonb END
            WHERE id=$1 AND COALESCE(payload->>'lifecycle', 'draft')=$2
+             AND ($7::text NOT IN ('start','resume') OR $9::boolean OR NOT ${campaignMediaPresentSql('payload')})
            RETURNING id, payload->'webhook' AS webhook
          ), queued AS (
            INSERT INTO campaigns.webhook_events(campaign_id,id,payload)
@@ -984,6 +1303,7 @@ export class PostgresCampaignStorage implements CampaignStorage {
           new Date().toISOString(),
           command,
           JSON.stringify(enrolled),
+          allowVerifiedMedia,
         )
       ).length === 1
     );
@@ -995,12 +1315,34 @@ export class PostgresCampaignStorage implements CampaignStorage {
     key: string,
     enrolled: readonly string[] = [],
   ): Promise<'started' | 'missing' | 'conflict'> {
+    // Includes text idempotent replay. Neither the UPDATE nor receipt query
+    // can report a media campaign ready before its locked full-byte check.
+    const ordinary = await this.startIdempotentMutation(id, key, enrolled, false);
+    if (ordinary !== 'conflict' || !campaignMediaDispatchEnabled()) return ordinary;
+    const current = await this.getCampaign(id);
+    if (!current || !campaignHasMedia(current)) return ordinary;
+    return this.withLockedMediaLifecycle<'started' | 'missing' | 'conflict'>(
+      id,
+      'missing',
+      'conflict',
+      (state, startKey) => state === 'draft' || startKey === key,
+      (storage, allowVerifiedMedia) => storage.startIdempotentMutation(id, key, enrolled, allowVerifiedMedia),
+    );
+  }
+
+  private async startIdempotentMutation(
+    id: string,
+    key: string,
+    enrolled: readonly string[],
+    allowVerifiedMedia: boolean,
+  ): Promise<'started' | 'missing' | 'conflict'> {
     const changed = await this.db.$queryRawUnsafe<{ id: string }[]>(
       `WITH changed AS (
          UPDATE campaigns.definitions
          SET payload = payload || jsonb_build_object('lifecycle', 'running', 'startKey', $2::text,
            'startOrder', nextval('campaigns.start_order')::text, 'enrolledInstanceIds', $6::jsonb)
          WHERE id=$1 AND COALESCE(payload->>'lifecycle', 'draft')='draft'
+           AND ($7::boolean OR NOT ${campaignMediaPresentSql('payload')})
          RETURNING id, payload->'webhook' AS webhook
        ), queued AS (
          INSERT INTO campaigns.webhook_events(campaign_id,id,payload)
@@ -1016,12 +1358,16 @@ export class PostgresCampaignStorage implements CampaignStorage {
       lifecycleWebhookEvents.start,
       new Date().toISOString(),
       JSON.stringify(enrolled),
+      allowVerifiedMedia,
     );
     if (changed.length === 1) return 'started';
     const rows = await this.db.$queryRawUnsafe<{ matches: boolean }[]>(
-      "SELECT COALESCE(payload->>'startKey'=$2, false) AS matches FROM campaigns.definitions WHERE id=$1 AND COALESCE(payload->>'lifecycle','draft') <> 'deleted'",
+      `SELECT (COALESCE(payload->>'startKey'=$2, false) AND
+       ($3::boolean OR NOT ${campaignMediaPresentSql('payload')})) AS matches
+       FROM campaigns.definitions WHERE id=$1 AND COALESCE(payload->>'lifecycle','draft') <> 'deleted'`,
       id,
       key,
+      allowVerifiedMedia,
     );
     if (!rows.length) return 'missing';
     return rows[0].matches ? 'started' : 'conflict';
@@ -1118,16 +1464,25 @@ export class PostgresCampaignStorage implements CampaignStorage {
   }
 
   async recordRetroMatch(value: CampaignSendRecord) {
-    if (value.state !== 'sent' || value.source !== 'retro-matched' || !value.messageId) return false;
+    if (
+      value.state !== 'sent' ||
+      value.source !== 'retro-matched' ||
+      !value.messageId ||
+      value.mediaReferenceId !== undefined ||
+      value.mediaSha256 !== undefined
+    )
+      return false;
     return (
       (await this.db.$executeRawUnsafe(
-        `WITH recipient AS (
+        `WITH allowed_campaign AS (
+           SELECT id FROM campaigns.definitions WHERE id=$2 AND NOT ${campaignMediaPresentSql('payload')} FOR SHARE
+         ), recipient AS (
            INSERT INTO campaigns.recipients(campaign_id,phone,payload)
-           VALUES ($2,$3,jsonb_build_object('campaignId',$2::text,'phone',$3::text,'sources',jsonb_build_array('imported'),'variables','{}'::jsonb))
-           ON CONFLICT DO NOTHING
+           SELECT id,$3,jsonb_build_object('campaignId',$2::text,'phone',$3::text,'sources',jsonb_build_array('imported'),'variables','{}'::jsonb)
+           FROM allowed_campaign ON CONFLICT DO NOTHING
          )
          INSERT INTO campaigns.sends(id,campaign_id,phone,payload)
-         VALUES ($1,$2,$3,$4::jsonb) ON CONFLICT DO NOTHING`,
+         SELECT $1,id,$3,$4::jsonb FROM allowed_campaign ON CONFLICT DO NOTHING`,
         value.id,
         value.campaignId,
         value.phone,
@@ -1138,6 +1493,9 @@ export class PostgresCampaignStorage implements CampaignStorage {
 
   async reserve(value: CampaignSendRecord, expectedContentRevision?: string | null) {
     if (value.state !== 'reserved') return false;
+    const mediaEnabled = campaignMediaDispatchEnabled();
+    const mediaSnapshot = value.mediaReferenceId !== undefined || value.mediaSha256 !== undefined;
+    if (!mediaEnabled && mediaSnapshot) return false;
     if (!this.db.$transaction) throw new Error('Campaign reservation transaction unavailable');
     return this.db.$transaction(
       async (tx) => {
@@ -1147,20 +1505,51 @@ export class PostgresCampaignStorage implements CampaignStorage {
         );
         // A definition edit and a new durable reservation must observe a single
         // order. If a stale tick prepared old body text, reject before insertion.
-        // Lock only when the dispatcher supplies a revision, preserving the
-        // existing lower-level storage contract for migration/fixture callers.
-        if (expectedContentRevision !== undefined) {
-          const [current] = await tx.$queryRawUnsafe<{ revision: string | null; lifecycle: string | null }[]>(
-            "SELECT payload->>'contentRevision' AS revision, payload->>'lifecycle' AS lifecycle FROM campaigns.definitions WHERE id=$1 FOR SHARE",
-            value.campaignId,
-          );
-          if (
-            !current ||
+        // The media admission gate applies even to the legacy lower-level caller.
+        // Lock the definition before checking both template groups and revision.
+        const [current] = await tx.$queryRawUnsafe<
+          {
+            payload: CampaignDefinition;
+            revision: string | null;
+            lifecycle: string | null;
+            hasMedia: boolean;
+          }[]
+        >(
+          `SELECT payload,payload->>'contentRevision' AS revision,payload->>'lifecycle' AS lifecycle,
+           ${campaignMediaPresentSql('payload')} AS "hasMedia"
+           FROM campaigns.definitions WHERE id=$1 FOR SHARE`,
+          value.campaignId,
+        );
+        if (!mediaEnabled && current?.hasMedia) return false;
+        if (
+          expectedContentRevision !== undefined &&
+          (!current ||
             current.lifecycle !== 'running' ||
             current.revision !== expectedContentRevision ||
-            (value.contentRevision ?? null) !== expectedContentRevision
+            (value.contentRevision ?? null) !== expectedContentRevision)
+        )
+          return false;
+        if (mediaSnapshot || current?.hasMedia) {
+          if (
+            !current ||
+            expectedContentRevision === undefined ||
+            current.lifecycle !== 'running' ||
+            !campaignSendRevisionKnown(current.payload, value)
           )
             return false;
+          const template = campaignTemplateForSend(current.payload, value);
+          if (!template) return false;
+          const expected = template.media;
+          if (mediaSnapshot || expected) {
+            if (!expected || expected.id !== value.mediaReferenceId || expected.sha256 !== value.mediaSha256)
+              return false;
+            const mediaStorage = new PostgresCampaignStorage(tx);
+            if (
+              !(await mediaStorage.campaignMediaDispatchReady()) ||
+              !sameCampaignMediaReference(expected, await mediaStorage.readCampaignMediaReference(expected.id, true))
+            )
+              return false;
+          }
         }
         return (
           (await tx.$executeRawUnsafe(
@@ -1263,6 +1652,17 @@ export class PostgresCampaignStorage implements CampaignStorage {
     if (await this.getOptOut(send.phone)) return 'hold';
     const campaign = await this.getCampaign(send.campaignId);
     if (!campaign) return 'hold';
+    const mediaSnapshot = send.mediaReferenceId !== undefined || send.mediaSha256 !== undefined;
+    if (!campaignMediaDispatchEnabled() && (mediaSnapshot || campaignHasMedia(campaign))) return 'hold';
+    if (mediaSnapshot || campaignHasMedia(campaign)) {
+      if (!campaignSendRevisionKnown(campaign, send)) return 'hold';
+      const template = campaignTemplateForSend(campaign, send);
+      if (!template) return 'hold';
+      const expected = template.media;
+      if (mediaSnapshot || expected) {
+        if (!expected || expected.id !== send.mediaReferenceId || expected.sha256 !== send.mediaSha256) return 'hold';
+      }
+    }
     try {
       const cap = numberCapWithWarmup(campaign.defaultDailyCap, campaign.warmup, new Date());
       if (admittedCap !== undefined && (cap === undefined || cap < admittedCap)) return 'hold';
@@ -1283,14 +1683,98 @@ export class PostgresCampaignStorage implements CampaignStorage {
     return this.senderProtection(instanceId, send.campaignId);
   }
 
+  /** Additional direct media proof; caller must also recheck directSendProtection
+   * with the same admitted cap, and retain the actual worker/native connection fence. */
+  async directCampaignMediaProtection(
+    instanceId: string,
+    sendId: string,
+    phone: string,
+    reference: CampaignMediaReference,
+  ): Promise<'allowed' | 'hold'> {
+    if (
+      !campaignMediaDispatchEnabled() ||
+      process.env.CAMPAIGN_DISPATCH_ENABLED !== 'true' ||
+      !/^\+[1-9][0-9]{1,14}$/.test(phone) ||
+      !validCampaignMediaReference(reference)
+    )
+      return 'hold';
+    const [send] = await this.rows<CampaignSendRecord>(
+      "SELECT payload FROM campaigns.sends WHERE id=$1 AND phone=$2 AND payload->>'instanceId'=$3",
+      sendId,
+      phone,
+      instanceId,
+    );
+    if (
+      !send ||
+      send.phone !== phone ||
+      send.instanceId !== instanceId ||
+      send.state !== 'dispatching' ||
+      send.mediaReferenceId !== reference.id ||
+      send.mediaSha256 !== reference.sha256
+    )
+      return 'hold';
+    const campaign = await this.getCampaign(send.campaignId);
+    if (
+      !campaign ||
+      (await this.getLifecycle(send.campaignId)) !== 'running' ||
+      !campaign.enrolledInstanceIds?.includes(instanceId) ||
+      !campaignSendRevisionKnown(campaign, send) ||
+      !sameCampaignMediaReference(reference, campaignMediaReferenceForSend(campaign, send)) ||
+      !sameCampaignMediaReference(reference, await this.getCampaignMediaReference(reference.id))
+    )
+      return 'hold';
+    const [recipient] = await this.rows<CampaignRecipient>(
+      'SELECT payload FROM campaigns.recipients WHERE campaign_id=$1 AND phone=$2',
+      send.campaignId,
+      phone,
+    );
+    if (!recipient || recipient.phone !== phone || recipient.campaignId !== send.campaignId) return 'hold';
+    if (await this.getOptOut(phone)) return 'hold';
+    if (!campaignWindowAllowed(campaign, recipient, new Date(), productionCampaignPolicy())) return 'hold';
+    return campaignMediaDispatchEnabled() && process.env.CAMPAIGN_DISPATCH_ENABLED === 'true' ? 'allowed' : 'hold';
+  }
+
   async senderReady(instanceId: string): Promise<boolean> {
     return readCampaignNumberReady(this.db, instanceId);
   }
 
   async recordQueueAdmission(id: string, queueId: string, at: string): Promise<boolean> {
     if (!queueId) return false;
+    if (campaignMediaDispatchEnabled()) {
+      // Text locales of a mixed campaign may use the existing text queue.
+      // Compare the exact verified definition and send in the mutation itself,
+      // locking the definition for the same statement/outer queue transaction.
+      const [row] = await this.db.$queryRawUnsafe<{ send: CampaignSendRecord; campaign: CampaignDefinition }[]>(
+        `SELECT s.payload AS send,d.payload AS campaign FROM campaigns.sends s
+           JOIN campaigns.definitions d ON d.id=s.campaign_id WHERE s.id=$1`,
+        id,
+      );
+      if (!row) return false;
+      if (campaignHasMedia(row.campaign)) {
+        if (row.send.state !== 'dispatching' || !campaignQueuedTextEligible(row.campaign, row.send)) return false;
+        const changed = await this.db.$executeRawUnsafe(
+          `WITH locked_definition AS MATERIALIZED (
+             SELECT id FROM campaigns.definitions WHERE id=$3 AND payload=$4::jsonb FOR SHARE
+           )
+           UPDATE campaigns.sends AS s SET payload=s.payload || $2::jsonb
+           FROM locked_definition d WHERE s.id=$1 AND s.campaign_id=d.id AND s.payload=$5::jsonb
+             AND s.payload->>'state'='dispatching'
+             AND NOT (s.payload ? 'mediaReferenceId' OR s.payload ? 'mediaSha256')`,
+          id,
+          JSON.stringify({ state: 'uncertain', queueId, updatedAt: at }),
+          row.send.campaignId,
+          JSON.stringify(row.campaign),
+          JSON.stringify(row.send),
+        );
+        return changed === 1;
+      }
+    }
     const changed = await this.db.$executeRawUnsafe(
-      "UPDATE campaigns.sends SET payload=payload || $2::jsonb WHERE id=$1 AND payload->>'state'='dispatching'",
+      `UPDATE campaigns.sends AS s SET payload=s.payload || $2::jsonb
+       WHERE s.id=$1 AND s.payload->>'state'='dispatching'
+       AND NOT (s.payload ? 'mediaReferenceId' OR s.payload ? 'mediaSha256')
+       AND NOT EXISTS (SELECT 1 FROM campaigns.definitions d WHERE d.id=s.campaign_id
+         AND ${campaignMediaPresentSql('d.payload')})`,
       id,
       JSON.stringify({ state: 'uncertain', queueId, updatedAt: at }),
     );
