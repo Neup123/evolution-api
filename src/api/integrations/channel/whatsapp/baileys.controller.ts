@@ -3,6 +3,7 @@ import {
   BaileysGroupMetadataBatchDto,
   BaileysMarkPlayedDto,
   BaileysPollVoteStoredDto,
+  BaileysPrivacyExceptionsDto,
   BaileysReadStoredMessagesDto,
   BaileysStoredMessageReadDto,
 } from '@api/dto/baileys.dto';
@@ -26,6 +27,7 @@ import {
   baileysAccountSelfDiagnosticErrorDetail,
   baileysCommunityAdminReadErrorDetail,
   baileysGroupBatchErrorDetail,
+  baileysPrivacyExceptionReadErrorDetail,
   baileysStoredPollVoteErrorDetail,
   checkedBaileysCommunitySubgroupCountsResponse,
   checkedBaileysDefaultDisappearingModeResponse,
@@ -33,9 +35,11 @@ import {
   checkedBaileysMessageEvidence,
   checkedBaileysNewChatThreadCapResponse,
   checkedBaileysPollVoteStoredResponse,
+  checkedBaileysPrivacyExceptionsResponse,
   checkedBaileysStoredInteractiveResult,
   parseBaileysCommunitySubgroupCounts,
   parseBaileysPollVoteStored,
+  parseBaileysPrivacyExceptions,
 } from '@validate/baileys.schema';
 
 import { listBaileysMethodMetadata } from './baileys.metadata';
@@ -292,6 +296,44 @@ export class BaileysController {
     }
   }
 
+  public async fetchPrivacyExceptions({ instanceName }: InstanceDto, data: BaileysPrivacyExceptionsDto) {
+    const input = parseBaileysPrivacyExceptions(data);
+    const instance = this.storedMessageInstance(instanceName);
+    if (
+      instance?.integration !== Integration.WHATSAPP_BAILEYS ||
+      typeof instance.baileysFetchPrivacyExceptions !== 'function'
+    )
+      throw new BadRequestException(baileysPrivacyExceptionReadErrorDetail('privacy_exception_read_unavailable'));
+
+    const isCurrent = () =>
+      this.storedMessageInstance(instanceName) === instance && instance.integration === Integration.WHATSAPP_BAILEYS;
+    const ownerChanged = () => ({
+      status: 409,
+      error: 'Conflict',
+      message: [baileysPrivacyExceptionReadErrorDetail('privacy_exception_read_owner_changed')],
+    });
+    try {
+      // The service binds one self-account native function to the exact
+      // current socket/owner and verifies the private native version marker.
+      // No caller identity, snapshot, version or local fallback is admitted.
+      const response = await instance.baileysFetchPrivacyExceptions(input);
+      if (!isCurrent()) throw ownerChanged();
+      return checkedBaileysPrivacyExceptionsResponse(response, input.category);
+    } catch (error) {
+      const code = error?.message?.[0]?.code;
+      if (!isCurrent() || (error?.status === 409 && code === 'privacy_exception_read_owner_changed'))
+        throw ownerChanged();
+      if (
+        error?.status === 400 &&
+        (code === 'privacy_exception_read_invalid_request' ||
+          code === 'privacy_exception_read_unavailable' ||
+          code === 'privacy_exception_read_unverified')
+      )
+        throw new BadRequestException(baileysPrivacyExceptionReadErrorDetail(code));
+      throw new BadRequestException(baileysPrivacyExceptionReadErrorDetail('privacy_exception_read_unavailable'));
+    }
+  }
+
   public async onWhatsapp({ instanceName }: InstanceDto, body: any, live = false) {
     const read = await this.localReadService.execute({
       instanceName,
@@ -384,6 +426,7 @@ export class BaileysController {
         communitySubgroupCounts: '/baileys/communities/communitySubgroupCounts/:instanceName',
         fetchDefaultDisappearingMode: '/baileys/account/fetchDefaultDisappearingMode/:instanceName',
         fetchNewChatThreadCap: '/baileys/account/fetchNewChatThreadCap/:instanceName',
+        fetchPrivacyExceptions: '/baileys/account/fetchPrivacyExceptions/:instanceName',
         onWhatsapp: '/baileys/account/onWhatsapp/:instanceName',
         profilePictureUrl: '/baileys/account/profilePictureUrl/:instanceName',
         assertSessions: '/baileys/advanced/assertSessions/:instanceName',

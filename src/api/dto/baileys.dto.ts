@@ -170,3 +170,19 @@ export type BaileysCommunitySubgroupCountsResponse = {
     counts: BaileysCommunitySubgroupCount[];
   };
 };
+
+/** A self-account privacy exception category. Status means About, not Story audience. */
+export type BaileysPrivacyExceptionCategory = 'last' | 'profile' | 'status' | 'groupadd';
+
+export class BaileysPrivacyExceptionsDto {
+  category: BaileysPrivacyExceptionCategory;
+}
+
+/** Version-backed observed primary IDs only; no active-setting or completeness claim. */
+export type BaileysPrivacyExceptionsResponse = {
+  method: 'fetchPrivacyExceptions';
+  result: {
+    category: BaileysPrivacyExceptionCategory;
+    observedExceptionIds: string[];
+  };
+};
