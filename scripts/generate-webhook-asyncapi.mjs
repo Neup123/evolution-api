@@ -1111,7 +1111,7 @@ const events = [
     [
       {
         key: { remoteJid: '15551234567@s.whatsapp.net', id: 'ABC123', fromMe: true },
-        receipt: { userJid: '15551234567@s.whatsapp.net', readTimestamp: 1760000000 },
+        receipt: { userJid: '15551234567@s.whatsapp.net', readTimestamp: 1760000000, playedTimestamp: 1760000001 },
       },
     ],
   ),

@@ -1786,6 +1786,7 @@ components:
                 receipt:
                   userJid: 15551234567@s.whatsapp.net
                   readTimestamp: 1760000000
+                  playedTimestamp: 1760000001
             destination: https://n8n.example/webhook/evolution/message-receipt-update
             date_time: 2026-09-07T12:00:00.000Z
             sender: 15550000000@s.whatsapp.net
