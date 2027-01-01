@@ -236,12 +236,9 @@ export function campaignSendRevisionKnown(
         send.source === 'inbound-trigger' && campaign.inboundTrigger?.templates
           ? entry.inboundTemplates
           : entry.templates;
-      return (
-        !!bodies &&
-        own(bodies, send.language) &&
-        typeof bodies[send.language] === 'string' &&
-        !!bodies[send.language].trim()
-      );
+      if (!record(bodies) || !own(bodies, send.language)) return false;
+      const body = bodies[send.language];
+      return typeof body === 'string' && !!body.trim();
     })
   );
 }

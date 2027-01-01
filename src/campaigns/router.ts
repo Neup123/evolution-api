@@ -465,7 +465,7 @@ export function createCampaignRouter(
       if (!req.is('multipart/form-data')) return res.status(400).json({ message: 'Expected one multipart media file' });
       mediaUpload(req, res, async (error: unknown) => {
         if (error) {
-          const tooLarge = error instanceof multer.MulterError && error.code === 'LIMIT_FILE_SIZE';
+          const tooLarge = error instanceof multer.MulterError && object(error) && error.code === 'LIMIT_FILE_SIZE';
           return res
             .status(tooLarge ? 413 : 400)
             .json({ message: tooLarge ? 'Campaign media file too large' : 'Invalid campaign media upload' });
@@ -511,7 +511,7 @@ export function createCampaignRouter(
   router.get('/media/:mediaId', async (req, res) => {
     try {
       res.set('Cache-Control', 'no-store');
-      if (!(await uploadAllowed())) return res.status(503).json({ message: 'Campaign media storage unavailable' });
+      if (!(await mediaReadAvailable())) return res.status(503).json({ message: 'Campaign media storage unavailable' });
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(req.params.mediaId))
         return res.sendStatus(404);
       const media = await storage.getCampaignMediaReference!(req.params.mediaId);
