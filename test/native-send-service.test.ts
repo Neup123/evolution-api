@@ -38,7 +38,7 @@ function fixture() {
   };
   const Fixture=fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts','BaileysStartupService',[
     'nativeSendGate','sendDeadlineMs','instanceMinimumGapMs','runNativeTransport','sendBaileysMessage','sendBaileysMessageAfterCheck','relayBaileysMessage','relayBaileysMessageAfterCheck','baileysSendNode','baileysInvoke'
-  ],{process:{env},NativeSendGate,DeliveryUnknownError,PreTransportTimeoutError,SendBusyError,DELIVERY_UNKNOWN,isGatedApiTransport,queryFailureCode, hasRemovedButtonsMessage,
+  ],{process:{env},BAILEYS_VERSION:'7.3.1',NativeSendGate,DeliveryUnknownError,PreTransportTimeoutError,SendBusyError,DELIVERY_UNKNOWN,isGatedApiTransport,queryFailureCode, hasRemovedButtonsMessage,
     BadRequestException:ApiError,TooManyRequestsException:ApiError,isBaileysApiMethod:(m:string)=>Object.hasOwn(socket,m),BAILEYS_METHOD_METADATA:{}});
   const service=Object.assign(new Fixture(),{client:socket,endSession:false,nativeStopping:false,localSettings:{automationSafety:{enabled:false}},
     nativeVoiceRequested:()=>false,deserializeBaileysApiValue:(x:unknown)=>x,serializeBaileysApiValue:(x:unknown)=>x});

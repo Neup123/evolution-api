@@ -102,6 +102,14 @@ Response `result` structure:
       "type": "string",
       "description": "Parent community JID when this group is a community subgroup."
     },
+    "linkedParentSubject": {
+      "type": "string",
+      "description": "string"
+    },
+    "joinRequestPending": {
+      "type": "boolean",
+      "description": "boolean"
+    },
     "restrict": {
       "type": "boolean",
       "description": "boolean"
@@ -118,6 +126,73 @@ Response `result` structure:
       "type": "boolean",
       "description": "boolean"
     },
+    "memberLinkMode": {
+      "type": "string",
+      "enum": [
+        "all_member_link",
+        "admin_link"
+      ],
+      "description": "GroupMemberLinkMode"
+    },
+    "noFrequentlyForwarded": {
+      "type": "boolean",
+      "description": "boolean"
+    },
+    "allowNonAdminSubGroupCreation": {
+      "type": "boolean",
+      "description": "boolean"
+    },
+    "hiddenGroup": {
+      "type": "boolean",
+      "description": "boolean"
+    },
+    "groupSafetyCheck": {
+      "type": "boolean",
+      "description": "boolean"
+    },
+    "isGeneralChat": {
+      "type": "boolean",
+      "description": "boolean"
+    },
+    "autoAddDisabled": {
+      "type": "boolean",
+      "description": "boolean"
+    },
+    "growthLock": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "description": "string"
+        },
+        "expiration": {
+          "type": "number",
+          "description": "number"
+        }
+      },
+      "required": [
+        "type",
+        "expiration"
+      ],
+      "additionalProperties": false,
+      "description": "{ type: string; expiration: number; }"
+    },
+    "restrictThreshold": {
+      "type": "string",
+      "description": "string"
+    },
+    "ephemeralTrigger": {
+      "type": "number",
+      "description": "number"
+    },
+    "propertyUpdateTime": {
+      "type": "number",
+      "description": "number"
+    },
+    "joinApprovalTrigger": {
+      "type": "string",
+      "description": "string"
+    },
     "joinApprovalMode": {
       "type": "boolean",
       "description": "boolean"
@@ -132,6 +207,22 @@ Response `result` structure:
       "description": "GroupMemberShareHistoryMode"
     },
     "suspended": {
+      "type": "boolean",
+      "description": "boolean"
+    },
+    "subgroupCount": {
+      "type": "number",
+      "description": "number"
+    },
+    "defaultJoinApproval": {
+      "type": "boolean",
+      "description": "boolean"
+    },
+    "missingParticipantIdentification": {
+      "type": "boolean",
+      "description": "boolean"
+    },
+    "groupJoinContext": {
       "type": "boolean",
       "description": "boolean"
     },
@@ -288,6 +379,14 @@ Response `result` structure:
       "type": "string",
       "description": "Parent community JID when this group is a community subgroup."
     },
+    "linkedParentSubject": {
+      "type": "string",
+      "description": "string"
+    },
+    "joinRequestPending": {
+      "type": "boolean",
+      "description": "boolean"
+    },
     "restrict": {
       "type": "boolean",
       "description": "boolean"
@@ -304,6 +403,73 @@ Response `result` structure:
       "type": "boolean",
       "description": "boolean"
     },
+    "memberLinkMode": {
+      "type": "string",
+      "enum": [
+        "all_member_link",
+        "admin_link"
+      ],
+      "description": "GroupMemberLinkMode"
+    },
+    "noFrequentlyForwarded": {
+      "type": "boolean",
+      "description": "boolean"
+    },
+    "allowNonAdminSubGroupCreation": {
+      "type": "boolean",
+      "description": "boolean"
+    },
+    "hiddenGroup": {
+      "type": "boolean",
+      "description": "boolean"
+    },
+    "groupSafetyCheck": {
+      "type": "boolean",
+      "description": "boolean"
+    },
+    "isGeneralChat": {
+      "type": "boolean",
+      "description": "boolean"
+    },
+    "autoAddDisabled": {
+      "type": "boolean",
+      "description": "boolean"
+    },
+    "growthLock": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "description": "string"
+        },
+        "expiration": {
+          "type": "number",
+          "description": "number"
+        }
+      },
+      "required": [
+        "type",
+        "expiration"
+      ],
+      "additionalProperties": false,
+      "description": "{ type: string; expiration: number; }"
+    },
+    "restrictThreshold": {
+      "type": "string",
+      "description": "string"
+    },
+    "ephemeralTrigger": {
+      "type": "number",
+      "description": "number"
+    },
+    "propertyUpdateTime": {
+      "type": "number",
+      "description": "number"
+    },
+    "joinApprovalTrigger": {
+      "type": "string",
+      "description": "string"
+    },
     "joinApprovalMode": {
       "type": "boolean",
       "description": "boolean"
@@ -318,6 +484,22 @@ Response `result` structure:
       "description": "GroupMemberShareHistoryMode"
     },
     "suspended": {
+      "type": "boolean",
+      "description": "boolean"
+    },
+    "subgroupCount": {
+      "type": "number",
+      "description": "number"
+    },
+    "defaultJoinApproval": {
+      "type": "boolean",
+      "description": "boolean"
+    },
+    "missingParticipantIdentification": {
+      "type": "boolean",
+      "description": "boolean"
+    },
+    "groupJoinContext": {
       "type": "boolean",
       "description": "boolean"
     },
@@ -427,9 +609,9 @@ Response `result` structure:
   "items": {
     "type": "object",
     "additionalProperties": true,
-    "description": "{ [key: string]: string; }"
+    "description": "JoinRequest"
   },
-  "description": "{ [key: string]: string; }[]"
+  "description": "JoinRequest[]"
 }
 ```
 
@@ -467,9 +649,9 @@ Response `result` structure:
       "jid"
     ],
     "additionalProperties": false,
-    "description": "{ status: string; jid: string; }"
+    "description": "JoinRequestResult"
   },
-  "description": "{ status: string; jid: string; }[]"
+  "description": "JoinRequestResult[]"
 }
 ```
 
@@ -493,6 +675,30 @@ Response `result` structure:
   "items": {
     "type": "object",
     "properties": {
+      "status": {
+        "type": "string",
+        "description": "WhatsApp operation, delivery, membership, catalog, or account state for this record."
+      },
+      "jid": {
+        "type": "string",
+        "description": "Full WhatsApp address including its @s.whatsapp.net, @lid, @g.us, or @newsletter suffix."
+      },
+      "phoneNumber": {
+        "type": "string",
+        "description": "Full PN JID ending in @s.whatsapp.net, despite the historical field name."
+      },
+      "addOutcome": {
+        "type": "string",
+        "enum": [
+          "invite_required",
+          "pending"
+        ],
+        "description": "\"invite_required\" | \"pending\""
+      },
+      "requestError": {
+        "type": "string",
+        "description": "string"
+      },
       "content": {
         "type": "object",
         "properties": {
@@ -506,22 +712,40 @@ Response `result` structure:
             "description": "{ [key: string]: string; }"
           },
           "content": {
-            "oneOf": [
+            "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "description": "string"
               },
               {
-                "type": "object",
-                "properties": {
-                  "$base64": {
-                    "type": "string",
-                    "format": "byte"
-                  }
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "description": "BinaryNode"
                 },
-                "required": [
-                  "$base64"
+                "description": "BinaryNode[]"
+              },
+              {
+                "oneOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "$base64": {
+                        "type": "string",
+                        "format": "byte"
+                      }
+                    },
+                    "required": [
+                      "$base64"
+                    ],
+                    "additionalProperties": false
+                  }
                 ],
-                "additionalProperties": false
+                "description": "Uint8Array<ArrayBufferLike>"
               }
             ],
             "description": "string | BinaryNode[] | Uint8Array<ArrayBufferLike>"
@@ -533,29 +757,17 @@ Response `result` structure:
         ],
         "additionalProperties": false,
         "description": "BinaryNode"
-      },
-      "phoneNumber": {
-        "type": "string",
-        "description": "Full PN JID ending in @s.whatsapp.net, despite the historical field name."
-      },
-      "status": {
-        "type": "string",
-        "description": "WhatsApp operation, delivery, membership, catalog, or account state for this record."
-      },
-      "jid": {
-        "type": "string",
-        "description": "Full WhatsApp address including its @s.whatsapp.net, @lid, @g.us, or @newsletter suffix."
       }
     },
     "required": [
-      "content",
       "status",
-      "jid"
+      "jid",
+      "content"
     ],
     "additionalProperties": false,
-    "description": "{ content: BinaryNode; phoneNumber?: string; status: string; jid: string; }"
+    "description": "ParticipantUpdateResult"
   },
-  "description": "{ content: BinaryNode; phoneNumber?: string; status: string; jid: string; }[]"
+  "description": "ParticipantUpdateResult[]"
 }
 ```
 
@@ -670,7 +882,8 @@ Response `result` structure:
 
 ```json
 {
-  "description": "any"
+  "type": "string",
+  "description": "string"
 }
 ```
 
@@ -774,6 +987,14 @@ Response `result` structure:
       "type": "string",
       "description": "Parent community JID when this group is a community subgroup."
     },
+    "linkedParentSubject": {
+      "type": "string",
+      "description": "string"
+    },
+    "joinRequestPending": {
+      "type": "boolean",
+      "description": "boolean"
+    },
     "restrict": {
       "type": "boolean",
       "description": "boolean"
@@ -790,6 +1011,73 @@ Response `result` structure:
       "type": "boolean",
       "description": "boolean"
     },
+    "memberLinkMode": {
+      "type": "string",
+      "enum": [
+        "all_member_link",
+        "admin_link"
+      ],
+      "description": "GroupMemberLinkMode"
+    },
+    "noFrequentlyForwarded": {
+      "type": "boolean",
+      "description": "boolean"
+    },
+    "allowNonAdminSubGroupCreation": {
+      "type": "boolean",
+      "description": "boolean"
+    },
+    "hiddenGroup": {
+      "type": "boolean",
+      "description": "boolean"
+    },
+    "groupSafetyCheck": {
+      "type": "boolean",
+      "description": "boolean"
+    },
+    "isGeneralChat": {
+      "type": "boolean",
+      "description": "boolean"
+    },
+    "autoAddDisabled": {
+      "type": "boolean",
+      "description": "boolean"
+    },
+    "growthLock": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "description": "string"
+        },
+        "expiration": {
+          "type": "number",
+          "description": "number"
+        }
+      },
+      "required": [
+        "type",
+        "expiration"
+      ],
+      "additionalProperties": false,
+      "description": "{ type: string; expiration: number; }"
+    },
+    "restrictThreshold": {
+      "type": "string",
+      "description": "string"
+    },
+    "ephemeralTrigger": {
+      "type": "number",
+      "description": "number"
+    },
+    "propertyUpdateTime": {
+      "type": "number",
+      "description": "number"
+    },
+    "joinApprovalTrigger": {
+      "type": "string",
+      "description": "string"
+    },
     "joinApprovalMode": {
       "type": "boolean",
       "description": "boolean"
@@ -804,6 +1092,22 @@ Response `result` structure:
       "description": "GroupMemberShareHistoryMode"
     },
     "suspended": {
+      "type": "boolean",
+      "description": "boolean"
+    },
+    "subgroupCount": {
+      "type": "number",
+      "description": "number"
+    },
+    "defaultJoinApproval": {
+      "type": "boolean",
+      "description": "boolean"
+    },
+    "missingParticipantIdentification": {
+      "type": "boolean",
+      "description": "boolean"
+    },
+    "groupJoinContext": {
       "type": "boolean",
       "description": "boolean"
     },
@@ -950,6 +1254,6 @@ Response `result` structure:
 {
   "type": "object",
   "additionalProperties": true,
-  "description": "{ [_: string]: GroupMetadata; }"
+  "description": "{ [jid: string]: GroupMetadata; }"
 }
 ```

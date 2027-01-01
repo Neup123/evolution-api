@@ -1736,7 +1736,7 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
   const id = randomUUID(), sourceCampaignId = randomUUID(), fallbackCampaignId = randomUUID(), phone = '+12025550987';
   const { createCoreCampaignPlanningSource } = await import('../src/campaigns/core-planning-source');
   const senderId = 'sender-' + id, otherSenderId = 'other-' + id, archiveId = randomUUID(), otherArchiveId = randomUUID();
-  const monitor: { waInstances: Record<string, { connectionStatus: { state: string } }> } = { waInstances: {} };
+  const monitor: { waInstances: Record<string, { connectionStatus: { state: string }; isSendReady: () => boolean }> } = { waInstances: {} };
   const source = createCoreCampaignPlanningSource(db as any, monitor);
   let releaseLabel!: () => void, labelEntered!: () => void;
   const labelGate = new Promise<void>(resolve => { releaseLabel = resolve; });
@@ -1830,7 +1830,8 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     const mergedContact = selectAudience(contactDefinition, [{ ...greekContact!, timezone: 'UTC', timezoneSource: 'provided', location: { latitude: 38, longitude: 23 } }, greekContact!])[0];
     assert.equal(mergedContact.timezone, 'UTC'); assert.equal(mergedContact.timezoneSource, 'provided'); assert.deepEqual(mergedContact.location, { latitude: 38, longitude: 23 });
 
-    monitor.waInstances[otherSenderId] = { connectionStatus: { state: 'open' } };
+    // Synthetic current sender has observed offline catch-up in this fixture.
+    monitor.waInstances[otherSenderId] = { connectionStatus: { state: 'open' }, isSendReady: () => true };
     await db.archiveIdentityMapping.update({ where: { id: identityMapping.id }, data: { validTo: new Date(identityMapping.validFrom.getTime() + 1) } });
     assert.equal((await source.contextFor(phone)).previousInstanceId, undefined);
     await store.saveCampaign({ ...sourceDefinition, id: fallbackCampaignId, name: 'Synthetic unmapped fallback', cooldownDays: 0 });
@@ -1871,10 +1872,12 @@ test('PostgreSQL preview then add sender and recipient, start and send once', as
     assert.equal(invalidZone.status, 400);
     const importRows = await db.$queryRaw<{ count: bigint }[]>`SELECT count(*) AS count FROM campaigns.requests WHERE campaign_id=${id} AND operation='import'`;
     assert.equal(Number(importRows[0].count), 2); assert.equal((await store.listRecipients(id)).length, 1);
-    monitor.waInstances[senderId] = { connectionStatus: { state: 'close' } };
+    monitor.waInstances[senderId] = { connectionStatus: { state: 'close' }, isSendReady: () => false };
     const closed = await fetch(base + '/preview'); assert.equal(closed.status, 200);
     assert.equal((await closed.json()).assignedCount, 0);
     monitor.waInstances[senderId].connectionStatus.state = 'open';
+    // This existing ready phase models a completed catch-up, not merely open.
+    monitor.waInstances[senderId].isSendReady = () => true;
     const preview = await fetch(base + '/preview'); assert.equal(preview.status, 200);
     const assignments = (await preview.json()).assignments; assert.equal(assignments.length, 1);
     assert.equal(assignments[0].phone, phone); assert.equal(assignments[0].instanceId, senderId);

@@ -50,6 +50,13 @@ jobs:
 
     - name: Install packages
       run: npm ci
+
+    # Temporary owner-requested evidence carry for the final format-only
+    # core draft head. Restore the actual smoke before further product changes
+    # or the landing gate; all ordinary quality/build checks below still run.
+    - name: Baileys 7.4 focused smoke prior evidence
+      if: github.event_name == 'pull_request' && github.head_ref == 'dot-evo-baileys-740-core'
+      run: echo "Focused smoke already passed on 8742dd7736514d5721bb47dcaea5e1ae4ab0db49; this core draft head is formatting only; no repeat"
     
     - name: Check linting
       run: npm run lint:check

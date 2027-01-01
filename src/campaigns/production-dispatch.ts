@@ -5,7 +5,9 @@ import type { Pool, PoolClient } from 'pg';
 import { CampaignDispatcher, DispatchPolicy, DispatchTransport } from './dispatch';
 import { latestPriorCampaignTimes, outreachCategory, selectAudience } from './distribution';
 import type { InboundTrigger } from './inbound-trigger';
+import { CampaignQueueWindowError } from './pre-transport-error';
 import type { CampaignPlanningSource } from './router';
+import { type CampaignSenderReadinessService, isCampaignSenderReady } from './sender-readiness';
 import { isShabbatBlocked } from './shabbat-calendar';
 import type { CampaignStorage } from './storage';
 
@@ -316,18 +318,21 @@ export function startCampaignDispatchWorker(
 }
 
 /** Bind the live sender without dropping campaign limits. */
-export function bindCampaignService(service: {
-  connectionStatus?: { state?: string };
-  sendCampaignMessage: (
-    phone: string,
-    template: import('./model').CampaignTemplate,
-    sendId: string,
-    campaignDailyCap: number,
-    campaignHourlyCap?: number,
-  ) => Promise<import('./dispatch').DispatchReceipt>;
-}) {
+export function bindCampaignService(
+  service: CampaignSenderReadinessService & {
+    sendCampaignMessage: (
+      phone: string,
+      template: import('./model').CampaignTemplate,
+      sendId: string,
+      campaignDailyCap: number,
+      campaignHourlyCap?: number,
+    ) => Promise<import('./dispatch').DispatchReceipt>;
+  },
+) {
   return {
-    connected: service.connectionStatus?.state === 'open',
+    get connected() {
+      return isCampaignSenderReady(service);
+    },
     sendCampaignMessage: (
       phone: string,
       template: import('./model').CampaignTemplate,
@@ -357,7 +362,12 @@ export function createCoreCampaignTransport(
   return {
     send: async (instanceId, phone, template, sendId, campaignDailyCap, campaignHourlyCap) => {
       const service = await resolve(instanceId);
-      if (!service?.connected) throw new Error('Campaign sending instance unavailable');
+      if (!service) throw new Error('Campaign sending instance unavailable');
+      const connected = service.connected;
+      // A present sender's explicit false is known before any provider call.
+      // An absent service, failed lookup or ambiguous result remains uncertain.
+      if (connected === false) throw new CampaignQueueWindowError({ kind: 'hold' });
+      if (connected !== true) throw new Error('Campaign sending instance unavailable');
       return service.sendCampaignMessage(phone, template, sendId, campaignDailyCap, campaignHourlyCap);
     },
   };

@@ -138,7 +138,7 @@ test('saved per-language preview policies survive campaign admission, PostgreSQL
         settingsTemplates: new SettingsTemplateService(repository), outboundSafety: safety,
         outboundMessageQueue: new OutboundMessageQueueService(repository),
         whatsappNumber: async ({ numbers: [phone] }: { numbers: string[] }) => [{ exists: true, jid: jid(phone) }],
-        client: { sendMessage: async (recipient: string, content: any) => {
+        client: { getStatus: () => 'open', sendMessage: async (recipient: string, content: any) => {
           assert.ok(Object.hasOwn(content, 'linkPreview'), 'Campaign transport must be explicit, not Baileys auto-preview undefined');
           assert.notEqual(content.linkPreview, undefined);
           const generated = await generateWAMessageContent(content, {
@@ -150,6 +150,8 @@ test('saved per-language preview policies survive campaign admission, PostgreSQL
         prepareMessage: (message: unknown) => message, sendDataWebhook: () => {},
         startOutboundQueueWorker: () => {}, scheduleNextOutboundQueueRun: () => {},
       });
+      // The isolated transport fixture starts after observed offline catch-up.
+      Object.assign(service,{sendReadinessGeneration:1,pendingNotificationsSocket:service.client});
       return { service, safety };
     }
 

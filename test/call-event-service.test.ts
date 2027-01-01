@@ -4,7 +4,7 @@ import { CallOfferDeduplicator, callReplyRecipient } from '../src/utils/call-eve
 import { fixtureClass } from './helpers/production-method-fixture';
 
 function fixture() {
-  const Fixture = fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts', 'BaileysStartupService', ['eventHandler'], {
+  const Fixture = fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts', 'BaileysStartupService', ['eventHandler'], { BAILEYS_VERSION: '7.3.1',
     Events: { CALL: 'call', LABELS_ASSOCIATION: 'labels.association', LABELS_EDIT: 'labels.edit' },
     callReplyRecipient,
   });

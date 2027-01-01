@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Evolution API – Baileys 7
-  version: 5.6.10-baileys-7.3.1
+  version: 5.6.10-baileys-7.4.0
   description: Typed, grouped HTTP routes for the Baileys WASocket API. Named request fields are generated from the installed Baileys TypeScript declarations. Before using Try it out, click Authorize and enter the Evolution API global API key; Swagger sends it in the apikey header.
 servers:
   - url: /
@@ -696,6 +696,12 @@ paths:
                       linkedParent:
                         type: string
                         description: Parent community JID when this group is a community subgroup.
+                      linkedParentSubject:
+                        type: string
+                        description: string
+                      joinRequestPending:
+                        type: boolean
+                        description: boolean
                       restrict:
                         type: boolean
                         description: boolean
@@ -708,6 +714,56 @@ paths:
                       memberAddMode:
                         type: boolean
                         description: boolean
+                      memberLinkMode:
+                        type: string
+                        enum:
+                          - all_member_link
+                          - admin_link
+                        description: GroupMemberLinkMode
+                      noFrequentlyForwarded:
+                        type: boolean
+                        description: boolean
+                      allowNonAdminSubGroupCreation:
+                        type: boolean
+                        description: boolean
+                      hiddenGroup:
+                        type: boolean
+                        description: boolean
+                      groupSafetyCheck:
+                        type: boolean
+                        description: boolean
+                      isGeneralChat:
+                        type: boolean
+                        description: boolean
+                      autoAddDisabled:
+                        type: boolean
+                        description: boolean
+                      growthLock:
+                        type: object
+                        properties:
+                          type:
+                            type: string
+                            description: string
+                          expiration:
+                            type: number
+                            description: number
+                        required:
+                          - type
+                          - expiration
+                        additionalProperties: false
+                        description: "{ type: string; expiration: number; }"
+                      restrictThreshold:
+                        type: string
+                        description: string
+                      ephemeralTrigger:
+                        type: number
+                        description: number
+                      propertyUpdateTime:
+                        type: number
+                        description: number
+                      joinApprovalTrigger:
+                        type: string
+                        description: string
                       joinApprovalMode:
                         type: boolean
                         description: boolean
@@ -719,6 +775,18 @@ paths:
                           - all_member_share_toggle_on
                         description: GroupMemberShareHistoryMode
                       suspended:
+                        type: boolean
+                        description: boolean
+                      subgroupCount:
+                        type: number
+                        description: number
+                      defaultJoinApproval:
+                        type: boolean
+                        description: boolean
+                      missingParticipantIdentification:
+                        type: boolean
+                        description: boolean
+                      groupJoinContext:
                         type: boolean
                         description: boolean
                       isCommunity:
@@ -880,6 +948,12 @@ paths:
                       linkedParent:
                         type: string
                         description: Parent community JID when this group is a community subgroup.
+                      linkedParentSubject:
+                        type: string
+                        description: string
+                      joinRequestPending:
+                        type: boolean
+                        description: boolean
                       restrict:
                         type: boolean
                         description: boolean
@@ -892,6 +966,56 @@ paths:
                       memberAddMode:
                         type: boolean
                         description: boolean
+                      memberLinkMode:
+                        type: string
+                        enum:
+                          - all_member_link
+                          - admin_link
+                        description: GroupMemberLinkMode
+                      noFrequentlyForwarded:
+                        type: boolean
+                        description: boolean
+                      allowNonAdminSubGroupCreation:
+                        type: boolean
+                        description: boolean
+                      hiddenGroup:
+                        type: boolean
+                        description: boolean
+                      groupSafetyCheck:
+                        type: boolean
+                        description: boolean
+                      isGeneralChat:
+                        type: boolean
+                        description: boolean
+                      autoAddDisabled:
+                        type: boolean
+                        description: boolean
+                      growthLock:
+                        type: object
+                        properties:
+                          type:
+                            type: string
+                            description: string
+                          expiration:
+                            type: number
+                            description: number
+                        required:
+                          - type
+                          - expiration
+                        additionalProperties: false
+                        description: "{ type: string; expiration: number; }"
+                      restrictThreshold:
+                        type: string
+                        description: string
+                      ephemeralTrigger:
+                        type: number
+                        description: number
+                      propertyUpdateTime:
+                        type: number
+                        description: number
+                      joinApprovalTrigger:
+                        type: string
+                        description: string
                       joinApprovalMode:
                         type: boolean
                         description: boolean
@@ -903,6 +1027,18 @@ paths:
                           - all_member_share_toggle_on
                         description: GroupMemberShareHistoryMode
                       suspended:
+                        type: boolean
+                        description: boolean
+                      subgroupCount:
+                        type: number
+                        description: number
+                      defaultJoinApproval:
+                        type: boolean
+                        description: boolean
+                      missingParticipantIdentification:
+                        type: boolean
+                        description: boolean
+                      groupJoinContext:
                         type: boolean
                         description: boolean
                       isCommunity:
@@ -1076,6 +1212,12 @@ paths:
                       linkedParent:
                         type: string
                         description: Parent community JID when this group is a community subgroup.
+                      linkedParentSubject:
+                        type: string
+                        description: string
+                      joinRequestPending:
+                        type: boolean
+                        description: boolean
                       restrict:
                         type: boolean
                         description: boolean
@@ -1088,6 +1230,56 @@ paths:
                       memberAddMode:
                         type: boolean
                         description: boolean
+                      memberLinkMode:
+                        type: string
+                        enum:
+                          - all_member_link
+                          - admin_link
+                        description: GroupMemberLinkMode
+                      noFrequentlyForwarded:
+                        type: boolean
+                        description: boolean
+                      allowNonAdminSubGroupCreation:
+                        type: boolean
+                        description: boolean
+                      hiddenGroup:
+                        type: boolean
+                        description: boolean
+                      groupSafetyCheck:
+                        type: boolean
+                        description: boolean
+                      isGeneralChat:
+                        type: boolean
+                        description: boolean
+                      autoAddDisabled:
+                        type: boolean
+                        description: boolean
+                      growthLock:
+                        type: object
+                        properties:
+                          type:
+                            type: string
+                            description: string
+                          expiration:
+                            type: number
+                            description: number
+                        required:
+                          - type
+                          - expiration
+                        additionalProperties: false
+                        description: "{ type: string; expiration: number; }"
+                      restrictThreshold:
+                        type: string
+                        description: string
+                      ephemeralTrigger:
+                        type: number
+                        description: number
+                      propertyUpdateTime:
+                        type: number
+                        description: number
+                      joinApprovalTrigger:
+                        type: string
+                        description: string
                       joinApprovalMode:
                         type: boolean
                         description: boolean
@@ -1099,6 +1291,18 @@ paths:
                           - all_member_share_toggle_on
                         description: GroupMemberShareHistoryMode
                       suspended:
+                        type: boolean
+                        description: boolean
+                      subgroupCount:
+                        type: number
+                        description: number
+                      defaultJoinApproval:
+                        type: boolean
+                        description: boolean
+                      missingParticipantIdentification:
+                        type: boolean
+                        description: boolean
+                      groupJoinContext:
                         type: boolean
                         description: boolean
                       isCommunity:
@@ -1462,14 +1666,14 @@ paths:
                             - owner
                             - size
                           additionalProperties: false
-                          description: "{ id: string; subject: string; creation: number; owner: string; size: number; }"
-                        description: "{ id: string; subject: string; creation: number; owner: string; size: number; }[]"
+                          description: LinkedGroup
+                        description: LinkedGroup[]
                     required:
                       - communityJid
                       - isCommunity
                       - linkedGroups
                     additionalProperties: false
-                    description: "{ communityJid: string; isCommunity: boolean; linkedGroups: { id: string; subject: string; creation: number; owner: string; size: number; }[]; }"
+                    description: CommunityLinkedGroups
                   diagnostics:
                     type: object
                     description: Non-fatal explanation attached when an otherwise successful result is ambiguous.
@@ -1532,8 +1736,8 @@ paths:
                     items:
                       type: object
                       additionalProperties: true
-                      description: "{ [key: string]: string; }"
-                    description: "{ [key: string]: string; }[]"
+                      description: JoinRequest
+                    description: JoinRequest[]
                   diagnostics:
                     type: object
                     description: Non-fatal explanation attached when an otherwise successful result is ambiguous.
@@ -1621,8 +1825,8 @@ paths:
                         - status
                         - jid
                       additionalProperties: false
-                      description: "{ status: string; jid: string; }"
-                    description: "{ status: string; jid: string; }[]"
+                      description: JoinRequestResult
+                    description: JoinRequestResult[]
                   diagnostics:
                     type: object
                     description: Non-fatal explanation attached when an otherwise successful result is ambiguous.
@@ -1709,6 +1913,18 @@ paths:
                         jid:
                           type: string
                           description: Full WhatsApp address including its @s.whatsapp.net, @lid, @g.us, or @newsletter suffix.
+                        phoneNumber:
+                          type: string
+                          description: Full PN JID ending in @s.whatsapp.net, despite the historical field name.
+                        addOutcome:
+                          type: string
+                          enum:
+                            - invite_required
+                            - pending
+                          description: '"invite_required" | "pending"'
+                        requestError:
+                          type: string
+                          description: string
                         content:
                           type: object
                           properties:
@@ -1720,16 +1936,26 @@ paths:
                               additionalProperties: true
                               description: "{ [key: string]: string; }"
                             content:
-                              oneOf:
+                              anyOf:
                                 - type: string
-                                - type: object
-                                  properties:
-                                    $base64:
-                                      type: string
-                                      format: byte
-                                  required:
-                                    - $base64
-                                  additionalProperties: false
+                                  description: string
+                                - type: array
+                                  items:
+                                    type: object
+                                    additionalProperties: true
+                                    description: BinaryNode
+                                  description: BinaryNode[]
+                                - oneOf:
+                                    - type: string
+                                    - type: object
+                                      properties:
+                                        $base64:
+                                          type: string
+                                          format: byte
+                                      required:
+                                        - $base64
+                                      additionalProperties: false
+                                  description: Uint8Array<ArrayBufferLike>
                               description: string | BinaryNode[] | Uint8Array<ArrayBufferLike>
                           required:
                             - tag
@@ -1741,8 +1967,8 @@ paths:
                         - jid
                         - content
                       additionalProperties: false
-                      description: "{ status: string; jid: string; content: BinaryNode; }"
-                    description: "{ status: string; jid: string; content: BinaryNode; }[]"
+                      description: ParticipantUpdateResult
+                    description: ParticipantUpdateResult[]
                   diagnostics:
                     type: object
                     description: Non-fatal explanation attached when an otherwise successful result is ambiguous.
@@ -2088,7 +2314,8 @@ paths:
                     const: communityAcceptInviteV4
                     description: Baileys socket method that ran.
                   result:
-                    description: any
+                    type: string
+                    description: string
                   diagnostics:
                     type: object
                     description: Non-fatal explanation attached when an otherwise successful result is ambiguous.
@@ -2212,6 +2439,12 @@ paths:
                       linkedParent:
                         type: string
                         description: Parent community JID when this group is a community subgroup.
+                      linkedParentSubject:
+                        type: string
+                        description: string
+                      joinRequestPending:
+                        type: boolean
+                        description: boolean
                       restrict:
                         type: boolean
                         description: boolean
@@ -2224,6 +2457,56 @@ paths:
                       memberAddMode:
                         type: boolean
                         description: boolean
+                      memberLinkMode:
+                        type: string
+                        enum:
+                          - all_member_link
+                          - admin_link
+                        description: GroupMemberLinkMode
+                      noFrequentlyForwarded:
+                        type: boolean
+                        description: boolean
+                      allowNonAdminSubGroupCreation:
+                        type: boolean
+                        description: boolean
+                      hiddenGroup:
+                        type: boolean
+                        description: boolean
+                      groupSafetyCheck:
+                        type: boolean
+                        description: boolean
+                      isGeneralChat:
+                        type: boolean
+                        description: boolean
+                      autoAddDisabled:
+                        type: boolean
+                        description: boolean
+                      growthLock:
+                        type: object
+                        properties:
+                          type:
+                            type: string
+                            description: string
+                          expiration:
+                            type: number
+                            description: number
+                        required:
+                          - type
+                          - expiration
+                        additionalProperties: false
+                        description: "{ type: string; expiration: number; }"
+                      restrictThreshold:
+                        type: string
+                        description: string
+                      ephemeralTrigger:
+                        type: number
+                        description: number
+                      propertyUpdateTime:
+                        type: number
+                        description: number
+                      joinApprovalTrigger:
+                        type: string
+                        description: string
                       joinApprovalMode:
                         type: boolean
                         description: boolean
@@ -2235,6 +2518,18 @@ paths:
                           - all_member_share_toggle_on
                         description: GroupMemberShareHistoryMode
                       suspended:
+                        type: boolean
+                        description: boolean
+                      subgroupCount:
+                        type: number
+                        description: number
+                      defaultJoinApproval:
+                        type: boolean
+                        description: boolean
+                      missingParticipantIdentification:
+                        type: boolean
+                        description: boolean
+                      groupJoinContext:
                         type: boolean
                         description: boolean
                       isCommunity:
@@ -2573,7 +2868,7 @@ paths:
                   result:
                     type: object
                     additionalProperties: true
-                    description: "{ [_: string]: GroupMetadata; }"
+                    description: "{ [jid: string]: GroupMetadata; }"
                   diagnostics:
                     type: object
                     description: Non-fatal explanation attached when an otherwise successful result is ambiguous.
@@ -2641,12 +2936,18 @@ paths:
                   result:
                     type: object
                     properties:
+                      createdAt:
+                        type: number
+                        description: number
                       price:
                         type: object
                         properties:
                           currency:
                             type: string
                             description: Currency code supplied by the catalog.
+                          subtotal:
+                            type: number
+                            description: number
                           total:
                             type: number
                             description: number
@@ -2663,6 +2964,16 @@ paths:
                             id:
                               type: string
                               description: Stable identifier in the namespace implied by its surrounding object.
+                            properties:
+                              type: array
+                              items:
+                                type: object
+                                additionalProperties: true
+                                description: ProductVariantProperty
+                              description: ProductVariantProperty[]
+                            thumbnailId:
+                              type: string
+                              description: string
                             imageUrl:
                               type: string
                               description: string
@@ -3154,7 +3465,42 @@ paths:
                     const: updateBussinesProfile
                     description: Baileys socket method that ran.
                   result:
-                    description: any
+                    type: object
+                    properties:
+                      tag:
+                        type: string
+                        description: string
+                      attrs:
+                        type: object
+                        additionalProperties: true
+                        description: "{ [key: string]: string; }"
+                      content:
+                        anyOf:
+                          - type: string
+                            description: string
+                          - type: array
+                            items:
+                              type: object
+                              additionalProperties: true
+                              description: BinaryNode
+                            description: BinaryNode[]
+                          - oneOf:
+                              - type: string
+                              - type: object
+                                properties:
+                                  $base64:
+                                    type: string
+                                    format: byte
+                                required:
+                                  - $base64
+                                additionalProperties: false
+                            description: Uint8Array<ArrayBufferLike>
+                        description: string | BinaryNode[] | Uint8Array<ArrayBufferLike>
+                    required:
+                      - tag
+                      - attrs
+                    additionalProperties: false
+                    description: BinaryNode
                   diagnostics:
                     type: object
                     description: Non-fatal explanation attached when an otherwise successful result is ambiguous.
@@ -3260,7 +3606,42 @@ paths:
                     const: removeCoverPhoto
                     description: Baileys socket method that ran.
                   result:
-                    description: any
+                    type: object
+                    properties:
+                      tag:
+                        type: string
+                        description: string
+                      attrs:
+                        type: object
+                        additionalProperties: true
+                        description: "{ [key: string]: string; }"
+                      content:
+                        anyOf:
+                          - type: string
+                            description: string
+                          - type: array
+                            items:
+                              type: object
+                              additionalProperties: true
+                              description: BinaryNode
+                            description: BinaryNode[]
+                          - oneOf:
+                              - type: string
+                              - type: object
+                                properties:
+                                  $base64:
+                                    type: string
+                                    format: byte
+                                required:
+                                  - $base64
+                                additionalProperties: false
+                            description: Uint8Array<ArrayBufferLike>
+                        description: string | BinaryNode[] | Uint8Array<ArrayBufferLike>
+                    required:
+                      - tag
+                      - attrs
+                    additionalProperties: false
+                    description: BinaryNode
                   diagnostics:
                     type: object
                     description: Non-fatal explanation attached when an otherwise successful result is ambiguous.
@@ -3657,7 +4038,42 @@ paths:
                     const: issuePrivacyTokens
                     description: Baileys socket method that ran.
                   result:
-                    description: any
+                    type: object
+                    properties:
+                      tag:
+                        type: string
+                        description: string
+                      attrs:
+                        type: object
+                        additionalProperties: true
+                        description: "{ [key: string]: string; }"
+                      content:
+                        anyOf:
+                          - type: string
+                            description: string
+                          - type: array
+                            items:
+                              type: object
+                              additionalProperties: true
+                              description: BinaryNode
+                            description: BinaryNode[]
+                          - oneOf:
+                              - type: string
+                              - type: object
+                                properties:
+                                  $base64:
+                                    type: string
+                                    format: byte
+                                required:
+                                  - $base64
+                                additionalProperties: false
+                            description: Uint8Array<ArrayBufferLike>
+                        description: string | BinaryNode[] | Uint8Array<ArrayBufferLike>
+                    required:
+                      - tag
+                      - attrs
+                    additionalProperties: false
+                    description: BinaryNode
                   diagnostics:
                     type: object
                     description: Non-fatal explanation attached when an otherwise successful result is ambiguous.
@@ -4360,7 +4776,7 @@ paths:
                   result:
                     type: object
                     additionalProperties: true
-                    description: "{ [_: string]: string; }"
+                    description: "{ [setting: string]: string; }"
                   diagnostics:
                     type: object
                     description: Non-fatal explanation attached when an otherwise successful result is ambiguous.
@@ -5800,7 +6216,42 @@ paths:
                     const: newsletterFetchMessages
                     description: Baileys socket method that ran.
                   result:
-                    description: any
+                    type: object
+                    properties:
+                      tag:
+                        type: string
+                        description: string
+                      attrs:
+                        type: object
+                        additionalProperties: true
+                        description: "{ [key: string]: string; }"
+                      content:
+                        anyOf:
+                          - type: string
+                            description: string
+                          - type: array
+                            items:
+                              type: object
+                              additionalProperties: true
+                              description: BinaryNode
+                            description: BinaryNode[]
+                          - oneOf:
+                              - type: string
+                              - type: object
+                                properties:
+                                  $base64:
+                                    type: string
+                                    format: byte
+                                required:
+                                  - $base64
+                                additionalProperties: false
+                            description: Uint8Array<ArrayBufferLike>
+                        description: string | BinaryNode[] | Uint8Array<ArrayBufferLike>
+                    required:
+                      - tag
+                      - attrs
+                    additionalProperties: false
+                    description: BinaryNode
                   diagnostics:
                     type: object
                     description: Non-fatal explanation attached when an otherwise successful result is ambiguous.
@@ -6214,6 +6665,12 @@ paths:
                       linkedParent:
                         type: string
                         description: Parent community JID when this group is a community subgroup.
+                      linkedParentSubject:
+                        type: string
+                        description: string
+                      joinRequestPending:
+                        type: boolean
+                        description: boolean
                       restrict:
                         type: boolean
                         description: boolean
@@ -6226,6 +6683,56 @@ paths:
                       memberAddMode:
                         type: boolean
                         description: boolean
+                      memberLinkMode:
+                        type: string
+                        enum:
+                          - all_member_link
+                          - admin_link
+                        description: GroupMemberLinkMode
+                      noFrequentlyForwarded:
+                        type: boolean
+                        description: boolean
+                      allowNonAdminSubGroupCreation:
+                        type: boolean
+                        description: boolean
+                      hiddenGroup:
+                        type: boolean
+                        description: boolean
+                      groupSafetyCheck:
+                        type: boolean
+                        description: boolean
+                      isGeneralChat:
+                        type: boolean
+                        description: boolean
+                      autoAddDisabled:
+                        type: boolean
+                        description: boolean
+                      growthLock:
+                        type: object
+                        properties:
+                          type:
+                            type: string
+                            description: string
+                          expiration:
+                            type: number
+                            description: number
+                        required:
+                          - type
+                          - expiration
+                        additionalProperties: false
+                        description: "{ type: string; expiration: number; }"
+                      restrictThreshold:
+                        type: string
+                        description: string
+                      ephemeralTrigger:
+                        type: number
+                        description: number
+                      propertyUpdateTime:
+                        type: number
+                        description: number
+                      joinApprovalTrigger:
+                        type: string
+                        description: string
                       joinApprovalMode:
                         type: boolean
                         description: boolean
@@ -6237,6 +6744,18 @@ paths:
                           - all_member_share_toggle_on
                         description: GroupMemberShareHistoryMode
                       suspended:
+                        type: boolean
+                        description: boolean
+                      subgroupCount:
+                        type: number
+                        description: number
+                      defaultJoinApproval:
+                        type: boolean
+                        description: boolean
+                      missingParticipantIdentification:
+                        type: boolean
+                        description: boolean
+                      groupJoinContext:
                         type: boolean
                         description: boolean
                       isCommunity:
@@ -6411,6 +6930,12 @@ paths:
                       linkedParent:
                         type: string
                         description: Parent community JID when this group is a community subgroup.
+                      linkedParentSubject:
+                        type: string
+                        description: string
+                      joinRequestPending:
+                        type: boolean
+                        description: boolean
                       restrict:
                         type: boolean
                         description: boolean
@@ -6423,6 +6948,56 @@ paths:
                       memberAddMode:
                         type: boolean
                         description: boolean
+                      memberLinkMode:
+                        type: string
+                        enum:
+                          - all_member_link
+                          - admin_link
+                        description: GroupMemberLinkMode
+                      noFrequentlyForwarded:
+                        type: boolean
+                        description: boolean
+                      allowNonAdminSubGroupCreation:
+                        type: boolean
+                        description: boolean
+                      hiddenGroup:
+                        type: boolean
+                        description: boolean
+                      groupSafetyCheck:
+                        type: boolean
+                        description: boolean
+                      isGeneralChat:
+                        type: boolean
+                        description: boolean
+                      autoAddDisabled:
+                        type: boolean
+                        description: boolean
+                      growthLock:
+                        type: object
+                        properties:
+                          type:
+                            type: string
+                            description: string
+                          expiration:
+                            type: number
+                            description: number
+                        required:
+                          - type
+                          - expiration
+                        additionalProperties: false
+                        description: "{ type: string; expiration: number; }"
+                      restrictThreshold:
+                        type: string
+                        description: string
+                      ephemeralTrigger:
+                        type: number
+                        description: number
+                      propertyUpdateTime:
+                        type: number
+                        description: number
+                      joinApprovalTrigger:
+                        type: string
+                        description: string
                       joinApprovalMode:
                         type: boolean
                         description: boolean
@@ -6434,6 +7009,18 @@ paths:
                           - all_member_share_toggle_on
                         description: GroupMemberShareHistoryMode
                       suspended:
+                        type: boolean
+                        description: boolean
+                      subgroupCount:
+                        type: number
+                        description: number
+                      defaultJoinApproval:
+                        type: boolean
+                        description: boolean
+                      missingParticipantIdentification:
+                        type: boolean
+                        description: boolean
+                      groupJoinContext:
                         type: boolean
                         description: boolean
                       isCommunity:
@@ -6645,8 +7232,8 @@ paths:
                     items:
                       type: object
                       additionalProperties: true
-                      description: "{ [key: string]: string; }"
-                    description: "{ [key: string]: string; }[]"
+                      description: JoinRequest
+                    description: JoinRequest[]
                   diagnostics:
                     type: object
                     description: Non-fatal explanation attached when an otherwise successful result is ambiguous.
@@ -6734,8 +7321,8 @@ paths:
                         - status
                         - jid
                       additionalProperties: false
-                      description: "{ status: string; jid: string; }"
-                    description: "{ status: string; jid: string; }[]"
+                      description: JoinRequestResult
+                    description: JoinRequestResult[]
                   diagnostics:
                     type: object
                     description: Non-fatal explanation attached when an otherwise successful result is ambiguous.
@@ -6816,6 +7403,24 @@ paths:
                     items:
                       type: object
                       properties:
+                        status:
+                          type: string
+                          description: WhatsApp operation, delivery, membership, catalog, or account state for this record.
+                        jid:
+                          type: string
+                          description: Full WhatsApp address including its @s.whatsapp.net, @lid, @g.us, or @newsletter suffix.
+                        phoneNumber:
+                          type: string
+                          description: Full PN JID ending in @s.whatsapp.net, despite the historical field name.
+                        addOutcome:
+                          type: string
+                          enum:
+                            - invite_required
+                            - pending
+                          description: '"invite_required" | "pending"'
+                        requestError:
+                          type: string
+                          description: string
                         content:
                           type: object
                           properties:
@@ -6827,38 +7432,39 @@ paths:
                               additionalProperties: true
                               description: "{ [key: string]: string; }"
                             content:
-                              oneOf:
+                              anyOf:
                                 - type: string
-                                - type: object
-                                  properties:
-                                    $base64:
-                                      type: string
-                                      format: byte
-                                  required:
-                                    - $base64
-                                  additionalProperties: false
+                                  description: string
+                                - type: array
+                                  items:
+                                    type: object
+                                    additionalProperties: true
+                                    description: BinaryNode
+                                  description: BinaryNode[]
+                                - oneOf:
+                                    - type: string
+                                    - type: object
+                                      properties:
+                                        $base64:
+                                          type: string
+                                          format: byte
+                                      required:
+                                        - $base64
+                                      additionalProperties: false
+                                  description: Uint8Array<ArrayBufferLike>
                               description: string | BinaryNode[] | Uint8Array<ArrayBufferLike>
                           required:
                             - tag
                             - attrs
                           additionalProperties: false
                           description: BinaryNode
-                        phoneNumber:
-                          type: string
-                          description: Full PN JID ending in @s.whatsapp.net, despite the historical field name.
-                        status:
-                          type: string
-                          description: WhatsApp operation, delivery, membership, catalog, or account state for this record.
-                        jid:
-                          type: string
-                          description: Full WhatsApp address including its @s.whatsapp.net, @lid, @g.us, or @newsletter suffix.
                       required:
-                        - content
                         - status
                         - jid
+                        - content
                       additionalProperties: false
-                      description: "{ content: BinaryNode; phoneNumber?: string; status: string; jid: string; }"
-                    description: "{ content: BinaryNode; phoneNumber?: string; status: string; jid: string; }[]"
+                      description: ParticipantUpdateResult
+                    description: ParticipantUpdateResult[]
                   diagnostics:
                     type: object
                     description: Non-fatal explanation attached when an otherwise successful result is ambiguous.
@@ -7204,7 +7810,8 @@ paths:
                     const: groupAcceptInviteV4
                     description: Baileys socket method that ran.
                   result:
-                    description: any
+                    type: string
+                    description: string
                   diagnostics:
                     type: object
                     description: Non-fatal explanation attached when an otherwise successful result is ambiguous.
@@ -7328,6 +7935,12 @@ paths:
                       linkedParent:
                         type: string
                         description: Parent community JID when this group is a community subgroup.
+                      linkedParentSubject:
+                        type: string
+                        description: string
+                      joinRequestPending:
+                        type: boolean
+                        description: boolean
                       restrict:
                         type: boolean
                         description: boolean
@@ -7340,6 +7953,56 @@ paths:
                       memberAddMode:
                         type: boolean
                         description: boolean
+                      memberLinkMode:
+                        type: string
+                        enum:
+                          - all_member_link
+                          - admin_link
+                        description: GroupMemberLinkMode
+                      noFrequentlyForwarded:
+                        type: boolean
+                        description: boolean
+                      allowNonAdminSubGroupCreation:
+                        type: boolean
+                        description: boolean
+                      hiddenGroup:
+                        type: boolean
+                        description: boolean
+                      groupSafetyCheck:
+                        type: boolean
+                        description: boolean
+                      isGeneralChat:
+                        type: boolean
+                        description: boolean
+                      autoAddDisabled:
+                        type: boolean
+                        description: boolean
+                      growthLock:
+                        type: object
+                        properties:
+                          type:
+                            type: string
+                            description: string
+                          expiration:
+                            type: number
+                            description: number
+                        required:
+                          - type
+                          - expiration
+                        additionalProperties: false
+                        description: "{ type: string; expiration: number; }"
+                      restrictThreshold:
+                        type: string
+                        description: string
+                      ephemeralTrigger:
+                        type: number
+                        description: number
+                      propertyUpdateTime:
+                        type: number
+                        description: number
+                      joinApprovalTrigger:
+                        type: string
+                        description: string
                       joinApprovalMode:
                         type: boolean
                         description: boolean
@@ -7351,6 +8014,18 @@ paths:
                           - all_member_share_toggle_on
                         description: GroupMemberShareHistoryMode
                       suspended:
+                        type: boolean
+                        description: boolean
+                      subgroupCount:
+                        type: number
+                        description: number
+                      defaultJoinApproval:
+                        type: boolean
+                        description: boolean
+                      missingParticipantIdentification:
+                        type: boolean
+                        description: boolean
+                      groupJoinContext:
                         type: boolean
                         description: boolean
                       isCommunity:
@@ -7697,7 +8372,7 @@ paths:
                   result:
                     type: object
                     additionalProperties: true
-                    description: "{ [_: string]: GroupMetadata; }"
+                    description: "{ [jid: string]: GroupMetadata; }"
                   diagnostics:
                     type: object
                     description: Non-fatal explanation attached when an otherwise successful result is ambiguous.
@@ -8079,6 +8754,9 @@ paths:
                         id:
                           type: string
                           description: Stable identifier in the namespace implied by its surrounding object.
+                        pn:
+                          type: string
+                          description: string
                       required:
                         - id
                       additionalProperties: false
@@ -8154,6 +8832,9 @@ paths:
                         id:
                           type: string
                           description: Stable identifier in the namespace implied by its surrounding object.
+                        pn:
+                          type: string
+                          description: string
                       required:
                         - id
                       additionalProperties: false
@@ -9058,6 +9739,60 @@ paths:
                       - description: void
                       - type: object
                         properties:
+                          categories:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                id:
+                                  type: string
+                                  description: Stable identifier in the namespace implied by its surrounding object.
+                                name:
+                                  type: string
+                                  description: Human-visible name returned by WhatsApp.
+                              required:
+                                - id
+                                - name
+                              additionalProperties: false
+                              description: "{ id: string; name: string; }"
+                            description: "{ id: string; name: string; }[]"
+                          latitude:
+                            type: number
+                            description: number
+                          longitude:
+                            type: number
+                            description: number
+                          serviceAreas:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                areaDescription:
+                                  type: string
+                                  description: string
+                                radius:
+                                  type: number
+                                  description: number
+                                latitude:
+                                  type: number
+                                  description: number
+                                longitude:
+                                  type: number
+                                  description: number
+                              required:
+                                - areaDescription
+                                - radius
+                                - latitude
+                                - longitude
+                              additionalProperties: false
+                              description: BusinessServiceArea
+                            description: BusinessServiceArea[]
+                          priceTier:
+                            type: string
+                            description: string
+                          cartEnabled:
+                            type: boolean
+                            description: boolean
                           description:
                             type: string
                             description: string
@@ -9067,6 +9802,9 @@ paths:
                           business_hours:
                             type: object
                             properties:
+                              note:
+                                type: string
+                                description: string
                               timezone:
                                 type: string
                                 description: string
@@ -9085,7 +9823,7 @@ paths:
                                   description: WABusinessHoursConfig
                                 description: WABusinessHoursConfig[]
                             additionalProperties: false
-                            description: "{ timezone?: string; config?: WABusinessHoursConfig[]; business_config?: WABusinessHoursConfig[]; }"
+                            description: "{ note?: string; timezone?: string; config?: WABusinessHoursConfig[]; business_config?: WABusinessHoursConfig[]; }"
                           website:
                             type: array
                             items:
@@ -10410,7 +11148,42 @@ paths:
                     const: query
                     description: Baileys socket method that ran.
                   result:
-                    description: any
+                    type: object
+                    properties:
+                      tag:
+                        type: string
+                        description: string
+                      attrs:
+                        type: object
+                        additionalProperties: true
+                        description: "{ [key: string]: string; }"
+                      content:
+                        anyOf:
+                          - type: string
+                            description: string
+                          - type: array
+                            items:
+                              type: object
+                              additionalProperties: true
+                              description: BinaryNode
+                            description: BinaryNode[]
+                          - oneOf:
+                              - type: string
+                              - type: object
+                                properties:
+                                  $base64:
+                                    type: string
+                                    format: byte
+                                required:
+                                  - $base64
+                                additionalProperties: false
+                            description: Uint8Array<ArrayBufferLike>
+                        description: string | BinaryNode[] | Uint8Array<ArrayBufferLike>
+                    required:
+                      - tag
+                      - attrs
+                    additionalProperties: false
+                    description: BinaryNode
                   diagnostics:
                     type: object
                     description: Non-fatal explanation attached when an otherwise successful result is ambiguous.
@@ -10808,7 +11581,42 @@ paths:
                     const: sendWAMBuffer
                     description: Baileys socket method that ran.
                   result:
-                    description: any
+                    type: object
+                    properties:
+                      tag:
+                        type: string
+                        description: string
+                      attrs:
+                        type: object
+                        additionalProperties: true
+                        description: "{ [key: string]: string; }"
+                      content:
+                        anyOf:
+                          - type: string
+                            description: string
+                          - type: array
+                            items:
+                              type: object
+                              additionalProperties: true
+                              description: BinaryNode
+                            description: BinaryNode[]
+                          - oneOf:
+                              - type: string
+                              - type: object
+                                properties:
+                                  $base64:
+                                    type: string
+                                    format: byte
+                                required:
+                                  - $base64
+                                additionalProperties: false
+                            description: Uint8Array<ArrayBufferLike>
+                        description: string | BinaryNode[] | Uint8Array<ArrayBufferLike>
+                    required:
+                      - tag
+                      - attrs
+                    additionalProperties: false
+                    description: BinaryNode
                   diagnostics:
                     type: object
                     description: Non-fatal explanation attached when an otherwise successful result is ambiguous.

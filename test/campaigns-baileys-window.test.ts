@@ -71,6 +71,7 @@ test('real Baileys queue and typing recheck after typing and native cooldown bef
     let manualBlocked = true, manualChecks = 0, manualQueues = 0, manualWorkers = 0;
     Object.assign(manual, {
       stateConnection: { state: 'open' }, instance: { id: 'manual-original' },
+      client: { getStatus: () => 'open' },
       sendMessageWithTyping: async (number: string, message: { conversation: string }) => {
         manualChecks++;
         assert.equal(number, '12025550180'); assert.equal(message.conversation, 'Synthetic manual reply');
@@ -81,6 +82,9 @@ test('real Baileys queue and typing recheck after typing and native cooldown bef
       outboundMessageQueue: { enqueueText: async () => { manualQueues++; return { queued: true, queueId: 'ordinary-queue' }; } },
       startOutboundQueueWorker: () => { manualWorkers++; },
     });
+    // These policy fixtures begin after a synthetic observed catch-up.
+    // The dedicated readiness fixture proves the actual transition separately.
+    Object.assign(manual,{sendReadinessGeneration:1,pendingNotificationsSocket:manual.client});
     const manualTransport = createCoreCampaignReplyTransport(async instanceId => {
       assert.equal(instanceId, 'manual-original'); return manual;
     });
@@ -178,6 +182,7 @@ test('real Baileys queue and typing recheck after typing and native cooldown bef
           return scenario === 'ambiguous-verification' ? [result, { exists: true, jid: alternatePn }] : [result];
         },
         client: {
+          getStatus: () => 'open',
           signalRepository: { lidMapping: { getPNForLID: async (jid: string) => {
             assert.equal(jid, resolvedLid);
             mappingReads++;
@@ -203,6 +208,7 @@ test('real Baileys queue and typing recheck after typing and native cooldown bef
         startOutboundQueueWorker: () => { workers++; },
         prepareMessage: (message: any) => message, sendDataWebhook: () => {},
       });
+      Object.assign(service,{sendReadinessGeneration:1,pendingNotificationsSocket:service.client});
       // Even an extra raw DTO field (including the internal symbol itself)
       // cannot activate the private manual admission path for ordinary text.
       const ordinaryData = { number: phone.slice(1), text, manualCampaignReply: CHECKED_MANUAL_CAMPAIGN_REPLY };
@@ -327,10 +333,11 @@ test('real Baileys queue and typing recheck after typing and native cooldown bef
         settingsTemplates: { resolve: async () => ({}) },
         outboundSafety: { preflightBlockCode: () => null, begin: async (...args: any[]) => { admissions++; assert.equal(args[6], undefined, 'queued work cannot acquire the manual capability'); return { allowed: true, delayMs: typingDelay, presence: 'composing', auditId: 'audit' }; }, failed: async (...a: any[]) => failed.push(a), sent: async (...a: any[]) => { auditAcks.push(a); }, uncertain: async () => { throw new Error('must not become uncertain'); } },
         whatsappNumber: async () => [{ exists: true, jid: '306900000001@s.whatsapp.net' }],
-        client: { presenceSubscribe: async () => {}, sendPresenceUpdate: async (value: string) => { presence.push(value); }, sendMessage: async (...args: any[]) => { sent.push({ args, at: now }); return { key: { id: 'fake-ack' }, message: { conversation: 'Synthetic' }, messageTimestamp: 1 }; } },
+        client: { getStatus: () => 'open', presenceSubscribe: async () => {}, sendPresenceUpdate: async (value: string) => { presence.push(value); }, sendMessage: async (...args: any[]) => { sent.push({ args, at: now }); return { key: { id: 'fake-ack' }, message: { conversation: 'Synthetic' }, messageTimestamp: 1 }; } },
         outboundMessageQueue: { claimNext: async () => queued, defer: async (...a: any[]) => deferred.push(a), fail: async (...a: any[]) => { queueFailed.push(a); }, complete: async (...a: any[]) => { completed.push(a); return true; }, snapshot: async () => ({ nextSendAt: null }) },
         prepareMessage: (m: any) => m, sendDataWebhook: () => {},
       });
+      Object.assign(service,{sendReadinessGeneration:1,pendingNotificationsSocket:service.client});
       service.instanceMinimumGapMs = () => 1000;
       await service.processOutboundQueue();
       assert.deepEqual(queued.payload.data, admittedData, 'never rewrite the admitted payload');

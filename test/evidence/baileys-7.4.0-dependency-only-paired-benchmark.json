@@ -1,0 +1,221 @@
+{
+  "status": "MEASURED",
+  "measuredAtUtc": "2027-01-01T02:50Z",
+  "mode": "official-npm-dependency-only-unpatched",
+  "sourceBase": "bd5204e75af93fdf7176f3e0b42297f4f9f9e25e",
+  "integratedCandidateRevision": null,
+  "environment": {
+    "node": "v24.24.0",
+    "platform": "linux",
+    "arch": "x64",
+    "cpu": "AMD EPYC 9V45 96-Core Processor",
+    "logicalCpus": 9,
+    "totalMemory": 10451402752
+  },
+  "isolation": {
+    "oneSequentialPair": true,
+    "networkNamespace": "unshare -Urn",
+    "networkInterfaces": [
+      "lo"
+    ],
+    "externalRoutes": false,
+    "environmentCleared": true,
+    "npmLifecycleScripts": "disabled",
+    "productionCredentials": false
+  },
+  "harnessSha256": {
+    "shared-crypto.mjs": "82d18da50d264c6aa014a14535e48e2a1b76e8b6abcb047831fea976e3c00da9",
+    "shared-socket.mjs": "425eefbea9823dbb4d2585994fdc408009f2239b2a508df995971744bf443cdd",
+    "dependency-provenance.mjs": "0711f3f457535a78bab8e57bb5aceded118960b52dd548965178a2984a826d79",
+    "compare-baileys-benchmarks.mjs": "c4ffa61674ce691cf7aa9d8890aa48ae0b8d48bda6ce5df4cc24c07e2e091eb8",
+    "compare-sockets.mjs": "82a04e6bb289f6c918c1471201d68b19e69b1b87b869258b9d44cd250964c351",
+    "run-pair.sh": "e5bf7bc831ad841a63bc6c65fd250dd89fcda5d84e0c89e7f683748e309c0982"
+  },
+  "baseline": {
+    "baileys": "7.3.1",
+    "mode": "official-npm-dependency-only-unpatched",
+    "label": "baseline",
+    "sourceBase": "bd5204e75af93fdf7176f3e0b42297f4f9f9e25e",
+    "integratedCandidateRevision": null,
+    "manifestBlob": "d765144a8946d6131b8f73f0a5cc0f02e70afe64",
+    "lockBlob": "2229f03cc02e24e2159dde7bda4968100072bff6",
+    "lockSha256": "56cc9d525180c8aacceca244b35309f4b2811f353ebee49729aaf86fd3fbbe2a",
+    "baileysArchiveIntegrity": "sha512-7suiKW6jq89/+OQRiDg8Qdv01+7h3vjR4emhAMphmpnJFoCiBIv9sSo/kuKqe31HQRkMGi/udlcL9RRPO1tl4Q==",
+    "archiveFilesVerified": 268,
+    "lifecycleScripts": "disabled",
+    "harnessAdaptation": "only provenance metadata; original workloads and sample counts"
+  },
+  "candidate": {
+    "baileys": "7.4.0",
+    "mode": "official-npm-dependency-only-unpatched",
+    "label": "candidate",
+    "sourceBase": "bd5204e75af93fdf7176f3e0b42297f4f9f9e25e",
+    "integratedCandidateRevision": null,
+    "manifestBlob": "c187bec32f1b277436c807b2d9e0439a092594c3",
+    "lockBlob": "717aaaa25248790d03b072544fdd8d29e1f01e1f",
+    "lockSha256": "58ed8becafabe8cb1f18a3cd96118c771604eb3391bb3ab8da61413c3e808b7e",
+    "baileysArchiveIntegrity": "sha512-uMGGU6ongyCeVHTOy6qL+al0F8gvNU5ZpuKrjjbX6rAWegyJBn7a1Y8RsIPy4r9QPRc5+BMXVik4/ruULGCQtw==",
+    "archiveFilesVerified": 442,
+    "lifecycleScripts": "disabled",
+    "harnessAdaptation": "only provenance metadata; original workloads and sample counts"
+  },
+  "crypto": {
+    "warmup": 200,
+    "iterations": 1000,
+    "samples": 5,
+    "syntheticFilePrekeysPerSample": 812,
+    "results": {
+      "keypair_agreement": {
+        "baselineMedianMs": 70.70189999999991,
+        "candidateMedianMs": 73.32076599999994,
+        "changePercent": 3.704095646651684,
+        "baselineMaxSampledRss": 97878016,
+        "candidateMaxSampledRss": 80465920,
+        "baselineSamplesMs": [
+          73.17236400000002,
+          71.01159400000006,
+          70.70189999999991,
+          68.74349400000006,
+          68.27294300000005
+        ],
+        "candidateSamplesMs": [
+          71.42214899999999,
+          69.625115,
+          75.33115099999998,
+          74.55290400000001,
+          73.32076599999994
+        ]
+      },
+      "sign_verify": {
+        "baselineMedianMs": 127.61408299999994,
+        "candidateMedianMs": 129.87343099999998,
+        "changePercent": 1.7704535008099764,
+        "baselineMaxSampledRss": 98664448,
+        "candidateMaxSampledRss": 81907712,
+        "baselineSamplesMs": [
+          133.20042999999998,
+          127.88363700000014,
+          127.61408299999994,
+          126.25310300000001,
+          126.46772499999997
+        ],
+        "candidateSamplesMs": [
+          127.79694800000004,
+          128.89460400000007,
+          130.98686099999986,
+          129.87343099999998,
+          130.59045700000001
+        ]
+      },
+      "aes_roundtrip": {
+        "baselineMedianMs": 11.24423899999988,
+        "candidateMedianMs": 11.667114000000083,
+        "changePercent": 3.76081476034269,
+        "baselineMaxSampledRss": 108756992,
+        "candidateMaxSampledRss": 99602432,
+        "baselineSamplesMs": [
+          33.53871800000002,
+          11.079682000000048,
+          11.406743000000006,
+          11.24423899999988,
+          10.88782500000002
+        ],
+        "candidateSamplesMs": [
+          35.91601200000014,
+          11.898390000000063,
+          11.300002999999833,
+          11.667114000000083,
+          11.289136999999982
+        ]
+      },
+      "synthetic_file_prekeys": {
+        "baselineMedianMs": 77.58157600000004,
+        "candidateMedianMs": 83.72500200000013,
+        "changePercent": 7.918666153417764,
+        "baselineMaxSampledRss": 126713856,
+        "candidateMaxSampledRss": 115593216,
+        "baselineSamplesMs": [
+          63.86587099999997,
+          106.30825800000002,
+          82.12384199999997,
+          70.298495,
+          77.58157600000004
+        ],
+        "candidateSamplesMs": [
+          95.77853000000005,
+          83.72500200000013,
+          79.24005800000009,
+          71.57776600000011,
+          85.676015
+        ]
+      }
+    },
+    "processPeakRssBytes": {
+      "baseline": 126976000,
+      "candidate": 115593216
+    }
+  },
+  "socket": {
+    "warmup": 10,
+    "cycles": 250,
+    "queriesPerCycle": 10,
+    "medianMs": {
+      "constructMs": {
+        "baseline": 0.19243900000000735,
+        "candidate": 0.20435649999998873,
+        "changePercent": 6.192871507324882
+      },
+      "queryMs": {
+        "baseline": 0.1634055000000103,
+        "candidate": 0.052608499999990954,
+        "changePercent": -67.80493924623856
+      },
+      "closeMs": {
+        "baseline": 0.029754999999994425,
+        "candidate": 0.036915999999990845,
+        "changePercent": 24.06654343807011
+      }
+    },
+    "syntheticQueryResponsesPerSecond": {
+      "baseline": 56749.01766315506,
+      "candidate": 154828.81661548713,
+      "changePercent": 172.83083124804733
+    },
+    "processPeakRssBytes": {
+      "baseline": 95858688,
+      "candidate": 79896576,
+      "changePercent": -16.651711319061658
+    },
+    "peakActiveTransports": [
+      1,
+      1
+    ],
+    "finalActiveTransports": [
+      0,
+      0
+    ],
+    "listenersBeforeClose": [
+      15,
+      16
+    ],
+    "listenersAfterClose": [
+      12,
+      13
+    ]
+  },
+  "rawEvidenceSha256": {
+    "baseline.crypto.json": "63c9626e684b51deb9d32735e2fc391a9b54044fc1d9185071c3e4c99a75dd07",
+    "candidate.crypto.json": "9e61c76dffac39a15efbc7458a692ddef297050c942f84835108de1145cb58bf",
+    "baseline.socket.log": "503b879655993963379352397de7dbb573d8df74283ff56167e2bb2ab6fb9edd",
+    "candidate.socket.log": "9c41fd81831838b3b8ec0779b54e170fa72940ceba8e3fb64a037ced6bd0d531",
+    "crypto-comparison.json": "ff9d2982e36ebc2da9ed74abaed1358af425ca63dc8f2e8c4347a33c77ec516e",
+    "socket-comparison.json": "74d385be8a0ca450ee165a984c98aef3ff0bd628c92904665a9a185355376f9f"
+  },
+  "limitations": [
+    "One paired sequential synthetic run with repeated workload samples, not independent controlled host-load replicates.",
+    "Official unpatched npm dependency closure only; no integrated fork revision, native patch or application runtime acceptance.",
+    "No real network, WhatsApp authentication/message delivery, database or production throughput.",
+    "RSS process high-water mark, not allocator-specific peak. Stable retired listener counts do not prove collection.",
+    "No Docker image build or publication."
+  ]
+}

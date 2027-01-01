@@ -100,7 +100,7 @@
     "amqplib": "^0.10.5",
     "audio-decode": "^2.2.3",
     "axios": "^1.7.9",
-    "baileys": "7.3.1",
+    "baileys": "7.4.0",
     "class-validator": "^0.14.1",
     "compression": "^1.7.5",
     "cors": "^2.8.5",
@@ -191,10 +191,10 @@
     },
     "proxy-addr": "2.0.8",
     "engine.io-client": {
-      "ws": "8.23.2"
+      "ws": "8.23.4"
     },
     "socket.io-adapter": {
-      "ws": "8.23.2"
+      "ws": "8.23.4"
     },
     "@figuro/chatwoot-sdk": {
       "axios": "1.22.0"
@@ -210,7 +210,7 @@
     "css-what": "8.1.0"
   },
   "optionalDependencies": {
-    "baileys-voip": "0.1.1",
+    "baileys-voip": "0.1.4",
     "node-datachannel": "0.33.6"
   }
 }

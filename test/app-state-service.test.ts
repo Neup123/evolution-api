@@ -9,7 +9,7 @@ const group = '100@g.us';
 function adapter(instanceId: string, cached: Map<string, string>, invalidated: string[], ignored = false) {
   const events: any[] = [];
   let receive: (events: any) => Promise<void>;
-  const Adapter = fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts', 'BaileysStartupService', ['eventHandler'], {
+  const Adapter = fixtureClass('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts', 'BaileysStartupService', ['eventHandler'], { BAILEYS_VERSION: '7.3.1',
     Events: { GROUP_MEMBER_TAG_UPDATE: 'group.member-tag.update', LABELS_ASSOCIATION: 'labels.association', LABELS_EDIT: 'labels.edit' },
     isJidGroup, scopedGroupCacheKey,
     groupMetadataCache: { delete: async (key: string) => cached.delete(key) },

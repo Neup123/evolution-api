@@ -14,7 +14,10 @@ assert(process.argv.includes('--synthetic-transport'), 'Synthetic transport only
 assert(typeof global.gc === 'function', 'Run with --expose-gc');
 const require = createRequire(import.meta.url);
 const version = require('baileys/package.json').version;
-assert(['7.0.0-rc14', '7.2.0', '7.2.1', '7.2.2', '7.2.3', '7.2.4'].includes(version), 'Unreviewed dependency version');
+assert(['7.0.0-rc14', '7.2.0', '7.2.1', '7.2.2', '7.2.3', '7.2.4', '7.3.1', '7.4.0'].includes(version), 'Unreviewed dependency version');
+if (version === '7.3.1' || version === '7.4.0') {
+  assert.equal(JSON.parse(readFileSync('package.json', 'utf8')).dependencies.baileys, version, 'Installed package does not match exact pin');
+}
 const lib = name => pathToFileURL(join(dirname(require.resolve('baileys/package.json')), 'lib', name)).href;
 const { AbstractSocketClient } = await import(lib('Socket/Client/types.js'));
 class LoopbackTransport extends AbstractSocketClient {

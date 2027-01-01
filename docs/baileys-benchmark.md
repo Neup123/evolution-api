@@ -58,3 +58,51 @@ Both exact production Dockerfile `final` stages were built on the same disposabl
 | Application tar + gzip stream (bytes) | 336834824 | 328666867 | -2.42% |
 
 The Baileys package shrank, but total installed dependency allocation increased. The overall application tree is slightly smaller. This measures the final stage's `/evolution` filesystem and archive streams, not total Docker layer sizes, image transfer size, registry digest, or live performance. A reproducible exact local-image-size comparison is available via `bash scripts/run-paired-final-image-sizes.sh <baseline-full-sha> <candidate-full-sha>` on a disposable Docker host with Git, Node and both commits. It builds only the existing final stages, records local image ID/Size/layer count and removes its unique temporary tags. That Docker-host command has not been executed: the connected Coolify API does not expose host image inspection and the local execution environment has neither Docker nor a Docker socket. No host socket is mounted and no image is published.
+
+## Baileys 7.3.1 → 7.4.0 security candidate (#196)
+
+Read-only baseline observed 2027-01-01 02:42 UTC:
+
+- Evolution production v5.6.10, source `bd5204e75af93fdf7176f3e0b42297f4f9f9e25e`, healthy, Baileys 7.3.1 as pinned by that source.
+- Immutable image digest `sha256:71ef3b5325f130e339943c04fdd7af4417f165b7d54a12fa08af31b57746159c`; Manager HTTP 200, Manager main `4ab4442409cdb81317636929eb41d1a19c34b83a`, packaged source pin `8d71f35f9ee157f728d20b0e054287171a616c24`.
+- Two open instances; one running campaign with 315 recipients, 222 attempts (202 sent, 20 uncertain) and four opt-outs. Queue counts were not verified in this observation. No sends or configuration changes were performed for this baseline.
+
+The existing socket harness now explicitly accepts pinned 7.3.1 and 7.4.0, using the same synthetic transport, query and close assertions; the crypto harness already requires the exact installed manifest pin. **MEASURED 2027-01-01 02:50 UTC:** one sequential paired comparison of the official, unpatched npm dependency closures, on the same Node v24.24.0 / Linux x64 / AMD EPYC runner. Both exact locks were installed with lifecycle scripts disabled; the two official Baileys archive SHA-512 values matched their locks and all 268 / 442 respective archive files matched the installed bytes. The paired execution cleared the environment and used an isolated network namespace with only loopback and no external routes. The existing workload and sample counts were unchanged; only the provenance metadata was adapted to record exact manifest/lock blobs and the common source base, without inventing an integrated candidate commit. The earlier RC14 / 7.2.x evidence above is separate. [Sanitized measured evidence, exact provenance and sample data](../test/evidence/baileys-7.4.0-dependency-only-paired-benchmark.json).
+
+Crypto: 200 warmup iterations and five samples of 1,000 operations (or 812 synthetic local file prekeys per sample).
+
+| Synthetic workload | 7.3.1 median ms | 7.4.0 median ms | Change |
+| --- | ---: | ---: | ---: |
+| Keypair agreement | 70.702 | 73.321 | +3.7% |
+| Sign/verify | 127.614 | 129.873 | +1.8% |
+| AES roundtrip | 11.244 | 11.667 | +3.8% |
+| Synthetic file prekeys | 77.582 | 83.725 | +7.9% |
+
+Crypto process peak RSS fell from 126,976,000 to 115,593,216 bytes. All four median workload times increased in this measured pair.
+
+Socket: ten warmups, 250 measured synthetic socket lifecycles, ten mocked query responses per lifecycle.
+
+| Synthetic metric | 7.3.1 | 7.4.0 | Change |
+| --- | ---: | ---: | ---: |
+| Median construction (ms) | 0.192439 | 0.204356 | +6.2% |
+| Median query batch (ms) | 0.163406 | 0.052608 | -67.8% |
+| Median close (ms) | 0.029755 | 0.036916 | +24.1% |
+| Synthetic query responses/second | 56,749 | 154,829 | +172.8% |
+| Process peak RSS (bytes) | 95,858,688 | 79,896,576 | -16.65% |
+
+Both versions had one peak active transport and zero final active transports. Retired-socket listeners were stable within each run (12 on 7.3.1, 13 on 7.4.0); neither stability nor an additional listener proves collection or a leak. Lower measured memory and faster synthetic query handling do not establish greater WhatsApp message throughput, and median construction, close and crypto times were slower in this pair. This is one sequential synthetic comparison with repeated samples, not independent controlled host-load replicates or a performance guarantee. No real network, authentication, provider transmission, application database, Docker-size or integrated fork/native-patch certification follows.
+
+The dependency-only pair has been completed once; do not rerun it as a draft-loop gate. If a separate integrated-fork comparison is later approved, use two fresh isolated Git checkouts on the same Node version, architecture and host, baseline at the exact source above and candidate at the reviewed full #196 commit SHA. Verify both detached HEADs and lock hashes, install each exact reviewed lock with its reviewed patches in its own checkout, with no production environment or credentials. Copy the candidate's two benchmark scripts to the baseline checkout so both use identical harness bytes; record the harness SHA-256 alongside each commit and lock hash. Then run each harness once per checkout, sequentially (with network access disabled during measurement):
+
+```bash
+node --expose-gc scripts/benchmark-baileys.mjs baseline > /tmp/baileys-731-crypto.json
+node --expose-gc --experimental-test-module-mocks scripts/benchmark-baileys-socket.mjs --synthetic-transport > /tmp/baileys-731-socket.json
+# In the candidate checkout:
+node --expose-gc scripts/benchmark-baileys.mjs candidate > /tmp/baileys-740-crypto.json
+node --expose-gc --experimental-test-module-mocks scripts/benchmark-baileys-socket.mjs --synthetic-transport > /tmp/baileys-740-socket.json
+node scripts/compare-baileys-benchmarks.mjs /tmp/baileys-731-crypto.json /tmp/baileys-740-crypto.json
+```
+
+Compare the two `SOCKET_BENCHMARK` records only for identical Node/host metadata and identical warmup, cycle and query counts; retain median construction/query/close times, throughput of synthetic query responses, process RSS/heap samples, active transports and listener counts. The crypto comparison rejects unlike workload/host metadata. These workloads use generated keys, local files and a mocked loopback transport only; no real WhatsApp auth, provider transmission, application database, Docker-size or live performance result follows. Separate integrated-fork benchmark execution remains **NOT_RUN**. The existing final-image-size harness can be used separately on an approved disposable Docker host with the two exact SHAs; it was not run and must not publish images. No scheduled Coolify benchmark/container was started.
+
+The candidate also adds a metadata-only verification of the reviewed installed dependency graph to the existing Docker builder after `npm ci` and the existing GHCR post-pull verification in its network-disabled container. This checks exact dependency pins, matching lock/install metadata, all installed WebSocket copies, and the optional VoIP version when installed; it does not import provider code or claim runtime acceptance. See [the security dependency closure](baileys/7.4.0-security-dependency-closure.md). Candidate image build, GHCR publication and connected provider acceptance remain **NOT_RUN**; this draft keeps Evolution's release version unchanged and does not change publication triggers.

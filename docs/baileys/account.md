@@ -138,6 +138,10 @@ Response `result` structure:
       "id": {
         "type": "string",
         "description": "Stable identifier in the namespace implied by its surrounding object."
+      },
+      "pn": {
+        "type": "string",
+        "description": "string"
       }
     },
     "required": [
@@ -171,6 +175,10 @@ Response `result` structure:
       "id": {
         "type": "string",
         "description": "Stable identifier in the namespace implied by its surrounding object."
+      },
+      "pn": {
+        "type": "string",
+        "description": "string"
       }
     },
     "required": [
@@ -477,6 +485,78 @@ Response `result` structure:
     {
       "type": "object",
       "properties": {
+        "categories": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Stable identifier in the namespace implied by its surrounding object."
+              },
+              "name": {
+                "type": "string",
+                "description": "Human-visible name returned by WhatsApp."
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "additionalProperties": false,
+            "description": "{ id: string; name: string; }"
+          },
+          "description": "{ id: string; name: string; }[]"
+        },
+        "latitude": {
+          "type": "number",
+          "description": "number"
+        },
+        "longitude": {
+          "type": "number",
+          "description": "number"
+        },
+        "serviceAreas": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "areaDescription": {
+                "type": "string",
+                "description": "string"
+              },
+              "radius": {
+                "type": "number",
+                "description": "number"
+              },
+              "latitude": {
+                "type": "number",
+                "description": "number"
+              },
+              "longitude": {
+                "type": "number",
+                "description": "number"
+              }
+            },
+            "required": [
+              "areaDescription",
+              "radius",
+              "latitude",
+              "longitude"
+            ],
+            "additionalProperties": false,
+            "description": "BusinessServiceArea"
+          },
+          "description": "BusinessServiceArea[]"
+        },
+        "priceTier": {
+          "type": "string",
+          "description": "string"
+        },
+        "cartEnabled": {
+          "type": "boolean",
+          "description": "boolean"
+        },
         "description": {
           "type": "string",
           "description": "string"
@@ -488,6 +568,10 @@ Response `result` structure:
         "business_hours": {
           "type": "object",
           "properties": {
+            "note": {
+              "type": "string",
+              "description": "string"
+            },
             "timezone": {
               "type": "string",
               "description": "string"
@@ -512,7 +596,7 @@ Response `result` structure:
             }
           },
           "additionalProperties": false,
-          "description": "{ timezone?: string; config?: WABusinessHoursConfig[]; business_config?: WABusinessHoursConfig[]; }"
+          "description": "{ note?: string; timezone?: string; config?: WABusinessHoursConfig[]; business_config?: WABusinessHoursConfig[]; }"
         },
         "website": {
           "type": "array",
