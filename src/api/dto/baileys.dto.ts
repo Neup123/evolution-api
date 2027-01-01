@@ -68,3 +68,31 @@ export type BaileysConnectionEvidence = {
   } | null;
   passkeyRequired: true | null;
 };
+
+/** Exact explicit group JIDs only; no implicit account-wide list or suffix inference. */
+export class BaileysGroupMetadataBatchDto {
+  jids: string[];
+}
+
+export type BaileysGroupMetadataSummary = {
+  id: string;
+  subject?: string;
+  size?: number;
+  announce?: boolean;
+  restrict?: boolean;
+  isCommunity?: boolean;
+  isCommunityAnnounce?: boolean;
+  joinApprovalMode?: boolean;
+  addressingMode?: 'lid';
+  ephemeralDuration?: number;
+};
+
+export type BaileysGroupMetadataBatchResponse = {
+  method: 'groupMetadataBatch';
+  result: {
+    groups: BaileysGroupMetadataSummary[];
+    errors: { jid: string }[];
+    truncated: { jid: string }[];
+    missing: string[];
+  };
+};

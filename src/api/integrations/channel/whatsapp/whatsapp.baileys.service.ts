@@ -98,6 +98,10 @@ import {
   QUEUEABLE_OUTBOUND_SAFETY_CODES,
 } from '@api/services/outbound-message-queue.service';
 import { CHECKED_MANUAL_CAMPAIGN_REPLY, OutboundSafetyService } from '@api/services/outbound-safety.service';
+import {
+  executeScopedGroupMetadataBatch,
+  scopedGroupBatchPublicError,
+} from '@api/services/scoped-group-metadata-batch.service';
 import { SettingsTemplateService } from '@api/services/settings-template.service';
 import {
   CurrentStoredReceiptEvidence,
@@ -8121,6 +8125,41 @@ export class BaileysStartupService extends ChannelStartupService {
         .uncertain(this.instanceId, safety.auditId)
         .catch(() => this.logger.warn('History share audit reconciliation failed'));
       throw new BadRequestException('History share failed or has unknown delivery; reconcile before retry');
+    }
+  }
+
+  public async baileysGroupMetadataBatch(data: unknown) {
+    const socket = this.client;
+    const generation = this.sendReadinessGeneration;
+    const scope = this.storedReceiptScope(socket, generation);
+    const ownerJid = scope?.ownerJid;
+    const lid = (socket?.user as { lid?: string } | undefined)?.lid;
+    const selfIds = ownerJid
+      ? [ownerJid, ...(typeof lid === 'string' && !/\s/.test(lid) && /^\d+(?::\d+)?@lid$/.test(lid) ? [lid] : [])]
+      : [];
+
+    try {
+      return await boundedRead(
+        (signal) =>
+          executeScopedGroupMetadataBatch(data, {
+            ownerJid,
+            selfIds,
+            current: () =>
+              !signal.aborted &&
+              typeof socket?.groupMetadataBatch === 'function' &&
+              sameStoredReceiptScope(scope, this.storedReceiptScope(socket, generation)) &&
+              (socket?.user as { lid?: string } | undefined)?.lid === lid,
+            readCache: async (jid) => {
+              if (!scope) throw new Error('Current group metadata scope unavailable');
+              return groupMetadataCache?.get(scopedGroupCacheKey(scope.instanceId, jid));
+            },
+            fetch: (jids) => socket.groupMetadataBatch(jids),
+          }),
+        60_000,
+        'Selected group metadata read deadline exceeded',
+      );
+    } catch (error) {
+      throw scopedGroupBatchPublicError(error);
     }
   }
 

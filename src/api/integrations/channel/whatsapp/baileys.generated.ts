@@ -7129,7 +7129,7 @@ export const BAILEYS_METHOD_METADATA = {
       },
     ],
     response: {
-      type: 'array',
+      type: ['array', 'null'],
       items: {
         type: 'object',
         properties: {
@@ -7141,12 +7141,41 @@ export const BAILEYS_METHOD_METADATA = {
             type: 'string',
             description: 'string',
           },
+          status: {
+            type: ['object', 'null'],
+            additionalProperties: false,
+            description:
+              'Optional observed About record. Missing or null does not establish a visible status, audience, online state or expiry.',
+            properties: {
+              status: {
+                type: ['string', 'null'],
+                description: 'About text; empty string or null when absent or hidden.',
+              },
+              setAt: {
+                type: 'string',
+                format: 'date-time',
+                description:
+                  'Native Date serialized to ISO. Unix epoch sentinel is not proof of an observed About update time.',
+              },
+              emoji: {
+                type: 'string',
+                description: 'Optional emoji actually returned by the provider.',
+              },
+              duration: {
+                type: 'number',
+                exclusiveMinimum: 0,
+                description:
+                  'Reported duration in seconds after setAt; not seconds remaining or proof of expiry. Omitted if unknown or nonexpiring.',
+              },
+            },
+          },
         },
         required: ['id'],
         additionalProperties: false,
         description: 'USyncQueryResultList',
       },
-      description: 'USyncQueryResultList[]',
+      description:
+        'Provider About-text results (not status posts or audience). Null means the provider returned no result. Existing local snapshots may omit newer optional fields.',
     },
   },
   fetchDisappearingDuration: {

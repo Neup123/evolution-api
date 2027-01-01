@@ -1,4 +1,9 @@
-import { BaileysMarkPlayedDto, BaileysReadStoredMessagesDto, BaileysStoredMessageReadDto } from '@api/dto/baileys.dto';
+import {
+  BaileysGroupMetadataBatchDto,
+  BaileysMarkPlayedDto,
+  BaileysReadStoredMessagesDto,
+  BaileysStoredMessageReadDto,
+} from '@api/dto/baileys.dto';
 import { InstanceDto } from '@api/dto/instance.dto';
 import {
   LOCALIZABLE_BAILEYS_METHODS,
@@ -9,7 +14,12 @@ import {
 import { WAMonitoringService } from '@api/services/monitor.service';
 import { Logger } from '@config/logger.config';
 import { BadRequestException, InternalServerErrorException, NotFoundException } from '@exceptions';
-import { checkedBaileysMessageEvidence, checkedBaileysStoredInteractiveResult } from '@validate/baileys.schema';
+import {
+  baileysGroupBatchErrorDetail,
+  checkedBaileysGroupMetadataBatchResponse,
+  checkedBaileysMessageEvidence,
+  checkedBaileysStoredInteractiveResult,
+} from '@validate/baileys.schema';
 
 import { listBaileysMethodMetadata } from './baileys.metadata';
 import {
@@ -121,6 +131,31 @@ export class BaileysController {
     return this.invokeStoredReceipt(instanceName, 'baileysReadStoredMessages', 'readMessages', data);
   }
 
+  public async groupMetadataBatch({ instanceName }: InstanceDto, data: BaileysGroupMetadataBatchDto) {
+    const instance = this.storedMessageInstance(instanceName);
+    if (!instance || typeof instance.baileysGroupMetadataBatch !== 'function')
+      throw new BadRequestException(baileysGroupBatchErrorDetail('group_batch_unavailable'));
+    const requestedJids = [...data.jids];
+    try {
+      const response = await instance.baileysGroupMetadataBatch({ jids: [...requestedJids] });
+      if (this.storedMessageInstance(instanceName) !== instance)
+        throw new BadRequestException(baileysGroupBatchErrorDetail('group_batch_unverified'));
+      return checkedBaileysGroupMetadataBatchResponse(response, requestedJids);
+    } catch (error) {
+      const code = error?.message?.[0]?.code;
+      if (error?.status === 409 && code === 'group_membership_unproven')
+        throw { status: 409, error: 'Conflict', message: [baileysGroupBatchErrorDetail(code)] };
+      if (
+        error?.status === 400 &&
+        (code === 'group_batch_invalid_request' ||
+          code === 'group_batch_unavailable' ||
+          code === 'group_batch_unverified')
+      )
+        throw new BadRequestException(baileysGroupBatchErrorDetail(code));
+      throw new BadRequestException(baileysGroupBatchErrorDetail('group_batch_unavailable'));
+    }
+  }
+
   public async onWhatsapp({ instanceName }: InstanceDto, body: any, live = false) {
     const read = await this.localReadService.execute({
       instanceName,
@@ -208,6 +243,7 @@ export class BaileysController {
         getMessageEvidence: '/baileys/messages/getMessageEvidence/:instanceName',
         markPlayed: '/baileys/messages/markPlayed/:instanceName',
         readStoredMessages: '/baileys/messages/readStoredMessages/:instanceName',
+        groupMetadataBatch: '/baileys/groups/groupMetadataBatch/:instanceName',
         onWhatsapp: '/baileys/account/onWhatsapp/:instanceName',
         profilePictureUrl: '/baileys/account/profilePictureUrl/:instanceName',
         assertSessions: '/baileys/advanced/assertSessions/:instanceName',

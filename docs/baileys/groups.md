@@ -1257,3 +1257,192 @@ Response `result` structure:
   "description": "{ [jid: string]: GroupMetadata; }"
 }
 ```
+
+## Dedicated bounded group metadata batch
+
+This explicitly instance-authorized provider read uses a closed shared request/response contract and is not part of the generic native method registry.
+
+### Read verified metadata for selected groups
+
+`POST /baileys/groups/groupMetadataBatch/{instanceName}`
+
+Explicit instance-authorized live provider read for 1–20 distinct exact full group JIDs. No query options, live/cache switch, global group listing, raw payload or participant output. Every requested group must have recent (at most one hour) verified membership evidence for this exact current connected owner before the batch is requested; only complete returned metadata with fresh self-membership proof may enter the minimized groups array. Missing, provider-error and truncated results remain separate, without guessed counts or partial membership claims. A positive size is included only from complete verified evidence, and unknown or native-default PN addressing mode is omitted. Each requested JID appears exactly once across groups, errors, truncated and missing, in request order within its category. Never infer ownership from matching digits in PN and LID. No local response or broader fallback; a successful request may naturally update the native provider cache/identity mappings. No sending, joining, membership change or delivery claim.
+
+Request body:
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "jids": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "string",
+        "maxLength": 100,
+        "pattern": "^[0-9]+(?:-[0-9]+)?@g\\.us$",
+        "not": {
+          "pattern": "\\s"
+        },
+        "description": "Exact full WhatsApp group JID; no suffix inference or invite token."
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    }
+  },
+  "required": [
+    "jids"
+  ],
+  "additionalProperties": false
+}
+```
+
+Success response:
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "method": {
+      "enum": [
+        "groupMetadataBatch"
+      ]
+    },
+    "result": {
+      "type": "object",
+      "properties": {
+        "groups": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "maxLength": 100,
+                "pattern": "^[0-9]+(?:-[0-9]+)?@g\\.us$",
+                "not": {
+                  "pattern": "\\s"
+                },
+                "description": "Exact full WhatsApp group JID; no suffix inference or invite token."
+              },
+              "subject": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512,
+                "pattern": "\\S",
+                "not": {
+                  "pattern": "[\\u0000-\\u001f\\u007f]"
+                }
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "announce": {
+                "type": "boolean"
+              },
+              "restrict": {
+                "type": "boolean"
+              },
+              "isCommunity": {
+                "type": "boolean"
+              },
+              "isCommunityAnnounce": {
+                "type": "boolean"
+              },
+              "joinApprovalMode": {
+                "type": "boolean"
+              },
+              "addressingMode": {
+                "enum": [
+                  "lid"
+                ]
+              },
+              "ephemeralDuration": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "errors": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "properties": {
+              "jid": {
+                "type": "string",
+                "maxLength": 100,
+                "pattern": "^[0-9]+(?:-[0-9]+)?@g\\.us$",
+                "not": {
+                  "pattern": "\\s"
+                },
+                "description": "Exact full WhatsApp group JID; no suffix inference or invite token."
+              }
+            },
+            "required": [
+              "jid"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "truncated": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "properties": {
+              "jid": {
+                "type": "string",
+                "maxLength": 100,
+                "pattern": "^[0-9]+(?:-[0-9]+)?@g\\.us$",
+                "not": {
+                  "pattern": "\\s"
+                },
+                "description": "Exact full WhatsApp group JID; no suffix inference or invite token."
+              }
+            },
+            "required": [
+              "jid"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "missing": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "string",
+            "maxLength": 100,
+            "pattern": "^[0-9]+(?:-[0-9]+)?@g\\.us$",
+            "not": {
+              "pattern": "\\s"
+            },
+            "description": "Exact full WhatsApp group JID; no suffix inference or invite token."
+          }
+        }
+      },
+      "required": [
+        "groups",
+        "errors",
+        "truncated",
+        "missing"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "method",
+    "result"
+  ],
+  "additionalProperties": false
+}
+```
