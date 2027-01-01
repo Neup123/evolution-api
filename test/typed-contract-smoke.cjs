@@ -1,0 +1,25 @@
+// Run after npm ci: node test/typed-contract-smoke.cjs
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const YAML = require('yaml');
+const openapi = YAML.parse(fs.readFileSync('docs/openapi.yaml', 'utf8'), { maxAliasCount: 10000 });
+const asyncapi = YAML.parse(fs.readFileSync('docs/asyncapi.yaml', 'utf8'), { maxAliasCount: 10000 });
+const path = '/baileys/messages/getInteractiveResponse/{instanceName}';
+const op = openapi.paths[path].post;
+const request = op.requestBody.content['application/json'].schema;
+assert.deepEqual(request.required, ['messageId']);
+assert.equal(request.additionalProperties, false);
+assert.match('archive_123', new RegExp(request.properties.messageId.pattern));
+assert.doesNotMatch('bad/id', new RegExp(request.properties.messageId.pattern));
+const result = op.responses['200'].content['application/json'].schema.properties.result;
+assert.ok(result.properties.response.oneOf);
+assert.ok(result.properties.parentMessageId);
+assert.equal(result.additionalProperties, false);
+const receipt = asyncapi.components.schemas.Receipt.properties.receipt.properties;
+assert.equal(receipt.playedTimestamp.type, 'integer');
+const example = asyncapi.components.messages.MESSAGE_RECEIPT_UPDATE.examples[0].payload;
+assert.equal(example.event, 'message-receipt.update');
+assert.equal(example.data[0].receipt.playedTimestamp, 1760000001);
+assert.ok(asyncapi.components.schemas.MessageUpsert.properties.interactiveResponseEvidence);
+assert.ok(asyncapi.components.schemas.MessageUpdate.properties.editTimestampMs);
+console.log('typed OpenAPI/AsyncAPI contract smoke passed');
