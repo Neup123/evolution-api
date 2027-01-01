@@ -36,9 +36,9 @@ export const campaignMediaPolicy = Object.freeze({
 });
 export const campaignMediaMaxBytes = Math.max(...Object.values(campaignMediaPolicy).map((value) => value.maxBytes));
 
-/** Review gate, not a configurable production feature. Direct media dispatch is NOT admitted by this draft. */
+/** Reviewed source capability; never bypass the campaign lifecycle, dispatch flag, storage or transport safety. */
 export function campaignMediaDispatchEnabled(): boolean {
-  return false;
+  return true;
 }
 
 export function isCampaignMediaKind(value: unknown): value is CampaignMediaKind {
@@ -174,6 +174,62 @@ export async function campaignMediaReferencesValid(
   return true;
 }
 
+/** Explicit inbound mode must never silently select the wrong template group. */
+function validMediaTriggerTemplates(trigger: CampaignDefinition['inboundTrigger']): boolean {
+  if (trigger === undefined) return true;
+  if (!record(trigger)) return false;
+  const mode = trigger.messageMode;
+  return (
+    (mode === undefined || mode === 'same' || mode === 'different' || mode === 'none') &&
+    !(mode === 'different' && trigger.templates === undefined) &&
+    !((mode === 'same' || mode === 'none') && trigger.templates !== undefined) &&
+    (trigger.templates === undefined || record(trigger.templates))
+  );
+}
+
+/** A locked current campaign cannot activate from metadata-only evidence. */
+export class CampaignMediaAssetUnavailableError extends Error {
+  constructor() {
+    super('Campaign media asset is unavailable or invalid');
+    this.name = 'CampaignMediaAssetUnavailableError';
+  }
+}
+
+/**
+ * Verify every distinct immutable source asset against its actual private bytes.
+ * Lookup errors remain errors (unavailable, not a forged missing reference).
+ * This does not predict future variable-expanded captions or provider delivery.
+ */
+export async function campaignMediaReferencesReady(
+  campaign: CampaignDefinition,
+  lookup?: (id: string) => Promise<CampaignMediaAsset | undefined>,
+): Promise<boolean> {
+  if (
+    !record(campaign.templates) ||
+    !Object.keys(campaign.templates).length ||
+    typeof campaign.fallbackLanguage !== 'string' ||
+    !own(campaign.templates, campaign.fallbackLanguage)
+  )
+    return false;
+  const trigger = campaign.inboundTrigger;
+  if (!validMediaTriggerTemplates(trigger)) return false;
+  if (trigger?.templates && !own(trigger.templates, campaign.fallbackLanguage)) return false;
+  if (!campaignHasMedia(campaign)) return true;
+  if (!lookup) return false;
+  for (const language of Object.keys(campaign.templates)) {
+    if (!campaignTemplateForSend(campaign, { language })) return false;
+  }
+  for (const language of Object.keys(trigger?.templates ?? {})) {
+    if (!campaignTemplateForSend(campaign, { language, source: 'inbound-trigger' })) return false;
+  }
+  // Existing reference validation coalesces equal IDs across both template
+  // groups; actual bytes are read and verified once per distinct ID.
+  return campaignMediaReferencesValid(campaign, async (id) => {
+    const asset = await lookup(id);
+    return asset && verifyCampaignMediaAsset(asset) && asset.reference.id === id ? asset.reference : undefined;
+  });
+}
+
 /** Exact already-selected source and locale, never infer a fallback at transport/queue admission. */
 export function campaignTemplateForSend(
   campaign: CampaignDefinition,
@@ -185,6 +241,7 @@ export function campaignTemplateForSend(
     !send.language.trim()
   )
     return undefined;
+  if (!validMediaTriggerTemplates(campaign.inboundTrigger)) return undefined;
   if (send.source === 'inbound-trigger' && (!campaign.inboundTrigger || campaign.inboundTrigger.messageMode === 'none'))
     return undefined;
   const templates =

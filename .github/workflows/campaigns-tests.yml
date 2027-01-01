@@ -45,8 +45,8 @@ jobs:
       - name: Campaign unit tests
         run: |
           if [ "$GITHUB_HEAD_REF" = "dot-evo-192-media-draft" ]; then
-            echo "Owner-requested new media draft smoke only: bounded retained capacity, exact mixed-text selection and same-admission revalidation; prior smoke groups remain in normal CI"
-            npx tsx --test --test-name-pattern='campaign media bounded retention preserves exact repeats and existing drafts|campaign media mixed definition exact text queue selection and retained revision|campaign media revalidates the same admission after preparation and pacing without legacy accounting changes' test/campaigns-media.test.ts test/campaigns-media-baileys.test.ts
+            echo "Owner-requested new media activation-slice smoke only: exact full asset readiness, bounded native preparation lease and actual-time audit provenance; prior groups remain in normal CI"
+            npx tsx --test --test-name-pattern='campaign media activation requires exact full primary and inbound asset bytes|campaign media preparation lease is bounded, single-flight and retires only successful generations|campaign media audit provenance preserves hard actual-time limits across ordinary routes' test/campaigns-media.test.ts test/campaigns-prepared-media.test.ts test/campaigns-media-baileys.test.ts
           elif [ "$GITHUB_HEAD_REF" = "dot-evo-5610-optout" ]; then
             echo "Owner-requested focused opt-out evidence, recipient suppression and measured sender pause verification"
             npx tsx --test test/outbound-safety.test.ts
@@ -59,13 +59,13 @@ jobs:
             echo "Owner-requested focused manual reply and active-content verification"
             npx tsx --test --test-name-pattern='manual campaign reply transport|campaign reply HTTP endpoints enforce scope|active campaign content|campaign opt-out canonical footer|draft editability covers creation fields|campaign and private caps both constrain allowance|scoped and campaign settings cannot disable|campaign ramps tighten number limits|campaign ramp and hourly limit reach dispatch|existing outbound queue admission is not|queue delivery rechecks multilingual opt-out|advertised opt-out lines remain detectable|opt-out configuration rejects lines|editable multilingual opt-out phrases|start priority is durable across edits|queued campaign delivery rechecks Shabbat|inbound trigger schedules once' test/campaigns-api.test.ts test/campaigns-distribution.test.ts test/campaigns-dispatch.test.ts test/campaigns-production-dispatch.test.ts test/campaigns-storage.test.ts
           else
-            npx tsx --test test/outbound-safety.test.ts test/campaigns-storage.test.ts test/campaigns-distribution.test.ts test/campaigns-dispatch.test.ts test/campaigns-production-dispatch.test.ts test/campaigns-api.test.ts test/campaigns-archive.test.ts test/campaigns-thread-history.test.ts test/campaigns-webhook.test.ts test/campaigns-mistakes.test.ts test/mistakes-generator.test.ts test/campaigns-media.test.ts test/campaigns-media-baileys.test.ts
+            npx tsx --test test/outbound-safety.test.ts test/campaigns-storage.test.ts test/campaigns-distribution.test.ts test/campaigns-dispatch.test.ts test/campaigns-production-dispatch.test.ts test/campaigns-api.test.ts test/campaigns-archive.test.ts test/campaigns-thread-history.test.ts test/campaigns-webhook.test.ts test/campaigns-mistakes.test.ts test/mistakes-generator.test.ts test/campaigns-media.test.ts test/campaigns-media-baileys.test.ts test/campaigns-prepared-media.test.ts
           fi
       - name: Campaign PostgreSQL integration tests
         run: |
           if [ "$GITHUB_HEAD_REF" = "dot-evo-192-media-draft" ]; then
-            echo "Owner-requested new disposable concurrent media capacity/deduplication smoke only; prior gate and full PostgreSQL regression remain in normal CI"
-            npx tsx --test --test-concurrency=1 --test-name-pattern='campaign media storage capacity atomically admits one concurrent asset and retains duplicates' test/campaigns-link-preview.postgres.test.ts
+            echo "Owner-reviewed actual draft media capability: one fresh disposable connected synthetic native journey only, no previous PostgreSQL smoke rerun"
+            npx tsx --test --test-concurrency=1 --test-name-pattern='campaign media immutable primary and inbound guarded native journey' test/campaigns-media-activation.postgres.test.ts
           elif [ "$GITHUB_HEAD_REF" = "dot-evo-5610-optout" ]; then
             npx tsx --test --test-concurrency=1 --test-name-pattern='sender receipt inbox survives early arrival and requires a unique sender audit|sender opt-out threshold uses default 5 percent|unmatched suppression requires exact canonical phone JID|sender opt-out evidence advisories preserve recipient suppression and real measured threshold pause|genuine unattributed opt-outs require matching archived evidence|individual false positives are audited|missing message IDs remain|inbound STOP pauses only its sender and holds a claimed campaign queue item before delivery' test/campaigns-storage.postgres.test.ts test/campaigns-inbound-delivery.postgres.test.ts
           elif [ "$GITHUB_HEAD_REF" = "fix/sender-protection-569-3112" ]; then
@@ -73,5 +73,5 @@ jobs:
           elif [ "$GITHUB_HEAD_REF" = "fix/reply-send-active-content-3112" ]; then
             npx tsx --test --test-concurrency=1 --test-name-pattern='active campaign content|campaign opt-out canonical footer|real Baileys queue and typing recheck|PostgreSQL workers prioritize the first campaign|queue correlation survives restart|queued campaign terminal decisions|durable lifecycle transitions reject stale commands|PostgreSQL preserves editable opt-out defaults' test/campaigns-storage.postgres.test.ts test/campaigns-baileys-window.test.ts
           else
-            npx tsx --test --test-concurrency=1 test/outbound-safety.postgres.test.ts test/campaigns-storage.postgres.test.ts test/campaigns-baileys-window.test.ts test/campaigns-inbound-delivery.postgres.test.ts test/campaigns-link-preview.postgres.test.ts
+            npx tsx --test --test-concurrency=1 test/outbound-safety.postgres.test.ts test/campaigns-storage.postgres.test.ts test/campaigns-baileys-window.test.ts test/campaigns-inbound-delivery.postgres.test.ts test/campaigns-link-preview.postgres.test.ts test/campaigns-media-activation.postgres.test.ts
           fi

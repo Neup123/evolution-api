@@ -5,7 +5,9 @@ import type { InboundTrigger } from './inbound-trigger';
 import { CampaignCommand, CampaignState, lifecycleWebhookEvents, nextCampaignState } from './lifecycle';
 import {
   campaignHasMedia,
+  CampaignMediaAssetUnavailableError,
   campaignMediaDispatchEnabled,
+  campaignMediaReferencesReady,
   campaignMediaReferencesValid,
   campaignQueuedTextEligible,
   campaignSendRevisionKnown,
@@ -141,6 +143,8 @@ export interface SenderProtectionResolution {
 /** Implementations must make reservation, transition and idempotency writes atomic. */
 export interface CampaignStorage {
   campaignMediaAvailable?(): Promise<boolean>;
+  /** Dispatch storage/migration capability, independent of upload quota. */
+  campaignMediaDispatchReady?(): Promise<boolean>;
   campaignMediaCapacity?(): Promise<CampaignMediaStorageCapacity | undefined>;
   saveCampaignMedia?(asset: CampaignMediaAsset): Promise<CampaignMediaReference>;
   getCampaignMediaReference?(id: string): Promise<CampaignMediaReference | undefined>;
@@ -304,6 +308,10 @@ export class MemoryCampaignStorage implements CampaignStorage {
     return true; // Isolated fixture adapter, not durable production storage.
   }
 
+  async campaignMediaDispatchReady(): Promise<boolean> {
+    return true; // Synthetic lifecycle fixture only; directCampaignMediaProtection still holds.
+  }
+
   async saveCampaignMedia(asset: CampaignMediaAsset): Promise<CampaignMediaReference> {
     if (!isValidatedCampaignMediaAsset(asset)) throw new Error('Invalid campaign media asset');
     if (!this.mediaStorageLimits) throw new CampaignMediaStorageUnavailableError();
@@ -316,7 +324,8 @@ export class MemoryCampaignStorage implements CampaignStorage {
         item.reference.sha256 === reference.sha256,
     );
     if (existing) {
-      if (!verifyCampaignMediaAsset(existing)) throw new Error('Campaign media integrity failure');
+      if (!verifyCampaignMediaAsset(existing) || !existing.bytes.equals(bytes))
+        throw new Error('Campaign media integrity failure');
       return { ...existing.reference };
     }
     // In-memory reference adapter: lookup, budget check and insertion share one synchronous turn.
@@ -556,15 +565,17 @@ export class MemoryCampaignStorage implements CampaignStorage {
   ): Promise<boolean> {
     if (this.lifecycle.get(id) !== expected) return false;
     const campaign = this.campaigns.get(id);
-    if (
-      (command === 'start' || command === 'resume') &&
-      campaign &&
-      campaignHasMedia(campaign) &&
-      !campaignMediaDispatchEnabled()
-    )
-      return false;
     const next = nextCampaignState(expected, command);
     if (!next) return false;
+    if ((command === 'start' || command === 'resume') && campaign && campaignHasMedia(campaign)) {
+      if (!campaignMediaDispatchEnabled()) return false;
+      if (!(await this.campaignMediaDispatchReady())) throw new CampaignMediaStorageUnavailableError();
+      const ready = await campaignMediaReferencesReady(campaign, (mediaId) => this.getCampaignMedia(mediaId));
+      // The reference adapter cannot hold a SQL row lock across await; exact
+      // stored object/state identity is its equivalent compare-and-set fence.
+      if (this.campaigns.get(id) !== campaign || this.lifecycle.get(id) !== expected) return false;
+      if (!ready) throw new CampaignMediaAssetUnavailableError();
+    }
     this.lifecycle.set(id, next);
     if (command === 'start') this.campaigns.set(id, { ...this.campaigns.get(id)!, enrolledInstanceIds: [...enrolled] });
     if (command === 'start') this.startOrder.set(id, ++this.nextStartOrder);
@@ -579,7 +590,21 @@ export class MemoryCampaignStorage implements CampaignStorage {
   ): Promise<'started' | 'missing' | 'conflict'> {
     if (!this.lifecycle.has(id)) return 'missing';
     const campaign = this.campaigns.get(id);
-    if (campaign && campaignHasMedia(campaign) && !campaignMediaDispatchEnabled()) return 'conflict';
+    if (campaign && campaignHasMedia(campaign)) {
+      if (!campaignMediaDispatchEnabled()) return 'conflict';
+      const state = this.lifecycle.get(id);
+      const priorKey = this.startKeys.get(id);
+      if (state !== 'draft' && priorKey !== key) return 'conflict';
+      if (!(await this.campaignMediaDispatchReady())) throw new CampaignMediaStorageUnavailableError();
+      const ready = await campaignMediaReferencesReady(campaign, (mediaId) => this.getCampaignMedia(mediaId));
+      if (
+        this.campaigns.get(id) !== campaign ||
+        this.lifecycle.get(id) !== state ||
+        this.startKeys.get(id) !== priorKey
+      )
+        return 'conflict';
+      if (!ready) throw new CampaignMediaAssetUnavailableError();
+    }
     if (this.startKeys.get(id) === key) return 'started';
     if (this.lifecycle.get(id) !== 'draft') return 'conflict';
     this.lifecycle.set(id, 'running');
@@ -756,7 +781,9 @@ export class MemoryCampaignStorage implements CampaignStorage {
           !expected ||
           expected.id !== value.mediaReferenceId ||
           expected.sha256 !== value.mediaSha256 ||
-          !sameCampaignMediaReference(expected, await this.getCampaignMediaReference(expected.id))
+          !(await this.campaignMediaDispatchReady()) ||
+          !sameCampaignMediaReference(expected, await this.getCampaignMediaReference(expected.id)) ||
+          this.campaigns.get(value.campaignId) !== definition
         )
           return false;
       }

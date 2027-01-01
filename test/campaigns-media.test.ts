@@ -6,7 +6,7 @@ import express from 'express';
 import sharp from 'sharp';
 
 import { renderCampaignTemplate } from '../src/campaigns/distribution';
-import { campaignQueuedTextEligible, validateCampaignMediaUpload } from '../src/campaigns/media';
+import { CampaignMediaAssetUnavailableError, campaignMediaDispatchEnabled, campaignMediaReferencesReady, campaignQueuedTextEligible, validateCampaignMediaUpload } from '../src/campaigns/media';
 import { defaultCampaignMediaStorageLimits, resolveCampaignMediaStorageLimits } from '../src/campaigns/media-capacity';
 import type { CampaignDefinition, CampaignRecipient, CampaignSendRecord } from '../src/campaigns/model';
 import { queuedCampaignLimit, queuedCampaignWindowDecision } from '../src/campaigns/queue-window';
@@ -14,7 +14,18 @@ import { createCampaignRouter } from '../src/campaigns/router';
 import { MemoryCampaignStorage } from '../src/campaigns/storage';
 
 test('campaign media immutable upload and draft gate', async () => {
-  const storage = new MemoryCampaignStorage();
+  assert.equal(campaignMediaDispatchEnabled(), true, 'reviewed draft source capability');
+  class FixtureMediaStore extends MemoryCampaignStorage {
+    corrupt = false;
+    async getCampaignMedia(id: string) {
+      const asset = await super.getCampaignMedia(id);
+      if (!asset || !this.corrupt) return asset;
+      const bytes = Buffer.from(asset.bytes);
+      bytes[bytes.length - 1] ^= 1;
+      return { reference: asset.reference, bytes };
+    }
+  }
+  const storage = new FixtureMediaStore();
   const marker = randomUUID();
   const bytes = await sharp({ create: { width: 2, height: 2, channels: 3, background: { r: 10, g: 20, b: 30 } } }).png().toBuffer();
   const fileName = 'fixture-' + marker + '.png';
@@ -64,7 +75,7 @@ test('campaign media immutable upload and draft gate', async () => {
     assert.equal(policy.status, 200);
     const policyBody = await policy.json();
     assert.equal(policyBody.uploadAvailable, true);
-    assert.equal(policyBody.dispatchAvailable, false);
+    assert.equal(policyBody.dispatchAvailable, true);
 
     const footer = 'To opt out, reply STOP.';
     const authored = 'Hello {{first_name}}\n' + footer;
@@ -104,16 +115,41 @@ test('campaign media immutable upload and draft gate', async () => {
     assert.equal(patch.status, 400);
     assert.deepEqual((await storage.getCampaign(campaignId))?.templates, templates);
 
-    // Media activation is deliberately off at every public and storage boundary.
-    // Do not change environment or bypass lifecycle to test this first draft slice.
-    for (const requestHeaders of [headers, { ...headers, 'Idempotency-Key': 'media-' + marker }]) {
-      const start = await fetch(draftUrl + '/start', { method: 'POST', headers: requestHeaders });
-      assert.equal(start.status, 409);
-      assert.equal((await start.json()).reason, 'campaign_media_dispatch_unavailable');
-    }
-    assert.equal(await storage.transitionLifecycle(campaignId, 'draft', 'start', [senderId]), false);
-    assert.equal(await storage.startIdempotent(campaignId, 'media-' + marker, [senderId]), 'conflict');
+    // Draft creation/preview still has no effect; corrupted actual bytes
+    // cannot pass either public lifecycle or the lower-level storage guard.
     assert.equal(await storage.getLifecycle(campaignId), 'draft');
+    assert.deepEqual(await storage.listSends(campaignId), []);
+    storage.corrupt = true;
+    for (const requestHeaders of [headers, { ...headers, 'Idempotency-Key': 'media-' + marker }]) {
+      const denied = await fetch(draftUrl + '/start', { method: 'POST', headers: requestHeaders });
+      assert.equal(denied.status, 409);
+      assert.equal((await denied.json()).reason, 'campaign_media_asset_unavailable');
+    }
+    await assert.rejects(storage.transitionLifecycle(campaignId, 'draft', 'start', [senderId]), CampaignMediaAssetUnavailableError);
+    await assert.rejects(storage.startIdempotent(campaignId, 'media-' + marker, [senderId]), CampaignMediaAssetUnavailableError);
+    assert.equal(await storage.getLifecycle(campaignId), 'draft');
+    assert.deepEqual(await storage.listSends(campaignId), []);
+
+    storage.corrupt = false;
+    const keyedStart = () => fetch(draftUrl + '/start', {
+      method:'POST', headers:{...headers,'Idempotency-Key':'media-'+marker},
+    });
+    assert.equal((await keyedStart()).status,200);
+    assert.equal(await storage.getLifecycle(campaignId),'running');
+    assert.equal((await keyedStart()).status,200,'same verified idempotent start');
+    storage.corrupt = true;
+    const badReplay = await keyedStart();
+    assert.equal(badReplay.status,409);
+    assert.equal((await badReplay.json()).reason,'campaign_media_asset_unavailable');
+    assert.equal((await fetch(draftUrl+'/pause',{method:'POST',headers})).status,200);
+    const badResume = await fetch(draftUrl+'/resume',{method:'POST',headers});
+    assert.equal(badResume.status,409);
+    assert.equal((await badResume.json()).reason,'campaign_media_asset_unavailable');
+    assert.equal(await storage.getLifecycle(campaignId),'paused');
+    storage.corrupt = false;
+    assert.equal((await fetch(draftUrl+'/resume',{method:'POST',headers})).status,200);
+    assert.equal(await storage.getLifecycle(campaignId),'running');
+    // Explicit lifecycle permission is not a delivery. This adapter has no worker.
     assert.deepEqual(await storage.listSends(campaignId), []);
   } finally {
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
@@ -174,7 +210,7 @@ test('campaign media bounded retention preserves exact repeats and existing draf
     });
     const policy = await (await fetch(endpoint + '/media/policy', { headers:auth })).json();
     assert.equal(policy.uploadAvailable, true);
-    assert.equal(policy.dispatchAvailable, false);
+    assert.equal(policy.dispatchAvailable, true);
     assert.deepEqual(policy.storageCapacity, {
       maxBytes:bytes.length,maxAssets:1,usedBytes:bytes.length,assetCount:1,newAssetsAvailable:false,
     });
@@ -250,14 +286,23 @@ test('campaign media mixed definition exact text queue selection and retained re
     ...definition,templates:{...definition.templates,en:{text:'text',type:'unknown'}},
   } as unknown as CampaignDefinition;
   assert.equal(campaignQueuedTextEligible(malformed,send),false);
+  for (const badTrigger of [
+    {...definition.inboundTrigger!,messageMode:'different' as const,templates:undefined},
+    {...definition.inboundTrigger!,messageMode:'same' as const},
+    {...definition.inboundTrigger!,messageMode:'unknown' as never},
+  ]) {
+    const bad = {...definition,inboundTrigger:badTrigger};
+    assert.equal(campaignQueuedTextEligible(bad,{...send,source:'inbound-trigger'}),false,'no fallback on malformed mode');
+    assert.equal(campaignQueuedTextEligible(bad,send),false,'mixed current definition is malformed');
+  }
   const interactive = {
     ...definition,templates:{...definition.templates,en:{text:'Interactive',buttons:[{id:'choice',label:'Choice'}]}},
   };
   assert.equal(campaignQueuedTextEligible(interactive,send),false,'direct-only buttons never degrade to queued text');
   assert.equal(campaignQueuedTextEligible({...definition,contentHistory:{} as never},{...send,contentRevision:old}),false);
 
-  // The actual lifecycle review gate is intentionally still false, even for
-  // a correctly selected text locale in a mixed definition.
+  // The reviewed gate allows only the exact existing text queue, never a media locale or malformed revision.
+  assert.equal(campaignMediaDispatchEnabled(),true);
   const recipient: CampaignRecipient = {
     campaignId:definition.id,phone:send.phone,sources:['imported'],variables:{},
     timezone:'Europe/Athens',location:{latitude:37.9838,longitude:23.7275},
@@ -268,8 +313,92 @@ test('campaign media mixed definition exact text queue selection and retained re
     getLifecycle:async () => 'running' as const,
     listRecipients:async () => [recipient],
   };
-  assert.deepEqual(await queuedCampaignWindowDecision(storage,send.instanceId,send.queueId!,new Date(at),true),{kind:'hold'});
-  assert.deepEqual(await queuedCampaignLimit(storage,send.instanceId,send.queueId!),{kind:'hold'});
+  assert.deepEqual(await queuedCampaignWindowDecision(storage,send.instanceId,send.queueId!,new Date(at),true),{kind:'allowed'});
+  assert.equal((await queuedCampaignLimit(storage,send.instanceId,send.queueId!)).kind,'campaign');
+  const mediaLocale = {...storage,findQueuedSend:async () => ({...send,language:'he'})};
+  assert.deepEqual(await queuedCampaignWindowDecision(mediaLocale,send.instanceId,send.queueId!,new Date(at),true),{kind:'hold'});
+  assert.deepEqual(await queuedCampaignLimit(mediaLocale,send.instanceId,send.queueId!),{kind:'hold'});
+  const unknownRevision = {...storage,findQueuedSend:async () => ({...send,contentRevision:'unknown'})};
+  assert.deepEqual(await queuedCampaignLimit(unknownRevision,send.instanceId,send.queueId!),{kind:'hold'});
   const legacy = {...definition,templates:{en:{text:'Text only'}},inboundTrigger:undefined};
   assert.equal((await queuedCampaignLimit({...storage,getCampaign:async () => legacy},send.instanceId,send.queueId!)).kind,'campaign');
+});
+
+test('campaign media activation requires exact full primary and inbound asset bytes', async () => {
+  const marker = randomUUID();
+  const firstBytes = await sharp({ create: { width: 2, height: 2, channels: 3, background: '#123' } }).png().toBuffer();
+  const secondBytes = await sharp({ create: { width: 2, height: 2, channels: 3, background: '#456' } }).png().toBuffer();
+  const first = await validateCampaignMediaUpload({
+    type: 'image', fileName: 'primary-' + marker + '.png', mimeType: 'image/png', bytes: firstBytes,
+  });
+  const second = await validateCampaignMediaUpload({
+    type: 'image', fileName: 'alternate-' + marker + '.png', mimeType: 'image/png', bytes: secondBytes,
+  });
+  assert.ok(first && second);
+  const store = new MemoryCampaignStorage();
+  const primary = await store.saveCampaignMedia(first);
+  const alternate = await store.saveCampaignMedia(second);
+  const campaign: CampaignDefinition = {
+    id: 'synthetic-media-activation', name: 'Synthetic media activation',
+    audience: {sources: ['imported'],combine: 'OR'},
+    templates: {
+      en: {type: 'image',media: primary,text: 'Primary caption'},
+      he: {type: 'image',media: primary,text: 'Different primary caption'},
+    },
+    inboundTrigger: {
+      delayMinutes: 5,existing: true,newRecipients: true,messageMode: 'different',
+      templates: {
+        en: {type: 'image',media: alternate,text: 'Alternate caption'},
+        he: {type: 'image',media: primary,text: 'Reused primary asset'},
+      },
+    },
+    variableDefaults: {},fallbackLanguage: 'en',participatingInstances: 'all',
+    defaultDailyCap: 20,routingRules: [],cooldownDays: 0,optOutKeywords: {},
+  };
+  const reads = new Map<string,number>();
+  const lookup = async (id: string) => {
+    reads.set(id, (reads.get(id) ?? 0) + 1);
+    return store.getCampaignMedia(id);
+  };
+  assert.equal(await campaignMediaReferencesReady(campaign,lookup),true);
+  assert.deepEqual(reads,new Map([[primary.id,1],[alternate.id,1]]),
+    'one full read per distinct immutable reference across both template groups');
+
+  // Metadata alone and same-length corrupted bytes are not activation proof.
+  assert.equal(await campaignMediaReferencesReady(campaign),false);
+  assert.equal(await campaignMediaReferencesReady(campaign,async id =>
+    id === alternate.id ? undefined : store.getCampaignMedia(id)),false,'missing alternate is a hold');
+  assert.equal(await campaignMediaReferencesReady(campaign,async id => {
+    const asset = await store.getCampaignMedia(id);
+    if (!asset || id !== alternate.id) return asset;
+    const corrupt = Buffer.from(asset.bytes);
+    corrupt[corrupt.length - 1] ^= 1;
+    assert.equal(corrupt.length,asset.reference.sizeBytes);
+    return {reference:asset.reference,bytes:corrupt};
+  }),false,'same size with a different actual SHA is a hold');
+  assert.deepEqual(await store.getCampaignMedia(alternate.id),{reference:alternate,bytes:secondBytes},
+    'failed integrity observation cannot alter the immutable source');
+
+  const conflicting = {
+    ...campaign,
+    inboundTrigger: {...campaign.inboundTrigger!,templates:{
+      ...campaign.inboundTrigger!.templates,
+      he:{type:'image' as const,media:{...primary,fileName:'forged.png'},text:'Conflicting descriptor'},
+    }},
+  };
+  assert.equal(await campaignMediaReferencesReady(conflicting,lookup),false,
+    'same ID reused with different metadata is not authority');
+  assert.equal(await campaignMediaReferencesReady({
+    ...campaign,inboundTrigger:{...campaign.inboundTrigger!,messageMode:'none'},
+  },lookup),false,'inbound mode cannot hide an unauthorized alternate template');
+  assert.equal(await campaignMediaReferencesReady({
+    ...campaign,inboundTrigger:{...campaign.inboundTrigger!,templates:{he:{text:'Missing fallback'}}},
+  },lookup),false);
+  await assert.rejects(campaignMediaReferencesReady(campaign,async () => {
+    throw new Error('synthetic unavailable store');
+  }),/synthetic unavailable store/,'storage error is not fabricated as a missing asset');
+  const textOnly = {...campaign,templates:{en:{text:'Legacy text'}},inboundTrigger:undefined};
+  assert.equal(await campaignMediaReferencesReady(textOnly,async () => {
+    throw new Error('legacy text must not inspect media');
+  }),true);
 });

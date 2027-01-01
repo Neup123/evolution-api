@@ -12,7 +12,7 @@ import { OutboundMessageQueueService } from '../src/api/services/outbound-messag
 import { OutboundSafetyService } from '../src/api/services/outbound-safety.service';
 import { SettingsTemplateService } from '../src/api/services/settings-template.service';
 import { CampaignDispatcher } from '../src/campaigns/dispatch';
-import { validateCampaignMediaUpload } from '../src/campaigns/media';
+import { CampaignMediaAssetUnavailableError, campaignMediaDispatchEnabled, validateCampaignMediaUpload } from '../src/campaigns/media';
 import { CampaignMediaCapacityError, defaultCampaignMediaStorageLimits } from '../src/campaigns/media-capacity';
 import type { CampaignDefinition, CampaignRecipient } from '../src/campaigns/model';
 import { PostgresCampaignStorage } from '../src/campaigns/postgres-storage';
@@ -247,10 +247,14 @@ test('saved per-language preview policies survive campaign admission, PostgreSQL
 
 
 test('campaign media immutable draft storage and activation gate', async (t) => {
+  assert.equal(campaignMediaDispatchEnabled(), true, 'reviewed draft source capability');
   const database = process.env.CAMPAIGNS_TEST_DATABASE_URL;
   assert.ok(database, 'CAMPAIGNS_TEST_DATABASE_URL is required');
   assert.equal(process.env.DATABASE_CONNECTION_URI, database, 'Only the disposable CI database may be used');
   assert.equal(process.env.DATABASE_PROVIDER, 'postgresql');
+  const dbUrl = new URL(database);
+  assert.ok(['localhost', '127.0.0.1', '[::1]'].includes(dbUrl.hostname), 'Disposable loopback PostgreSQL only');
+  assert.equal(dbUrl.pathname, '/campaigns_test', 'Never connect to a production or arbitrary database');
   const db = new PrismaClient({ datasourceUrl: database });
   const reader = new PrismaClient({ datasourceUrl: database });
   const store = new PostgresCampaignStorage(db);
@@ -315,7 +319,7 @@ test('campaign media immutable draft storage and activation gate', async (t) => 
     assert.equal(policy.status, 200);
     const policyBody = await policy.json();
     assert.equal(policyBody.uploadAvailable, true);
-    assert.equal(policyBody.dispatchAvailable, false);
+    assert.equal(policyBody.dispatchAvailable, true);
     assert.deepEqual(Object.keys(policyBody.types).sort(), ['document', 'image', 'video']);
     const templates: Record<string, CampaignDefinition['templates'][string]> = {};
     for (const language of ['en', 'he', 'el'] as const) {
@@ -368,20 +372,35 @@ test('campaign media immutable draft storage and activation gate', async (t) => 
       assert.equal(caption.split(footers[language]).length - 1, 1, 'One exact localized opt-out footer');
     }
 
-    // No gate override: this is a draft-preview slice, not campaign-media delivery.
-    // Configure a ready synthetic sender, prove the media activation gate is the
-    // reason start is refused, and independently exercise the storage guard.
+    // No transport/worker in this fixture. Draft creation/preview writes no
+    // sends, and same-length source corruption blocks both public and storage
+    // lifecycle mutations using the actual locked PostgreSQL byte readback.
+    assert.equal(await reopened.getLifecycle(campaignId),'draft');
+    assert.deepEqual(await reopened.listSends(campaignId),[]);
     const start = () => fetch(draftUrl + '/start', { method: 'POST', headers });
     const keyedStart = () => fetch(draftUrl + '/start', { method: 'POST', headers: { ...headers, 'Idempotency-Key': 'media-' + marker } });
-    for (const attempt of [start, keyedStart]) {
-      const denied = await attempt();
-      assert.equal(denied.status, 409);
-      assert.equal((await denied.json()).reason, 'campaign_media_dispatch_unavailable');
+    const corrupt = Buffer.from(bytes);
+    corrupt[corrupt.length-1] ^= 1;
+    const setBytes = (content:Buffer) => db.$executeRawUnsafe('UPDATE campaigns.media_assets SET content=$1::bytea WHERE id=$2',content,media.id);
+    assert.equal(await setBytes(corrupt),1);
+    try {
+      assert.equal((await fetch(endpoint+'/media/'+media.id,{headers:auth})).status,404);
+      for (const attempt of [start,keyedStart]) {
+        const denied = await attempt();
+        assert.equal(denied.status,409);
+        assert.equal((await denied.json()).reason,'campaign_media_asset_unavailable');
+      }
+      await assert.rejects(store.transitionLifecycle(campaignId,'draft','start',[sender.id]),CampaignMediaAssetUnavailableError);
+      await assert.rejects(store.startIdempotent(campaignId,'media-'+marker,[sender.id]),CampaignMediaAssetUnavailableError);
+      assert.equal(await reopened.getLifecycle(campaignId),'draft');
+      assert.deepEqual(await reopened.listSends(campaignId),[]);
+    } finally {
+      assert.equal(await setBytes(bytes),1);
     }
-    assert.equal(await store.transitionLifecycle(campaignId, 'draft', 'start', [sender.id]), false);
-    assert.equal(await store.startIdempotent(campaignId, 'media-' + marker, [sender.id]), 'conflict');
-    assert.equal(await reopened.getLifecycle(campaignId), 'draft');
-    assert.deepEqual(await reopened.listSends(campaignId), []);
+    assert.equal((await keyedStart()).status,200);
+    assert.equal((await keyedStart()).status,200,'same exact verified start receipt');
+    assert.equal(await reopened.getLifecycle(campaignId),'running');
+    assert.deepEqual(await reopened.listSends(campaignId),[]);
     assert.equal(await reader.outboundMessageQueue.count({ where: { instanceId: sender.id } }), 0);
     assert.equal(await reader.outboundMessageAudit.count({ where: { instanceId: sender.id } }), 0);
   } finally {

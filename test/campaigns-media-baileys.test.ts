@@ -80,8 +80,6 @@ test('campaign media prepared cache is immutable, bounded and exact socket/accou
     }),
     b,
   );
-  await assert.rejects(cache.prepare({ ...scope, socketAccount: 'sender-b' }, reference, upload));
-  assert.equal(uploads, 1, 'never reuse media metadata on a changed same-socket owner');
   const another = (await asset('document', 2)).reference;
   let rejectedUploads = 0;
   const reject = async () => {
@@ -93,6 +91,9 @@ test('campaign media prepared cache is immutable, bounded and exact socket/accou
   assert.equal(rejectedUploads, 1, 'unknown/failed preparation is held, not per-recipient re-uploaded');
   await assert.rejects(cache.prepare(scope, (await asset('video', 3)).reference, upload));
   assert.equal(uploads, 1, 'bounded cache holds rather than evicts/loops');
+  await assert.rejects(cache.prepare({ ...scope, socketAccount: 'sender-b' }, reference, upload));
+  await assert.rejects(cache.prepare(scope, reference, upload));
+  assert.equal(uploads, 1, 'owner mismatch permanently retires the old exact socket/epoch');
   const nextSocket = { ...scope, socket: {} };
   assert.deepEqual(
     await cache.prepare(nextSocket, reference, async () => {
@@ -104,7 +105,7 @@ test('campaign media prepared cache is immutable, bounded and exact socket/accou
   assert.equal(uploads, 2, 'new exact socket may perform one fresh preparation; not an eternal provider cache');
 });
 
-async function exerciseNativeMedia(revalidationOnly: boolean) {
+async function exerciseNativeMedia(mode: 'transport' | 'revalidation' | 'provenance') {
   const originalLoad = (Module as any)._load;
   const OriginalDate = Date;
   const originalSetTimeout = globalThis.setTimeout;
@@ -176,7 +177,7 @@ async function exerciseNativeMedia(revalidationOnly: boolean) {
   };
   (globalThis as any).clearTimeout = () => {};
   try {
-    const instanceId = 'synthetic-campaign-media-instance';
+    const instanceId = 'synthetic-campaign-media-' + mode;
     const owner = '12025550999@s.whatsapp.net';
     const phone = '+12025550180';
     const expectedPn = phone.slice(1) + '@s.whatsapp.net';
@@ -190,13 +191,21 @@ async function exerciseNativeMedia(revalidationOnly: boolean) {
     let protection: 'allowed' | 'hold' = 'allowed';
     let hardHourly = 10,
       hardMinute = 60,
+      hardDay = 5000,
+      hardRecipientMinute = 10,
+      hardRecipientDay = 250,
+      retentionDays = 90,
       protectionChecks = 0,
       lockCalls = 0;
     let roomAfterTyping = true,
       replaceSocket = false,
       alternate = false,
       unknown = false;
+    let invalidReceipt = false;
     let afterPrepare: (() => void) | undefined, afterTyping: (() => void) | undefined;
+    let beforeNativeCallback: (() => void) | undefined,
+      leaseClock = 1,
+      provenanceAvailable = true;
     let quietStart: string | undefined,
       currentScopeReads = 0;
     let warmupCap = 5,
@@ -211,6 +220,22 @@ async function exerciseNativeMedia(revalidationOnly: boolean) {
       guardCalls = 0;
     const nativeCalls: Array<{ recipient: string; caption: string; kind: string; mediaKey: number }> = [];
     const auditRows: any[] = [];
+    const reservations = new Map<
+      string,
+      { id: string; phone: string; instanceId: string; refId: string; sha: string; state: string }
+    >();
+    const provenance = new Map<
+      string,
+      { sendId: string; auditId: string; instanceId: string; refId: string; sha: string }
+    >();
+    const claims = new Map<
+      string,
+      { auditId: string; instanceId: string; recipient: string; claimedAt: Date; previousAt: Date | null }
+    >();
+    const engagementRows = new Map<string, { instanceId: string; recipient: string; lastOutreachAt?: Date | null }>();
+    const engagementKey = (id: string, recipient: string) => JSON.stringify([id, recipient]);
+    const exactDate = (left: Date | null | undefined, right: Date | null | undefined) =>
+      left == null || right == null ? left === right : left.getTime() === right.getTime();
     const lookupInputs: string[][] = [],
       policyRecipients: string[] = [];
     const scopedSettings = () => ({
@@ -221,7 +246,8 @@ async function exerciseNativeMedia(revalidationOnly: boolean) {
       },
     });
     let outsideSequence = 0,
-      auditSequence = 0;
+      auditSequence = 0,
+      sendSequence = 0;
     const externalAudit = (fields: Record<string, unknown> = {}) => {
       const row = {
         id: 'outside-audit-' + ++outsideSequence,
@@ -255,10 +281,133 @@ async function exerciseNativeMedia(revalidationOnly: boolean) {
         }
         return actual === expected;
       });
+    const mappedAudit = (row: any) =>
+      [...provenance.values()].some((p) => p.auditId === row.id && p.instanceId === row.instanceId);
     const tx = {
-      $queryRawUnsafe: async (sql: string) => {
-        if (sql.includes('pg_advisory_xact_lock')) lockCalls++;
-        return [];
+      $queryRawUnsafe: async (sql: string, ...args: any[]) => {
+        if (sql.includes('pg_advisory_xact_lock')) {
+          lockCalls++;
+          return [];
+        }
+        if (sql.includes('set_config')) return [];
+        if (sql.includes("to_regclass('campaigns.media_audit_provenance')"))
+          return [{ available: provenanceAvailable }];
+        if (sql.includes('SELECT id FROM campaigns.sends')) {
+          const [id, phone, owner, refId, sha] = args;
+          const row = reservations.get(id);
+          return row &&
+            row.phone === phone &&
+            row.instanceId === owner &&
+            row.refId === refId &&
+            row.sha === sha &&
+            row.state === 'dispatching'
+            ? [{ id }]
+            : [];
+        }
+        if (sql.includes('SELECT audit_id AS "auditId" FROM campaigns.media_audit_provenance')) {
+          const [sendId, auditId, owner, refId, sha] = args;
+          const row = provenance.get(sendId);
+          return row &&
+            (args.length === 1 ||
+              (row.auditId === auditId && row.instanceId === owner && row.refId === refId && row.sha === sha))
+            ? [{ auditId: row.auditId }]
+            : [];
+        }
+        if (sql.includes('WITH windows AS (')) {
+          assert.ok(provenanceAvailable);
+          assert.ok(sql.includes('LEFT JOIN campaigns.media_audit_provenance'));
+          const [owner, recipient, minuteAgo, dayAgo, exclude] = args;
+          const rows = auditRows.filter((row) => row.instanceId === owner && row.id !== exclude);
+          const counted = (row: any, since: Date) =>
+            (['PENDING', 'SENT'].includes(row.status) && row.requestedAt >= since) ||
+            ((exclude != null || (mappedAudit(row) && row.messageType === 'media')) &&
+              (row.status === 'PENDING' ||
+                (row.status === 'SENT' && (row.sentAt == null || row.sentAt >= since)) ||
+                (row.status === 'FAILED' && row.reason === 'delivery_unknown')));
+          return [
+            {
+              instanceMinute: rows.filter((row) => counted(row, minuteAgo)).length,
+              instanceDay: rows.filter((row) => counted(row, dayAgo)).length,
+              recipientMinute: rows.filter((row) => row.recipient === recipient && counted(row, minuteAgo)).length,
+              recipientDay: rows.filter((row) => row.recipient === recipient && counted(row, dayAgo)).length,
+            },
+          ];
+        }
+        if (sql.includes('FROM "OutboundOutreachClaim"')) {
+          const row = claims.get(args[0]);
+          return row && (args.length === 1 || row.instanceId === args[1]) ? [row] : [];
+        }
+        throw new Error('Unexpected synthetic raw query');
+      },
+      $executeRawUnsafe: async (sql: string, ...args: any[]) => {
+        if (sql.includes('INSERT INTO campaigns.media_audit_provenance')) {
+          const [sendId, auditId, owner, phone, recipient, refId, sha] = args;
+          const reservation = reservations.get(sendId);
+          const audit = auditRows.find((row) => row.id === auditId);
+          assert.ok(
+            reservation &&
+              reservation.phone === phone &&
+              reservation.instanceId === owner &&
+              reservation.refId === refId &&
+              reservation.sha === sha &&
+              reservation.state === 'dispatching',
+          );
+          assert.ok(
+            audit &&
+              audit.instanceId === owner &&
+              audit.recipient === recipient &&
+              audit.status === 'PENDING' &&
+              audit.messageType === 'media',
+          );
+          assert.equal(provenance.has(sendId), false);
+          provenance.set(sendId, { sendId, auditId, instanceId: owner, refId, sha });
+          return 1;
+        }
+        if (sql.includes('INSERT INTO "OutboundOutreachClaim"')) {
+          const [auditId, owner, recipient, claimedAt, previousAt] = args;
+          claims.set(auditId, { auditId, instanceId: owner, recipient, claimedAt, previousAt });
+          return 1;
+        }
+        if (sql.includes('UPDATE "OutboundOutreachClaim" SET "claimedAt"')) {
+          const [claimedAt, auditId, owner, recipient, previous] = args;
+          const row = claims.get(auditId);
+          if (!row || row.instanceId !== owner || row.recipient !== recipient || !exactDate(row.claimedAt, previous))
+            return 0;
+          row.claimedAt = claimedAt;
+          return 1;
+        }
+        if (sql.includes('UPDATE "OutboundOutreachClaim" SET "auditId"')) {
+          const [next, old] = args;
+          const row = claims.get(old);
+          if (!row) return 0;
+          claims.delete(old);
+          row.auditId = next;
+          claims.set(next, row);
+          return 1;
+        }
+        if (sql.includes('DELETE FROM "OutboundOutreachClaim"')) return claims.delete(args[0]) ? 1 : 0;
+        if (sql.includes('DELETE FROM "OutboundMessageAudit"')) {
+          const [owner, cutoff, mediaCutoff] = args;
+          const removed = auditRows.filter(
+            (row) =>
+              row.instanceId === owner &&
+              row.requestedAt < cutoff &&
+              !(
+                mappedAudit(row) &&
+                row.messageType === 'media' &&
+                (row.status === 'PENDING' ||
+                  (row.status === 'FAILED' && row.reason === 'delivery_unknown') ||
+                  (row.status === 'SENT' && (row.sentAt == null || row.sentAt >= mediaCutoff)))
+              ),
+          );
+          for (const row of removed) {
+            removeExternal(row);
+            claims.delete(row.id);
+            for (const [sendId, p] of provenance) if (p.auditId === row.id) provenance.delete(sendId);
+          }
+          return removed.length;
+        }
+        throw new Error('Unexpected synthetic raw execution');
       },
       settingsTemplateBinding: {
         findUnique: async ({ where }: any) => {
@@ -276,16 +425,49 @@ async function exerciseNativeMedia(revalidationOnly: boolean) {
                   dailyCap: 10,
                   warmup: { startedAt: '2026-01-05T00:00:00.000Z', dailyCaps: [warmupCap] },
                 },
-                automationSafety: { rateLimit: { instancePerHour: hardHourly, instancePerMinute: hardMinute } },
+                automationSafety: {
+                  rateLimit: {
+                    instancePerHour: hardHourly,
+                    instancePerMinute: hardMinute,
+                    instancePerDay: hardDay,
+                    recipientPerMinute: hardRecipientMinute,
+                    recipientPerDay: hardRecipientDay,
+                  },
+                  audit: { retentionDays },
+                },
               },
             },
           };
         },
       },
       recipientEngagement: {
-        findUnique: async () => (engaged ? { lastInboundAt: new Date(now - 1000) } : null),
-        count: async () => outreachCount,
+        findUnique: async ({ where }: any) => {
+          const { instanceId: owner, recipient } = where.instanceId_recipient;
+          const stored = engagementRows.get(engagementKey(owner, recipient));
+          return engaged ? { ...stored, lastInboundAt: new Date(now - 1000) } : (stored ?? null);
+        },
+        count: async ({ where }: any) =>
+          outreachCount +
+          [...engagementRows.values()].filter(
+            (row) =>
+              row.instanceId === where.instanceId &&
+              row.lastOutreachAt != null &&
+              row.lastOutreachAt >= where.lastOutreachAt.gte,
+          ).length,
         findFirst: async () => null,
+        upsert: async ({ where, create, update }: any) => {
+          const { instanceId: owner, recipient } = where.instanceId_recipient;
+          const key = engagementKey(owner, recipient);
+          const row = { ...(engagementRows.get(key) ?? create), ...update };
+          engagementRows.set(key, row);
+          return row;
+        },
+        updateMany: async ({ where, data }: any) => {
+          const row = engagementRows.get(engagementKey(where.instanceId, where.recipient));
+          if (!row || !exactDate(row.lastOutreachAt, where.lastOutreachAt)) return { count: 0 };
+          Object.assign(row, data);
+          return { count: 1 };
+        },
       },
       outboundMessageAudit: {
         deleteMany: async () => ({ count: 0 }),
@@ -312,6 +494,11 @@ async function exerciseNativeMedia(revalidationOnly: boolean) {
           Object.assign(row, data);
           return row;
         },
+        updateMany: async ({ where, data }: any) => {
+          const rows = auditRows.filter((row) => matchesAudit(row, where));
+          for (const row of rows) Object.assign(row, data);
+          return { count: rows.length };
+        },
       },
     };
     const repository: any = { ...tx, $transaction: async (action: any) => action(tx) };
@@ -321,8 +508,37 @@ async function exerciseNativeMedia(revalidationOnly: boolean) {
     });
     const service: any = Object.create(BaileysStartupService.prototype);
     function makeSocket() {
+      let open = true;
+      const connectionEnds: Array<() => void> = [],
+        socketEnds: Array<() => void> = [];
       return {
         user: { id: owner },
+        getStatus: () => (open ? 'open' : 'close'),
+        ws: {
+          get isOpen() {
+            return open;
+          },
+        },
+        registerConnectionEndHandler: (fn: () => void) => {
+          connectionEnds.push(fn);
+          return () => {};
+        },
+        registerSocketEndHandler: (fn: () => void) => {
+          socketEnds.push(fn);
+          return () => {};
+        },
+        reconnect: () => {
+          open = false;
+          connectionEnds.forEach((fn) => fn());
+          open = true;
+        },
+        destroy: () => {
+          open = false;
+          connectionEnds.forEach((fn) => fn());
+          socketEnds.forEach((fn) => fn());
+        },
+        connectionEnds,
+        socketEnds,
         presenceSubscribe: async () => {},
         sendPresenceUpdate: async (value: string) => {
           if (value === 'paused') {
@@ -346,18 +562,29 @@ async function exerciseNativeMedia(revalidationOnly: boolean) {
           // cached prepared payload must remain untouched.
           component.mediaKey[0] = 99;
           return {
-            key: { id: 'synthetic-media-ack-' + nativeCalls.length, remoteJid: recipient },
+            key: { id: invalidReceipt ? '   ' : 'synthetic-media-ack-' + nativeCalls.length, remoteJid: recipient },
             message: outgoing,
             messageTimestamp: 1,
           };
         },
       };
     }
+    const nativeGate = new NativeSendGate();
+    const actualRun = (nativeGate as any).run.bind(nativeGate);
+    (nativeGate as any).run = (operation: () => Promise<unknown>, ...args: any[]) =>
+      actualRun(
+        () => {
+          beforeNativeCallback?.();
+          return operation();
+        },
+        ...args,
+      );
     Object.assign(service, {
       instance: { id: instanceId, wuid: owner, name: 'synthetic-instance' },
       stateConnection: { state: 'open' },
-      nativeSendGate: new NativeSendGate(),
-      campaignPreparedMedia: new CampaignPreparedMediaCache(),
+      nativeSendGate: nativeGate,
+      campaignPreparedMedia: new CampaignPreparedMediaCache(32, 1024 * 1024, 10 * 60 * 1000, () => leaseClock),
+      campaignMediaConnections: new WeakMap(),
       prismaRepository: repository,
       localSettings: {},
       localWebhook: {},
@@ -436,12 +663,248 @@ async function exerciseNativeMedia(revalidationOnly: boolean) {
       guardCalls++;
       if (typed && !roomAfterTyping) throw new CampaignQueueWindowError({ kind: 'hold' });
     };
-    const privateSend = async (target: string, value: CampaignTemplate, daily = 5, hourly = 10) => {
+    const reserve = (target: string, value: CampaignTemplate) => {
+      assert.ok(value.media);
+      const id = '00000000-0000-4000-9000-' + String(++sendSequence).padStart(12, '0');
+      reservations.set(id, {
+        id,
+        phone: target,
+        instanceId,
+        refId: value.media.id,
+        sha: value.media.sha256,
+        state: 'dispatching',
+      });
+      return id;
+    };
+    const privateSend = async (
+      target: string,
+      value: CampaignTemplate,
+      daily = 5,
+      hourly = 10,
+      id = reserve(target, value),
+    ) => {
       typed = false;
-      return service.sendCampaignMediaMessage(target, value, daily, guard, hourly);
+      return service.sendCampaignMediaMessage(target, value, id, daily, guard, hourly);
     };
 
-    if (revalidationOnly) {
+    if (mode === 'provenance') {
+      const firstValue = template('image', 'Exact delayed cold media');
+      provenanceAvailable = false;
+      const beforeMissing = auditRows.length;
+      await assert.rejects(privateSend(phone, firstValue), (error) => error instanceof CampaignQueueWindowError);
+      assert.equal(auditRows.length, beforeMissing);
+      assert.equal(preparationCalls, 0);
+      const oldDatabase = await safety.begin('synthetic-pre-migration', expectedPn, {
+        conversation: 'Ordinary without private table',
+      });
+      assert.equal(oldDatabase.allowed, true);
+      if (oldDatabase.allowed) await safety.failed('synthetic-pre-migration', oldDatabase.auditId, undefined, true);
+      provenanceAvailable = true;
+
+      // A stable but different actual account cannot spend this instance's policy.
+      service.client.user.id = '12025550998@s.whatsapp.net';
+      const beforeMismatch = auditRows.length;
+      await assert.rejects(privateSend(phone, firstValue), (error) => error instanceof CampaignQueueWindowError);
+      assert.equal(auditRows.length, beforeMismatch);
+      assert.equal(preparationCalls, 0);
+      assert.equal(nativeCalls.length, 0);
+      service.client = makeSocket();
+
+      const wrongReservation = reserve(phone, firstValue);
+      reservations.get(wrongReservation)!.sha = '0'.repeat(64);
+      await assert.rejects(
+        privateSend(phone, firstValue, 5, 10, wrongReservation),
+        (error) => error instanceof CampaignQueueWindowError,
+      );
+      assert.equal(auditRows.length, beforeMismatch);
+      assert.equal(preparationCalls, 0);
+
+      // Actual first cold opening with an old request time and a delayed
+      // provider acknowledgement: exact one audit, one durable origin and one
+      // existing claim extended to actual outcome, not a second cold charge.
+      engaged = false;
+      hardMinute = 1;
+      const firstId = reserve(phone, firstValue);
+      afterPrepare = () => {
+        now += 120000;
+      };
+      assert.deepEqual(await privateSend(phone, firstValue, 5, 10, firstId), { messageId: 'synthetic-media-ack-1' });
+      afterPrepare = undefined;
+      const firstAudit = auditRows.at(-1)!;
+      const firstMapping = provenance.get(firstId)!;
+      const firstClaim = claims.get(firstAudit.id)!;
+      assert.equal(firstMapping.auditId, firstAudit.id);
+      assert.equal(firstMapping.refId, firstValue.media!.id);
+      assert.equal(firstMapping.sha, firstValue.media!.sha256);
+      assert.equal(firstAudit.status, 'SENT');
+      assert.ok(firstAudit.sentAt.getTime() - firstAudit.requestedAt.getTime() >= 120000);
+      assert.equal(firstClaim.claimedAt.getTime(), firstAudit.sentAt.getTime());
+      assert.equal(
+        engagementRows.get(engagementKey(instanceId, expectedPn))?.lastOutreachAt?.getTime(),
+        firstAudit.sentAt.getTime(),
+      );
+      assert.equal(preparationCalls, 1);
+      assert.equal(nativeCalls.length, 1);
+
+      // The exact actual-send time is visible to an ordinary route after the
+      // original request fell outside the minute; recipient-specific cap too.
+      const blocked = await safety.begin(instanceId, expectedPn, {
+        conversation: 'Ordinary after actual campaign media',
+      });
+      assert.equal(blocked.allowed, false);
+      if (!blocked.allowed) assert.equal(blocked.code, 'instance_rate_limit');
+      hardMinute = 60;
+      hardRecipientMinute = 1;
+      const recipientBlocked = await safety.begin(instanceId, expectedPn, { conversation: 'Recipient actual cap' });
+      assert.equal(recipientBlocked.allowed, false);
+      if (!recipientBlocked.allowed) assert.equal(recipientBlocked.code, 'recipient_rate_limit');
+      hardRecipientMinute = 10;
+
+      // A repeated counted recipient creates no second outreach claim. The
+      // current request+actual union must count that second audit only once.
+      const beforeClaims = claims.size;
+      await privateSend(phone, template('image', 'Already counted recipient'));
+      assert.equal(claims.size, beforeClaims);
+      assert.equal(firstClaim.claimedAt.getTime(), firstAudit.sentAt.getTime());
+      hardMinute = 3;
+      const exactRoom = await safety.begin(instanceId, expectedPn, { conversation: 'Third slot remains' });
+      assert.equal(exactRoom.allowed, true, 'the same marked requested+actual audit is not double counted');
+      if (exactRoom.allowed) await safety.failed(instanceId, exactRoom.auditId, undefined, true);
+      hardMinute = 60;
+
+      const beforeDuplicate = auditRows.length,
+        nativeBeforeDuplicate = nativeCalls.length;
+      await assert.rejects(
+        privateSend(phone, firstValue, 5, 10, firstId),
+        (error) => !(error instanceof CampaignQueueWindowError),
+      );
+      assert.equal(auditRows.length, beforeDuplicate);
+      assert.equal(nativeCalls.length, nativeBeforeDuplicate);
+
+      // Exact sync gate check, not only the async beforeTransport promise:
+      // expire the application lease in the actual native operation callback.
+      engaged = true;
+      const beforeLease = nativeCalls.length,
+        prepBeforeLease = preparationCalls;
+      beforeNativeCallback = () => {
+        beforeNativeCallback = undefined;
+        leaseClock += 10 * 60 * 1000 + 1;
+      };
+      await assert.rejects(
+        privateSend(phone, template('image', 'Expired immediately before native')),
+        (error) => error instanceof CampaignQueueWindowError,
+      );
+      assert.equal(nativeCalls.length, beforeLease);
+      assert.equal(preparationCalls, prepBeforeLease);
+      assert.equal(auditRows.at(-1)?.reason, 'send_failed');
+      await privateSend('+12025550182', template('image', 'New eligible recipient refresh'));
+      assert.equal(preparationCalls, prepBeforeLease + 1);
+
+      // Baileys 7.3.1 reconnect can reuse the same WASocket object. Its
+      // physical connection end must retire the old epoch even if reopened
+      // before the final synchronous operation callback sees it.
+      const sameSocket = service.client;
+      const beforeReconnect = nativeCalls.length,
+        prepBeforeReconnect = preparationCalls;
+      beforeNativeCallback = () => {
+        beforeNativeCallback = undefined;
+        sameSocket.reconnect();
+      };
+      await assert.rejects(
+        privateSend(phone, template('image', 'Old physical epoch')),
+        (error) => error instanceof CampaignQueueWindowError,
+      );
+      assert.equal(nativeCalls.length, beforeReconnect);
+      assert.equal(preparationCalls, prepBeforeReconnect);
+      assert.equal(auditRows.at(-1)?.reason, 'send_failed');
+      await privateSend('+12025550184', template('image', 'New physical epoch'));
+      assert.equal(service.client, sameSocket);
+      assert.equal(sameSocket.connectionEnds.length, 1);
+      assert.equal(sameSocket.socketEnds.length, 1);
+      assert.equal(preparationCalls, prepBeforeReconnect + 1);
+
+      // Invalid truthy native receipt is uncertain, not confirmed or replayed;
+      // its exact first-outreach claim moves to the conservative outcome time.
+      engaged = false;
+      invalidReceipt = true;
+      const unknownPhone = '+12025550185';
+      const unknownValue = template('image', 'Ambiguous provider receipt');
+      const unknownId = reserve(unknownPhone, unknownValue);
+      afterTyping = () => {
+        now += 120000;
+      };
+      await assert.rejects(
+        privateSend(unknownPhone, unknownValue, 5, 10, unknownId),
+        (error) => !(error instanceof CampaignQueueWindowError),
+      );
+      afterTyping = undefined;
+      invalidReceipt = false;
+      const uncertainAudit = auditRows.at(-1)!;
+      const uncertainClaim = claims.get(uncertainAudit.id)!;
+      assert.equal(provenance.get(unknownId)?.auditId, uncertainAudit.id);
+      assert.equal(uncertainAudit.status, 'FAILED');
+      assert.equal(uncertainAudit.reason, 'delivery_unknown');
+      assert.ok(uncertainClaim.claimedAt.getTime() - uncertainAudit.requestedAt.getTime() >= 120000);
+      assert.equal(
+        engagementRows
+          .get(engagementKey(instanceId, unknownPhone.slice(1) + '@s.whatsapp.net'))
+          ?.lastOutreachAt?.getTime(),
+        uncertainClaim.claimedAt.getTime(),
+      );
+      now += 120000;
+      hardMinute = 1;
+      const uncertainBlocked = await safety.begin(instanceId, expectedPn, {
+        conversation: 'Mapped unknown still occupies capacity',
+      });
+      assert.equal(uncertainBlocked.allowed, false);
+      if (!uncertainBlocked.allowed) assert.equal(uncertainBlocked.code, 'instance_rate_limit');
+
+      // Unmarked legacy media rows must retain old request-time semantics.
+      const legacy = 'synthetic-unmarked-legacy-media';
+      externalAudit({ instanceId: legacy, status: 'SENT', messageType: 'media', requestedAt: new Date(now - 120000) });
+      externalAudit({
+        instanceId: legacy,
+        status: 'FAILED',
+        reason: 'delivery_unknown',
+        messageType: 'media',
+        requestedAt: new Date(now - 120000),
+        sentAt: undefined,
+      });
+      engaged = true;
+      const legacyAllowed = await safety.begin(legacy, expectedPn, { conversation: 'Legacy audit behavior unchanged' });
+      assert.equal(legacyAllowed.allowed, true);
+      if (legacyAllowed.allowed) await safety.failed(legacy, legacyAllowed.auditId, undefined, true);
+
+      // Retention must not erase a late actual send before its rolling day,
+      // and exact mapped uncertainty survives ordinary audit retention.
+      retentionDays = 1;
+      hardMinute = 60;
+      hardDay = 1;
+      now = firstAudit.requestedAt.getTime() + 86400000 + 1000;
+      const retentionBlocked = await safety.begin(instanceId, expectedPn, {
+        conversation: 'Actual day still occupied',
+      });
+      assert.equal(retentionBlocked.allowed, false);
+      assert.ok(auditRows.includes(firstAudit), 'marked late SENT survives until actual retention cutoff');
+      assert.ok(auditRows.includes(uncertainAudit));
+      now = uncertainAudit.requestedAt.getTime() + 25 * 3600000;
+      const retainedUnknown = await safety.begin(instanceId, expectedPn, { conversation: 'Unresolved audit retained' });
+      assert.equal(retainedUnknown.allowed, false);
+      assert.equal(
+        auditRows.includes(firstAudit),
+        false,
+        'settled mapped SENT beyond actual retention is eligible for cleanup',
+      );
+      assert.ok(
+        auditRows.includes(uncertainAudit),
+        'unresolved mapped audit cannot disappear at legacy requestedAt retention',
+      );
+      assert.equal(enqueues, 0);
+      assert.equal(workers, 0);
+      return;
+    }
+
+    if (mode === 'revalidation') {
       // The exact same media admission, provider-preparation and native
       // callback as the prior transport journey; only new recheck cases here.
       const assertKnownHold = async (label: string, before: number, nativeBefore: number) => {
@@ -543,8 +1006,8 @@ async function exerciseNativeMedia(revalidationOnly: boolean) {
       removeExternal(lateSend);
 
       // No broad reinterpretation of existing ordinary-media history: legacy
-      // request-time minute/day policy remains exactly as it was. Cross-route
-      // campaign-media actual-time accounting needs durable provenance first.
+      // request-time minute/day policy remains exactly as it was; only exact
+      // private campaign-media provenance changes actual-time accounting.
       const separateInstance = 'synthetic-legacy-media-accounting';
       const oldRequest = externalAudit({
         instanceId: separateInstance,
@@ -576,13 +1039,19 @@ async function exerciseNativeMedia(revalidationOnly: boolean) {
       return;
     }
 
-    // Normal production entry is explicitly disabled, including when a
-    // valid draft asset and a worker-fence callback are supplied.
-    assert.equal(campaignMediaDispatchEnabled(), false);
+    // The disabled draft cannot start media even with a valid worker fence.
+    // On any reviewed later activation, a missing fence remains an absolute hold.
+    const unavailable = template('image', 'Blocked draft');
+    const unavailableId = reserve(phone, unavailable);
     await assert.rejects(
-      service.sendCampaignMessage(phone, template('image', 'Blocked draft'), 'synthetic-send', 5, 2, guard),
+      service.sendCampaignMessage(phone, unavailable, unavailableId, 5, 2),
       (error) => error instanceof CampaignQueueWindowError,
     );
+    if (!campaignMediaDispatchEnabled())
+      await assert.rejects(
+        service.sendCampaignMessage(phone, unavailable, unavailableId, 5, 2, guard),
+        (error) => error instanceof CampaignQueueWindowError,
+      );
     assert.equal(preparationCalls, 0);
     assert.equal(guardCalls, 0);
     assert.equal(auditRows.length, 0);
@@ -758,6 +1227,9 @@ async function exerciseNativeMedia(revalidationOnly: boolean) {
 }
 
 test('real Baileys campaign media uses one safety admission, exact guarded native forward and no media queue', () =>
-  exerciseNativeMedia(false));
+  exerciseNativeMedia('transport'));
 test('campaign media revalidates the same admission after preparation and pacing without legacy accounting changes', () =>
-  exerciseNativeMedia(true));
+  exerciseNativeMedia('revalidation'));
+
+test('campaign media audit provenance preserves hard actual-time limits across ordinary routes', () =>
+  exerciseNativeMedia('provenance'));

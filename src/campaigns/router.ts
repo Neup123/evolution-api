@@ -18,6 +18,7 @@ import { forecastCampaignDuration } from './duration';
 import { CampaignCommand, CampaignState, nextCampaignState } from './lifecycle';
 import {
   campaignHasMedia,
+  CampaignMediaAssetUnavailableError,
   campaignMediaDispatchEnabled,
   campaignMediaMaxBytes,
   campaignMediaPolicy,
@@ -410,6 +411,20 @@ export function createCampaignRouter(
       return false;
     }
   };
+  const mediaDispatchAvailable = async (): Promise<boolean> => {
+    if (
+      !campaignMediaDispatchEnabled() ||
+      !storage.getCampaignMedia ||
+      !storage.campaignMediaDispatchReady ||
+      !(await mediaReadAvailable())
+    )
+      return false;
+    try {
+      return (await storage.campaignMediaDispatchReady()) === true;
+    } catch {
+      return false;
+    }
+  };
   const uploadCapacity = async (): Promise<CampaignMediaStorageCapacity | undefined> => {
     if (!storage.saveCampaignMedia || !storage.campaignMediaCapacity || !(await mediaReadAvailable())) return undefined;
     try {
@@ -449,7 +464,7 @@ export function createCampaignRouter(
       const capacity = await uploadCapacity();
       return res.json({
         uploadAvailable: !!capacity,
-        dispatchAvailable: campaignMediaDispatchEnabled(),
+        dispatchAvailable: await mediaDispatchAvailable(),
         types: campaignMediaPolicy,
         storageCapacity: capacity ?? null,
       });
@@ -1205,8 +1220,14 @@ export function createCampaignRouter(
         if (command === 'start' || command === 'resume') {
           const current = await storage.getCampaign(id);
           if (!current) return res.sendStatus(404);
-          if (campaignHasMedia(current) && !campaignMediaDispatchEnabled())
-            return res.status(409).json(mediaUnavailable);
+          if (campaignHasMedia(current)) {
+            if (!campaignMediaDispatchEnabled()) return res.status(409).json(mediaUnavailable);
+            if (!(await mediaDispatchAvailable()))
+              return res.status(503).json({
+                message: 'Campaign media storage unavailable',
+                reason: 'campaign_media_storage_unavailable',
+              });
+          }
         }
         const stateBeforeStart = command === 'start' ? await storage.getLifecycle(id) : undefined;
         let enrolled: string[] = [];
@@ -1256,6 +1277,16 @@ export function createCampaignRouter(
         }
         return res.json({ campaignId: id, state: target });
       } catch (error) {
+        if (error instanceof CampaignMediaAssetUnavailableError)
+          return res.status(409).json({
+            message: error.message,
+            reason: 'campaign_media_asset_unavailable',
+          });
+        if (error instanceof CampaignMediaStorageUnavailableError)
+          return res.status(503).json({
+            message: error.message,
+            reason: 'campaign_media_storage_unavailable',
+          });
         next(error);
       }
     });
@@ -1303,7 +1334,24 @@ export function createCampaignRouter(
         const effective = effectiveCampaignOutcome(history);
         const outcome = effective.current;
         const status = statuses.find((item) => item.id === outcome?.statusId);
+        // Actual durable media admission/acknowledgement evidence only. Do not
+        // infer a historical caption, type, filename or delivery from today's
+        // template/asset; the original provider ID may legitimately be absent.
+        const admittedMedia =
+          send &&
+          typeof send.mediaReferenceId === 'string' &&
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(send.mediaReferenceId) &&
+          typeof send.mediaSha256 === 'string' &&
+          /^[0-9a-f]{64}$/.test(send.mediaSha256);
         return {
+          ...(admittedMedia
+            ? {
+                mediaReferenceId: send.mediaReferenceId,
+                mediaSha256: send.mediaSha256,
+                contentRevision: send.contentRevision ?? null,
+                messageId: typeof send.messageId === 'string' && send.messageId.trim() ? send.messageId : null,
+              }
+            : {}),
           phone,
           language: send?.language ?? recipient?.explicitLanguage ?? null,
           instanceId: send?.instanceId ?? null,
@@ -2114,7 +2162,7 @@ export function createCampaignRouter(
       return res.json({
         ...(hasMedia
           ? {
-              mediaDispatchAvailable: campaignMediaDispatchEnabled(),
+              mediaDispatchAvailable: await mediaDispatchAvailable(),
               mediaPreviewIssues: mediaPreviewIssues.sort((a, b) => a.phone.localeCompare(b.phone)),
             }
           : {}),

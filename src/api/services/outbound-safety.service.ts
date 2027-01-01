@@ -48,6 +48,34 @@ export type OutboundSafetyDecision =
     }
   | { allowed: false; code: string; retryAfterSeconds?: number };
 
+/** Private server-side binding to the already reserved campaign media send. */
+export interface CampaignMediaAdmissionIdentity {
+  readonly sendId: string;
+  readonly mediaReferenceId: string;
+  readonly mediaSha256: string;
+}
+
+function validCampaignMediaAdmissionIdentity(value: unknown): value is CampaignMediaAdmissionIdentity {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const identity = value as CampaignMediaAdmissionIdentity;
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+  return (
+    typeof identity.sendId === 'string' &&
+    uuid.test(identity.sendId) &&
+    typeof identity.mediaReferenceId === 'string' &&
+    uuid.test(identity.mediaReferenceId) &&
+    typeof identity.mediaSha256 === 'string' &&
+    /^[0-9a-f]{64}$/.test(identity.mediaSha256)
+  );
+}
+
+type OutboundRateCounts = {
+  instanceMinute: number;
+  instanceDay: number;
+  recipientMinute: number;
+  recipientDay: number;
+};
+
 type NumberSafetySettings =
   | {
       automationSafety?: AutomationSafetySettings;
@@ -391,6 +419,143 @@ export class OutboundSafetyService {
     return binding?.Template?.settings as NumberSafetySettings;
   }
 
+  /** The campaign engine is PostgreSQL-only. A missing pre-migration table
+   * cannot affect ordinary legacy admission; media itself fails closed. */
+  private async campaignMediaProvenanceAvailable(): Promise<boolean> {
+    if (
+      (process.env.DATABASE_PROVIDER ?? 'postgresql') !== 'postgresql' ||
+      typeof this.repository.$queryRawUnsafe !== 'function'
+    )
+      return false;
+    const [row] = await this.repository.$queryRawUnsafe<{ available: boolean }[]>(
+      "SELECT to_regclass('campaigns.media_audit_provenance') IS NOT NULL AS available",
+    );
+    return row?.available === true;
+  }
+
+  /** One statement/snapshot for all four hard rolling totals. A pending
+   * audit settling as unknown is never split between separate base + extra
+   * queries or counted twice. Legacy request-time rows keep their semantics. */
+  private async campaignMediaRateCounts(
+    instanceId: string,
+    recipient: string,
+    minuteAgo: Date,
+    dayAgo: Date,
+    admittedAuditId?: string,
+  ): Promise<OutboundRateCounts | undefined> {
+    if (!(await this.campaignMediaProvenanceAvailable())) {
+      if (admittedAuditId !== undefined) throw new Error('Campaign media rate provenance unavailable');
+      return undefined;
+    }
+    const [counts] = await this.repository.$queryRawUnsafe<OutboundRateCounts[]>(
+      `WITH windows AS (
+         SELECT a.recipient,
+           ((a.status IN ('PENDING','SENT') AND a."requestedAt">=$3) OR
+            (($5::text IS NOT NULL OR (p.audit_id IS NOT NULL AND a."messageType"='media')) AND
+             (a.status='PENDING' OR (a.status='SENT' AND (a."sentAt" IS NULL OR a."sentAt">=$3)) OR
+              (a.status='FAILED' AND a.reason='delivery_unknown')))) AS minute_counted,
+           ((a.status IN ('PENDING','SENT') AND a."requestedAt">=$4) OR
+            (($5::text IS NOT NULL OR (p.audit_id IS NOT NULL AND a."messageType"='media')) AND
+             (a.status='PENDING' OR (a.status='SENT' AND (a."sentAt" IS NULL OR a."sentAt">=$4)) OR
+              (a.status='FAILED' AND a.reason='delivery_unknown')))) AS day_counted
+         FROM "OutboundMessageAudit" a
+         LEFT JOIN campaigns.media_audit_provenance p ON p.audit_id=a.id AND p.instance_id=a."instanceId"
+         WHERE a."instanceId"=$1 AND a.id IS DISTINCT FROM $5::text
+       )
+       SELECT (count(*) FILTER (WHERE minute_counted))::integer AS "instanceMinute",
+         (count(*) FILTER (WHERE day_counted))::integer AS "instanceDay",
+         (count(*) FILTER (WHERE minute_counted AND recipient=$2))::integer AS "recipientMinute",
+         (count(*) FILTER (WHERE day_counted AND recipient=$2))::integer AS "recipientDay"
+       FROM windows`,
+      instanceId,
+      recipient,
+      minuteAgo,
+      dayAgo,
+      admittedAuditId ?? null,
+    );
+    if (
+      !counts ||
+      ![counts.instanceMinute, counts.instanceDay, counts.recipientMinute, counts.recipientDay].every(
+        (count) => Number.isSafeInteger(count) && count >= 0,
+      )
+    )
+      throw new Error('Campaign media rate provenance unavailable');
+    return counts;
+  }
+
+  /** Called only inside the existing per-number PostgreSQL admission transaction. */
+  private async verifiedCampaignMediaReservation(
+    instanceId: string,
+    recipient: string,
+    identity: CampaignMediaAdmissionIdentity,
+  ): Promise<boolean> {
+    if (!validCampaignMediaAdmissionIdentity(identity) || !/^[1-9][0-9]{1,14}@s\.whatsapp\.net$/.test(recipient))
+      return false;
+    const phone = '+' + recipient.split('@')[0];
+    const rows = await this.repository.$queryRawUnsafe<{ id: string }[]>(
+      `SELECT id FROM campaigns.sends
+       WHERE id=$1 AND phone=$2 AND payload->>'id'=id AND payload->>'campaignId'=campaign_id
+         AND payload->>'phone'=phone AND payload->>'instanceId'=$3
+         AND payload->>'state'='dispatching' AND payload->>'source' IS DISTINCT FROM 'retro-matched'
+         AND payload->>'mediaReferenceId'=$4 AND payload->>'mediaSha256'=$5
+       FOR SHARE`,
+      identity.sendId,
+      phone,
+      instanceId,
+      identity.mediaReferenceId,
+      identity.mediaSha256,
+    );
+    return rows.length === 1 && rows[0].id === identity.sendId;
+  }
+
+  private async recordCampaignMediaProvenance(
+    instanceId: string,
+    recipient: string,
+    auditId: string,
+    identity: CampaignMediaAdmissionIdentity,
+  ): Promise<void> {
+    const phone = '+' + recipient.split('@')[0];
+    const recorded = await this.repository.$executeRawUnsafe(
+      `INSERT INTO campaigns.media_audit_provenance(send_id,audit_id,instance_id,media_reference_id,media_sha256)
+       SELECT s.id,a.id,$3,$6,$7
+       FROM campaigns.sends s JOIN "OutboundMessageAudit" a ON a.id=$2
+       WHERE s.id=$1 AND s.phone=$4 AND s.payload->>'id'=s.id
+         AND s.payload->>'campaignId'=s.campaign_id AND s.payload->>'phone'=s.phone
+         AND s.payload->>'instanceId'=$3 AND s.payload->>'state'='dispatching'
+         AND s.payload->>'source' IS DISTINCT FROM 'retro-matched'
+         AND s.payload->>'mediaReferenceId'=$6 AND s.payload->>'mediaSha256'=$7
+         AND a."instanceId"=$3 AND a.recipient=$5 AND a.status='PENDING' AND a."messageType"='media'`,
+      identity.sendId,
+      auditId,
+      instanceId,
+      phone,
+      recipient,
+      identity.mediaReferenceId,
+      identity.mediaSha256,
+    );
+    // In the same admission transaction: a conflict or missing binding rolls
+    // back the original audit and outreach claim, not a second reservation.
+    if (recorded !== 1) throw new Error('Campaign media admission provenance could not be recorded');
+  }
+
+  private async verifiedCampaignMediaProvenance(
+    instanceId: string,
+    auditId: string,
+    identity: CampaignMediaAdmissionIdentity,
+  ): Promise<boolean> {
+    const rows = await this.repository.$queryRawUnsafe<{ auditId: string }[]>(
+      `SELECT audit_id AS "auditId" FROM campaigns.media_audit_provenance
+       WHERE send_id=$1 AND audit_id=$2 AND instance_id=$3 AND media_reference_id=$4 AND media_sha256=$5
+       FOR SHARE`,
+      identity.sendId,
+      auditId,
+      instanceId,
+      identity.mediaReferenceId,
+      identity.mediaSha256,
+    );
+    return rows.length === 1 && rows[0].auditId === auditId;
+  }
+
   public async begin(
     instanceId: string,
     recipient: string,
@@ -399,11 +564,13 @@ export class OutboundSafetyService {
     campaignCap?: number,
     campaignHourlyCap?: number,
     manualCampaignReply?: typeof CHECKED_MANUAL_CAMPAIGN_REPLY,
-    captureCampaignMediaPolicy = false,
+    campaignMediaAdmission?: CampaignMediaAdmissionIdentity,
   ): Promise<OutboundSafetyDecision> {
     if (
-      captureCampaignMediaPolicy &&
-      (campaignCap === undefined ||
+      campaignMediaAdmission !== undefined &&
+      (!validCampaignMediaAdmissionIdentity(campaignMediaAdmission) ||
+        !/^[1-9][0-9]{1,14}@s\.whatsapp\.net$/.test(recipient) ||
+        campaignCap === undefined ||
         manualCampaignReply !== undefined ||
         !messageHasMedia(message) ||
         (process.env.DATABASE_PROVIDER ?? 'postgresql') !== 'postgresql' ||
@@ -411,6 +578,7 @@ export class OutboundSafetyService {
         !this.senderProtection)
     )
       return { allowed: false, code: 'campaign_safety_disabled' };
+    if (campaignMediaAdmission) campaignMediaAdmission = Object.freeze({ ...campaignMediaAdmission });
     // This exception belongs to a verified direct/manual reply, not to an ordinary
     // send, a campaign dispatch or any queued delivery. It changes only the
     // campaign sender-protection gate; all number/recipient policies and audit locks remain.
@@ -450,7 +618,7 @@ export class OutboundSafetyService {
         campaignHourlyCap,
       );
       const mediaPolicyFingerprint =
-        captureCampaignMediaPolicy && campaignCap !== undefined
+        campaignMediaAdmission && campaignCap !== undefined
           ? admittedMediaPolicyFingerprint(
               rawPolicy,
               numberSettings,
@@ -474,18 +642,35 @@ export class OutboundSafetyService {
           async (tx) => {
             // Serialize core and campaign admissions for this instance across processes.
             await tx.$queryRawUnsafe('SELECT pg_advisory_xact_lock(hashtextextended($1, 1689002))::text', instanceId);
+            const owner = new OutboundSafetyService(tx as unknown as PrismaRepository);
+            if (campaignMediaAdmission) {
+              // An existing provenance row may be pending, accepted or unknown.
+              // Never allocate another audit or turn its possible delivery into
+              // a replayable known-not-sent decision for the same reservation.
+              if (!(await owner.campaignMediaProvenanceAvailable()))
+                return { allowed: false as const, code: 'campaign_media_reservation_unavailable' };
+              const previous = await tx.$queryRawUnsafe<{ auditId: string }[]>(
+                'SELECT audit_id AS "auditId" FROM campaigns.media_audit_provenance WHERE send_id=$1',
+                campaignMediaAdmission.sendId,
+              );
+              if (previous.length) throw new Error('Campaign media admission requires reconciliation');
+              if (!(await owner.verifiedCampaignMediaReservation(instanceId, recipient, campaignMediaAdmission)))
+                return { allowed: false as const, code: 'campaign_media_reservation_unavailable' };
+            }
             if (
               enforceSenderProtection &&
               this.senderProtection &&
               (await this.senderProtection(instanceId, tx as unknown as PrismaRepository)) !== 'allowed'
             )
               return { allowed: false as const, code: 'sender_protection_hold' };
-            const decision = await new OutboundSafetyService(tx as unknown as PrismaRepository).evaluate(
+            const decision = await owner.evaluate(
               instanceId,
               recipient,
               message,
               effectivePolicy,
               numberSettings?.automationSafety,
+              undefined,
+              campaignMediaAdmission,
             );
             pendingAudit = decision.allowed && Boolean(decision.auditId);
             return decision.allowed && mediaPolicyFingerprint ? { ...decision, mediaPolicyFingerprint } : decision;
@@ -513,6 +698,7 @@ export class OutboundSafetyService {
     admissionMessage: unknown;
     auditId: string;
     admittedPolicyFingerprint: string;
+    campaignMediaAdmission: CampaignMediaAdmissionIdentity;
     campaignCap: number;
     campaignHourlyCap?: number;
     resolveCurrentPolicy: (repository: PrismaRepository) => Promise<AutomationSafetySettings | null | undefined>;
@@ -524,6 +710,7 @@ export class OutboundSafetyService {
       recipient,
       auditId,
       admittedPolicyFingerprint,
+      campaignMediaAdmission,
       campaignCap,
       campaignHourlyCap,
       signal,
@@ -534,6 +721,7 @@ export class OutboundSafetyService {
       typeof this.repository.$transaction !== 'function' ||
       !this.senderProtection ||
       !auditId ||
+      !validCampaignMediaAdmissionIdentity(campaignMediaAdmission) ||
       !/^[0-9a-f]{64}$/.test(admittedPolicyFingerprint) ||
       !/^[1-9][0-9]{1,14}@s\.whatsapp\.net$/.test(recipient) ||
       !messageHasMedia(input.admissionMessage) ||
@@ -558,6 +746,12 @@ export class OutboundSafetyService {
           assertActive();
           const repository = tx as unknown as PrismaRepository;
           const owner = new OutboundSafetyService(repository);
+          if (
+            !(await owner.campaignMediaProvenanceAvailable()) ||
+            !(await owner.verifiedCampaignMediaReservation(instanceId, recipient, campaignMediaAdmission)) ||
+            !(await owner.verifiedCampaignMediaProvenance(instanceId, auditId, campaignMediaAdmission))
+          )
+            return false;
           const readCurrentPolicy = async () => {
             assertActive();
             const rawPolicy = await input.resolveCurrentPolicy(repository);
@@ -605,6 +799,7 @@ export class OutboundSafetyService {
             current.effectivePolicy,
             current.hardPolicy,
             auditId,
+            campaignMediaAdmission,
           );
           if (!decision.allowed || decision.auditId !== auditId) return false;
           // Counts and scope reads can take time. Re-read the same exact scope
@@ -662,6 +857,7 @@ export class OutboundSafetyService {
     rawPolicy?: AutomationSafetySettings | null,
     numberPolicy?: AutomationSafetySettings | null,
     admittedAuditId?: string,
+    campaignMediaAdmission?: CampaignMediaAdmissionIdentity,
   ): Promise<OutboundSafetyDecision> {
     const policy = normalizeAutomationSafety(rawPolicy);
     const normalizedRecipient = normalizeRecipient(recipient);
@@ -680,6 +876,7 @@ export class OutboundSafetyService {
       const audit = await this.repository.outboundMessageAudit.findUnique({ where: { id: admittedAuditId } });
       if (
         !audit ||
+        !campaignMediaAdmission ||
         audit.id !== admittedAuditId ||
         audit.instanceId !== instanceId ||
         audit.recipient !== normalizedRecipient ||
@@ -716,22 +913,6 @@ export class OutboundSafetyService {
     )
       throw new Error('Invalid hourly message limit');
     const countable = { in: ['PENDING', 'SENT'] };
-    // Ordinary admission retains its exact existing request-time windows.
-    // The disabled media path can conservatively recheck actual recent sends
-    // and all potentially delivered reservations after a long preparation.
-    // Cross-route durable campaign-media provenance remains an activation gate.
-    const rateWindow = (since: Date) =>
-      recheck
-        ? {
-            ...otherAudit,
-            OR: [
-              { requestedAt: { gte: since }, status: countable },
-              { status: 'SENT', sentAt: { gte: since } },
-              { status: 'PENDING' },
-              { status: 'FAILED', reason: 'delivery_unknown' },
-            ],
-          }
-        : { requestedAt: { gte: since }, status: countable };
     const engagement = isDirectRecipient(normalizedRecipient)
       ? await this.repository.recipientEngagement.findUnique({
           where: { instanceId_recipient: { instanceId, recipient: normalizedRecipient } },
@@ -744,43 +925,63 @@ export class OutboundSafetyService {
       policy.outreach.dormantAfterDays,
     );
 
-    const [instanceMinute, instanceDay, recipientMinute, recipientDay, lastSent, duplicateCandidates, recentFailures] =
-      await Promise.all([
+    const rateCounts = async (): Promise<OutboundRateCounts> => {
+      const current = await this.campaignMediaRateCounts(
+        instanceId,
+        normalizedRecipient,
+        minuteAgo,
+        dayAgo,
+        admittedAuditId,
+      );
+      if (current) return current;
+      // Exact original legacy queries when the private PostgreSQL table is
+      // absent (including pre-migration installations and other providers).
+      const [instanceMinute, instanceDay, recipientMinute, recipientDay] = await Promise.all([
         this.repository.outboundMessageAudit.count({
-          where: { instanceId, ...rateWindow(minuteAgo) },
+          where: { instanceId, requestedAt: { gte: minuteAgo }, status: countable },
         }),
         this.repository.outboundMessageAudit.count({
-          where: { instanceId, ...rateWindow(dayAgo) },
+          where: { instanceId, requestedAt: { gte: dayAgo }, status: countable },
         }),
         this.repository.outboundMessageAudit.count({
-          where: { instanceId, recipient: normalizedRecipient, ...rateWindow(minuteAgo) },
+          where: { instanceId, recipient: normalizedRecipient, requestedAt: { gte: minuteAgo }, status: countable },
         }),
         this.repository.outboundMessageAudit.count({
-          where: { instanceId, recipient: normalizedRecipient, ...rateWindow(dayAgo) },
+          where: { instanceId, recipient: normalizedRecipient, requestedAt: { gte: dayAgo }, status: countable },
         }),
-        this.repository.outboundMessageAudit.findFirst({
-          where: { instanceId, recipient: normalizedRecipient, status: 'SENT' },
-          orderBy: { sentAt: 'desc' },
-        }),
-        messageHash && policy.duplicate.enabled
-          ? this.repository.outboundMessageAudit.findMany({
-              where: {
-                instanceId,
-                recipient: normalizedRecipient,
-                status: 'SENT',
-                sentAt: { gte: new Date(now.getTime() - policy.duplicate.windowSeconds * 1000) },
-              },
-              select: { messageHash: true, messageFingerprint: true },
-            })
-          : Promise.resolve([]),
-        policy.failurePause.enabled
-          ? this.repository.outboundMessageAudit.findMany({
-              where: { instanceId, status: { in: ['SENT', 'FAILED'] } },
-              orderBy: { requestedAt: 'desc' },
-              take: policy.failurePause.threshold,
-            })
-          : Promise.resolve([]),
       ]);
+      return { instanceMinute, instanceDay, recipientMinute, recipientDay };
+    };
+    const [
+      { instanceMinute, instanceDay, recipientMinute, recipientDay },
+      lastSent,
+      duplicateCandidates,
+      recentFailures,
+    ] = await Promise.all([
+      rateCounts(),
+      this.repository.outboundMessageAudit.findFirst({
+        where: { instanceId, recipient: normalizedRecipient, status: 'SENT' },
+        orderBy: { sentAt: 'desc' },
+      }),
+      messageHash && policy.duplicate.enabled
+        ? this.repository.outboundMessageAudit.findMany({
+            where: {
+              instanceId,
+              recipient: normalizedRecipient,
+              status: 'SENT',
+              sentAt: { gte: new Date(now.getTime() - policy.duplicate.windowSeconds * 1000) },
+            },
+            select: { messageHash: true, messageFingerprint: true },
+          })
+        : Promise.resolve([]),
+      policy.failurePause.enabled
+        ? this.repository.outboundMessageAudit.findMany({
+            where: { instanceId, status: { in: ['SENT', 'FAILED'] } },
+            orderBy: { requestedAt: 'desc' },
+            take: policy.failurePause.threshold,
+          })
+        : Promise.resolve([]),
+    ]);
 
     if (
       recentFailures.length === policy.failurePause.threshold &&
@@ -998,6 +1199,8 @@ export class OutboundSafetyService {
         delayMs,
       },
     });
+    if (campaignMediaAdmission)
+      await this.recordCampaignMediaProvenance(instanceId, normalizedRecipient, audit.id, campaignMediaAdmission);
     if (
       outreachClaim &&
       (process.env.DATABASE_PROVIDER ?? 'postgresql') === 'postgresql' &&
@@ -1016,9 +1219,118 @@ export class OutboundSafetyService {
     return { allowed: true, auditId: audit.id, delayMs, presence: policy.typing.presence };
   }
 
-  public async sent(instanceId: string, auditId: string, providerMessageId?: string | null): Promise<void> {
+  /** Settle only this exact mapped media audit and its existing first-outreach
+   * claim. A repeated/already-counted recipient has no new claim to move. */
+  private async settleCampaignMediaAudit(
+    instanceId: string,
+    auditId: string,
+    identity: CampaignMediaAdmissionIdentity,
+    outcome: 'sent' | 'unknown',
+    providerMessageId?: string | null,
+  ): Promise<void> {
+    if (
+      !validCampaignMediaAdmissionIdentity(identity) ||
+      !auditId ||
+      (process.env.DATABASE_PROVIDER ?? 'postgresql') !== 'postgresql' ||
+      typeof this.repository.$transaction !== 'function'
+    )
+      throw new Error('Campaign media outcome requires reconciliation');
+    const actualAt = new Date();
+    const providerId =
+      typeof providerMessageId === 'string' &&
+      providerMessageId.trim() === providerMessageId &&
+      providerMessageId.length > 0 &&
+      providerMessageId.length <= 100
+        ? providerMessageId
+        : null;
+    await this.repository.$transaction(
+      async (tx) => {
+        await tx.$queryRawUnsafe('SELECT pg_advisory_xact_lock(hashtextextended($1, 1689002))::text', instanceId);
+        const owner = new OutboundSafetyService(tx as unknown as PrismaRepository);
+        if (
+          !(await owner.campaignMediaProvenanceAvailable()) ||
+          !(await owner.verifiedCampaignMediaProvenance(instanceId, auditId, identity))
+        )
+          throw new Error('Campaign media outcome provenance unavailable');
+        const audit = await tx.outboundMessageAudit.findUnique({ where: { id: auditId } });
+        if (!audit || audit.instanceId !== instanceId || audit.messageType !== 'media')
+          throw new Error('Campaign media audit owner mismatch');
+        if (audit.status !== 'PENDING') {
+          if (
+            (outcome === 'sent' && audit.status === 'SENT' && (audit.providerMessageId ?? null) === providerId) ||
+            (outcome === 'unknown' && audit.status === 'FAILED' && audit.reason === 'delivery_unknown')
+          )
+            return;
+          throw new Error('Campaign media outcome requires reconciliation');
+        }
+        const [claim] = await tx.$queryRawUnsafe<{ recipient: string; claimedAt: Date }[]>(
+          'SELECT "recipient", "claimedAt" FROM "OutboundOutreachClaim" WHERE "auditId"=$1 AND "instanceId"=$2 FOR UPDATE',
+          auditId,
+          instanceId,
+        );
+        if (claim) {
+          if (claim.recipient !== audit.recipient || !Number.isFinite(claim.claimedAt.getTime()))
+            throw new Error('Campaign media outreach claim owner mismatch');
+          const settledAt = new Date(Math.max(actualAt.getTime(), claim.claimedAt.getTime()));
+          const moved = await tx.recipientEngagement.updateMany({
+            where: { instanceId, recipient: claim.recipient, lastOutreachAt: claim.claimedAt },
+            data: { lastOutreachAt: settledAt },
+          });
+          if (moved.count === 1) {
+            const changed = await tx.$executeRawUnsafe(
+              'UPDATE "OutboundOutreachClaim" SET "claimedAt"=$1 WHERE "auditId"=$2 AND "instanceId"=$3 AND "recipient"=$4 AND "claimedAt"=$5',
+              settledAt,
+              auditId,
+              instanceId,
+              claim.recipient,
+              claim.claimedAt,
+            );
+            if (changed !== 1) throw new Error('Campaign media outreach claim update lost');
+          } else {
+            // A newer existing claim already covers this same recipient. Never
+            // overwrite it or manufacture another distinct outreach opening.
+            const current = await tx.recipientEngagement.findUnique({
+              where: { instanceId_recipient: { instanceId, recipient: claim.recipient } },
+              select: { lastOutreachAt: true },
+            });
+            if (!current?.lastOutreachAt || current.lastOutreachAt <= claim.claimedAt)
+              throw new Error('Campaign media outreach claim requires reconciliation');
+          }
+        }
+        const changed = await tx.outboundMessageAudit.updateMany({
+          where: { id: auditId, instanceId, recipient: audit.recipient, status: 'PENDING', messageType: 'media' },
+          data:
+            outcome === 'sent'
+              ? { status: 'SENT', sentAt: actualAt, ...(providerId ? { providerMessageId: providerId } : {}) }
+              : { status: 'FAILED', reason: 'delivery_unknown' },
+        });
+        if (changed.count !== 1) throw new Error('Campaign media outcome update lost');
+      },
+      { timeout: 15000 },
+    );
+  }
+
+  public async sent(
+    instanceId: string,
+    auditId: string,
+    providerMessageId?: string | null,
+    campaignMediaAdmission?: CampaignMediaAdmissionIdentity,
+  ): Promise<void> {
     try {
-      if (auditId) {
+      if (auditId && campaignMediaAdmission) {
+        const acknowledged =
+          typeof providerMessageId === 'string' &&
+          providerMessageId.trim() === providerMessageId &&
+          providerMessageId.length > 0 &&
+          providerMessageId.length <= 100;
+        await this.settleCampaignMediaAudit(
+          instanceId,
+          auditId,
+          campaignMediaAdmission,
+          acknowledged ? 'sent' : 'unknown',
+          providerMessageId,
+        );
+      } else if (auditId) {
         await this.repository.outboundMessageAudit.update({
           where: { id: auditId },
           data: {
@@ -1115,9 +1427,15 @@ export class OutboundSafetyService {
     }
   }
 
-  public async uncertain(instanceId: string, auditId: string): Promise<void> {
+  public async uncertain(
+    instanceId: string,
+    auditId: string,
+    campaignMediaAdmission?: CampaignMediaAdmissionIdentity,
+  ): Promise<void> {
     try {
-      if (auditId)
+      if (auditId && campaignMediaAdmission)
+        await this.settleCampaignMediaAudit(instanceId, auditId, campaignMediaAdmission, 'unknown');
+      else if (auditId)
         await this.repository.outboundMessageAudit.update({
           where: { id: auditId },
           data: { status: 'FAILED', reason: 'delivery_unknown' },
@@ -1168,8 +1486,27 @@ export class OutboundSafetyService {
     const now = Date.now();
     if (now - (lastCleanupByInstance.get(instanceId) ?? 0) < 3_600_000) return;
     lastCleanupByInstance.set(instanceId, now);
-    await this.repository.outboundMessageAudit.deleteMany({
-      where: { instanceId, requestedAt: { lt: new Date(now - policy.audit.retentionDays * 86_400_000) } },
-    });
+    const cutoff = new Date(now - policy.audit.retentionDays * 86_400_000);
+    if (!(await this.campaignMediaProvenanceAvailable())) {
+      await this.repository.outboundMessageAudit.deleteMany({ where: { instanceId, requestedAt: { lt: cutoff } } });
+      return;
+    }
+    // Preserve exact marked uncertain/pending evidence and confirmed media
+    // through its actual-time retention (at least a full hard day). Ordinary
+    // rows retain the existing request-time retention with no backfill.
+    const mediaCutoff = new Date(now - Math.max(86_400_000, policy.audit.retentionDays * 86_400_000));
+    await this.repository.$executeRawUnsafe(
+      `DELETE FROM "OutboundMessageAudit" a
+       WHERE a."instanceId"=$1 AND a."requestedAt"<$2
+         AND NOT EXISTS (
+           SELECT 1 FROM campaigns.media_audit_provenance p
+           WHERE p.audit_id=a.id AND p.instance_id=a."instanceId" AND a."messageType"='media'
+             AND (a.status='PENDING' OR (a.status='FAILED' AND a.reason='delivery_unknown') OR
+               (a.status='SENT' AND (a."sentAt" IS NULL OR a."sentAt">=$3)))
+         )`,
+      instanceId,
+      cutoff,
+      mediaCutoff,
+    );
   }
 }
