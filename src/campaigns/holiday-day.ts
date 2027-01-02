@@ -17,3 +17,32 @@ export function isFestivalCivilDay(at: Date, timezone: string, region: HolidayRe
   if (month === 'Sivan') return day === 6 || (twoDays && day === 7);
   return false;
 }
+
+/** Prototype only: local festival boundaries; not connected to dispatch. */
+export function isFestivalBlocked(
+  at: Date,
+  place: { timezone: string; latitude: number; longitude: number; region: HolidayRegion },
+  solar: (date: Date, latitude: number, longitude: number) => { sunset: Date; nightfall: Date },
+): boolean {
+  try {
+    if (!Number.isFinite(at.getTime()) || !Number.isFinite(place.latitude) || Math.abs(place.latitude) >= 60 ||
+      !Number.isFinite(place.longitude) || Math.abs(place.longitude) > 180) return true;
+    const offsetName = new Intl.DateTimeFormat('en-US', { timeZone: place.timezone, timeZoneName: 'shortOffset' })
+      .formatToParts(at).find((p) => p.type === 'timeZoneName')?.value;
+    const match = /^GMT([+-])(\d{1,2})(?::(\d{2}))?$/.exec(offsetName ?? '');
+    const offset = offsetName === 'GMT' ? 0 : match ? (match[1] === '-' ? -1 : 1) * (Number(match[2]) + Number(match[3] ?? 0) / 60) : NaN;
+    if (!Number.isFinite(offset) || Math.abs(((offset - place.longitude / 15 + 36) % 24) - 12) > 3.5) return true;
+    const parts = new Intl.DateTimeFormat('en-GB', { timeZone: place.timezone, year: 'numeric', month: 'numeric', day: 'numeric' }).formatToParts(at);
+    const part = (key: string) => Number(parts.find((p) => p.type === key)?.value);
+    const year = part('year'), month = part('month') - 1, day = part('day');
+    if (![year, month, day].every(Number.isFinite)) return true;
+    const solarNoon = (days: number) => new Date(Date.UTC(year, month, day + days, 12) - place.longitude / 15 * 3600000);
+    const times = solar(solarNoon(0), place.latitude, place.longitude);
+    const sunset = times.sunset.getTime(), nightfall = times.nightfall.getTime();
+    if (!Number.isFinite(sunset) || !Number.isFinite(nightfall)) return true;
+    const end = Math.max(sunset + 72 * 60000, nightfall);
+    if (isFestivalCivilDay(solarNoon(0), place.timezone, place.region) && at.getTime() < end) return true;
+    if (isFestivalCivilDay(solarNoon(1), place.timezone, place.region) && at.getTime() >= sunset - 18 * 60000) return true;
+    return false;
+  } catch { return true; }
+}
