@@ -45,7 +45,9 @@ try {
   console.log('SHADOW_PASS: mid-save process death preserved prior committed synthetic field');
 } finally {
   if (child && child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
-  await cleanupCrashArtifacts(pool, created);
+  let cleanupError;
+  try { await cleanupCrashArtifacts(pool, created); } catch (error) { cleanupError = error; }
   await store.close().catch(() => {});
   await pool.end();
+  if (cleanupError) throw cleanupError;
 }
