@@ -1,3 +1,4 @@
+import { parseOwnerResidence, type OwnerResidenceSetting } from './owner-residence-settings';
 import { randomUUID } from 'node:crypto';
 
 import { numberCapWithWarmup } from '../utils/outreach-warmup';
@@ -2004,6 +2005,20 @@ export class PostgresCampaignStorage implements CampaignStorage {
 
   async listReplies(campaignId: string) {
     return this.rows<CampaignReply>('SELECT payload FROM campaigns.replies WHERE campaign_id=$1', campaignId);
+  }
+
+  async getOwnerResidence() {
+    const rows = await this.rows<unknown>("SELECT payload FROM campaigns.settings WHERE key='owner-residence'");
+    return parseOwnerResidence(rows[0]);
+  }
+
+  async saveOwnerResidence(value: OwnerResidenceSetting) {
+    const parsed = parseOwnerResidence(value);
+    if (!parsed) throw new Error('Invalid owner residence');
+    await this.db.$executeRawUnsafe(
+      "INSERT INTO campaigns.settings(key,payload) VALUES ('owner-residence',$1::jsonb) ON CONFLICT(key) DO UPDATE SET payload=EXCLUDED.payload",
+      JSON.stringify(parsed),
+    );
   }
 
   async getOptOutSentences() {
