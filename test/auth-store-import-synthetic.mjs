@@ -2,9 +2,10 @@
 // This does not connect to WhatsApp or verify a real account can resume without QR.
 import assert from 'node:assert/strict';
 import { Pool } from 'pg';
+import { requireShadowTarget } from './support/shadow-target-guard.mjs';
 import { initAuthCreds, openPostgresAuthStore, BufferJSON } from 'baileys';
 const url = process.env.AUTH_SHADOW_URL;
-if (process.env.AUTH_SHADOW_ISOLATED !== '1' || url !== 'postgresql://shadow_test@127.0.0.1:5432/shadow_test') throw new Error('Disposable loopback shadow database required');
+requireShadowTarget(url, process.env.AUTH_SHADOW_ISOLATED);
 const pool = new Pool({ connectionString: url, connectionTimeoutMillis: 10000, query_timeout: 10000 });
 let store;
 try {
