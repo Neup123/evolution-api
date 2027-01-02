@@ -1,3 +1,4 @@
+import { parseOwnerResidence, type OwnerResidenceSetting } from './owner-residence-settings';
 import { randomUUID } from 'node:crypto';
 
 import { applyCampaignContentEdit, type CampaignContentEdit } from './content-edit';
@@ -205,6 +206,8 @@ export interface CampaignStorage {
   resolveFollowUp?(value: FollowUpResolution): Promise<'kept' | 'skipped' | 'in_flight' | 'not_found'>;
   saveReply(value: CampaignReply): Promise<boolean>;
   listReplies(campaignId: string): Promise<CampaignReply[]>;
+  getOwnerResidence?(): Promise<OwnerResidenceSetting | undefined>;
+  saveOwnerResidence?(value: OwnerResidenceSetting): Promise<void>;
   getOptOutSentences?(): Promise<Record<string, string[]>>;
   saveOptOutSentences?(value: Record<string, string[]>): Promise<void>;
   optOut(value: CampaignOptOut): Promise<void>;
@@ -439,6 +442,7 @@ export class MemoryCampaignStorage implements CampaignStorage {
   private recipients = new Map<string, CampaignRecipient>();
   private sends = new Map<string, CampaignSendRecord>();
   private replies = new Map<string, CampaignReply>();
+  private ownerResidence: OwnerResidenceSetting | undefined;
   private optOutSentences: Record<string, string[]> | undefined;
   private suppressions = new Map<string, CampaignOptOut>();
   private optOutEvidence = new Map<string, CampaignOptOutEvidence>();
@@ -908,6 +912,16 @@ export class MemoryCampaignStorage implements CampaignStorage {
 
   async listReplies(campaignId: string) {
     return copy([...this.replies.values()].filter((row) => row.campaignId === campaignId));
+  }
+
+  async getOwnerResidence() {
+    return this.ownerResidence ? copy(this.ownerResidence) : undefined;
+  }
+
+  async saveOwnerResidence(value: OwnerResidenceSetting) {
+    const parsed = parseOwnerResidence(value);
+    if (!parsed) throw new Error('Invalid owner residence');
+    this.ownerResidence = copy(parsed);
   }
 
   async getOptOutSentences() {
