@@ -13,3 +13,11 @@ assert.equal(isFestivalCivilDay(new Date('2027-01-03T12:00:00Z'),'UTC','diaspora
 assert.throws(()=>isFestivalCivilDay(new Date(),'Invalid/Zone','israel'));
 assert.throws(()=>isFestivalCivilDay(new Date(),'UTC','unknown'));
 console.log('Synthetic holiday civil-date prototype passed; no sunset or dispatch proof');
+const {isFestivalBlocked}=await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(source)).toString('base64')}`);
+const place={timezone:'UTC',latitude:0,longitude:0,region:'diaspora'};
+const solar=(date)=>({sunset:new Date(Date.UTC(date.getUTCFullYear(),date.getUTCMonth(),date.getUTCDate(),18)),nightfall:new Date(Date.UTC(date.getUTCFullYear(),date.getUTCMonth(),date.getUTCDate(),19,10))});
+assert.equal(isFestivalBlocked(new Date('2027-04-21T18:00:00Z'),place,solar),true);
+assert.equal(isFestivalBlocked(new Date('2027-04-22T12:00:00Z'),place,solar),true);
+assert.equal(isFestivalBlocked(new Date('2027-01-03T12:00:00Z'),place,solar),false);
+assert.equal(isFestivalBlocked(new Date('2027-01-03T12:00:00Z'),place,()=>{throw Error('synthetic')}),true);
+console.log('Synthetic festival boundary control flow passed; actual solar events not tested');
