@@ -9,7 +9,8 @@ export function isFestivalCivilDay(at: Date, timezone: string, region: HolidayRe
   const parts = formatter.formatToParts(at);
   const month = parts.find((p) => p.type === 'month')?.value;
   const day = Number(parts.find((p) => p.type === 'day')?.value);
-  if (!month || !Number.isInteger(day) || day < 1 || day > 30) throw new Error('Invalid Hebrew calendar date');
+  const knownMonths = new Set(['Tishri', 'Heshvan', 'Kislev', 'Tevet', 'Shevat', 'Adar', 'Adar I', 'Adar II', 'Nisan', 'Iyar', 'Sivan', 'Tamuz', 'Av', 'Elul']);
+  if (!month || !knownMonths.has(month) || !Number.isInteger(day) || day < 1 || day > 30) throw new Error('Invalid Hebrew calendar date');
   const twoDays = region === 'diaspora';
   if (month === 'Tishri') return day === 1 || day === 2 || day === 10 || day === 15 || (twoDays && day === 16) || day === 22 || (twoDays && day === 23);
   if (month === 'Nisan') return day === 15 || day === 21 || (twoDays && (day === 16 || day === 22));
