@@ -6,6 +6,7 @@ import multer from 'multer';
 
 import { validateOutreachWarmup } from '../utils/outreach-warmup';
 import { applyCampaignContentEdit, validCampaignContentEdit } from './content-edit';
+import { parseOwnerResidence } from './owner-residence-settings';
 import {
   latestPriorCampaignTimes,
   planCampaignWithQuota,
@@ -845,6 +846,23 @@ export function createCampaignRouter(
     } catch (error) {
       next(error);
     }
+  });
+  // Draft configuration endpoint; enforcement and Manager integration are still required.
+  router.get('/owner-residence', async (_req, res, next) => {
+    try {
+      if (!storage.getOwnerResidence) return res.sendStatus(503);
+      const residence = await storage.getOwnerResidence();
+      return res.json({ configured: !!residence, residence: residence ?? null });
+    } catch (error) { next(error); }
+  });
+  router.put('/owner-residence', async (req, res, next) => {
+    try {
+      if (!storage.saveOwnerResidence) return res.sendStatus(503);
+      const residence = parseOwnerResidence(req.body);
+      if (!residence) return res.status(400).json({ message: 'A valid owner residence is required' });
+      await storage.saveOwnerResidence(residence);
+      return res.json({ configured: true, residence });
+    } catch (error) { next(error); }
   });
   router.get('/variable-fields', (_req, res) => {
     return res.json({ fields: discoverVariableFields(), customNamePolicy: discoverCustomVariablePolicy() });
